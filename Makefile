@@ -5,13 +5,19 @@ DIST_DIR    := dist
 BUILD_IMAGE := mongo-sh-build
 PLATFORMS   := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
+# Runtime image (see Dockerfile). image-push publishes $(TAG) and latest to each registry.
+IMAGE_NAME       ?= mongo-sh
+IMAGE_PLATFORMS  ?= linux/amd64,linux/arm64
+IMAGE_REGISTRIES ?= registry.industric.ai public.ecr.aws/c8d4o2c1
+IMAGE_TAGS       := $(foreach r,$(IMAGE_REGISTRIES),-t $(r)/$(IMAGE_NAME):$(TAG) -t $(r)/$(IMAGE_NAME):latest)
+
 # Reference MongoDB + mongosh used by the parity suite.
 PARITY_CONTAINER ?= mongo-sh-parity
 PARITY_PORT      ?= 27717
 PARITY_IMAGE     ?= mongo:8.0
 
 .PHONY: help build install test e2e parity parity-record parity-server parity-server-stop \
-        build-image release release-dry gh-release clean
+        build-image release release-dry gh-release image image-push clean
 
 ## help: Show this help message
 help:
@@ -30,6 +36,9 @@ help:
 	@echo "                      (limit with PLATFORMS='linux/amd64 darwin/arm64')"
 	@echo "  release-dry         List the archives 'release' produces"
 	@echo "  gh-release          Create GitHub release $(TAG) from $(DIST_DIR)/ (requires gh CLI)"
+	@echo "  image               Build the runtime image $(IMAGE_NAME):$(TAG) for $(IMAGE_PLATFORMS)"
+	@echo "  image-push          Build it and push $(TAG) and latest to: $(IMAGE_REGISTRIES)"
+	@echo "                      (log in to each registry first)"
 	@echo "  clean               Remove build artifacts"
 
 build:
@@ -90,6 +99,13 @@ gh-release:
 	gh release create $(TAG) $(DIST_DIR)/*.tar.gz $(DIST_DIR)/*.zip $(DIST_DIR)/checksums.txt \
 		--title "$(BINARY) $(TAG)" \
 		--generate-notes
+
+# Runtime image (see Dockerfile)
+image:
+	docker buildx build --platform $(IMAGE_PLATFORMS) -t $(IMAGE_NAME):$(TAG) --load .
+
+image-push:
+	docker buildx build --platform $(IMAGE_PLATFORMS) $(IMAGE_TAGS) --push .
 
 clean:
 	cargo clean

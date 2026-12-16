@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+#
+# Runtime image: the static mongo-sh binary on distroless.
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 -t mongo-sh .
+#   docker run --rm -it mongo-sh mongodb://host.docker.internal:27017
+#
+# `make image` and `make image-push` wrap the build. The build stage runs on the
+# build machine's own architecture and cross-compiles with cargo-zigbuild, so
+# building for another architecture needs no emulation.
+FROM --platform=$BUILDPLATFORM ghcr.io/rust-cross/cargo-zigbuild:latest AS build
+ARG TARGETARCH
+
+RUN case "$TARGETARCH" in \
+        amd64) echo x86_64-unknown-linux-musl ;; \
+        arm64) echo aarch64-unknown-linux-musl ;; \
+        *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac > /rust-target \
+    && rustup target add "$(cat /rust-target)"
+
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+# The registry cache is shared by both architectures' builds: lock it so they
+# do not unpack the same crate at once.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,id=mongo-sh-target-${TARGETARCH} \
+    target="$(cat /rust-target)" \
+    && cargo zigbuild --release --locked --target "$target" \
+    && cp "target/${target}/release/mongo-sh" /mongo-sh
+
+# The binary is static and carries its own TLS root certificates (webpki-roots).
+# The nonroot user's writable home holds the shell history (~/.mongodb/mongo-sh).
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /mongo-sh /usr/local/bin/mongo-sh
+COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
+ENTRYPOINT ["/usr/local/bin/mongo-sh"]
