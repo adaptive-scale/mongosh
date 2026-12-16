@@ -5,11 +5,15 @@ DIST_DIR    := dist
 BUILD_IMAGE := mongo-sh-build
 PLATFORMS   := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
-# Runtime image (see Dockerfile). image-push publishes $(TAG) and latest to each registry.
-IMAGE_NAME       ?= mongo-sh
-IMAGE_PLATFORMS  ?= linux/amd64,linux/arm64
-IMAGE_REGISTRIES ?= registry.industric.ai public.ecr.aws/c8d4o2c1
-IMAGE_TAGS       := $(foreach r,$(IMAGE_REGISTRIES),-t $(r)/$(IMAGE_NAME):$(TAG) -t $(r)/$(IMAGE_NAME):latest)
+# Runtime image (see Dockerfile). image-push publishes $(TAG) to every registry,
+# and latest only to IMAGE_LATEST_REGISTRIES: registry.industric.ai has
+# immutable tags, so a moving tag can be pushed there only once.
+IMAGE_NAME              ?= mongo-sh
+IMAGE_PLATFORMS         ?= linux/amd64,linux/arm64
+IMAGE_REGISTRIES        ?= registry.industric.ai public.ecr.aws/c8d4o2c1
+IMAGE_LATEST_REGISTRIES ?= public.ecr.aws/c8d4o2c1
+IMAGE_TAGS              := $(foreach r,$(IMAGE_REGISTRIES),-t $(r)/$(IMAGE_NAME):$(TAG)) \
+                           $(foreach r,$(IMAGE_LATEST_REGISTRIES),-t $(r)/$(IMAGE_NAME):latest)
 
 # Reference MongoDB + mongosh used by the parity suite.
 PARITY_CONTAINER ?= mongo-sh-parity
@@ -37,7 +41,8 @@ help:
 	@echo "  release-dry         List the archives 'release' produces"
 	@echo "  gh-release          Create GitHub release $(TAG) from $(DIST_DIR)/ (requires gh CLI)"
 	@echo "  image               Build the runtime image $(IMAGE_NAME):$(TAG) for $(IMAGE_PLATFORMS)"
-	@echo "  image-push          Build it and push $(TAG) and latest to: $(IMAGE_REGISTRIES)"
+	@echo "  image-push          Build it and push $(TAG) to: $(IMAGE_REGISTRIES)"
+	@echo "                      and latest to: $(IMAGE_LATEST_REGISTRIES)"
 	@echo "                      (log in to each registry first)"
 	@echo "  clean               Remove build artifacts"
 
