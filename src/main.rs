@@ -6,6 +6,7 @@ mod engine;
 mod lexer;
 mod native;
 mod repl;
+mod tls;
 
 use std::io::{IsTerminal, Write};
 
@@ -102,6 +103,26 @@ fn run(cli: cli::Cli) -> i32 {
     let stdin_tty = std::io::stdin().is_terminal();
     let colors = interactive && stdout_tty && std::env::var_os("NO_COLOR").is_none();
 
+    // The command line's TLS options that hold for every connection. A
+    // certificate selector is looked up now, so a bad one fails at startup.
+    let disabled_protocols = match cli.tls_disabled_protocols.as_deref().map(tls::DisabledProtocols::parse) {
+        None => tls::DisabledProtocols::default(),
+        Some(Ok(disabled)) => disabled,
+        Some(Err(message)) => {
+            eprintln!("MongoshInvalidInputError: {message}");
+            return 1;
+        }
+    };
+    let client_cert = match cli.tls_certificate_selector.as_deref().map(tls::resolve_selector) {
+        None => None,
+        Some(Ok(cert)) => Some(cert),
+        Some(Err(err)) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
+    tls::set_process_options(tls::ProcessOptions { disabled_protocols, client_cert, fips: cli.tls_fips_mode });
+
     let mut conn = None;
     if !cli.nodb {
         let mut built = match cli::build_conn_string(&cli) {
@@ -114,6 +135,15 @@ fn run(cli: cli::Cli) -> i32 {
         if cli.password_prompt || built.needs_password() {
             match rpassword::prompt_password("Enter password: ") {
                 Ok(password) => built.password = Some(password),
+                Err(err) => {
+                    eprintln!("Error: could not read password: {err}");
+                    return 1;
+                }
+            }
+        }
+        if built.tls_key_needs_password() {
+            match rpassword::prompt_password("Enter TLS key file password: ") {
+                Ok(password) => built.set_tls_key_password(&password),
                 Err(err) => {
                     eprintln!("Error: could not read password: {err}");
                     return 1;
@@ -210,6 +240,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    for warning in &cli.warnings {
+        eprintln!("{warning}");
+    }
+    // mongosh checks FIPS mode before anything else and stops when it cannot
+    // be turned on.
+    if cli.tls_fips_mode {
+        if let Err(details) = tls::check_fips() {
+            eprintln!("Could not enable FIPS mode. This mongo-sh installation does not appear to");
+            eprintln!("support FIPS. Build mongo-sh with `--features fips` to enable it.");
+            eprintln!("Error details:");
+            eprintln!("Error: {details}");
+            std::process::exit(1);
+        }
+    }
     if cli.help {
         print!("{}", cli::USAGE);
         return;

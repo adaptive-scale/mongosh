@@ -20,6 +20,7 @@ RUN case "$TARGETARCH" in \
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY vendor ./vendor
 COPY src ./src
 # The registry cache is shared by both architectures' builds: lock it so they
 # do not unpack the same crate at once.

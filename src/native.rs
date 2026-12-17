@@ -223,6 +223,23 @@ fn driver_error_value<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: &MongoError) -
     make.call((info,))
 }
 
+/// Throw an error built by `__msh.driverError` from a kind and a message,
+/// for failures found before the driver is involved.
+fn throw_error_kind<'js>(ctx: &Ctx<'js>, kind: &str, message: &str) -> rquickjs::Error {
+    let error = (|| -> JsResult<Value<'js>> {
+        let info = Object::new(ctx.clone())?;
+        info.set("kind", kind)?;
+        info.set("message", message)?;
+        info.set("errorLabels", Array::new(ctx.clone())?)?;
+        let make: Function = ctx.globals().get::<_, Object>("__msh")?.get("driverError")?;
+        make.call((info,))
+    })();
+    match error {
+        Ok(value) => ctx.throw(value),
+        Err(e) => e,
+    }
+}
+
 fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
     let make: JsResult<Function> = ctx.globals().get::<_, Object>("__msh").and_then(|m| m.get("interruptedError"));
     match make.and_then(|f| f.call::<_, Value>(())) {
@@ -317,7 +334,12 @@ fn parse_command_opts<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, value: &Value<'js>)
 fn connect<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let uri = arg_string(&ctx, &args, 0, "connection string")?;
+    // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
+    // rustls; they are handled with the rest of TLS in crate::tls.
+    let (uri, tls_options) =
+        crate::tls::take_uri_options(&uri).map_err(|message| throw_error_kind(&ctx, "invalidArgument", &message))?;
     let mut options = drive(&ctx, &conv, async { ClientOptions::parse(&uri).await })?;
+    crate::tls::apply(&mut options, &tls_options).map_err(|message| throw_error_kind(&ctx, "tlsSetup", &message))?;
     if let Some(opts) = opt_object(&arg(&ctx, &args, 1)) {
         let api: Value = opts.get("serverApi")?;
         if let Some(api) = opt_object(&api) {

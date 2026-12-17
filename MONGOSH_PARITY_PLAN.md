@@ -63,7 +63,7 @@ Use a dedicated test server. [The parity runner](tests/parity/parity.sh) deletes
 ### Phase 4 — Enterprise authentication and TLS
 
 - [ ] Cover OIDC, AWS IAM, Kerberos and Windows SSPI. Validate supported flows against representative test environments.
-- [ ] Review missing [CLI options](https://www.mongodb.com/docs/mongodb-shell/reference/options/) and driver features for encrypted private keys, certificate selectors, revocation lists, disabled protocols and FIPS mode. Report unsupported configurations clearly.
+- [x] Review missing [CLI options](https://www.mongodb.com/docs/mongodb-shell/reference/options/) and driver features for encrypted private keys, certificate selectors, revocation lists, disabled protocols and FIPS mode. Report unsupported configurations clearly. Done in 2.0.1: every TLS option is implemented (`src/tls`, vendored driver patch), covered by `tests/tls/run.sh`; FIPS needs a `--features fips` build.
 
 ### Phase 5 — Encryption and Atlas
 
