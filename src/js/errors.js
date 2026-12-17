@@ -127,6 +127,37 @@
       .trim();
   }
 
+  /**
+   * rustls' TLS failures, worded the way OpenSSL (and so mongosh) words them
+   * where there is an equivalent.
+   */
+  function tlsReason(reason) {
+    const text = String(reason).replace(/: https:\/\/docs\.rs\/\S*/, '');
+    const name = /certificate not valid for name "([^"]*)"; certificate is only valid for (.*)$/.exec(text);
+    if (name) {
+      const altnames = name[2]
+        .replace(/DnsName\("([^"]*)"\)/g, 'DNS:$1')
+        .replace(/IpAddress\(([^)]*)\)/g, 'IP Address:$1')
+        .replace(/ or /g, ', ');
+      return `Hostname/IP does not match certificate's altnames: Host: ${name[1]}. is not in the cert's altnames: ${altnames}`;
+    }
+    const known = [
+      [/invalid peer certificate: UnknownIssuer/, 'unable to get local issuer certificate'],
+      [/invalid peer certificate: Revoked/, 'certificate revoked'],
+      [/invalid peer certificate: (Expired|certificate expired)/, 'certificate has expired'],
+      [/invalid peer certificate: (NotValidYet|certificate not valid yet)/, 'certificate is not yet valid'],
+      [/certificate revocation list expired|ExpiredRevocationList/, 'CRL has expired'],
+      [/UnknownRevocationStatus/, 'unable to get certificate CRL'],
+      [/invalid peer certificate: BadSignature/, 'certificate signature failure'],
+      [/tls handshake eof|peer closed connection without sending TLS close_notify/,
+        'the server closed the connection during the TLS handshake'],
+    ];
+    for (const [pattern, replacement] of known) {
+      if (pattern.test(text)) return replacement;
+    }
+    return text;
+  }
+
   /** The server's own message from an authentication failure, if it has one. */
   function authenticationMessage(text) {
     const cleaned = cleanDriverText(text).replace(/^[A-Z0-9-]+ failure: /, '');
@@ -149,7 +180,7 @@
       if (/No such host|failed to lookup|nodename nor servname|Name or service not known|resolve/i.test(reason)) {
         return { network: true, message: `getaddrinfo ENOTFOUND ${hostPort.replace(/:\d+$/, '')}` };
       }
-      if (/tls|ssl|certificate|handshake/i.test(reason)) return { network: true, message: reason };
+      if (/tls|ssl|certificate|handshake|close_notify/i.test(reason)) return { network: true, message: tlsReason(reason) };
       // Anything else: say which server and why, without the topology dump.
       return { message: `connection to ${hostPort} failed: ${reason}` };
     }
@@ -192,6 +223,11 @@
         break;
       case 'transaction':
         error = new MongoTransactionError(info.message);
+        break;
+      case 'tlsSetup':
+        // A TLS file or option that cannot be used: mongosh reports these as
+        // plain errors (e.g. "Error: ENOENT: no such file or directory, ...").
+        error = new Error(info.message);
         break;
       default:
         error = new MongoRuntimeError(info.message);

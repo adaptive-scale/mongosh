@@ -40,6 +40,10 @@ pub const USAGE: &str = r#"
         --tlsCAFile [arg]                      Certificate Authority file for TLS
         --tlsAllowInvalidHostnames             Allow connections to servers with non-matching hostnames
         --tlsAllowInvalidCertificates          Allow connections to servers with invalid certificates
+        --tlsCertificateSelector [arg]         TLS Certificate in system store (Windows and macOS only)
+        --tlsCRLFile [arg]                     Specifies the .pem file that contains the Certificate Revocation List
+        --tlsDisabledProtocols [arg]           Comma separated list of TLS protocols to disable [TLS1_0,TLS1_1,TLS1_2]
+        --tlsFIPSMode                          Enable the system TLS library's FIPS mode
 
   API version options:
 
@@ -94,6 +98,12 @@ pub struct Cli {
     pub tls_ca_file: Option<String>,
     pub tls_allow_invalid_hostnames: bool,
     pub tls_allow_invalid_certificates: bool,
+    pub tls_certificate_selector: Option<String>,
+    pub tls_crl_file: Option<String>,
+    pub tls_disabled_protocols: Option<String>,
+    pub tls_fips_mode: bool,
+    /// Deprecation warnings for the `--ssl*` spellings, printed at startup.
+    pub warnings: Vec<String>,
     pub api_version: Option<String>,
     pub api_strict: bool,
     pub api_deprecation_errors: bool,
@@ -142,6 +152,20 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("tlsCAFile", Kind::Value),
     ("tlsAllowInvalidHostnames", Kind::Flag),
     ("tlsAllowInvalidCertificates", Kind::Flag),
+    ("tlsCertificateSelector", Kind::Value),
+    ("tlsCRLFile", Kind::Value),
+    ("tlsDisabledProtocols", Kind::Value),
+    ("tlsFIPSMode", Kind::Flag),
+    ("ssl", Kind::Flag),
+    ("sslPEMKeyFile", Kind::Value),
+    ("sslPEMKeyPassword", Kind::Value),
+    ("sslCAFile", Kind::Value),
+    ("sslAllowInvalidHostnames", Kind::Flag),
+    ("sslAllowInvalidCertificates", Kind::Flag),
+    ("sslCertificateSelector", Kind::Value),
+    ("sslCRLFile", Kind::Value),
+    ("sslDisabledProtocols", Kind::Value),
+    ("sslFIPSMode", Kind::Flag),
     ("apiVersion", Kind::Value),
     ("apiStrict", Kind::Flag),
     ("apiDeprecationErrors", Kind::Flag),
@@ -153,6 +177,23 @@ const OPTIONS: &[(&str, Kind)] = &[
 
 fn lookup(name: &str) -> Option<(&'static str, Kind)> {
     OPTIONS.iter().find(|(n, _)| *n == name).copied()
+}
+
+/// mongosh's deprecated `--ssl*` spellings and the options that replace them.
+fn deprecated_replacement(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "ssl" => "tls",
+        "sslPEMKeyFile" => "tlsCertificateKeyFile",
+        "sslPEMKeyPassword" => "tlsCertificateKeyFilePassword",
+        "sslCAFile" => "tlsCAFile",
+        "sslAllowInvalidHostnames" => "tlsAllowInvalidHostnames",
+        "sslAllowInvalidCertificates" => "tlsAllowInvalidCertificates",
+        "sslCertificateSelector" => "tlsCertificateSelector",
+        "sslCRLFile" => "tlsCRLFile",
+        "sslDisabledProtocols" => "tlsDisabledProtocols",
+        "sslFIPSMode" => "tlsFIPSMode",
+        _ => return None,
+    })
 }
 
 /// mongosh's argument parser drops one pair of matching outer quotes from
@@ -222,9 +263,15 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             continue;
         };
 
-        let Some((name, kind)) = lookup(&name) else {
+        let Some((mut name, kind)) = lookup(&name) else {
             return Err(format!("Error parsing command line: unrecognized option: {arg}"));
         };
+        if let Some(replacement) = deprecated_replacement(name) {
+            cli.warnings.push(format!(
+                "WARNING: argument --{name} is deprecated and will be removed. Use --{replacement} instead."
+            ));
+            name = replacement;
+        }
 
         let value: Option<String> = match kind {
             Kind::Flag => inline,
@@ -282,6 +329,10 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             "tlsCAFile" => cli.tls_ca_file = text,
             "tlsAllowInvalidHostnames" => cli.tls_allow_invalid_hostnames = flag(&text)?,
             "tlsAllowInvalidCertificates" => cli.tls_allow_invalid_certificates = flag(&text)?,
+            "tlsCertificateSelector" => cli.tls_certificate_selector = text,
+            "tlsCRLFile" => cli.tls_crl_file = text,
+            "tlsDisabledProtocols" => cli.tls_disabled_protocols = text,
+            "tlsFIPSMode" => cli.tls_fips_mode = flag(&text)?,
             "apiVersion" => cli.api_version = text,
             "apiStrict" => cli.api_strict = flag(&text)?,
             "apiDeprecationErrors" => cli.api_deprecation_errors = flag(&text)?,
@@ -366,7 +417,7 @@ pub fn encode_param(input: &str) -> String {
     out
 }
 
-fn percent_decode(input: &str) -> String {
+pub(crate) fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -451,7 +502,7 @@ impl ConnString {
         }
     }
 
-    fn render(&self, credentials: Option<String>) -> String {
+    fn render(&self, credentials: Option<String>, redact: bool) -> String {
         let mut out = String::from(if self.srv { "mongodb+srv://" } else { "mongodb://" });
         if let Some(credentials) = credentials {
             out.push_str(&credentials);
@@ -462,7 +513,17 @@ impl ConnString {
         out.push_str(&self.database);
         if !self.params.is_empty() {
             out.push('?');
-            let query: Vec<String> = self.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let query: Vec<String> = self
+                .params
+                .iter()
+                .map(|(k, v)| {
+                    if redact && k.eq_ignore_ascii_case("tlsCertificateKeyFilePassword") {
+                        format!("{k}=<credentials>")
+                    } else {
+                        format!("{k}={v}")
+                    }
+                })
+                .collect();
             out.push_str(&query.join("&"));
         }
         out
@@ -474,12 +535,29 @@ impl ConnString {
             Some(password) => format!("{}:{}", percent_encode(user), percent_encode(password)),
             None => percent_encode(user),
         });
-        self.render(credentials)
+        self.render(credentials, false)
     }
 
-    /// The string shown to the user, with credentials hidden.
+    /// The string shown to the user, with credentials (and the TLS key
+    /// password) hidden.
     pub fn to_redacted(&self) -> String {
-        self.render(self.username.as_ref().map(|_| "<credentials>".to_string()))
+        self.render(self.username.as_ref().map(|_| "<credentials>".to_string()), true)
+    }
+
+    /// Whether mongosh would ask for the TLS key password: the key in
+    /// tlsCertificateKeyFile is encrypted and no password was given.
+    pub fn tls_key_needs_password(&self) -> bool {
+        if self.has("tlsCertificateKeyFilePassword") {
+            return false;
+        }
+        let Some(path) = self.get("tlsCertificateKeyFile") else {
+            return false;
+        };
+        std::fs::read(percent_decode(path)).is_ok_and(|data| crate::tls::has_encrypted_key(&data))
+    }
+
+    pub fn set_tls_key_password(&mut self, password: &str) {
+        self.set("tlsCertificateKeyFilePassword", &percent_encode(password));
     }
 
     fn host_list(&self) -> Vec<&str> {
@@ -670,6 +748,9 @@ pub fn build_conn_string(cli: &Cli) -> Result<ConnString, String> {
     if cli.tls_allow_invalid_certificates {
         conn.set("tlsAllowInvalidCertificates", "true");
     }
+    if let Some(path) = &cli.tls_crl_file {
+        conn.set("tlsCRLFile", &percent_encode(path));
+    }
     if let Some(retry) = cli.retry_writes {
         conn.set("retryWrites", if retry { "true" } else { "false" });
     }
@@ -774,6 +855,47 @@ mod tests {
     fn json_modes() {
         assert_eq!(cli(&["--json"]).json.as_deref(), Some("canonical"));
         assert_eq!(cli(&["--json=relaxed"]).json.as_deref(), Some("relaxed"));
+    }
+
+    #[test]
+    fn tls_options_go_into_the_connection_string() {
+        assert_eq!(
+            uri(&["--tls", "--tlsCAFile", "/ca dir/ca.pem", "--tlsCRLFile=/crl.pem", "--tlsAllowInvalidHostnames"]),
+            "mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=2000&tls=true&tlsCAFile=%2Fca%20dir%2Fca.pem&tlsAllowInvalidHostnames=true&tlsCRLFile=%2Fcrl.pem"
+        );
+        let c = cli(&[
+            "--tlsCertificateSelector",
+            "subject=Jane",
+            "--tlsDisabledProtocols",
+            "TLS1_0,TLS1_1",
+            "--tlsFIPSMode",
+        ]);
+        assert_eq!(c.tls_certificate_selector.as_deref(), Some("subject=Jane"));
+        assert_eq!(c.tls_disabled_protocols.as_deref(), Some("TLS1_0,TLS1_1"));
+        assert!(c.tls_fips_mode);
+        assert!(c.warnings.is_empty());
+    }
+
+    #[test]
+    fn ssl_spellings_are_deprecated_aliases() {
+        let c = cli(&["--ssl", "--sslPEMKeyFile", "/k.pem", "--sslPEMKeyPassword", "pw", "--sslCAFile", "/ca.pem"]);
+        assert!(c.tls);
+        assert_eq!(c.tls_cert_key_file.as_deref(), Some("/k.pem"));
+        assert_eq!(c.tls_cert_key_password.as_deref(), Some("pw"));
+        assert_eq!(c.tls_ca_file.as_deref(), Some("/ca.pem"));
+        assert_eq!(c.warnings[0], "WARNING: argument --ssl is deprecated and will be removed. Use --tls instead.");
+        assert_eq!(
+            c.warnings[1],
+            "WARNING: argument --sslPEMKeyFile is deprecated and will be removed. Use --tlsCertificateKeyFile instead."
+        );
+    }
+
+    #[test]
+    fn tls_key_password_is_redacted() {
+        let conn = build_conn_string(&cli(&["--tls", "--tlsCertificateKeyFilePassword", "s3cret&x"])).unwrap();
+        assert!(conn.to_uri().contains("tlsCertificateKeyFilePassword=s3cret%26x"));
+        assert!(conn.to_redacted().contains("tlsCertificateKeyFilePassword=<credentials>"));
+        assert!(!conn.to_redacted().contains("s3cret"));
     }
 
     #[test]

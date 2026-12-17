@@ -7,12 +7,12 @@
 ```
 $ mongo-sh "mongodb://localhost:27017" -u admin -p
 ╭─────────────────────────────────────────────────────╮
-│  mongo-sh 2.0.0  ·  MongoDB shell, written in Rust  │
+│  mongo-sh 2.0.1  ·  MongoDB shell, written in Rust  │
 ╰─────────────────────────────────────────────────────╯
 
-  Connecting to:   mongodb://<credentials>@localhost:27017/?directConnection=true&serverSelectionTimeoutMS=2000&appName=mongo-sh+2.0.0
+  Connecting to:   mongodb://<credentials>@localhost:27017/?directConnection=true&serverSelectionTimeoutMS=2000&appName=mongo-sh+2.0.1
   Using MongoDB:   8.0.4  (replica set rs0, primary)
-  Using mongo-sh:  2.0.0
+  Using mongo-sh:  2.0.1
   Database:        test
 
   Type help for commands, show dbs to list databases, exit to quit.
@@ -52,9 +52,10 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 - **No Node.js APIs.** `require()`, npm packages, `process`, `Buffer`, `fs` and friends are not available, so neither are mongosh snippets. `load()` works for local scripts.
 - **JavaScript error wording.** Syntax errors are reported by QuickJS rather than Babel, so their text and position differ. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
-- **Not included:** client-side field level encryption, OIDC, AWS IAM and Kerberos authentication, the `edit` command, telemetry and the `log` global. SCRAM and X.509 authentication and TLS (`--tls`, `--tlsCAFile`, `--tlsCertificateKeyFile`) are supported.
+- **Not included:** client-side field level encryption, OIDC, AWS IAM and Kerberos authentication, the `edit` command, telemetry and the `log` global. SCRAM and X.509 authentication and every mongosh TLS option are supported (see [TLS](#tls)).
 - **Writes are not retried automatically.** Operations are sent as plain server commands, which the driver does not retry after a network error.
 - **Help text** has the same layout as mongosh's, with descriptions written for this project.
+- **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it; mongo-sh turns the listed TLS versions off and rejects values it does not know.
 - **Small extras:** top-level `await` works in `--eval` and scripts, and `tojson()` / `tojsononeline()` from the legacy `mongo` shell are kept.
 
 ## Installation
@@ -69,7 +70,7 @@ The script detects your OS and CPU, downloads the matching binary from the lates
 
 ```bash
 # a specific version
-curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | MONGO_SH_VERSION=v2.0.0 sh
+curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | MONGO_SH_VERSION=v2.0.1 sh
 
 # a different directory
 curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | MONGO_SH_INSTALL_DIR="$HOME/bin" sh
@@ -135,6 +136,29 @@ mongo-sh --nodb
 
 Run `mongo-sh --help` for every option.
 
+## TLS
+
+All of mongosh's TLS options work, on the command line and (where mongosh allows it) in the connection string:
+
+| Option | Notes |
+|---|---|
+| `--tls` | `mongodb+srv://` turns TLS on by itself. |
+| `--tlsCAFile` | Without it, the server certificate must chain to a Mozilla root CA (built into the binary). |
+| `--tlsCertificateKeyFile` | Certificate chain and key in one PEM file. PKCS#8, PKCS#1 (`RSA PRIVATE KEY`) and SEC1 (`EC PRIVATE KEY`) keys. Also used for X.509 authentication. |
+| `--tlsCertificateKeyFilePassword` | For encrypted keys: PKCS#8 (`ENCRYPTED PRIVATE KEY`) or OpenSSL's traditional format (AES or 3DES `DEK-Info`). Asked for when the key is encrypted and no password is given. Hidden in the connection string the shell prints. |
+| `--tlsAllowInvalidHostnames` | The certificate is still checked, except for the host name. |
+| `--tlsAllowInvalidCertificates` | No check of the server certificate. `tlsInsecure=true` in the connection string does the same. |
+| `--tlsCRLFile` | PEM or DER revocation lists. As with OpenSSL, every certificate in the chain needs a current CRL from its issuer, and an expired CRL fails the connection. |
+| `--tlsDisabledProtocols` | Comma-separated `TLS1_0`, `TLS1_1`, `TLS1_2`, `TLS1_3`. mongo-sh speaks TLS 1.2 and 1.3 only, so `TLS1_0` and `TLS1_1` are always off. |
+| `--tlsCertificateSelector` | `subject=<name>` or `thumbprint=<hex>`. macOS: an identity from the keychain search list, subject matched exactly against the certificate's summary, thumbprint as SHA-1 or SHA-256. Windows: the "My" store of the local machine, then of the current user (subject as a substring, as Windows matches it). The private key stays in the keychain or key provider and is used to sign in place, so non-exportable keys work. Not available on Linux, as in mongosh. |
+| `--tlsFIPSMode` | Needs a build with the `fips` feature (below); other builds stop at startup, as mongosh does when its TLS library has no FIPS support. |
+
+The deprecated `--ssl`, `--sslPEMKeyFile`, `--sslPEMKeyPassword`, `--sslCAFile`, `--sslCRLFile`, `--sslAllowInvalidHostnames`, `--sslAllowInvalidCertificates`, `--sslCertificateSelector`, `--sslDisabledProtocols` and `--sslFIPSMode` spellings are accepted with mongosh's deprecation warning.
+
+**FIPS builds.** `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
+
+TLS is implemented in [`src/tls`](src/tls) with [rustls](https://github.com/rustls/rustls). The MongoDB driver is vendored with one small patch so that it accepts that configuration (see [`vendor/mongodb/MONGO_SH_PATCHES.md`](vendor/mongodb/MONGO_SH_PATCHES.md)).
+
 ## Shell examples
 
 ```javascript
@@ -187,6 +211,7 @@ make build            # release build for this machine
 make test             # Rust unit tests
 make e2e              # end-to-end shell tests (needs MongoDB: copy tests/.env.example to tests/.env)
 make parity           # compare with the recorded output of the real mongosh
+bash tests/tls/run.sh # TLS end-to-end tests: TLS servers in Docker, every TLS option
 make release          # cross-compile every platform in Docker, archives in dist/
 make gh-release       # publish dist/ as a GitHub release (requires gh)
 ```

@@ -20,6 +20,7 @@ RUN case "$TARGETARCH" in \
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY vendor ./vendor
 COPY src ./src
 # The registry cache is shared by both architectures' builds: lock it so they
 # do not unpack the same crate at once.
@@ -29,8 +30,24 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && cargo zigbuild --release --locked --target "$target" \
     && cp "target/${target}/release/mongo-sh" /mongo-sh
 
-# The binary is static and carries its own TLS root certificates (webpki-roots).
-# The nonroot user's writable home holds the shell history (~/.mongodb/mongo-sh).
+# Image for Adaptive endpoint pods (`--target alpine`, tagged <version>-alpine):
+# the same binary on Alpine, because the platform runs `tail`, `sh -c` exec
+# wrappers and `openssl` in the pod. `mongosh` links to mongo-sh, so commands
+# written for mongosh run unchanged. Same nonroot user (65532) as below.
+FROM alpine:3.25 AS alpine
+RUN apk add --no-cache openssl \
+    && addgroup -g 65532 nonroot \
+    && adduser -D -u 65532 -G nonroot -h /home/nonroot nonroot
+COPY --from=build /mongo-sh /usr/local/bin/mongo-sh
+RUN ln -s mongo-sh /usr/local/bin/mongosh
+COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
+USER 65532:65532
+WORKDIR /home/nonroot
+ENTRYPOINT ["/usr/local/bin/mongo-sh"]
+
+# Default target. The binary is static and carries its own TLS root
+# certificates (webpki-roots). The nonroot user's writable home holds the shell
+# history (~/.mongodb/mongo-sh).
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /mongo-sh /usr/local/bin/mongo-sh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE

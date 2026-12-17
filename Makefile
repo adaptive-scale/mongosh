@@ -14,6 +14,10 @@ IMAGE_REGISTRIES        ?= registry.industric.ai public.ecr.aws/c8d4o2c1
 IMAGE_LATEST_REGISTRIES ?= public.ecr.aws/c8d4o2c1
 IMAGE_TAGS              := $(foreach r,$(IMAGE_REGISTRIES),-t $(r)/$(IMAGE_NAME):$(TAG)) \
                            $(foreach r,$(IMAGE_LATEST_REGISTRIES),-t $(r)/$(IMAGE_NAME):latest)
+# Alpine variant for Adaptive endpoint pods (Dockerfile target alpine): pushed
+# as $(TAG)-alpine to every registry, no moving tag.
+IMAGE_ALPINE_TAG        := $(TAG)-alpine
+IMAGE_ALPINE_TAGS       := $(foreach r,$(IMAGE_REGISTRIES),-t $(r)/$(IMAGE_NAME):$(IMAGE_ALPINE_TAG))
 
 # Reference MongoDB + mongosh used by the parity suite.
 PARITY_CONTAINER ?= mongo-sh-parity
@@ -21,7 +25,7 @@ PARITY_PORT      ?= 27717
 PARITY_IMAGE     ?= mongo:8.0
 
 .PHONY: help build install test e2e parity parity-record parity-server parity-server-stop \
-        build-image release release-dry gh-release image image-push clean
+        build-image release release-dry gh-release image image-push image-alpine image-alpine-push clean
 
 ## help: Show this help message
 help:
@@ -43,6 +47,8 @@ help:
 	@echo "  image               Build the runtime image $(IMAGE_NAME):$(TAG) for $(IMAGE_PLATFORMS)"
 	@echo "  image-push          Build it and push $(TAG) to: $(IMAGE_REGISTRIES)"
 	@echo "                      and latest to: $(IMAGE_LATEST_REGISTRIES)"
+	@echo "  image-alpine        Build the Alpine image for Adaptive endpoint pods, $(IMAGE_NAME):$(IMAGE_ALPINE_TAG)"
+	@echo "  image-alpine-push   Build it and push $(IMAGE_ALPINE_TAG) to: $(IMAGE_REGISTRIES)"
 	@echo "                      (log in to each registry first)"
 	@echo "  clean               Remove build artifacts"
 
@@ -111,6 +117,13 @@ image:
 
 image-push:
 	docker buildx build --platform $(IMAGE_PLATFORMS) $(IMAGE_TAGS) --push .
+
+# Alpine image for Adaptive endpoint pods (sh, tail and openssl included)
+image-alpine:
+	docker buildx build --target alpine --platform $(IMAGE_PLATFORMS) -t $(IMAGE_NAME):$(IMAGE_ALPINE_TAG) --load .
+
+image-alpine-push:
+	docker buildx build --target alpine --platform $(IMAGE_PLATFORMS) $(IMAGE_ALPINE_TAGS) --push .
 
 clean:
 	cargo clean
