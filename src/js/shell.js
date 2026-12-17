@@ -261,8 +261,12 @@
     });
   }
 
+  // `use`, `show` and their completion act on the connection of the current
+  // `db`, as in mongosh. A --nodb shell that runs `db = connect(uri)` has a
+  // current database but no initial connection, so this must not check
+  // msh.mongo, which only the command-line connection sets.
   function requireMongo() {
-    if (msh.mongo === null) throw noDatabase();
+    if (msh.currentDb === null) throw noDatabase();
     return msh.currentDb._mongo;
   }
 

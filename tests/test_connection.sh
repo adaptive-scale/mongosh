@@ -64,5 +64,21 @@ print_group "Error handling"
 output=$(run_eval "undefinedVariable.foo()" 2>&1; echo "EXIT:$?")
 assert_contains "$output" "Error" "undefined variable produces error"
 
+# ──────────────────────────────────────────────
+print_group "Connection made with db = connect() in a --nodb shell"
+# ──────────────────────────────────────────────
+# Adaptive starts mongo-sh this way so the password stays off the command line.
+nodb_init="$(mktemp)"
+trap 'rm -f "$nodb_init"' EXIT
+printf 'db = connect(%s, %s, %s);\n' "\"${MONGO_URI}\"" "\"${MONGO_USER}\"" "\"${MONGO_PASS}\"" > "$nodb_init"
+output=$(printf 'show dbs\nuse admin\ndb.getName()\nshow collections\n' | "${MONGOSH}" --nodb --quiet --shell "$nodb_init" 2>&1)
+assert_not_contains "$output" "No connected database" "use and show work on the connection from db = connect()"
+assert_contains "$output" "config" "show dbs lists the databases of that connection"
+assert_contains "$output" "switched to db admin" "use switches database on that connection"
+assert_contains "$output" "system.version" "show collections lists the collections of the new database"
+
+output=$(printf 'show dbs\n' | "${MONGOSH}" --nodb --quiet 2>&1)
+assert_contains "$output" "No connected database" "show dbs without a connection still reports an error"
+
 print_summary
 exit $?
