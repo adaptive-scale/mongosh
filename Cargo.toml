@@ -16,7 +16,10 @@ path = "src/main.rs"
 [dependencies]
 mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression"] }
 rquickjs = { version = "0.14", features = ["properties"] }
-rustyline = "18"
+# buffer-redux keeps input the line editor has read but not used for the next
+# readline call. Without it, pasted lines after the first one in a read are lost
+# whenever the shell asks for a continuation line.
+rustyline = { version = "18", features = ["buffer-redux"] }
 tokio = { version = "1", features = ["rt-multi-thread", "signal", "time", "macros", "sync"] }
 futures-util = { version = "0.3", default-features = false }
 rpassword = "7"
