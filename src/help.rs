@@ -87,7 +87,7 @@ fn inspect_help_callback(FuncArg(function): FuncArg<Function<'_>>) -> Result<Str
     format_help(spec_for(function)?)
 }
 
-fn help_function(spec: Object<'_>) -> Result<Function<'_>> {
+pub(crate) fn help_function(spec: Object<'_>) -> Result<Function<'_>> {
     let ctx = spec.ctx();
     let help = Function::new(ctx.clone(), help_callback)?.with_name("help")?;
     let printable = Function::new(ctx.clone(), help_callback)?;

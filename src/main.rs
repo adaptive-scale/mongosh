@@ -20,7 +20,7 @@ use std::io::{IsTerminal, Write};
 
 use rquickjs::{CatchResultExt, Ctx, Object, Value};
 
-use engine::{call_msh, Engine};
+use engine::Engine;
 
 pub fn os_hostname() -> String {
     std::env::var("HOSTNAME")
@@ -78,8 +78,8 @@ pub fn describe_error_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> St
 /// Print the result of an evaluation; returns false when there was nothing
 /// to print (the value was `undefined`).
 pub fn print_result_or_nothing<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<bool, Value<'js>> {
-    let formatted: Value = call_msh(ctx, "formatResult", (value,))?;
-    match formatted.as_string().and_then(|s| s.to_string().ok()) {
+    let formatted = shell::output::format_result(ctx, value).map_err(|error| engine::thrown_value(ctx, error))?;
+    match formatted {
         Some(text) => {
             let mut out = std::io::stdout().lock();
             if writeln!(out, "{text}").is_err() || out.flush().is_err() {
@@ -191,12 +191,12 @@ fn run(cli: cli::Cli) -> i32 {
             api.set("deprecationErrors", cli.api_deprecation_errors).map_err(|_| 1)?;
             config.set("serverApi", api).map_err(|_| 1)?;
         }
-        if let Err(thrown) = call_msh::<_, Value>(&ctx, "setup", (config,)) {
-            return Err(fail(&ctx, thrown, false));
+        if let Err(error) = shell::config::setup(&ctx, config) {
+            return Err(fail(&ctx, engine::thrown_value(&ctx, error), false));
         }
         if let Some(conn) = &conn {
-            if let Err(thrown) = call_msh::<_, Value>(&ctx, "connectInitial", (conn.to_uri(), conn.to_redacted())) {
-                return Err(fail(&ctx, thrown, json.is_some()));
+            if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
+                return Err(fail(&ctx, engine::thrown_value(&ctx, error), json.is_some()));
             }
         }
         Ok(())

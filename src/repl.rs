@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use rquickjs::{Array, Context};
+use rquickjs::{CatchResultExt, Context};
 use rustyline::{
     completion::Completer, error::ReadlineError, highlight::Highlighter, hint::Hinter, history::DefaultHistory,
     validate::Validator, CompletionType, Config, Editor, Helper,
@@ -16,7 +16,7 @@ use rustyline::{
 
 use crate::{
     describe_error, describe_error_interactive,
-    engine::{self, call_msh, Engine},
+    engine::{self, Engine},
     lexer, native, print_result_or_nothing, shell,
 };
 
@@ -47,13 +47,7 @@ impl Completer for ShellHelper {
         _ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<String>)> {
         let prefix = &line[..pos];
-        let result = self.context.with(|ctx| -> Option<(usize, Vec<String>)> {
-            let reply: Array = call_msh(&ctx, "complete", (prefix,)).ok()?;
-            let start: usize = reply.get(0).ok()?;
-            let items: Vec<String> = reply.get(1).ok()?;
-            Some((start, items))
-        });
-        Ok(result.unwrap_or((pos, Vec::new())))
+        Ok(self.context.with(|ctx| shell::interactive::complete(&ctx, prefix).catch(&ctx).unwrap_or((pos, Vec::new()))))
     }
 }
 
@@ -83,7 +77,7 @@ fn is_sensitive(input: &str) -> bool {
 }
 
 fn prompt(engine: &Engine) -> String {
-    engine.context().with(|ctx| call_msh::<_, String>(&ctx, "prompt", ()).ok()).unwrap_or_else(|| "> ".to_string())
+    engine.context().with(|ctx| shell::interactive::prompt(&ctx).catch(&ctx).unwrap_or_else(|_| "> ".to_string()))
 }
 
 /// Evaluate one complete input and print its result or error. Returns false
@@ -128,7 +122,7 @@ fn install_interrupt_handler() {
 fn startup(engine: &Engine, options: &Options) {
     engine.context().with(|ctx| {
         if !options.quiet {
-            if let Ok(banner) = call_msh::<_, String>(&ctx, "banner", ()) {
+            if let Ok(banner) = shell::interactive::banner(&ctx).catch(&ctx) {
                 if !banner.is_empty() {
                     println!("{banner}");
                 }

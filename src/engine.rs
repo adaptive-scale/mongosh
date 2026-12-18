@@ -3,9 +3,7 @@
 
 use std::time::Duration;
 
-use rquickjs::{
-    context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
-};
+use rquickjs::{context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
 
 use crate::{ejson, errors, help, lexer, native, replica_set, sharding, shell, shell_core, timers};
 
@@ -52,7 +50,6 @@ impl Engine {
                 .map_err(|e| format!("failed to initialize replica set helpers: {e}"))?;
             sharding::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sharding helpers: {e}"))?;
             shell::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell commands: {e}"))?;
-            load_source(&ctx, "mongo-sh:shell", include_str!("js/shell.js"))?;
             timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
             Ok(())
         })?;
@@ -86,16 +83,6 @@ pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'
 
 pub fn msh<'js>(ctx: &Ctx<'js>) -> Object<'js> {
     ctx.globals().get("__msh").expect("shell internals are installed at startup")
-}
-
-/// Call a function on the shell internals object, e.g. `__msh.formatResult`.
-pub fn call_msh<'js, A, R>(ctx: &Ctx<'js>, name: &str, args: A) -> Result<R, Value<'js>>
-where
-    A: rquickjs::function::IntoArgs<'js>,
-    R: rquickjs::FromJs<'js>,
-{
-    let f: Function = msh(ctx).get(name).map_err(|e| thrown_value(ctx, e))?;
-    f.call(args).map_err(|e| thrown_value(ctx, e))
 }
 
 /// Evaluate user code in the global scope and return its completion value.

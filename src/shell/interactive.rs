@@ -1,0 +1,414 @@
+//! The interactive prompt, startup banner, and tab completion.
+
+use std::{
+    collections::BTreeSet,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, Object, Result, Value};
+
+use super::{call, output, require_mongo, show, DIRECT_COMMANDS};
+use crate::engine::msh;
+
+macro_rules! regex {
+    ($pattern:literal) => {{
+        static REGEX: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new($pattern).expect("valid shell pattern"));
+        &*REGEX
+    }};
+}
+
+fn ignored<'js, T>(ctx: &Ctx<'js>, result: Result<T>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(Error::Exception) => {
+            let _ = ctx.catch();
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+fn role(hello: &Object<'_>) -> Result<&'static str> {
+    for (field, role) in [
+        ("isWritablePrimary", "primary"),
+        ("ismaster", "primary"),
+        ("secondary", "secondary"),
+        ("arbiterOnly", "arbiter"),
+    ] {
+        if hello.get::<_, Coerced<bool>>(field)?.0 {
+            return Ok(role);
+        }
+    }
+    Ok("other")
+}
+
+fn is_mongos(hello: &Object<'_>) -> Result<bool> {
+    Ok(hello
+        .get::<_, Value>("msg")?
+        .as_string()
+        .is_some_and(|value| value.to_string().is_ok_and(|value| value == "isdbgrid")))
+}
+
+fn replica_name(hello: &Object<'_>) -> Result<Option<String>> {
+    let value: Value = hello.get("setName")?;
+    if value.get::<Coerced<bool>>()?.0 {
+        Ok(Some(value.get::<Coerced<String>>()?.0))
+    } else {
+        Ok(None)
+    }
+}
+
+fn topology(mongo: &Object<'_>, uri: &str) -> Result<String> {
+    let hello: Option<Object> = call(mongo, "_hello", ())?;
+    let Some(hello) = hello else { return Ok(String::new()) };
+    let direct = regex!(r"(?i)[?&]directConnection=true").is_match(uri);
+    if is_mongos(&hello)? {
+        return Ok(if direct { "[direct: mongos]" } else { "[mongos]" }.to_owned());
+    }
+    let Some(name) = replica_name(&hello)? else { return Ok(String::new()) };
+    let role = role(&hello)?;
+    if direct {
+        Ok(format!("{name} [direct: {role}]"))
+    } else {
+        Ok(format!("{name} [{}]", if role == "other" { "secondary" } else { role }))
+    }
+}
+
+fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
+    let global = ctx.globals();
+    let object: Object = global.get("Object")?;
+    let descriptor: Option<Object> = call(&object, "getOwnPropertyDescriptor", (global, "prompt"))?;
+    let Some(descriptor) = descriptor else { return Ok(None) };
+    let value: Value = descriptor.get("value")?;
+    if let Some(function) = value.as_function() {
+        let value: Value = function.call(())?;
+        let string: Function = ctx.globals().get("String")?;
+        return string.call::<_, String>((value,)).map(Some);
+    }
+    value.as_string().map(|string| string.to_string()).transpose()
+}
+
+pub fn prompt(ctx: &Ctx<'_>) -> Result<String> {
+    if let Some(custom) = ignored(ctx, custom_prompt(ctx)).flatten() {
+        return Ok(custom);
+    }
+    let internals = msh(ctx);
+    let Some(db) = internals.get::<_, Option<Object>>("currentDb")? else { return Ok("> ".to_owned()) };
+    let mongo: Object = db.get("_mongo")?;
+    let uri: String = mongo.get("_uri")?;
+    let host = if regex!(r"\.mongodb(-dev|-qa|-stage)?\.net(:[0-9]+)?([,/?]|$)").is_match(&uri) {
+        "Atlas"
+    } else if let Some(build) = internals.get::<_, Option<Object>>("serverBuildInfo")? {
+        let modules: Value = build.get("modules")?;
+        if modules.as_array().is_some_and(|array| {
+            array.iter::<Value>().any(|value| {
+                value.is_ok_and(|value| {
+                    value.as_string().is_some_and(|value| value.to_string().is_ok_and(|value| value == "enterprise"))
+                })
+            })
+        }) {
+            "Enterprise"
+        } else {
+            ""
+        }
+    } else {
+        ""
+    };
+    let label = ignored(ctx, topology(&mongo, &uri)).unwrap_or_default();
+    let database: String = db.get("_name")?;
+    Ok(format!(
+        "{}> ",
+        [host, label.as_str(), database.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    ))
+}
+
+fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Object<'js>) -> Result<String> {
+    let command = Object::new(ctx.clone())?;
+    command.set("buildInfo", 1)?;
+    let info: Object = call(mongo, "_run", ("admin", command, Object::new(ctx.clone())?))?;
+    msh(ctx).set("serverBuildInfo", info.clone())?;
+    let version = info.get::<_, Coerced<String>>("version")?.0;
+    let hello: Object = call(mongo, "_hello", ())?;
+    if is_mongos(&hello)? {
+        Ok(format!("{version}  (mongos)"))
+    } else if let Some(name) = replica_name(&hello)? {
+        Ok(format!("{version}  (replica set {name}, {})", role(&hello)?))
+    } else {
+        Ok(format!("{version}  (standalone)"))
+    }
+}
+
+fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: Object<'js>) -> Result<String> {
+    let topic = rquickjs::String::from_str(ctx.clone(), "startupWarnings")?.into_value();
+    let warnings: Object = show::for_mongo(ctx, mongo, topic, Value::new_undefined(ctx.clone()))?.get()?;
+    output::show_banner(warnings.get("value")?)
+}
+
+pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
+    let internals = msh(ctx);
+    let config: Object = internals.get("config")?;
+    let colors = config.get::<_, Coerced<bool>>("colors")?.0;
+    let green = |text: &str| if colors { format!("\x1b[38;5;35m{text}\x1b[39m") } else { text.to_owned() };
+    let dim = |text: &str| if colors { format!("\x1b[2m{text}\x1b[22m") } else { text.to_owned() };
+    let version: String = internals.get("version")?;
+    let title = format!("mongo-sh {version}");
+    let tagline = "MongoDB shell, written in Rust";
+    let rule = "─".repeat(title.len() + tagline.len() + 9);
+    let mut lines = vec![
+        green(&format!("╭{rule}╮")),
+        format!("{}  {}  {}  {tagline}  {}", green("│"), output::bold(&green(&title), colors), dim("·"), green("│")),
+        green(&format!("╰{rule}╯")),
+    ];
+    let mut rows = Vec::new();
+    let active = internals.get::<_, Option<Object>>("currentDb")?;
+    let mongo = active.as_ref().map(|db| db.get::<_, Object>("_mongo")).transpose()?;
+    if let Some(mongo) = &mongo {
+        rows.push(("Connecting to", mongo.get::<_, String>("_redactedUri")?));
+        if let Some(server) = ignored(ctx, server_line(ctx, mongo)) {
+            rows.push(("Using MongoDB", server));
+        }
+    }
+    rows.push(("Using mongo-sh", version));
+    rows.push(("Database", if let Some(db) = active { db.get("_name")? } else { "not connected (--nodb)".to_owned() }));
+    let width = rows.iter().map(|(label, _)| label.len() + 1).max().unwrap_or(0);
+    lines.push(String::new());
+    for (label, value) in rows {
+        lines.push(format!("  {}  {value}", dim(&format!("{:<width$}", format!("{label}:")))));
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "  {} help {} show dbs {} exit {}",
+        dim("Type"),
+        dim("for commands,"),
+        dim("to list databases,"),
+        dim("to quit.")
+    ));
+    if let Some(warnings) =
+        mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, mongo))).filter(|warnings| !warnings.is_empty())
+    {
+        lines.push(String::new());
+        lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
+    }
+    lines.push(String::new());
+    Ok(lines.join("\n"))
+}
+
+const SHOW_TOPICS: &[&str] =
+    &["databases", "dbs", "collections", "tables", "profile", "users", "roles", "log", "logs", "startupWarnings"];
+const CURSOR_CHAIN: &[&str] = &[
+    "sort",
+    "limit",
+    "skip",
+    "projection",
+    "hint",
+    "batchSize",
+    "collation",
+    "comment",
+    "maxTimeMS",
+    "min",
+    "max",
+    "readPref",
+    "readConcern",
+    "returnKey",
+    "showRecordId",
+    "allowDiskUse",
+    "allowPartialResults",
+    "noCursorTimeout",
+    "tailable",
+    "pretty",
+    "map",
+    "addOption",
+    "maxAwaitTimeMS",
+    "oplogReplay",
+];
+const KEYWORDS: &[&str] = &[
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "in",
+    "instanceof",
+    "let",
+    "new",
+    "null",
+    "return",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "yield",
+];
+
+fn identifier(text: &str) -> bool {
+    regex!(r"^[A-Za-z_$][A-Za-z0-9_$]*$").is_match(text)
+}
+
+fn collection_names(ctx: &Ctx<'_>) -> Result<Vec<String>> {
+    let internals = msh(ctx);
+    let Some(db) = internals.get::<_, Option<Object>>("currentDb")? else { return Ok(Vec::new()) };
+    let name: String = db.get("_name")?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+    if let Some(cache) = internals.get::<_, Option<Object>>("collectionNameCache")? {
+        if cache.get::<_, String>("db")? == name && now - cache.get::<_, f64>("at")? <= 5000.0 {
+            return cache.get("names");
+        }
+    }
+    let names = ignored(ctx, call::<Vec<String>>(&db, "getCollectionNames", ())).unwrap_or_default();
+    let cache = Object::new(ctx.clone())?;
+    cache.set("at", now)?;
+    cache.set("db", name)?;
+    cache.set("names", names.clone())?;
+    internals.set("collectionNameCache", cache)?;
+    Ok(names)
+}
+
+fn property_names(mut object: Object<'_>) -> Result<BTreeSet<String>> {
+    let ctx = object.ctx().clone();
+    let global = ctx.globals();
+    let object_proto: Object = global.get::<_, Object>("Object")?.get("prototype")?;
+    let fn_proto: Object = global.get::<_, Object>("Function")?.get("prototype")?;
+    let object_class: Object = global.get("Object")?;
+    let mut names = BTreeSet::new();
+    while object != object_proto && object != fn_proto {
+        for key in object.own_keys::<String>(Filter::new().string()) {
+            let key = key?;
+            if key != "constructor" && !key.starts_with('_') && identifier(&key) {
+                names.insert(key);
+            }
+        }
+        let Some(parent) = call::<Option<Object>>(&object_class, "getPrototypeOf", (object,))? else { break };
+        object = parent;
+    }
+    Ok(names)
+}
+
+fn after_call<'js>(ctx: &Ctx<'js>, prefix: &str) -> Result<Option<Object<'js>>> {
+    let mut depth = 0;
+    for (index, ch) in prefix.char_indices().rev() {
+        match ch {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    let method = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(&prefix[..index]).map(|m| m.as_str());
+                    let class = match method {
+                        Some("find") => "Cursor",
+                        Some("aggregate") => "AggregationCursor",
+                        Some("explain") => "Explainable",
+                        Some("watch") => "ChangeStreamCursor",
+                        Some("getSiblingDB" | "getDB" | "getDatabase") => "Database",
+                        Some("getCollection") => "Collection",
+                        Some("getMongo") => "Mongo",
+                        Some("startSession") => "Session",
+                        Some("initializeOrderedBulkOp" | "initializeUnorderedBulkOp") => "Bulk",
+                        Some("getPlanCache") => "PlanCache",
+                        Some(method) if CURSOR_CHAIN.contains(&method) => "Cursor",
+                        _ => return Ok(None),
+                    };
+                    return msh(ctx).get::<_, Object>(class)?.get("prototype");
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>> {
+    let mut pieces = chain.split('.');
+    let root = pieces.next().unwrap_or_default();
+    let mut target: Value = if root == "db" { msh(ctx).get("currentDb")? } else { ctx.globals().get(root)? };
+    let object: Function = ctx.globals().get("Object")?;
+    for piece in pieces {
+        if target.is_null() || target.is_undefined() {
+            return Ok(None);
+        }
+        let boxed: Object = object.call((target,))?;
+        target = boxed.get(piece)?;
+    }
+    Ok((!target.is_null() && !target.is_undefined()).then_some(target))
+}
+
+pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
+    if let Some(entry) = regex!(r"^\s*use\s+(\S*)$").captures(line) {
+        let mut names =
+            ignored(ctx, require_mongo(ctx.clone()).and_then(|mongo| call::<Vec<String>>(&mongo, "getDBNames", ())))
+                .unwrap_or_default();
+        names.retain(|name| name.starts_with(&entry[1]));
+        names.sort();
+        return Ok((line.len() - entry[1].len(), names));
+    }
+    if let Some(entry) = regex!(r"^\s*show\s+(\S*)$").captures(line) {
+        let names =
+            SHOW_TOPICS.iter().filter(|name| name.starts_with(&entry[1])).map(|name| (*name).to_owned()).collect();
+        return Ok((line.len() - entry[1].len(), names));
+    }
+    if let Some(entry) =
+        regex!(r"(?:([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)|(\)))?\.([A-Za-z0-9_$]*)$").captures(line)
+    {
+        let mut extra = Vec::new();
+        let target = if let Some(paren) = entry.get(2) {
+            after_call(ctx, &line[..paren.end()])?
+        } else if let Some(chain) = entry.get(1) {
+            if let Some(target) = ignored(ctx, member_target(ctx, chain.as_str())).flatten() {
+                let info: Function = msh(ctx).get("typeOf")?;
+                let kind: Option<String> = info.call((target.clone(),))?;
+                if kind.as_deref() == Some("Database") {
+                    extra = collection_names(ctx)?.into_iter().filter(|name| identifier(name)).collect();
+                }
+                let object: Function = ctx.globals().get("Object")?;
+                Some(object.call((target,))?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            let mut names = property_names(target)?;
+            names.extend(extra);
+            let names = names.into_iter().filter(|name| name.starts_with(&entry[3])).collect();
+            return Ok((line.len() - entry[3].len(), names));
+        }
+        return Ok((line.len(), Vec::new()));
+    }
+    if let Some(partial) = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(line) {
+        let globals = ctx.globals();
+        let mut names = globals.own_keys::<String>(Filter::new().string()).collect::<Result<BTreeSet<_>>>()?;
+        names.extend(KEYWORDS.iter().map(|word| (*word).to_owned()));
+        if regex!(r"^\s*[A-Za-z_$][A-Za-z0-9_$]*$").is_match(line) {
+            names.extend(DIRECT_COMMANDS.iter().map(|name| (*name).to_owned()));
+        }
+        let names = names
+            .into_iter()
+            .filter(|name| name.starts_with(partial.as_str()) && !name.starts_with("__") && identifier(name))
+            .collect();
+        return Ok((partial.start(), names));
+    }
+    Ok((line.len(), Vec::new()))
+}
