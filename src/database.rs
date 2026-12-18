@@ -479,16 +479,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
-            $(
-                proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                    .writable().configurable())?;
-                $(methods.set($name, $description)?;)?
-            )+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto, methods;
         "_sessionHandle"(0) => session_handle;
         "_inTransaction"(0) => session_active;
         "_run"(2) => |This(db), args| run(db, args, false);
@@ -508,7 +500,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "dropDatabase"(1) => drop_database, "Drops the database along with its collections.";
     }
     users_roles::register_users(ctx, &proto, &methods)?;
-    def! {
+    crate::js::methods! { &proto, methods;
         "createCollection"(2) => create_collection, "Creates a collection explicitly, for example a capped or time-series collection.";
         "createEncryptedCollection"(0) => |This(db): This<Object<'js>>| -> Result<()> {
             Err(thrown(db.ctx(), "MongoshUnimplementedError", "Client-side field level encryption is not available in mongo-sh", "COMMON-90002"))
@@ -516,9 +508,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "createView"(4) => create_view, "Creates a read-only view backed by an aggregation pipeline.";
     }
     users_roles::register_roles(ctx, &proto, &methods)?;
-    admin::register(ctx, &proto, &methods)?;
-    replication::register(ctx, &proto, &methods)?;
-    def! {
+    admin::register(&proto, &methods)?;
+    replication::register(&proto, &methods)?;
+    crate::js::methods! { &proto, methods;
         "watch"(2) => watch, "Opens a change stream on every collection of the database.";
         "sql"(2) => sql, "Runs a SQL query. Only available on Atlas Data Federation.";
         "checkMetadataConsistency"(1) => metadata_cursor, "Returns a cursor over sharding metadata inconsistencies for the database.";

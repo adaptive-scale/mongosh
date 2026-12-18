@@ -1,7 +1,7 @@
 //! Collection methods at the shell's JavaScript boundary.
 
 use rquickjs::{
-    function::{IntoArgs, IntoJsFunc, Rest, This},
+    function::{IntoArgs, Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
 };
@@ -9,7 +9,7 @@ use rquickjs::{
 use crate::{
     engine::msh,
     errors, help,
-    js::{argument, assign, call, object, pick, truthy, without},
+    js::{argument, assign, call, constructor as class, method, object, pick, truthy, without},
 };
 
 // JavaScript methods receive undefined for omitted positional arguments.
@@ -142,22 +142,6 @@ fn run_method<'js>(
 
 fn hide<'js>(object: &Object<'js>, name: &str, value: impl IntoJs<'js>) -> Result<()> {
     object.prop(name, Property::from(value).writable().configurable())
-}
-
-fn method<'js, A, F>(proto: &Object<'js>, name: &str, length: usize, function: F) -> Result<()>
-where
-    F: IntoJsFunc<'js, A> + 'js,
-{
-    let fun = Function::new(proto.ctx().clone(), function)?.with_name(name)?.with_length(length)?;
-    proto.prop(name, Property::from(fun).writable().configurable())
-}
-
-fn class<'js, A, F>(proto: Object<'js>, name: &str, length: usize, constructor: F) -> Result<Function<'js>>
-where
-    F: IntoJsFunc<'js, A> + 'js,
-{
-    let ctx = proto.ctx().clone();
-    Constructor::new_prototype(&ctx, proto, constructor)?.into_inner().with_name(name)?.with_length(length)
 }
 
 fn describe<'js>(

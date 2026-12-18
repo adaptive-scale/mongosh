@@ -117,10 +117,10 @@ fn end_session(This(session): This<Object<'_>>) -> Result<()> {
     if session.get::<_, Coerced<bool>>("_ended")?.0 {
         return Ok(());
     }
-    if session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
-        if matches!(call::<()>(&session, "abortTransaction", ()), Err(Error::Exception)) {
-            let _ = ctx.catch();
-        }
+    if session.get::<_, Coerced<bool>>("_inTransaction")?.0
+        && matches!(call::<()>(&session, "abortTransaction", ()), Err(Error::Exception))
+    {
+        ctx.catch();
     }
     native::session_end(session.get("_handle")?);
     session.set("_ended", true)?;
@@ -319,16 +319,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
-            $(
-                proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                    .writable().configurable())?;
-                $(methods.set($name, $description)?;)?
-            )+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto, methods;
         "_assertActive"(0) => assert_active;
         "getDatabase"(1) => get_database, "Returns a database whose operations run inside this session.";
         "advanceOperationTime"(1) => |This(session), args| advance(session, args, false), "Moves the operation time of the session forward.";

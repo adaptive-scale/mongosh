@@ -2,7 +2,6 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
@@ -190,13 +189,8 @@ fn close(This(batch): This<Object<'_>>) -> Result<()> {
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let prototype = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr;)+) => {
-            $(prototype.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                .writable().configurable())?;)+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &prototype;
         "accept"(1) => accept;
         "buffered"(0) => buffered;
         "take"(0) => take;

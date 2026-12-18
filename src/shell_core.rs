@@ -71,7 +71,9 @@ fn to_hex(bytes: TypedArray<'_, u8>) -> String {
 
 pub(crate) fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    for pair in code_units(text)?.chunks_exact(2) {
+    let units = code_units(text)?;
+    let (pairs, _) = units.as_chunks::<2>();
+    for pair in pairs {
         let Some(high) = char::from_u32(u32::from(pair[0])).and_then(|ch| ch.to_digit(16)) else { break };
         let Some(low) = char::from_u32(u32::from(pair[1])).and_then(|ch| ch.to_digit(16)) else { break };
         bytes.push((high * 16 + low) as u8);

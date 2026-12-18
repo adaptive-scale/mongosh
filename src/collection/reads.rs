@@ -101,7 +101,7 @@ pub(super) fn count_command<'js>(
 
 fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     internal::<()>(
-        &collection.ctx(),
+        collection.ctx(),
         "deprecated",
         ("Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",),
     )?;
@@ -174,5 +174,5 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
     method(proto, "count", 2, positional!(count; 0, 1))?;
     method(proto, "countDocuments", 2, positional!(count_documents; 0, 1))?;
     method(proto, "estimatedDocumentCount", 1, positional!(estimated_count; 0))?;
-    method(proto, "distinct", 3, positional!(distinct; 0, 1, 2))
+    method(proto, "distinct", 3, positional!(distinct; 0, 1, 2)).map(drop)
 }

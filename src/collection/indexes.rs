@@ -284,6 +284,7 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
     method(collection, "getPlanCache", 0, |This(c): This<Object<'js>>| {
         construct::<Object>(c.ctx(), "PlanCache", (c.clone(),))
     })
+    .map(drop)
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {

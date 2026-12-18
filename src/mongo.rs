@@ -593,16 +593,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         .configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
-            $(
-                proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                    .writable().configurable())?;
-                $(methods.set($name, $description)?;)?
-            )+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto, methods;
         "_connect"(0) => connect;
         "_reconnect"(1) => reconnect;
         "_assertOpen"(0) => assert_open;

@@ -76,7 +76,7 @@ fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let mut index = 0;
     loop {
         let configured: Coerced<f64> = internals.get::<_, Function>("displayBatchSize")?.call(())?;
-        if !((index as f64) < configured.0) {
+        if (index as f64).partial_cmp(&configured.0) != Some(std::cmp::Ordering::Less) {
             break;
         }
         let doc: Value = call(&cursor, "tryNext", ())?;
@@ -167,13 +167,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         symbols.get::<_, Symbol>("asPrintable")?,
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr;)+) => {
-            $(proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                .writable().configurable())?;)+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto;
         "_open"(0) => open;
         "_tailable"(0) => || true;
         "_it"(0) => page;
@@ -203,5 +198,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "next" => "Returns the next event, waiting for one if necessary.",
         "tryNext" => "Returns the next event if one is available, otherwise null.",
     );
-    describe_cursor(ctx, parent, proto, "ChangeStreamCursor", "Change Stream Cursor", 6, new_change_stream, methods)
+    describe_cursor(parent, proto, "ChangeStreamCursor", "Change Stream Cursor", 6, new_change_stream, methods)
 }

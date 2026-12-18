@@ -2,7 +2,6 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
@@ -200,17 +199,8 @@ fn print_sharding<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     command_result(ctx, "StatsResult", report)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr, $description:literal;)+) => {
-            $(
-                proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                    .writable().configurable())?;
-                methods.set($name, $description)?;
-            )+
-        };
-    }
-    def! {
+pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
+    crate::js::methods! { &proto, methods;
         "printShardingStatus"(1) => print_sharding, "Prints the sharding configuration and chunk distribution.";
         "printSecondaryReplicationInfo"(0) => print_secondary_replication, "Prints how far each secondary lags behind the primary.";
         "getReplicationInfo"(0) => get_replication_info, "Returns the size and time range of the oplog.";

@@ -142,13 +142,8 @@ fn sort<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Result<
 
 fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
     let (parent, proto) = subclass(ctx)?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr;)+) => {
-            $(proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                .writable().configurable())?;)+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto;
         "_hasWriteStage"(0) => has_write_stage;
         "_command"(0) => command;
         "_open"(0) => open_aggregation;
@@ -180,7 +175,7 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
         "toArray" => "Returns all remaining documents as an array.",
         "tryNext" => "Returns the next document if one is ready.",
     );
-    describe_cursor(ctx, parent, proto, "AggregationCursor", "Aggregation Cursor", 5, aggregation, methods)
+    describe_cursor(parent, proto, "AggregationCursor", "Aggregation Cursor", 5, aggregation, methods)
 }
 
 fn register_command(ctx: &Ctx<'_>) -> Result<()> {
@@ -215,7 +210,7 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
         "toArray" => "Returns all remaining documents as an array.",
         "tryNext" => "Returns the next document if one is ready.",
     );
-    describe_cursor(ctx, parent, proto, "RunCommandCursor", "Command Cursor", 4, run_command, methods)
+    describe_cursor(parent, proto, "RunCommandCursor", "Command Cursor", 4, run_command, methods)
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {

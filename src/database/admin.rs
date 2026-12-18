@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Error, Function, Object, Result, Value,
 };
 
 use super::{argument, assign, call, command_result, invalid, mongo, pick, required, runtime_error, truthy, without};
@@ -262,17 +262,8 @@ fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) ->
     }
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
-            $(
-                proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                    .writable().configurable())?;
-                $(methods.set($name, $description)?;)?
-            )+
-        };
-    }
-    def! {
+pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
+    crate::js::methods! { &proto, methods;
         "_currentOperations"(1) => current_operations;
         "currentOp"(1) => current_op, "Lists the operations currently running on the server.";
         "killOp"(1) => |This(db): This<Object<'js>>, Rest(args)| {

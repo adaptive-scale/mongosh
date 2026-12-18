@@ -574,4 +574,5 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         indexes::command_cursor(&c, assign(ctx, (object!(ctx; "checkMetadataConsistency" => name(&c)?), options))?)
     }; 0),
     )
+    .map(drop)
 }

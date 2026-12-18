@@ -1,9 +1,9 @@
 //! Operations shared by the shell bindings at the QuickJS boundary.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, This},
+    function::{Flat, IntoArgs, IntoJsFunc, This},
     object::Property,
-    qjs, Array, Atom, Coerced, Ctx, Error, FromJs, Function, Object, Result, Value,
+    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Value,
 };
 
 /// Build an object in property insertion order.
@@ -15,6 +15,47 @@ macro_rules! object {
     }};
 }
 pub(crate) use object;
+
+/// Register a JavaScript prototype method with class-method descriptors.
+pub(crate) fn method<'js, A, F>(
+    prototype: &Object<'js>,
+    name: &str,
+    length: usize,
+    function: F,
+) -> Result<Function<'js>>
+where
+    F: IntoJsFunc<'js, A> + 'js,
+{
+    let function = Function::new(prototype.ctx().clone(), function)?.with_name(name)?.with_length(length)?;
+    prototype.prop(name, Property::from(function.clone()).writable().configurable())?;
+    Ok(function)
+}
+
+pub(crate) fn constructor<'js, A, F>(
+    prototype: Object<'js>,
+    name: &str,
+    length: usize,
+    function: F,
+) -> Result<Function<'js>>
+where
+    F: IntoJsFunc<'js, A> + 'js,
+{
+    let ctx = prototype.ctx().clone();
+    Constructor::new_prototype(&ctx, prototype, function)?.into_inner().with_name(name)?.with_length(length)
+}
+
+macro_rules! methods {
+    ($proto:expr, $help:expr; $($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
+        $(
+            $crate::js::method($proto, $name, $length, $func)?;
+            $($help.set($name, $description)?;)?
+        )+
+    };
+    ($proto:expr; $($name:literal($length:literal) => $func:expr;)+) => {
+        $($crate::js::method($proto, $name, $length, $func)?;)+
+    };
+}
+pub(crate) use methods;
 
 pub(crate) fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
     receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))

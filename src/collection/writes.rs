@@ -494,5 +494,5 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
             positional!(|This(collection), filter, update, options| modify_method(collection, filter, Some(update), options, method_name); 0, 1, 2),
         )?;
     }
-    method(proto, "findAndModify", 1, positional!(legacy_modify; 0))
+    method(proto, "findAndModify", 1, positional!(legacy_modify; 0)).map(drop)
 }

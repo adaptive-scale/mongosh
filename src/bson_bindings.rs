@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
-use crate::js::{argument, call, nullish, typeof_name};
+use crate::js::{argument, call, method, nullish, typeof_name};
 use crate::{engine::msh, errors};
 
 mod aliases;
@@ -104,15 +104,6 @@ fn js_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     ctx.globals().get::<_, Function>("String")?.call((value,))
 }
 
-fn method<'js, P, F>(prototype: &Object<'js>, name: &str, length: usize, func: F) -> Result<Function<'js>>
-where
-    F: IntoJsFunc<'js, P> + 'js,
-{
-    let func = Function::new(prototype.ctx().clone(), func)?.with_name(name)?.with_length(length)?;
-    prototype.prop(name, Property::from(func.clone()).writable().configurable())?;
-    Ok(func)
-}
-
 fn static_method<'js, P, F>(constructor: &Object<'js>, name: &str, length: usize, func: F) -> Result<Function<'js>>
 where
     F: IntoJsFunc<'js, P> + 'js,
@@ -132,10 +123,7 @@ fn class<'js, P, F>(
 where
     F: IntoJsFunc<'js, P> + 'js,
 {
-    let ctx = bson.ctx();
-    let constructor =
-        Constructor::new_prototype(ctx, prototype, construct)?.into_inner().with_name(name)?.with_length(length)?;
-    let constructor = constructor.into_inner();
+    let constructor = crate::js::constructor(prototype, name, length, construct)?.into_inner();
     bson.set(name, constructor.clone())?;
     Ok(constructor)
 }

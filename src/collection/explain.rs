@@ -241,7 +241,7 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     )?;
     describe(&ctor, "Explainable Class", Some("db.collection.explain"), METHODS, false)?;
     msh(ctx).set("Explainable", ctor)?;
-    method(collection, "explain", 1, positional!(explain; 0))
+    method(collection, "explain", 1, positional!(explain; 0)).map(drop)
 }
 
 const METHODS: &[(&str, &str)] = &[

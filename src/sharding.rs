@@ -366,9 +366,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let methods = Object::new(ctx.clone())?;
     macro_rules! def {
         ($name:literal($length:literal) => $func:expr $(, $description:literal)?) => {{
-            let method = Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?;
-            proto.prop($name, Property::from(method).writable().configurable())?;
-            $(methods.set($name, $description)?;)?
+            crate::js::methods! { &proto, methods; $name($length) => $func $(, $description)?; }
         }};
     }
     macro_rules! cmd {

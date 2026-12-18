@@ -2,7 +2,6 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
@@ -265,16 +264,8 @@ fn tailable<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let (parent, proto) = super::subclass(ctx)?;
     let methods = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
-            $(
-                proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                    .writable().configurable())?;
-                $(methods.set($name, $description)?;)?
-            )+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto, methods;
         "_command"(0) => command;
         "_open"(0) => open;
         "_set"(2) => set;
@@ -290,7 +281,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "Sets how many documents the server returns per batch, and how many the shell prints per iteration.",
     )?;
     methods.set("close", "Closes the cursor and frees its server resources.")?;
-    def! {
+    crate::js::methods! { &proto, methods;
         "collation"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("collation", argument(cursor.ctx(), &args, 0))), "Sets the collation used to compare strings in the query.";
         "comment"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("comment", argument(cursor.ctx(), &args, 0))), "Attaches a comment to the query; it shows up in logs and the profiler.";
         "count"(0) => |This(cursor): This<Object<'js>>| call::<Value>(&cursor, "size", ()), "Counts the documents matching the query, honouring skip and limit.";
@@ -298,7 +289,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     methods.set("forEach", "Calls a function for each document. Returning false stops the iteration.")?;
     methods.set("hasNext", "Returns true when another document is available. May block on a tailable cursor.")?;
-    def! { "hint"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("hint", argument(cursor.ctx(), &args, 0))), "Forces the query to use the given index (name or key pattern)."; }
+    crate::js::methods! { &proto, methods; "hint"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("hint", argument(cursor.ctx(), &args, 0))), "Forces the query to use the given index (name or key pattern)."; }
     for (name, description) in [
         ("isClosed", "Returns true once the server-side cursor is closed."),
         ("isExhausted", "Returns true when the cursor is closed and no buffered documents remain."),
@@ -306,21 +297,21 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ] {
         methods.set(name, description)?;
     }
-    def! { "limit"(1) => |This(cursor), args| integer_option(cursor, args, "limit"), "Sets the maximum number of documents the cursor returns."; }
+    crate::js::methods! { &proto, methods; "limit"(1) => |This(cursor), args| integer_option(cursor, args, "limit"), "Sets the maximum number of documents the cursor returns."; }
     methods.set("map", "Applies a function to each document as it is returned.")?;
-    def! {
+    crate::js::methods! { &proto, methods;
         "max"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("max", argument(cursor.ctx(), &args, 0))), "Sets the exclusive upper index bound for the query. Requires hint().";
         "maxAwaitTimeMS"(1) => max_await, "Sets how long a tailable awaitData cursor waits for new documents on each getMore.";
         "maxScan"(0) => |This(cursor): This<Object<'js>>| -> Result<()> { Err(super::error_code(cursor.ctx(), "MongoshDeprecatedError", "`maxScan()` was removed because it was deprecated in MongoDB 4.0", "COMMON-10003")) };
     }
     methods.set("maxTimeMS", "Sets a time limit in milliseconds for the query on the server.")?;
-    def! { "min"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("min", argument(cursor.ctx(), &args, 0))), "Sets the inclusive lower index bound for the query. Requires hint()."; }
+    crate::js::methods! { &proto, methods; "min"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("min", argument(cursor.ctx(), &args, 0))), "Sets the inclusive lower index bound for the query. Requires hint()."; }
     methods.set("next", "Returns the next document, or null when the cursor is exhausted.")?;
-    def! { "noCursorTimeout"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("noCursorTimeout", true)), "Keeps the server from closing the cursor after ten idle minutes."; }
+    crate::js::methods! { &proto, methods; "noCursorTimeout"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("noCursorTimeout", true)), "Keeps the server from closing the cursor after ten idle minutes."; }
     methods.set("objsLeftInBatch", "Returns how many documents remain in the current batch.")?;
-    def! { "oplogReplay"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("oplogReplay", true)), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4."; }
+    crate::js::methods! { &proto, methods; "oplogReplay"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("oplogReplay", true)), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4."; }
     methods.set("pretty", "Kept for compatibility. Results are always pretty-printed.")?;
-    def! {
+    crate::js::methods! { &proto, methods;
         "projection"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("projection", argument(cursor.ctx(), &args, 0))), "Sets which fields the returned documents include.";
         "readConcern"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("readConcern", object!(cursor.ctx(); "level" => argument(cursor.ctx(), &args, 0)))), "Sets the read concern level for the query.";
         "readPref"(3) => set_pref, "Sets the read preference used to route the query.";
@@ -334,5 +325,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     methods.set("toArray", "Returns all remaining documents as an array.")?;
     methods.set("tryNext", "Returns the next document if one is ready, without waiting on a tailable cursor.")?;
     proto.set("showDiskLoc", proto.get::<_, Function>("showRecordId")?)?;
-    describe_cursor(ctx, parent, proto, "Cursor", "Collection Cursor", 4, new_find, methods)
+    describe_cursor(parent, proto, "Cursor", "Collection Cursor", 4, new_find, methods)
 }

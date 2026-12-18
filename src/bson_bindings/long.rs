@@ -358,7 +358,8 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     let is_positive = |x: Long| x.integer() >= 0;
     let is_odd = |x: Long| x.bits & 1 == 1;
     let is_even = |x: Long| x.bits & 1 == 0;
-    let checks: [(&str, fn(Long) -> bool); 5] = [
+    type LongPredicate = fn(Long) -> bool;
+    let checks: [(&str, LongPredicate); 5] = [
         ("isZero", is_zero),
         ("isNegative", is_negative),
         ("isPositive", is_positive),

@@ -80,7 +80,6 @@ fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
 }
 
 fn describe_cursor<'js, F, P>(
-    ctx: &Ctx<'js>,
     parent: Object<'js>,
     proto: Object<'js>,
     name: &str,
@@ -92,8 +91,8 @@ fn describe_cursor<'js, F, P>(
 where
     F: IntoJsFunc<'js, P> + 'js,
 {
-    let ctor =
-        Constructor::new_prototype(ctx, proto, constructor)?.into_inner().with_name(name)?.with_length(length)?;
+    let ctx = parent.ctx();
+    let ctor = crate::js::constructor(proto, name, length, constructor)?;
     ctor.set_prototype(Some(&parent))?;
     let internals = msh(ctx);
     let docs: Object = internals.get("docs")?;
@@ -479,13 +478,8 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
         symbols.get::<_, Symbol>("inspectCustom")?,
         Property::from(Function::new(ctx.clone(), format_nested)?).writable().configurable(),
     )?;
-    macro_rules! def {
-        ($($name:literal($length:literal) => $func:expr;)+) => {
-            $(proto.prop($name, Property::from(Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)
-                .writable().configurable())?;)+
-        };
-    }
-    def! {
+
+    crate::js::methods! { &proto;
         "_cursor"(0) => batch_cursor;
         "_started"(0) => |This(cursor)| cursor_state(cursor, "started");
         "_assertNotStarted"(0) => assert_not_started;
