@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use rquickjs::{context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
 
-use crate::{ejson, errors, help, lexer, native, replica_set, sharding, shell, shell_core, timers};
+use crate::{bson_bindings, ejson, errors, help, lexer, native, replica_set, sharding, shell, shell_core, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
@@ -38,6 +38,7 @@ impl Engine {
             native::register(&ctx).map_err(|e| e.to_string())?;
             shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
             load_source(&ctx, "mongo-sh:inspect", include_str!("js/inspect.js"))?;
+            bson_bindings::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize BSON: {e}"))?;
             load_source(&ctx, "mongo-sh:bson", include_str!("js/bson.js"))?;
             ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
             errors::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize errors: {e}"))?;

@@ -1,5 +1,6 @@
 //! mongo-sh: a MongoDB shell compatible with mongosh, written in Rust.
 
+mod bson_bindings;
 mod cli;
 mod convert;
 mod ejson;

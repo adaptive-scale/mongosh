@@ -9,20 +9,10 @@
   const bytes = msh.bytes;
   const inspectCustom = msh.symbols.inspectCustom;
 
-  class BSONError extends Error {
-    constructor(message) {
-      super(message);
-    }
-    get name() {
-      return 'BSONError';
-    }
-    get bsonError() {
-      return true;
-    }
-    static isBSONError(value) {
-      return value != null && typeof value === 'object' && value.bsonError === true;
-    }
-  }
+  const {
+    BSONError, ObjectId, Int32, Double, Decimal128, MinKey, MaxKey, BSONRegExp, BSONSymbol, Code, DBRef,
+  } = msh.bson;
+  const ISODate = msh.ISODate;
 
   /** Give a class its `_bsontype` tag and printed form without own properties. */
   function describe(ctor, bsontype, print) {
@@ -55,88 +45,6 @@
     });
   }
   msh.assertArgs = assertArgs;
-
-  // ------------------------------------------------------------------
-  // ObjectId
-  // ------------------------------------------------------------------
-
-  const HEX24 = /^[0-9a-fA-F]{24}$/;
-  const OBJECT_ID_INPUT = 'input must be a 24 character hex string, 12 byte Uint8Array, or an integer';
-
-  function ObjectId(inputId) {
-    if (!(this instanceof ObjectId)) return new ObjectId(inputId);
-    if (inputId !== undefined && !['string', 'number', 'object'].includes(typeof inputId)) {
-      throw msh.invalidInput(`Argument at position 0 must be of type string or number or object, got ${typeof inputId} instead (ObjectId)`);
-    }
-    let workingId = inputId;
-    if (typeof inputId === 'object' && inputId && 'id' in inputId) {
-      if (typeof inputId.id !== 'string' && !ArrayBuffer.isView(inputId.id)) {
-        throw new BSONError('Argument passed in must have an id that is of type string or Buffer');
-      }
-      workingId = typeof inputId.toHexString === 'function' ? bytes.fromHex(inputId.toHexString()) : inputId.id;
-    }
-    let buffer;
-    if (workingId === undefined || workingId === null) {
-      buffer = bytes.fromHex(native.newObjectId());
-    } else if (typeof workingId === 'number') {
-      buffer = bytes.fromHex((Math.floor(workingId) >>> 0).toString(16).padStart(8, '0') + native.newObjectId().slice(8));
-    } else if (ArrayBuffer.isView(workingId) && workingId.byteLength === 12) {
-      buffer = Uint8Array.from(workingId);
-    } else if (typeof workingId === 'string') {
-      if (!HEX24.test(workingId)) throw new BSONError(OBJECT_ID_INPUT);
-      buffer = bytes.fromHex(workingId);
-    } else {
-      throw new BSONError('Argument passed in does not match the accepted types');
-    }
-    this.buffer = buffer;
-  }
-  describe(ObjectId, 'ObjectId', function (depth, options) {
-    return `ObjectId(${show(this.toHexString(), options)})`;
-  });
-  Object.defineProperty(ObjectId.prototype, 'id', {
-    get() { return this.buffer; },
-    enumerable: false,
-    configurable: true,
-  });
-  msh.hide(ObjectId.prototype, {
-    toHexString() { return bytes.toHex(this.buffer); },
-    toString(encoding) {
-      if (encoding === 'base64') return bytes.toBase64(this.buffer);
-      return bytes.toHex(this.buffer);
-    },
-    toJSON() { return bytes.toHex(this.buffer); },
-    equals(other) {
-      if (other === undefined || other === null) return false;
-      const hex = bytes.toHex(this.buffer);
-      if (other instanceof ObjectId) return bytes.toHex(other.buffer) === hex;
-      if (typeof other === 'string') return other.toLowerCase() === hex;
-      if (typeof other === 'object' && typeof other.toHexString === 'function') {
-        return String(other.toHexString()).toLowerCase() === hex;
-      }
-      return false;
-    },
-    getTimestamp() {
-      const b = this.buffer;
-      return new Date((((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0) * 1000);
-    },
-    toExtendedJSON() { return { $oid: bytes.toHex(this.buffer) }; },
-  });
-  ObjectId.createFromTime = (time) => new ObjectId((Math.floor(time) >>> 0).toString(16).padStart(8, '0') + '0000000000000000');
-  ObjectId.createFromHexString = (hex) => {
-    if (typeof hex !== 'string' || !HEX24.test(hex)) throw new BSONError('hex string must be 24 characters');
-    return new ObjectId(hex);
-  };
-  ObjectId.createFromBase64 = (b64) => new ObjectId(bytes.fromBase64(b64));
-  ObjectId.generate = (time) => new ObjectId(time).buffer;
-  ObjectId.isValid = (id) => {
-    if (id == null) return false;
-    try {
-      new ObjectId(id);
-      return true;
-    } catch {
-      return false;
-    }
-  };
 
   // ------------------------------------------------------------------
   // Long (64-bit integer) and Timestamp
@@ -347,85 +255,6 @@
   Timestamp.fromNumber = (value) => new Timestamp(Long.fromNumber(value, true));
   Timestamp.fromString = (str, radix) => new Timestamp(Long.fromString(str, true, radix));
   Timestamp.MAX_VALUE = Long.MAX_UNSIGNED_VALUE;
-
-  // ------------------------------------------------------------------
-  // Int32, Double, Decimal128
-  // ------------------------------------------------------------------
-
-  function Int32(value) {
-    if (!(this instanceof Int32)) return new Int32(value);
-    if (value instanceof Number) value = value.valueOf();
-    this.value = +value | 0;
-  }
-  describe(Int32, 'Int32', function (depth, options) {
-    return `Int32(${show(this.value, options)})`;
-  });
-  msh.hide(Int32.prototype, {
-    valueOf() { return this.value; },
-    toString(radix) { return this.value.toString(radix); },
-    toJSON() { return this.value; },
-    toExtendedJSON(options) {
-      if (options && (options.relaxed || options.legacy)) return this.value;
-      return { $numberInt: this.value.toString() };
-    },
-  });
-  Int32.fromString = (text) => {
-    const trimmed = String(text).trim();
-    if (!/^[+-]?\d+$/.test(trimmed)) throw new BSONError(`Input: '${text}' is not a valid Int32 string`);
-    const value = Number(trimmed);
-    if (value < -2147483648 || value > 2147483647) throw new BSONError(`Input: '${text}' is smaller than the minimum value for Int32 or larger than the maximum`);
-    return new Int32(value);
-  };
-
-  function Double(value) {
-    if (!(this instanceof Double)) return new Double(value);
-    if (value instanceof Number) value = value.valueOf();
-    this.value = +value;
-  }
-  describe(Double, 'Double', function (depth, options) {
-    return `Double(${show(this.value, options)})`;
-  });
-  msh.hide(Double.prototype, {
-    valueOf() { return this.value; },
-    toString(radix) { return this.value.toString(radix); },
-    toJSON() { return this.value; },
-    toExtendedJSON(options) {
-      if (options && (options.legacy || (options.relaxed && Number.isFinite(this.value)))) return this.value;
-      if (Object.is(Math.sign(this.value), -0)) return { $numberDouble: '-0.0' };
-      return { $numberDouble: Number.isInteger(this.value) ? this.value.toFixed(1) : this.value.toString() };
-    },
-  });
-  Double.fromString = (text) => {
-    const value = Number(String(text).trim());
-    if (String(text).trim() === '' || Number.isNaN(value) && String(text).trim() !== 'NaN') throw new BSONError(`Input: '${text}' is not a valid Double string`);
-    return new Double(value);
-  };
-
-  function Decimal128(input) {
-    if (!(this instanceof Decimal128)) return new Decimal128(input);
-    if (typeof input === 'string') {
-      this.bytes = Decimal128.fromString(input).bytes;
-    } else if (input instanceof Uint8Array) {
-      if (input.byteLength !== 16) throw new BSONError('Decimal128 must take a Buffer of 16 bytes');
-      this.bytes = input;
-    } else {
-      throw new BSONError('Decimal128 must take a Buffer or string');
-    }
-  }
-  describe(Decimal128, 'Decimal128', function (depth, options) {
-    return `Decimal128(${show(this.toString(), options)})`;
-  });
-  msh.hide(Decimal128.prototype, {
-    toString() { return native.decimalToString(this.bytes); },
-    toJSON() { return { $numberDecimal: this.toString() }; },
-    toExtendedJSON() { return { $numberDecimal: this.toString() }; },
-  });
-  Decimal128.fromString = (text) => {
-    const parsed = native.decimalFromString(String(text));
-    if (parsed === null) throw new BSONError(`${text} not a valid Decimal128 string`);
-    return new Decimal128(parsed);
-  };
-  Decimal128.fromStringWithRounding = Decimal128.fromString;
 
   // ------------------------------------------------------------------
   // Binary and UUID
@@ -644,121 +473,6 @@
   UUID.createFromBase64 = (base64) => new UUID(bytes.fromBase64(base64));
 
   // ------------------------------------------------------------------
-  // MinKey, MaxKey, BSONRegExp, BSONSymbol, Code, DBRef
-  // ------------------------------------------------------------------
-
-  function MinKey() {
-    if (!(this instanceof MinKey)) return new MinKey();
-  }
-  describe(MinKey, 'MinKey', () => 'MinKey()');
-  msh.hide(MinKey.prototype, { toExtendedJSON: () => ({ $minKey: 1 }) });
-  // `{ a: MinKey }` (without the call) is accepted too.
-  MinKey.toBSON = () => new MinKey();
-
-  function MaxKey() {
-    if (!(this instanceof MaxKey)) return new MaxKey();
-  }
-  describe(MaxKey, 'MaxKey', () => 'MaxKey()');
-  msh.hide(MaxKey.prototype, { toExtendedJSON: () => ({ $maxKey: 1 }) });
-  MaxKey.toBSON = () => new MaxKey();
-
-  function BSONRegExp(pattern, options) {
-    if (!(this instanceof BSONRegExp)) return new BSONRegExp(pattern, options);
-    this.pattern = pattern;
-    this.options = String(options === undefined || options === null ? '' : options).split('').sort().join('');
-    if (String(this.pattern).indexOf('\x00') !== -1) {
-      throw new BSONError(`BSON Regex patterns cannot contain null bytes, found: ${JSON.stringify(this.pattern)}`);
-    }
-    if (this.options.indexOf('\x00') !== -1) {
-      throw new BSONError(`BSON Regex options cannot contain null bytes, found: ${JSON.stringify(this.options)}`);
-    }
-    for (const ch of this.options) {
-      if (!'imxlsu'.includes(ch)) throw new BSONError(`The regular expression option [${ch}] is not supported`);
-    }
-  }
-  describe(BSONRegExp, 'BSONRegExp', function (depth, options) {
-    return `BSONRegExp(${show(String(this.pattern), options)}, ${show(String(this.options), options)})`;
-  });
-  msh.hide(BSONRegExp.prototype, {
-    toExtendedJSON(options) {
-      if (options && options.legacy) return { $regex: this.pattern, $options: this.options };
-      return { $regularExpression: { pattern: this.pattern, options: this.options } };
-    },
-  });
-
-  function BSONSymbol(value) {
-    if (!(this instanceof BSONSymbol)) return new BSONSymbol(value);
-    this.value = value;
-  }
-  describe(BSONSymbol, 'BSONSymbol', function (depth, options) {
-    return `BSONSymbol(${show(this.value, options)})`;
-  });
-  msh.hide(BSONSymbol.prototype, {
-    valueOf() { return this.value; },
-    toString() { return this.value; },
-    toJSON() { return this.value; },
-    toExtendedJSON() { return { $symbol: this.value }; },
-  });
-
-  function Code(code = '', scope) {
-    if (!(this instanceof Code)) return new Code(code, scope);
-    assertArgs([code, scope], [[undefined, 'string', 'function'], [undefined, 'object']], 'Code');
-    this.code = code.toString();
-    this.scope = scope === undefined ? null : scope;
-  }
-  describe(Code, 'Code', function (depth, options) {
-    return `Code(${show(String(this.code), options)}${this.scope != null ? `, ${show(this.scope, options)}` : ''})`;
-  });
-  msh.hide(Code.prototype, {
-    toJSON() {
-      return this.scope != null ? { code: this.code, scope: this.scope } : { code: this.code };
-    },
-    toExtendedJSON() {
-      return this.scope ? { $code: this.code, $scope: this.scope } : { $code: this.code };
-    },
-  });
-
-  function DBRef(collection, oid, db, fields) {
-    if (!(this instanceof DBRef)) return new DBRef(collection, oid, db, fields);
-    assertArgs([collection, oid, db, fields], [['string'], true, [undefined, 'string'], [undefined, 'object']], 'DBRef');
-    // Compatibility with the "db.collection" single-string form.
-    const parts = String(collection).split('.');
-    if (parts.length === 2) {
-      db = parts.shift();
-      collection = parts.shift();
-    }
-    this.collection = collection;
-    this.oid = oid;
-    this.db = db;
-    this.fields = fields || {};
-  }
-  describe(DBRef, 'DBRef', function (depth, options) {
-    const parts = [show(String(this.collection), options), show(this.oid, options)];
-    if (this.db) parts.push(show(String(this.db), options));
-    if (this.fields && Object.keys(this.fields).length) parts.push(show(this.fields, options));
-    return `DBRef(${parts.join(', ')})`;
-  });
-  Object.defineProperty(DBRef.prototype, 'namespace', {
-    get() { return this.collection; },
-    set(value) { this.collection = value; },
-    enumerable: false,
-    configurable: true,
-  });
-  msh.hide(DBRef.prototype, {
-    toJSON() {
-      const out = Object.assign({ $ref: this.collection, $id: this.oid }, this.fields);
-      if (this.db != null) out.$db = this.db;
-      return out;
-    },
-    toExtendedJSON() {
-      let out = { $ref: this.collection, $id: this.oid };
-      if (this.db) out.$db = this.db;
-      out = Object.assign(out, this.fields);
-      return out;
-    },
-  });
-
-  // ------------------------------------------------------------------
   // Values coming back from the server (see convert.rs for the tags)
   // ------------------------------------------------------------------
 
@@ -847,34 +561,6 @@
   for (const key of ['fromBits', 'fromInt', 'fromNumber', 'fromString', 'MAX_VALUE']) ShellTimestamp[key] = Timestamp[key];
   Object.defineProperty(ShellTimestamp, 'name', { value: 'Timestamp' });
 
-  const ISO_DATE = /^(?<Y>\d{4})-?(?<M>\d{2})-?(?<D>\d{2})([T ](?<h>\d{2})(:?(?<m>\d{2})(:?((?<s>\d{2})(\.(?<ms>\d+))?))?)?(?<tz>Z|([+-])(\d{2}):?(\d{2})?)?)?$/;
-
-  function ISODate(input) {
-    if (input === undefined) return new Date();
-    if (typeof input !== 'string') return new Date(input);
-    const match = input.match(ISO_DATE);
-    if (match !== null) {
-      const { Y, M, D, h, m, s, ms, tz } = match.groups;
-      const month = Number(M), day = Number(D), hour = Number(h || 0), minute = Number(m || 0), second = Number(s || 0);
-      if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour <= 24 && minute <= 59 && second <= 59) {
-        const millis = Number((ms || '0').padEnd(3, '0').slice(0, 3));
-        const date = new Date(0);
-        date.setUTCFullYear(Number(Y), month - 1, day);
-        date.setUTCHours(hour, minute, second, millis);
-        let time = date.getTime();
-        if (tz && tz !== 'Z') {
-          // An offset needs minutes (+05:30 or +0530); "+05" is not a date.
-          const offset = /^([+-])(\d{2}):?(\d{2})$/.exec(tz);
-          if (offset === null) time = NaN;
-          else time += (offset[1] === '-' ? 1 : -1) * (Number(offset[2]) * 60 + Number(offset[3])) * 60000;
-        }
-        // 0000-01-01T00:00:00.000Z through 9999-12-31T23:59:59.999Z
-        if (time >= -62167219200000 && time <= 253402300799999) return new Date(time);
-      }
-    }
-    throw new msh.errors.MongoshInvalidInputError(`${JSON.stringify(input)} is not a valid ISODate`, 'COMMON-10001');
-  }
-
   // The shell's UUID() builds a subtype-4 Binary; values read back from the
   // server are instances of the UUID class. Both print as UUID('...').
   function ShellUUID(hexstr) {
@@ -917,8 +603,6 @@
     assertArgs([object], [['object']], 'bsonsize');
     return native.bsonSize(object);
   }
-
-  msh.bsonError = (message) => new BSONError(message);
 
   msh.bson = {
     BSONError, ObjectId, Long, Timestamp, Int32, Double, Decimal128, Binary, UUID, MinKey, MaxKey,
