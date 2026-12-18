@@ -1,0 +1,401 @@
+//! Shell value formatting with the layout and custom hooks used by mongosh.
+
+use rquickjs::{
+    function::{Opt, This},
+    object::Property,
+    Array, Atom, Coerced, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
+};
+
+use crate::{database::call, engine::msh, shell_core::code_units};
+
+mod layout;
+mod structure;
+mod text;
+
+const OPTION_NAMES: &[&str] = &[
+    "showHidden",
+    "depth",
+    "colors",
+    "customInspect",
+    "maxArrayLength",
+    "maxStringLength",
+    "breakLength",
+    "compact",
+    "sorted",
+    "getters",
+];
+
+// Formatting can recurse through ordinary JS objects without entering the VM,
+// so protect the native stack independently of QuickJS's call stack.
+const STACK_BUDGET: usize = if cfg!(test) { 512 * 1024 } else { 32 * 1024 * 1024 };
+
+fn stack_position(marker: &u8) -> usize {
+    std::hint::black_box(marker) as *const u8 as usize
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Compact {
+    True,
+    Levels(f64),
+    False,
+}
+
+struct Inspector<'js> {
+    ctx: Ctx<'js>,
+    options: Object<'js>,
+    custom_stylize: Option<Function<'js>>,
+    colors: bool,
+    show_hidden: bool,
+    custom_inspect: bool,
+    depth: Option<f64>,
+    max_array_length: f64,
+    max_string_length: f64,
+    break_length: f64,
+    compact: Compact,
+    sorted: Value<'js>,
+    getters: bool,
+    indentation: usize,
+    current_depth: usize,
+    stack_start: Option<usize>,
+    seen: Vec<Object<'js>>,
+    circular: Vec<Object<'js>>,
+}
+
+impl<'js> Inspector<'js> {
+    fn new(ctx: Ctx<'js>, opts: Option<Object<'js>>) -> Result<Self> {
+        let options = Object::new(ctx.clone())?;
+        let defaults: Object = msh(&ctx).get("inspectDefaults")?;
+        for entry in defaults.props::<String, Value>() {
+            let (key, value) = entry?;
+            options.set(key, value)?;
+        }
+        let mut custom_stylize = None;
+        if let Some(opts) = opts {
+            for key in opts.keys::<String>() {
+                let key = key?;
+                if defaults.contains_key(key.as_str())? {
+                    let value: Value = opts.get(key.as_str())?;
+                    if !value.is_undefined() {
+                        options.set(key, value)?;
+                    }
+                }
+            }
+            if opts.get::<_, Value>("colors")?.is_undefined() {
+                custom_stylize = opts.get::<_, Value>("stylize")?.into_function();
+            }
+        }
+        let colors = flag(&options, "colors")?;
+        if colors {
+            custom_stylize = None;
+        }
+        let show_hidden = flag(&options, "showHidden")?;
+        let custom_inspect = flag(&options, "customInspect")?;
+        let getters = flag(&options, "getters")?;
+        let depth: Value = options.get("depth")?;
+        let depth = if depth.is_null() { None } else { Some(number(depth)?) };
+        let max_array_length = array_limit(&options, "maxArrayLength")?;
+        let max_string_length = array_limit(&options, "maxStringLength")?;
+        let compact: Value = options.get("compact")?;
+        let compact = if compact.as_bool() == Some(true) {
+            Compact::True
+        } else if let Some(levels) = compact.as_number() {
+            Compact::Levels(levels)
+        } else {
+            Compact::False
+        };
+        let break_length = number(options.get("breakLength")?)?;
+        let sorted = options.get("sorted")?;
+        Ok(Self {
+            ctx,
+            options,
+            custom_stylize,
+            colors,
+            show_hidden,
+            custom_inspect,
+            depth,
+            max_array_length,
+            max_string_length,
+            break_length,
+            compact,
+            sorted,
+            getters,
+            indentation: 0,
+            current_depth: 0,
+            stack_start: None,
+            seen: Vec::new(),
+            circular: Vec::new(),
+        })
+    }
+
+    fn server_document(&self) -> Result<Self> {
+        let options = Object::new(self.ctx.clone())?;
+        for entry in self.options.props::<Atom, Value>() {
+            let (key, value) = entry?;
+            options.set(key, value)?;
+        }
+        for key in ["depth", "maxArrayLength", "maxStringLength"] {
+            options.set(key, f64::INFINITY)?;
+        }
+        options.set("stylize", self.styler()?)?;
+        let mut fresh = Self::new(self.ctx.clone(), Some(options))?;
+        fresh.custom_stylize.clone_from(&self.custom_stylize);
+        fresh.stack_start = self.stack_start;
+        Ok(fresh)
+    }
+
+    fn stylize(&self, value: &str, style: &str) -> Result<String> {
+        if let Some(stylize) = &self.custom_stylize {
+            js_text(stylize.call((value, style))?)
+        } else if self.colors {
+            Ok(text::paint(value, style))
+        } else {
+            Ok(value.to_owned())
+        }
+    }
+
+    fn styler(&self) -> Result<Function<'js>> {
+        if let Some(stylize) = self.custom_stylize.clone() {
+            return Ok(stylize);
+        }
+        let internals = msh(&self.ctx);
+        internals.get(if self.colors { "inspectWithColor" } else { "inspectWithoutColor" })
+    }
+
+    fn user_options(&self) -> Result<Object<'js>> {
+        let options = Object::new(self.ctx.clone())?;
+        options.set("stylize", self.styler()?)?;
+        for key in OPTION_NAMES {
+            options.set(*key, self.options.get::<_, Value>(*key)?)?;
+        }
+        Ok(options)
+    }
+
+    fn over_depth(&self, depth: usize) -> bool {
+        self.depth.is_some_and(|max| depth as f64 > max)
+    }
+
+    fn value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
+        let marker = 0;
+        let here = stack_position(&marker);
+        let start = *self.stack_start.get_or_insert(here);
+        if start.abs_diff(here) > STACK_BUDGET {
+            return Err(Exception::throw_range(&self.ctx, "Maximum call stack size exceeded"));
+        }
+        self.format_value(value, depth)
+    }
+
+    fn format_value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
+        if value.is_null() {
+            return self.stylize("null", "null");
+        }
+        let Some(object) = value.as_object() else {
+            return self.primitive(value.clone(), true);
+        };
+        let internals = msh(&self.ctx);
+        if self.custom_inspect {
+            let symbols: Object = internals.get("symbols")?;
+            let symbol: Symbol = symbols.get("inspectCustom")?;
+            let custom = quiet(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
+            if let Some(custom) = custom {
+                let constructor: Value = object.get("constructor")?;
+                let is_prototype = constructor
+                    .as_object()
+                    .map(|constructor| Ok::<_, Error>(constructor.get::<_, Value>("prototype")? == value))
+                    .transpose()?
+                    .unwrap_or(false);
+                if !is_prototype {
+                    let remaining = match self.depth {
+                        Some(max) => (max - depth as f64).into_js(&self.ctx)?,
+                        None => Value::new_null(self.ctx.clone()),
+                    };
+                    let result: Value = custom.call((
+                        This(object.clone()),
+                        remaining,
+                        self.user_options()?,
+                        internals.get::<_, Function>("inspect")?,
+                    ))?;
+                    if result != value {
+                        let formatted = if result.is_null() || (result.is_object() && !result.is_function()) {
+                            self.value(result, depth)?
+                        } else {
+                            js_text(result)?
+                        };
+                        return Ok(text::line_indent(&formatted, self.indentation));
+                    }
+                }
+            }
+        }
+
+        let seen = self.seen.contains(object);
+        let server_values: Object = internals.get("serverValues")?;
+        if call::<bool>(&server_values, "has", (value.clone(),))? && !seen {
+            let formatted = self.server_document()?.raw(object, 0)?;
+            return Ok(text::line_indent(&formatted, self.indentation));
+        }
+        if seen {
+            let index = match self.circular.iter().position(|candidate| candidate == object) {
+                Some(index) => index + 1,
+                None => {
+                    self.circular.push(object.clone());
+                    self.circular.len()
+                }
+            };
+            return self.stylize(&format!("[Circular *{index}]"), "special");
+        }
+        self.raw(object, depth)
+    }
+
+    fn primitive(&self, value: Value<'js>, styled: bool) -> Result<String> {
+        let style = |value: &str, kind: &str| {
+            if styled {
+                self.stylize(value, kind)
+            } else {
+                Ok(value.to_owned())
+            }
+        };
+        if let Some(string) = value.as_string() {
+            let mut units = code_units(string.clone())?;
+            let mut trailer = String::new();
+            if units.len() as f64 > self.max_string_length {
+                trailer = text::remaining(units.len() as f64 - self.max_string_length, "character");
+                let end = if self.max_string_length < 0.0 {
+                    (units.len() as f64 + self.max_string_length.trunc()).max(0.0)
+                } else {
+                    self.max_string_length
+                };
+                units.truncate(end as usize);
+            }
+            let formatted = if self.compact != Compact::True
+                && units.len() > 16
+                && units.len() as f64 > self.break_length - self.indentation as f64 - 4.0
+                && !units.is_empty()
+            {
+                let lines = units.split_inclusive(|unit| *unit == u16::from(b'\n'));
+                let lines = lines.map(|line| style(&text::quote_units(line), "string")).collect::<Result<Vec<_>>>()?;
+                lines.join(&format!(" +\n{}", " ".repeat(self.indentation + 2)))
+            } else {
+                style(&text::quote_units(&units), "string")?
+            };
+            return Ok(formatted + &trailer);
+        }
+        if let Some(value_number) = value.as_number() {
+            let formatted =
+                if value_number == 0.0 && value_number.is_sign_negative() { "-0".into() } else { js_text(value)? };
+            return style(&formatted, "number");
+        }
+        if value.is_big_int() {
+            return style(&format!("{}n", js_text(value)?), "bigint");
+        }
+        if value.is_bool() {
+            return style(&js_text(value)?, "boolean");
+        }
+        if value.is_undefined() {
+            return style("undefined", "undefined");
+        }
+        if value.is_symbol() {
+            let string: Function = self.ctx.globals().get("String")?;
+            return style(&string.call::<_, String>((value,))?, "symbol");
+        }
+        if value.is_null() {
+            return Err(Exception::throw_type(&self.ctx, "cannot read property 'toString' of null"));
+        }
+        let object = Object::from_value(value)?;
+        style(&call::<String>(&object, "toString", ())?, "symbol")
+    }
+}
+
+fn flag(object: &Object<'_>, key: &str) -> Result<bool> {
+    Ok(object.get::<_, Coerced<bool>>(key)?.0)
+}
+
+fn number(value: Value<'_>) -> Result<f64> {
+    Ok(value.get::<Coerced<f64>>()?.0)
+}
+
+fn array_limit(options: &Object<'_>, key: &str) -> Result<f64> {
+    let value: Value = options.get(key)?;
+    if value.is_null() {
+        options.set(key, f64::INFINITY)?;
+        Ok(f64::INFINITY)
+    } else {
+        number(value)
+    }
+}
+
+fn js_text(value: Value<'_>) -> Result<String> {
+    Ok(value.get::<Coerced<String>>()?.0)
+}
+
+fn quiet<T>(ctx: &Ctx<'_>, value: Result<T>) -> Result<Option<T>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(Error::Exception) => {
+            ctx.catch();
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn inspect<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>, options: Opt<Value<'js>>) -> Result<String> {
+    let value = value.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    let options = options.0.filter(|value| !value.is_function()).and_then(Value::into_object);
+    Inspector::new(ctx, options)?.value(value, 0)
+}
+
+fn default_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+    let defaults = Object::new(ctx.clone())?;
+    defaults.set("showHidden", false)?;
+    defaults.set("depth", 2)?;
+    defaults.set("colors", false)?;
+    defaults.set("customInspect", true)?;
+    defaults.set("maxArrayLength", 100)?;
+    defaults.set("maxStringLength", 10000)?;
+    defaults.set("breakLength", 80)?;
+    defaults.set("compact", 3)?;
+    defaults.set("sorted", false)?;
+    defaults.set("getters", false)?;
+    Ok(defaults)
+}
+
+pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let internals = msh(ctx);
+    structure::capture_intrinsics(ctx, &internals)?;
+    let symbols: Object = internals.get("symbols")?;
+    let defaults = default_options(ctx)?;
+    internals.prop("inspectDefaults", Property::from(defaults.clone()))?;
+    internals.prop(
+        "inspectWithColor",
+        Property::from(
+            Function::new(ctx.clone(), |value: String, style: String| text::paint(&value, &style))?
+                .with_name("stylizeWithColor")?,
+        ),
+    )?;
+    internals.prop(
+        "inspectWithoutColor",
+        Property::from(Function::new(ctx.clone(), |value: Value<'js>| value)?.with_name("stylizeNoColor")?),
+    )?;
+    let inspect = Function::new(ctx.clone(), inspect)?.with_name("inspect")?.with_length(2)?;
+    inspect.set("custom", symbols.get::<_, Symbol>("inspectCustom")?)?;
+    inspect.set("defaultOptions", defaults)?;
+    internals.set("inspect", inspect)?;
+    internals.set("strEscape", Function::new(ctx.clone(), text::quote)?.with_name("strEscape")?)?;
+    internals.set(
+        "removeColors",
+        Function::new(ctx.clone(), |value: Value<'js>| {
+            let coercion: Function = value.ctx().globals().get("String")?;
+            Ok::<_, Error>(text::remove_colors(&coercion.call::<_, String>((value,))?).into_owned())
+        })?,
+    )?;
+    internals.set(
+        "stylize",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, value: Value<'js>, style: Value<'js>| {
+            let config: Object = msh(&ctx).get("config")?;
+            if flag(&config, "colors")? {
+                text::paint(&js_text(value)?, &js_text(style)?).into_js(&ctx)
+            } else {
+                Ok(value)
+            }
+        })?,
+    )
+}

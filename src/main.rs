@@ -10,6 +10,7 @@ mod ejson;
 mod engine;
 mod errors;
 mod help;
+mod inspect;
 mod lexer;
 mod mongo;
 mod native;

@@ -1,5 +1,4 @@
-//! The JavaScript engine: boots QuickJS, installs the native bridge and the
-//! embedded shell sources, and evaluates user input.
+//! The QuickJS runtime, Rust shell bindings, and evaluation of user scripts.
 
 use std::time::Duration;
 
@@ -30,7 +29,9 @@ impl Engine {
         context.with(|ctx| -> Result<(), String> {
             native::register(&ctx).map_err(|e| e.to_string())?;
             shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
-            load_source(&ctx, "mongo-sh:inspect", include_str!("js/inspect.js"))?;
+            crate::inspect::register(&ctx)
+                .catch(&ctx)
+                .map_err(|e| format!("failed to initialize value formatting: {e}"))?;
             bson_bindings::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize BSON: {e}"))?;
             ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
             errors::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize errors: {e}"))?;
@@ -57,14 +58,6 @@ impl Engine {
     pub fn context(&self) -> &Context {
         &self.context
     }
-}
-
-fn load_source(ctx: &Ctx<'_>, name: &str, source: &str) -> Result<(), String> {
-    let mut options = EvalOptions::default();
-    options.global = true;
-    options.strict = false;
-    options.filename = Some(name.to_string());
-    ctx.eval_with_options::<(), _>(source, options).catch(ctx).map_err(|e| format!("failed to load {name}: {e}"))
 }
 
 /// Take the pending exception off the context as a JS value.
