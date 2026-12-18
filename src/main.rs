@@ -2,6 +2,7 @@
 
 mod bson_bindings;
 mod cli;
+mod collection;
 mod convert;
 mod cursor;
 mod database;

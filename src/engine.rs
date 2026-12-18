@@ -38,7 +38,9 @@ impl Engine {
             session::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sessions: {e}"))?;
             mongo::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize Mongo: {e}"))?;
             cursor::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize cursors: {e}"))?;
-            load_source(&ctx, "mongo-sh:collection", include_str!("js/collection.js"))?;
+            crate::collection::register(&ctx)
+                .catch(&ctx)
+                .map_err(|e| format!("failed to initialize collections: {e}"))?;
             database::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize Database: {e}"))?;
             replica_set::register(&ctx)
                 .catch(&ctx)

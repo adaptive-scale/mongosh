@@ -778,7 +778,7 @@ pub(crate) fn session_advance<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsR
 // --------------------------------------------------------------------
 
 /// bsonSize(document) -> size in bytes of its BSON encoding
-fn bson_size<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<f64> {
+pub(crate) fn bson_size<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<f64> {
     let conv = Conv::new(&ctx)?;
     let doc = conv.to_document(&arg(&ctx, &args, 0))?;
     match bson::to_vec(&doc) {

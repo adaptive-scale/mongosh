@@ -21,11 +21,11 @@ mod admin;
 mod replication;
 mod users_roles;
 
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
+pub(crate) fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
     receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
 }
 
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
+pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
     args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
 }
 
@@ -53,15 +53,15 @@ fn runtime_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
     thrown(ctx, "MongoshRuntimeError", message, "COMMON-10004")
 }
 
-fn truthy(value: &Value<'_>) -> Result<bool> {
+pub(crate) fn truthy(value: &Value<'_>) -> Result<bool> {
     Ok(value.get::<Coerced<bool>>()?.0)
 }
 
-fn assign<'js, A: IntoArgs<'js>>(ctx: &Ctx<'js>, args: A) -> Result<Object<'js>> {
+pub(crate) fn assign<'js, A: IntoArgs<'js>>(ctx: &Ctx<'js>, args: A) -> Result<Object<'js>> {
     call(&ctx.globals().get("Object")?, "assign", args)
 }
 
-fn without<'js>(ctx: &Ctx<'js>, input: &Object<'js>, names: &[&str]) -> Result<Object<'js>> {
+pub(crate) fn without<'js>(ctx: &Ctx<'js>, input: &Object<'js>, names: &[&str]) -> Result<Object<'js>> {
     let result = Object::new(ctx.clone())?;
     for entry in input.own_props::<Atom, Value>(Filter::new().string().symbol().enum_only()) {
         let (key, value) = entry?;
@@ -72,7 +72,7 @@ fn without<'js>(ctx: &Ctx<'js>, input: &Object<'js>, names: &[&str]) -> Result<O
     Ok(result)
 }
 
-fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Result<Object<'js>> {
+pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Result<Object<'js>> {
     let result = Object::new(ctx.clone())?;
     if let Some(input) = input.as_object().filter(|_| !input.is_function()) {
         for name in names {

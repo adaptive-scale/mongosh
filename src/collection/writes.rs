@@ -1,0 +1,493 @@
+use super::*;
+
+pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    if call(&database(&collection)?, "_inTransaction", ())? {
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
+    let explicit: Value = get(&options, "writeConcern")?;
+    if !explicit.is_undefined() {
+        return Ok(explicit);
+    }
+    let default: Value = mongo(&collection)?.get("_writeConcern")?;
+    Ok(if truthy(&default)? { default } else { Value::new_undefined(ctx.clone()) })
+}
+
+fn with_concern<'js>(
+    This(collection): This<Object<'js>>,
+    command: Value<'js>,
+    options: Value<'js>,
+) -> Result<Object<'js>> {
+    let command: Object = command.get()?;
+    let concern: Value = call(&collection, "_writeConcern", (options,))?;
+    if !concern.is_undefined() {
+        command.set("writeConcern", concern)?;
+    }
+    Ok(command)
+}
+
+pub(super) fn concern_acknowledged(concern: &Value<'_>) -> Result<bool> {
+    Ok(get::<Value>(concern, "w")?.as_number() != Some(0.0))
+}
+
+fn acknowledged<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<bool> {
+    concern_acknowledged(&call(&collection, "_writeConcern", (options,))?)
+}
+
+fn single_write_error(reply: &Object<'_>) -> Result<()> {
+    let ctx = reply.ctx();
+    let errors: Value = reply.get("writeErrors")?;
+    if let Some(errors) = errors.as_array().filter(|errors| !errors.is_empty()) {
+        let first: Object = errors.get(0)?;
+        return Err(throw(ctx, "MongoServerError", (first.get::<_, Value>("errmsg")?, first)));
+    }
+    let concern: Value = reply.get("writeConcernError")?;
+    if truthy(&concern)? {
+        let details =
+            assign(ctx, (Object::new(ctx.clone())?, concern.clone(), object!(ctx; "result" => reply.clone())))?;
+        return Err(throw(ctx, "MongoWriteConcernError", (get::<Value>(&concern, "errmsg")?, details)));
+    }
+    Ok(())
+}
+
+pub(super) fn atomic(update: &Value<'_>) -> Result<bool> {
+    if update.is_array() {
+        return Ok(true);
+    }
+    let Some(update) = update.as_object().filter(|_| !update.is_function()) else { return Ok(false) };
+    Ok(update.keys::<String>().next().transpose()?.is_some_and(|key| key.starts_with('$')))
+}
+
+pub(super) fn check_update(update: &Value<'_>, replacement: bool) -> Result<()> {
+    if atomic(update)? == replacement {
+        let message = if replacement {
+            "Replacement document must not contain atomic operators"
+        } else {
+            "Update document requires atomic operators"
+        };
+        return Err(argument_error(update.ctx(), message));
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
+    if let Some(object) = doc.as_object().filter(|_| !doc.is_array() && !doc.is_function()) {
+        if object.get::<_, Value>("_id")?.is_undefined() {
+            let bson: Object = msh(doc.ctx()).get("bson")?;
+            object.set("_id", bson.get::<_, Constructor>("ObjectId")?.construct::<_, Object>(())?)?;
+        }
+    }
+    Ok(doc)
+}
+
+pub(super) fn copy_with_id<'js>(mut doc: Value<'js>) -> Result<Value<'js>> {
+    if internal(doc.ctx(), "isPlainObject", (doc.clone(),))? {
+        doc = assign(doc.ctx(), (Object::new(doc.ctx().clone())?, doc.clone()))?.into_value();
+    }
+    ensure_id(doc)
+}
+
+fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
+    let doc = copy_with_id(doc)?;
+    let command = assign(
+        ctx,
+        (
+            object!(ctx; "insert" => name(&collection)?, "documents" => array(ctx, [doc.clone()])?, "ordered" => true),
+            pick(ctx, options.clone(), &["bypassDocumentValidation", "comment"])?,
+        ),
+    )?;
+    single_write_error(&run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?)?;
+    if doc.is_null() || doc.is_undefined() {
+        return Err(Exception::throw_type(ctx, "cannot read property '_id'"));
+    }
+    construct(
+        ctx,
+        "InsertOneResult",
+        (call::<bool>(&collection, "_acknowledged", (options,))?, get::<Value>(&doc, "_id")?),
+    )
+}
+
+pub(super) fn update_statement<'js>(
+    This(collection): This<Object<'js>>,
+    filter: Value<'js>,
+    update: Value<'js>,
+    options: Value<'js>,
+    multi: Value<'js>,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    let command = assign(
+        ctx,
+        (
+            object!(ctx; "q" => filter, "u" => update),
+            pick(ctx, options, &["upsert", "arrayFilters", "collation", "hint", "sort"])?,
+        ),
+    )?;
+    if truthy(&multi)? {
+        command.set("multi", true)?;
+    }
+    Ok(command)
+}
+
+fn update<'js>(
+    This(collection): This<Object<'js>>,
+    filter: Value<'js>,
+    update: Value<'js>,
+    options: Value<'js>,
+    multi: Value<'js>,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    let statement: Object = call(&collection, "_updateStatement", (filter, update, options.clone(), multi))?;
+    let command = assign(
+        ctx,
+        (
+            object!(ctx; "update" => name(&collection)?, "updates" => array(ctx, [statement])?, "ordered" => true),
+            pick(ctx, options.clone(), &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?,
+        ),
+    )?;
+    let reply: Object = run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?;
+    single_write_error(&reply)?;
+    let upserted: Value = reply.get("upserted")?;
+    let count = upserted.as_array().map_or(0, Array::len);
+    let id = match upserted.as_array().filter(|array| !array.is_empty()) {
+        Some(upserted) => upserted.get::<Object>(0)?.get("_id")?,
+        None => Value::new_null(ctx.clone()),
+    };
+    construct(
+        ctx,
+        "UpdateResult",
+        (
+            call::<bool>(&collection, "_acknowledged", (options,))?,
+            to_number(reply.get("n")?)? - count as f64,
+            to_number(reply.get("nModified")?)?,
+            count,
+            id,
+        ),
+    )
+}
+
+fn update_method<'js>(
+    collection: Object<'js>,
+    filter: Value<'js>,
+    update: Value<'js>,
+    options: Value<'js>,
+    method: &str,
+) -> Result<Value<'js>> {
+    required(collection.ctx(), method, &[filter.clone(), update.clone()], 2)?;
+    check_update(&update, method == "replaceOne")?;
+    call(&collection, "_update", (filter, update, options, method == "updateMany"))
+}
+
+fn legacy_update<'js>(
+    This(collection): This<Object<'js>>,
+    filter: Value<'js>,
+    update: Value<'js>,
+    options: Value<'js>,
+) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    internal::<()>(
+        ctx,
+        "deprecated",
+        ("Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.",),
+    )?;
+    required(ctx, "update", &[filter.clone(), update.clone()], 2)?;
+    let options = or_object(ctx, options)?;
+    let method = if truthy(&get(&options, "multi")?)? { "updateMany" } else { "updateOne" };
+    call(&collection, method, (filter, update, options))
+}
+
+pub(super) fn delete_statement<'js>(filter: Value<'js>, options: Value<'js>, limit: Value<'js>) -> Result<Object<'js>> {
+    let ctx = filter.ctx().clone();
+    assign(&ctx, (object!(&ctx; "q" => filter, "limit" => limit), pick(&ctx, options, &["collation", "hint"])?))
+}
+
+fn delete<'js>(
+    This(collection): This<Object<'js>>,
+    filter: Value<'js>,
+    options: Value<'js>,
+    limit: Value<'js>,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    let statement = delete_statement(filter, options.clone(), limit)?;
+    let command = assign(
+        ctx,
+        (
+            object!(ctx; "delete" => name(&collection)?, "deletes" => array(ctx, [statement])?, "ordered" => true),
+            pick(ctx, options.clone(), &["let", "comment", "maxTimeMS"])?,
+        ),
+    )?;
+    let reply: Object = run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?;
+    single_write_error(&reply)?;
+    construct(
+        ctx,
+        "DeleteResult",
+        (call::<bool>(&collection, "_acknowledged", (options,))?, to_number(reply.get("n")?)?),
+    )
+}
+
+fn explain_delete<'js>(
+    This(collection): This<Object<'js>>,
+    filter: Value<'js>,
+    options: Value<'js>,
+    limit: Value<'js>,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    let verbosity = explain_verbosity_value(get(&options, "explain")?)?;
+    let command = object!(ctx; "delete" => name(&collection)?, "deletes" => array(ctx, [delete_statement(filter, options, limit)?])?);
+    run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)
+}
+
+fn delete_method<'js>(
+    collection: Object<'js>,
+    filter: Value<'js>,
+    options: Value<'js>,
+    limit: i32,
+) -> Result<Value<'js>> {
+    let method = if limit == 0 { "deleteMany" } else { "deleteOne" };
+    required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
+    let command = if truthy(&get(&options, "explain")?)? { "_explainDelete" } else { "_delete" };
+    call(&collection, command, (filter, options, limit))
+}
+
+pub(super) fn remove_options<'js>(options: Value<'js>) -> Result<Value<'js>> {
+    let ctx = options.ctx().clone();
+    if options.is_bool() {
+        Ok(object!(&ctx; "justOne" => options).into_value())
+    } else {
+        or_object(&ctx, options)
+    }
+}
+
+fn remove<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    internal::<()>(
+        ctx,
+        "deprecated",
+        ("Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",),
+    )?;
+    required(ctx, "remove", std::slice::from_ref(&query), 1)?;
+    let options = remove_options(options)?;
+    let method = if truthy(&get(&options, "justOne")?)? { "deleteOne" } else { "deleteMany" };
+    call(&collection, method, (query, options))
+}
+
+fn modify_options<'js>(ctx: &Ctx<'js>, options: Value<'js>) -> Result<Object<'js>> {
+    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    if options.contains_key("returnDocument")? {
+        let value: Value = options.get("returnDocument")?;
+        if !string_equals(&value, "before")? && !string_equals(&value, "after")? {
+            return Err(invalid(ctx, "returnDocument needs to be either 'before' or 'after'"));
+        }
+    } else {
+        let mut after = false;
+        for (field, invert) in [("returnOriginal", true), ("returnNewDocument", false), ("new", false)] {
+            if options.contains_key(field)? {
+                after = truthy(&options.get(field)?)? != invert;
+                break;
+            }
+        }
+        options.set("returnDocument", if after { "after" } else { "before" })?;
+        options.remove("new")?;
+    }
+    options.remove("returnOriginal")?;
+    options.remove("returnNewDocument")?;
+    Ok(options)
+}
+
+fn modify_command<'js>(
+    collection: &Object<'js>,
+    query: Value<'js>,
+    body: Object<'js>,
+    options: Value<'js>,
+    explained: bool,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    let fields: &[&str] = if explained {
+        &["sort", "upsert", "arrayFilters", "collation", "hint"]
+    } else {
+        &[
+            "sort",
+            "upsert",
+            "arrayFilters",
+            "collation",
+            "hint",
+            "maxTimeMS",
+            "bypassDocumentValidation",
+            "let",
+            "comment",
+        ]
+    };
+    assign(
+        ctx,
+        (
+            object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?),
+            body,
+            pick(ctx, options, fields)?,
+        ),
+    )
+}
+
+fn modify<'js>(
+    This(collection): This<Object<'js>>,
+    query: Value<'js>,
+    body: Value<'js>,
+    options: Value<'js>,
+) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    let command = modify_command(&collection, query, body.get()?, options.clone(), false)?;
+    let mut fields: Value = get(&options, "projection")?;
+    if fields.is_undefined() {
+        fields = get(&options, "fields")?;
+    }
+    if !fields.is_undefined() {
+        command.set("fields", fields)?;
+    }
+    let sort: Value = command.get("sort")?;
+    if !sort.is_undefined() {
+        command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
+    }
+    let value: Value =
+        run::<Object>(&collection, call(&collection, "_withWriteConcern", (command, options))?, false)?.get("value")?;
+    Ok(if value.is_undefined() { Value::new_null(ctx.clone()) } else { value })
+}
+
+fn explain_modify<'js>(
+    This(collection): This<Object<'js>>,
+    query: Value<'js>,
+    body: Value<'js>,
+    options: Value<'js>,
+) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    let verbosity = explain_verbosity_value(get(&options, "explain")?)?;
+    let command = modify_command(&collection, query, body.get()?, options, true)?;
+    run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)
+}
+
+fn modify_method<'js>(
+    collection: Object<'js>,
+    filter: Value<'js>,
+    update: Option<Value<'js>>,
+    options: Value<'js>,
+    method: &str,
+) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    let replacement = method == "findOneAndReplace";
+    required(
+        ctx,
+        method,
+        &[filter.clone(), update.clone().unwrap_or_else(|| Value::new_undefined(ctx.clone()))],
+        if replacement { 2 } else { 1 },
+    )?;
+    if let Some(update) = &update {
+        check_update(update, replacement)?;
+    }
+    let options = modify_options(ctx, options)?;
+    let body = if let Some(update) = update {
+        object!(ctx; "update" => update, "new" => string_equals(&options.get("returnDocument")?, "after")?)
+    } else {
+        object!(ctx; "remove" => true)
+    };
+    let command = if truthy(&options.get("explain")?)? { "_explainFindAndModify" } else { "_findAndModify" };
+    call(&collection, command, (filter, body, options))
+}
+
+fn legacy_modify<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    required(ctx, "findAndModify", std::slice::from_ref(&options), 1)?;
+    let query: Value = get(&options, "query")?;
+    if options.is_function() || query.is_undefined() {
+        return Err(invalid(ctx, "Missing required property: \"query\""));
+    }
+    let reduced = assign(ctx, (Object::new(ctx.clone())?, options.clone()))?;
+    reduced.remove("query")?;
+    reduced.remove("update")?;
+    if truthy(&get(&options, "remove")?)? {
+        return call(&collection, "findOneAndDelete", (query, reduced));
+    }
+    let update: Value = get(&options, "update")?;
+    if !truthy(&update)? {
+        return Err(invalid(ctx, "Must specify options.update or options.remove"));
+    }
+    let method = if atomic(&update)? { "findOneAndUpdate" } else { "findOneAndReplace" };
+    call(&collection, method, (query, update, reduced))
+}
+
+fn result_class<'js>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    keys: &'static [&'static str],
+    indices: &'static [usize],
+    length: usize,
+) -> Result<()> {
+    let ctor = class(Object::new(ctx.clone())?, name, length, move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
+        let result = Object::new(ctx.clone())?;
+        for (&key, &index) in keys.iter().zip(indices) {
+            result.set(key, argument(&ctx, &args, index))?;
+        }
+        Ok::<_, Error>(result)
+    })?;
+    describe(&ctor, name, None, &[], true)?;
+    msh(ctx).set(name, ctor)
+}
+
+pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
+    let ctx = proto.ctx();
+    result_class(ctx, "InsertOneResult", &["acknowledged", "insertedId"], &[0, 1], 2)?;
+    result_class(ctx, "InsertManyResult", &["acknowledged", "insertedIds"], &[0, 1], 2)?;
+    result_class(
+        ctx,
+        "UpdateResult",
+        &["acknowledged", "insertedId", "matchedCount", "modifiedCount", "upsertedCount"],
+        &[0, 4, 1, 2, 3],
+        5,
+    )?;
+    result_class(ctx, "DeleteResult", &["acknowledged", "deletedCount"], &[0, 1], 2)?;
+    method(proto, "_writeConcern", 1, positional!(write_concern; 0))?;
+    method(proto, "_withWriteConcern", 2, positional!(with_concern; 0, 1))?;
+    method(proto, "_acknowledged", 1, positional!(acknowledged; 0))?;
+    method(proto, "insertOne", 2, positional!(insert_one; 0, 1))?;
+    method(proto, "_updateStatement", 4, positional!(update_statement; 0, 1, 2, 3))?;
+    method(proto, "_update", 4, positional!(update; 0, 1, 2, 3))?;
+    for method_name in ["updateOne", "updateMany", "replaceOne"] {
+        method(
+            proto,
+            method_name,
+            3,
+            positional!(|This(collection), filter, update, options| update_method(collection, filter, update, options, method_name); 0, 1, 2),
+        )?;
+    }
+    method(proto, "update", 3, positional!(legacy_update; 0, 1, 2))?;
+    method(proto, "_delete", 3, positional!(delete; 0, 1, 2))?;
+    method(proto, "_explainDelete", 3, positional!(explain_delete; 0, 1, 2))?;
+    method(
+        proto,
+        "deleteOne",
+        2,
+        positional!(|This(collection), filter, options| delete_method(collection, filter, options, 1); 0, 1),
+    )?;
+    method(
+        proto,
+        "deleteMany",
+        2,
+        positional!(|This(collection), filter, options| delete_method(collection, filter, options, 0); 0, 1),
+    )?;
+    method(proto, "remove", 2, positional!(remove; 0, 1))?;
+    method(proto, "_findAndModify", 3, positional!(modify; 0, 1, 2))?;
+    method(proto, "_explainFindAndModify", 3, positional!(explain_modify; 0, 1, 2))?;
+    method(
+        proto,
+        "findOneAndDelete",
+        2,
+        positional!(|This(collection), filter, options| modify_method(collection, filter, None, options, "findOneAndDelete"); 0, 1),
+    )?;
+    for method_name in ["findOneAndReplace", "findOneAndUpdate"] {
+        method(
+            proto,
+            method_name,
+            3,
+            positional!(|This(collection), filter, update, options| modify_method(collection, filter, Some(update), options, method_name); 0, 1, 2),
+        )?;
+    }
+    method(proto, "findAndModify", 1, positional!(legacy_modify; 0))
+}
