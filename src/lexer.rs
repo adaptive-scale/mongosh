@@ -7,8 +7,8 @@
 //!   declared again on a later line instead of failing with a redeclaration
 //!   error, and makes a function or class declaration the value of its line.
 //!
-//! It understands strings, template literals, comments and regex literals well
-//! enough to never mistake their contents for code.
+//! It skips literals and comments when looking for declarations and tracks
+//! delimiters for continuation prompts.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prev {
@@ -19,7 +19,7 @@ enum Prev {
     Value,
     /// Keyword after which an expression starts (`return`, `typeof`, ...).
     Keyword,
-    /// `}` -- ends a block or an object literal.
+    /// `}` ending a statement block.
     CloseBrace,
     /// `;`
     Semicolon,
@@ -28,14 +28,15 @@ enum Prev {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Open {
+enum Open<'src> {
     Paren,
     Bracket,
-    Brace,
+    Block,
+    Object,
     /// `{` opening the body of a top-level class or function declaration.
     /// Closing it ends the statement and re-states the declared name, so the
     /// declaration is also the value of the line (as it is in mongosh).
-    DeclBody,
+    DeclBody(&'src str),
     /// `${` inside a template literal.
     TemplateExpr,
 }
@@ -77,19 +78,58 @@ fn is_ident_part(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }
 
+fn is_line_terminator(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+#[derive(Default)]
+struct Trivia {
+    line_break: bool,
+    unterminated: bool,
+}
+
+fn skip_trivia(at: impl Fn(usize) -> char, end: usize, i: &mut usize) -> Trivia {
+    let mut trivia = Trivia::default();
+    while *i < end {
+        let c = at(*i);
+        if is_line_terminator(c) || c.is_whitespace() || c == '\u{feff}' {
+            trivia.line_break |= is_line_terminator(c);
+            *i += 1;
+        } else if c == '/' && at(*i + 1) == '/' {
+            while *i < end && !is_line_terminator(at(*i)) {
+                *i += 1;
+            }
+        } else if c == '/' && at(*i + 1) == '*' {
+            *i += 2;
+            while *i < end && !(at(*i) == '*' && at(*i + 1) == '/') {
+                trivia.line_break |= is_line_terminator(at(*i));
+                *i += 1;
+            }
+            if *i == end {
+                trivia.unterminated = true;
+            } else {
+                *i += 2;
+            }
+        } else {
+            break;
+        }
+    }
+    trivia
+}
+
 fn scan(src: &str) -> Scan {
-    let bytes: Vec<(usize, char)> = src.char_indices().collect();
-    let n = bytes.len();
+    let chars: Vec<(usize, char)> = src.char_indices().collect();
+    let n = chars.len();
     let at = |i: usize| -> char {
         if i < n {
-            bytes[i].1
+            chars[i].1
         } else {
             '\0'
         }
     };
     let pos = |i: usize| -> usize {
         if i < n {
-            bytes[i].0
+            chars[i].0
         } else {
             src.len()
         }
@@ -98,70 +138,39 @@ fn scan(src: &str) -> Scan {
     let mut edits = Vec::new();
     let mut stack: Vec<Open> = Vec::new();
     let mut prev = Prev::None;
-    let mut newline_before = false;
+    let mut last_punctuation = None;
     // Name of a top-level class/function declaration whose body is next.
-    let mut pending_decl: Option<String> = None;
-    let mut open_decls: Vec<String> = Vec::new();
+    let mut pending_decl = None;
     let mut after_async = false;
     let mut unterminated = false;
     let mut i = 0;
 
     // Skip a shebang line.
     if src.starts_with("#!") {
-        while i < n && at(i) != '\n' {
+        while i < n && !is_line_terminator(at(i)) {
             i += 1;
         }
     }
 
     while i < n {
+        let trivia = skip_trivia(at, n, &mut i);
+        unterminated |= trivia.unterminated;
+        if i == n {
+            break;
+        }
         let c = at(i);
-
-        if c == '\n' {
-            newline_before = true;
-            i += 1;
-            continue;
-        }
-        if c.is_whitespace() {
-            i += 1;
-            continue;
-        }
-        if c == '/' && at(i + 1) == '/' {
-            while i < n && at(i) != '\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if c == '/' && at(i + 1) == '*' {
-            i += 2;
-            let mut closed = false;
-            while i < n {
-                if at(i) == '*' && at(i + 1) == '/' {
-                    i += 2;
-                    closed = true;
-                    break;
-                }
-                if at(i) == '\n' {
-                    newline_before = true;
-                }
-                i += 1;
-            }
-            if !closed {
-                unterminated = true;
-            }
-            continue;
-        }
 
         // A statement can start here when the previous token ended one.
         let statement_start = stack.is_empty()
             && match prev {
                 Prev::None | Prev::Semicolon | Prev::CloseBrace => true,
-                Prev::Value => newline_before,
+                Prev::Value => trivia.line_break,
                 Prev::Keyword | Prev::Operator => false,
             };
 
         if c == '\'' || c == '"' {
             i += 1;
-            while i < n && at(i) != c && at(i) != '\n' {
+            while i < n && at(i) != c && !is_line_terminator(at(i)) {
                 if at(i) == '\\' {
                     i += 1;
                 }
@@ -169,7 +178,6 @@ fn scan(src: &str) -> Scan {
             }
             i += 1;
             prev = Prev::Value;
-            newline_before = false;
             continue;
         }
 
@@ -177,7 +185,6 @@ fn scan(src: &str) -> Scan {
             i += 1;
             i = scan_template(&at, n, i, &mut stack, &mut unterminated);
             prev = Prev::Value;
-            newline_before = false;
             continue;
         }
 
@@ -187,7 +194,7 @@ fn scan(src: &str) -> Scan {
             if regex_allowed {
                 i += 1;
                 let mut in_class = false;
-                while i < n && at(i) != '\n' {
+                while i < n && !is_line_terminator(at(i)) {
                     match at(i) {
                         '\\' => i += 1,
                         '[' => in_class = true,
@@ -202,7 +209,6 @@ fn scan(src: &str) -> Scan {
                     i += 1;
                 }
                 prev = Prev::Value;
-                newline_before = false;
                 continue;
             }
         }
@@ -212,26 +218,23 @@ fn scan(src: &str) -> Scan {
             while i < n && is_ident_part(at(i)) {
                 i += 1;
             }
-            let word: String = bytes[start..i].iter().map(|(_, ch)| *ch).collect();
-            let after_dot = start > 0 && at(start - 1) == '.';
+            let word = &src[pos(start)..pos(i)];
+            let after_dot = prev == Prev::Operator && last_punctuation == Some('.');
 
             let declares = (statement_start || after_async) && !after_dot;
             after_async = false;
-            if declares {
-                // What follows the keyword decides whether it declares a name.
+            if declares && matches!(word, "const" | "let" | "class" | "async" | "function") {
                 let mut j = i;
-                while j < n && at(j).is_whitespace() {
-                    j += 1;
-                }
+                let lookahead = skip_trivia(at, n, &mut j);
                 let next = at(j);
-                let name_at = |mut k: usize| -> String {
+                let name_at = |mut k: usize| {
                     let from = k;
                     while k < n && is_ident_part(at(k)) {
                         k += 1;
                     }
-                    bytes[from..k].iter().map(|(_, ch)| *ch).collect()
+                    &src[pos(from)..pos(k)]
                 };
-                match word.as_str() {
+                match word {
                     "const" => {
                         edits.push(Edit { start: pos(start), end: pos(i), text: "var".into() });
                     }
@@ -245,7 +248,7 @@ fn scan(src: &str) -> Scan {
                             pending_decl = Some(name);
                         }
                     }
-                    "async" if is_ident_start(next) && name_at(j) == "function" => {
+                    "async" if !lookahead.line_break && name_at(j) == "function" => {
                         after_async = true;
                     }
                     "function" => {
@@ -253,9 +256,7 @@ fn scan(src: &str) -> Scan {
                         let mut k = j;
                         if at(k) == '*' {
                             k += 1;
-                            while k < n && at(k).is_whitespace() {
-                                k += 1;
-                            }
+                            skip_trivia(at, n, &mut k);
                         }
                         if is_ident_start(at(k)) {
                             pending_decl = Some(name_at(k));
@@ -265,8 +266,7 @@ fn scan(src: &str) -> Scan {
                 }
             }
 
-            prev = if !after_dot && EXPRESSION_KEYWORDS.contains(&word.as_str()) { Prev::Keyword } else { Prev::Value };
-            newline_before = false;
+            prev = if !after_dot && EXPRESSION_KEYWORDS.contains(&word) { Prev::Keyword } else { Prev::Value };
             continue;
         }
 
@@ -281,7 +281,6 @@ fn scan(src: &str) -> Scan {
                 i += 1;
             }
             prev = Prev::Value;
-            newline_before = false;
             continue;
         }
 
@@ -295,16 +294,18 @@ fn scan(src: &str) -> Scan {
                 prev = Prev::Operator;
             }
             '{' => {
-                match pending_decl.take() {
-                    Some(name) if stack.is_empty() => {
-                        open_decls.push(name);
-                        stack.push(Open::DeclBody);
+                let declaration = stack.is_empty().then(|| pending_decl.take()).flatten();
+                let opening = match declaration {
+                    Some(name) => Open::DeclBody(name),
+                    None if prev == Prev::Operator
+                        && (matches!(last_punctuation, Some('=' | '(' | '[' | ','))
+                            || (last_punctuation == Some(':') && stack.last() == Some(&Open::Object))) =>
+                    {
+                        Open::Object
                     }
-                    other => {
-                        pending_decl = other;
-                        stack.push(Open::Brace);
-                    }
-                }
+                    None => Open::Block,
+                };
+                stack.push(opening);
                 prev = Prev::Operator;
             }
             ')' | ']' => {
@@ -316,16 +317,15 @@ fn scan(src: &str) -> Scan {
                     i += 1;
                     i = scan_template(&at, n, i, &mut stack, &mut unterminated);
                     prev = Prev::Value;
-                    newline_before = false;
                     continue;
                 }
-                Some(Open::DeclBody) => {
+                Some(Open::DeclBody(name)) => {
                     // End the statement so the next line cannot be parsed as
                     // a call on it, then name the declaration as its value.
-                    let name = open_decls.pop().unwrap_or_default();
                     edits.push(Edit { start: pos(i + 1), end: pos(i + 1), text: format!(";{name};") });
                     prev = Prev::Semicolon;
                 }
+                Some(Open::Object) => prev = Prev::Value,
                 _ => prev = Prev::CloseBrace,
             },
             ';' => prev = Prev::Semicolon,
@@ -337,11 +337,16 @@ fn scan(src: &str) -> Scan {
             }
             _ => prev = Prev::Operator,
         }
-        newline_before = false;
+        last_punctuation = Some(c);
         i += 1;
     }
 
-    let dangling_operator = prev == Prev::Operator && stack.is_empty() && ends_with_dangling_operator(src);
+    let dangling_operator = prev == Prev::Operator
+        && stack.is_empty()
+        && matches!(
+            last_punctuation,
+            Some('.' | ',' | '=' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?' | ':' | '!' | '~')
+        );
     Scan { edits, incomplete: unterminated || !stack.is_empty() || dangling_operator }
 }
 
@@ -352,7 +357,7 @@ fn scan_template(
     at: &dyn Fn(usize) -> char,
     n: usize,
     mut i: usize,
-    stack: &mut Vec<Open>,
+    stack: &mut Vec<Open<'_>>,
     unterminated: &mut bool,
 ) -> usize {
     while i < n {
@@ -370,15 +375,6 @@ fn scan_template(
     i
 }
 
-/// True when the code ends with an operator that needs a right-hand side,
-/// e.g. `db.coll.find().` or `x = 1 +`.
-fn ends_with_dangling_operator(src: &str) -> bool {
-    let trimmed = src.trim_end();
-    const DANGLING: &[&str] =
-        &[".", ",", "=", "+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "?", ":", "!", "~", "=>"];
-    DANGLING.iter().any(|op| trimmed.ends_with(op))
-}
-
 /// Does this input need more lines before it can be evaluated?
 pub fn is_incomplete(src: &str) -> bool {
     scan(src).incomplete
@@ -386,11 +382,10 @@ pub fn is_incomplete(src: &str) -> bool {
 
 /// Rewrite top-level lexical declarations to `var` bindings.
 pub fn rewrite_toplevel(src: &str) -> String {
-    let mut edits = scan(src).edits;
+    let edits = scan(src).edits;
     if edits.is_empty() {
         return src.to_string();
     }
-    edits.sort_by_key(|e| e.start);
     let mut out = String::with_capacity(src.len() + 16);
     let mut cursor = 0;
     for edit in edits {
@@ -451,6 +446,31 @@ mod tests {
         assert_eq!(rewrite_toplevel("x = function () {}"), "x = function () {}");
         assert_eq!(rewrite_toplevel("(function f() {})()"), "(function f() {})()");
         assert_eq!(rewrite_toplevel("function f() { function g() {} }"), "function f() { function g() {} };f;");
+    }
+
+    #[test]
+    fn declaration_lookahead_skips_comments() {
+        assert_eq!(
+            rewrite_toplevel("let /* binding */ value = 1; function* /* name */ gen() {}"),
+            "var /* binding */ value = 1; function* /* name */ gen() {};gen;"
+        );
+        assert_eq!(
+            rewrite_toplevel("async /* declaration */ function f() {}\rlet x = 1"),
+            "async /* declaration */ function f() {};f;\rvar x = 1"
+        );
+    }
+
+    #[test]
+    fn slash_after_an_object_is_division() {
+        assert_eq!(rewrite_toplevel("const quotient = {} / 2; let count = 1"), "var quotient = {} / 2; var count = 1");
+        assert_eq!(rewrite_toplevel("{ f() } /let = [1]/; const count = 1"), "{ f() } /let = [1]/; var count = 1");
+    }
+
+    #[test]
+    fn detects_continuations_before_trailing_comments() {
+        assert!(is_incomplete("let n = // choose a value"));
+        assert!(is_incomplete("db.items. /* choose a method */"));
+        assert!(!is_incomplete("let n = 1 // comment ending with +"));
     }
 
     #[test]
