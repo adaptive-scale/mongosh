@@ -326,7 +326,7 @@ fn parse_command_opts<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, value: &Value<'js>)
 // --------------------------------------------------------------------
 
 /// connect(uri, { serverApi }) -> { id, hosts, defaultDatabase }
-fn connect<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn connect<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let uri = arg_string(&ctx, &args, 0, "connection string")?;
     // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
@@ -383,7 +383,7 @@ fn connect<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
 }
 
 /// clientClose(clientId)
-fn client_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn client_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let id = arg_u32(&ctx, &args, 0, "client")?;
     let client = STATE.with(|s| s.borrow_mut().clients.remove(&id));
     if let Some(client) = client {
@@ -393,7 +393,7 @@ fn client_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'j
 }
 
 /// runCommand(clientId, dbName, command, { session, readPreference }) -> reply
-fn run_command<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn run_command<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let client = client_for(&ctx, arg_u32(&ctx, &args, 0, "client")?)?;
     let db = client.database(&arg_string(&ctx, &args, 1, "database name")?);
@@ -584,7 +584,7 @@ fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::cli::ConnString) -> JsR
 ///
 /// Applies the same rules as the command line to a db address or URI, for
 /// `new Mongo(...)` and `connect(...)`.
-fn normalize_uri<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn normalize_uri<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let address = arg_string(&ctx, &args, 0, "connection string")?;
     let cli =
         crate::cli::Cli { connection: if address.is_empty() { None } else { Some(address) }, ..Default::default() };
@@ -601,7 +601,7 @@ fn normalize_uri<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'
 /// withCredentials(uri, username, password, authSource, authMechanism)
 ///
 /// A string sets the value, null clears it, undefined leaves it alone.
-fn with_credentials<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn with_credentials<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let uri = arg_string(&ctx, &args, 0, "connection string")?;
     let mut conn = crate::cli::ConnString::parse(&uri).map_err(|m| Exception::throw_message(&ctx, &m))?;
     let text = |i: usize| -> JsResult<Option<Option<String>>> {
@@ -669,7 +669,7 @@ fn parse_transaction_options<'js>(
 }
 
 /// sessionStart(clientId, { causalConsistency, snapshot, defaultTransactionOptions }) -> { handle, id }
-fn session_start<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn session_start<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let client = client_for(&ctx, arg_u32(&ctx, &args, 0, "client")?)?;
     let mut options = SessionOptions::default();
@@ -695,7 +695,7 @@ fn session_start<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'
 }
 
 /// sessionEnd(handle)
-fn session_end<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn session_end<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let handle = arg_u32(&ctx, &args, 0, "session")?;
     let session = STATE.with(|s| s.borrow_mut().sessions.remove(&handle));
     let _guard = runtime().enter();
@@ -704,7 +704,7 @@ fn session_end<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js
 }
 
 /// sessionTransaction(handle, "start" | "commit" | "abort", options)
-fn session_transaction<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn session_transaction<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let handle = arg_u32(&ctx, &args, 0, "session")?;
     let op = arg_string(&ctx, &args, 1, "operation")?;
@@ -726,7 +726,7 @@ fn session_transaction<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<V
 }
 
 /// sessionState(handle) -> { clusterTime, operationTime }
-fn session_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn session_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let handle = arg_u32(&ctx, &args, 0, "session")?;
     let out = Object::new(ctx.clone())?;
@@ -749,7 +749,7 @@ fn session_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'
 }
 
 /// sessionAdvance(handle, clusterTime | null, operationTime | null)
-fn session_advance<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn session_advance<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let handle = arg_u32(&ctx, &args, 0, "session")?;
     let cluster_time = arg(&ctx, &args, 1);
@@ -932,19 +932,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
         };
     }
     def! {
-        "connect" => connect,
-        "normalizeUri" => normalize_uri,
-        "withCredentials" => with_credentials,
-        "clientClose" => client_close,
-        "runCommand" => run_command,
         "cursorOpen" => cursor_open,
         "cursorMore" => cursor_more,
         "cursorClose" => cursor_close,
-        "sessionStart" => session_start,
-        "sessionEnd" => session_end,
-        "sessionTransaction" => session_transaction,
-        "sessionState" => session_state,
-        "sessionAdvance" => session_advance,
         "bsonSize" => bson_size,
         "bsonRoundTrip" => bson_round_trip,
         "write" => write,

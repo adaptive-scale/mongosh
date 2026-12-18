@@ -14,7 +14,7 @@ use crate::{
 pub mod config;
 pub mod interactive;
 pub mod output;
-mod show;
+pub(crate) mod show;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
 
@@ -45,7 +45,7 @@ pub fn require_mongo(ctx: Ctx<'_>) -> Result<Object<'_>> {
     get_db(ctx)?.get("_mongo")
 }
 
-fn set_current_db<'js>(ctx: Ctx<'js>, db: Object<'js>) -> Result<()> {
+pub(crate) fn set_current_db<'js>(ctx: Ctx<'js>, db: Object<'js>) -> Result<()> {
     let internals = msh(&ctx);
     internals.set("currentDb", db.clone())?;
     let rs: Constructor = internals.get("ReplicaSet")?;
@@ -216,7 +216,7 @@ fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
     call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))
 }
 
-fn js_type(value: &Value<'_>) -> &'static str {
+pub(crate) fn js_type(value: &Value<'_>) -> &'static str {
     if value.is_number() {
         "number"
     } else if value.is_function() {
@@ -225,6 +225,8 @@ fn js_type(value: &Value<'_>) -> &'static str {
         "object"
     } else if value.is_bool() {
         "boolean"
+    } else if value.is_big_int() {
+        "bigint"
     } else {
         value.type_name()
     }

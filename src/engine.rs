@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use rquickjs::{context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
 
-use crate::{bson_bindings, ejson, errors, help, lexer, native, replica_set, sharding, shell, shell_core, timers};
+use crate::{
+    bson_bindings, ejson, errors, help, lexer, mongo, native, replica_set, session, sharding, shell, shell_core, timers,
+};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
@@ -14,7 +16,6 @@ const SOURCES: &[(&str, &str)] = &[
     ("mongo-sh:cursor", include_str!("js/cursor.js")),
     ("mongo-sh:collection", include_str!("js/collection.js")),
     ("mongo-sh:database", include_str!("js/database.js")),
-    ("mongo-sh:mongo", include_str!("js/mongo.js")),
 ];
 
 /// JS call depth is bounded by this much native stack. The engine runs on a
@@ -42,6 +43,8 @@ impl Engine {
             ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
             errors::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize errors: {e}"))?;
             help::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize help: {e}"))?;
+            session::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sessions: {e}"))?;
+            mongo::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize Mongo: {e}"))?;
             for &(name, source) in SOURCES {
                 load_source(&ctx, name, source)?;
             }
