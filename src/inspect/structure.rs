@@ -5,6 +5,8 @@ use rquickjs::{promise::PromiseState, Constructor, TypedArray, Value};
 
 use super::*;
 
+use crate::js::instance_of;
+
 struct Shape<'js> {
     keys: Vec<Value<'js>>,
     open: String,
@@ -56,17 +58,6 @@ fn object_tag(obj: &Object<'_>) -> Result<String> {
     method_on(obj, "Object", "toString")?.call((This(obj.clone()),))
 }
 
-fn is_instance<'js>(obj: &Object<'js>, constructor: &Object<'js>) -> Result<bool> {
-    // JS_IsInstanceOf can report an exception from a user-defined hasInstance.
-    let result =
-        unsafe { rquickjs::qjs::JS_IsInstanceOf(obj.ctx().as_raw().as_ptr(), obj.as_raw(), constructor.as_raw()) };
-    if result < 0 {
-        Err(Error::Exception)
-    } else {
-        Ok(result != 0)
-    }
-}
-
 fn captured<'js>(obj: &Object<'js>, key: &str) -> Result<Function<'js>> {
     msh(obj.ctx()).get::<_, Object>("inspectIntrinsics")?.get(key)
 }
@@ -109,7 +100,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
                     .map(|name| name.to_string().map(|name| !name.is_empty()))
                     .transpose()?
                     .unwrap_or(true)
-                    && quiet(ctx, is_instance(obj, constructor))?.unwrap_or(false)
+                    && quiet(ctx, instance_of(obj, constructor))?.unwrap_or(false)
                 {
                     return Ok(Some(js_text(name)?));
                 }
@@ -349,7 +340,7 @@ impl<'js> Inspector<'js> {
             if keys.is_empty() {
                 return Ok(Display::Complete(base));
             }
-        } else if is_instance(value, &self.ctx.globals().get("Error")?)? || object_tag(value)? == "[object Error]" {
+        } else if instance_of(value, &self.ctx.globals().get("Error")?)? || object_tag(value)? == "[object Error]" {
             base = error_base(value, self.indentation, &mut keys)?;
             if keys.is_empty() {
                 return Ok(Display::Complete(base));
@@ -358,7 +349,7 @@ impl<'js> Inspector<'js> {
             contents = Contents::ArrayBuffer;
             open = format!("{}{{", prefix(constructor, tag, "ArrayBuffer", ""));
             keys.insert(0, "byteLength".into_js(&self.ctx)?);
-        } else if is_instance(value, &self.ctx.globals().get("Promise")?)? {
+        } else if instance_of(value, &self.ctx.globals().get("Promise")?)? {
             contents = Contents::Promise;
             open = format!("{}{{", prefix(constructor, tag, "Promise", ""));
         } else if weak_collection(value, "WeakSet")? {
@@ -427,7 +418,7 @@ impl<'js> Inspector<'js> {
             Err(Error::Exception) => {
                 let error = self.ctx.catch();
                 let range: Object = self.ctx.globals().get("RangeError")?;
-                let is_range = error.as_object().map(|obj| is_instance(obj, &range)).transpose()?.unwrap_or(false);
+                let is_range = error.as_object().map(|obj| instance_of(obj, &range)).transpose()?.unwrap_or(false);
                 let stack_error = if let Some(error) = error.as_object() {
                     js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack")
                 } else {

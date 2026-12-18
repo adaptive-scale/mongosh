@@ -39,7 +39,7 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = explain.ctx();
     let (pipeline, options) = reads::pipeline_options(ctx, args)?;
     let options = match options.as_object() {
-        Some(options) => without(ctx, options, &["explain"])?,
+        Some(options) => without(options, &["explain"])?,
         None => assign(ctx, (Object::new(ctx.clone())?, options))?,
     };
     let collection = owner(&explain)?;

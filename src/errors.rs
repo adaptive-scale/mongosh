@@ -7,6 +7,7 @@ use rquickjs::{
 };
 
 use crate::engine::msh;
+use crate::js::argument;
 
 macro_rules! regex {
     ($pattern:literal) => {{
@@ -25,10 +26,6 @@ enum Fields {
     Driver,
     Server,
     BulkWrite,
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
 }
 
 fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, fields: Fields) -> Result<Object<'js>> {

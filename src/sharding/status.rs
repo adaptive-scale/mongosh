@@ -7,6 +7,7 @@ use rquickjs::{
 };
 
 use super::{call, invalid_input};
+use crate::js::object;
 use crate::{convert::Conv, engine::msh};
 
 fn document<'js>(ctx: &Ctx<'js>, doc: Document) -> Result<Value<'js>> {

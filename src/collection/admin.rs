@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::js::typeof_name;
+
 fn drop_collection<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<bool> {
     let ctx = collection.ctx();
     let command =
@@ -240,26 +242,6 @@ fn aggregated_stats<'js>(This(collection): This<Object<'js>>, scale: Value<'js>)
     result.set("nindexes", nindexes.unwrap_or(0.0))?;
     result.set("scaleFactor", scale)?;
     Ok(result)
-}
-
-fn typeof_name(value: &Value<'_>) -> &'static str {
-    if value.is_function() {
-        "function"
-    } else if value.is_number() {
-        "number"
-    } else if value.is_bool() {
-        "boolean"
-    } else if value.is_big_int() {
-        "bigint"
-    } else if value.is_symbol() {
-        "symbol"
-    } else if value.is_string() {
-        "string"
-    } else if value.is_undefined() {
-        "undefined"
-    } else {
-        "object"
-    }
 }
 
 fn stats<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Object<'js>> {

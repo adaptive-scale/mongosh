@@ -7,6 +7,7 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, command_result, mongo, thrown, truthy};
+use crate::js::object;
 use crate::{engine::msh, sharding};
 
 fn endpoint<'js>(oplog: &Object<'js>, direction: i32) -> Result<Option<Object<'js>>> {

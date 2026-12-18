@@ -10,6 +10,7 @@ use super::{
     argument, assert_number, call, describe_cursor, format_sort, new_abstract, open_batch, set_defined, thrown, truthy,
 };
 use crate::engine::msh;
+use crate::js::object;
 
 const FIND_OPTIONS: &[&str] = &[
     "sort",

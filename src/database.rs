@@ -1,33 +1,18 @@
 //! Database objects and dynamic collection properties.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, Rest, This},
-    object::{Accessor, Filter, Property},
+    function::{Rest, This},
+    object::{Accessor, Property},
     proxy::{ProxyHandler, ProxyProperty, ProxyReceiver, ProxyTarget},
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, Object, Proxy, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Proxy, Result, Symbol, Value,
 };
 
+use crate::js::{argument, assign, call, object, pick, truthy, without};
 use crate::{bson_bindings, engine::msh, errors, help};
-
-macro_rules! object {
-    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
-        let object = Object::new($ctx.clone())?;
-        $(object.set($key, $value)?;)*
-        object
-    }};
-}
 
 mod admin;
 mod replication;
 mod users_roles;
-
-pub(crate) fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
-
-pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize) -> Result<()> {
     for index in 0..count {
@@ -51,38 +36,6 @@ fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
 
 fn runtime_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
     thrown(ctx, "MongoshRuntimeError", message, "COMMON-10004")
-}
-
-pub(crate) fn truthy(value: &Value<'_>) -> Result<bool> {
-    Ok(value.get::<Coerced<bool>>()?.0)
-}
-
-pub(crate) fn assign<'js, A: IntoArgs<'js>>(ctx: &Ctx<'js>, args: A) -> Result<Object<'js>> {
-    call(&ctx.globals().get("Object")?, "assign", args)
-}
-
-pub(crate) fn without<'js>(ctx: &Ctx<'js>, input: &Object<'js>, names: &[&str]) -> Result<Object<'js>> {
-    let result = Object::new(ctx.clone())?;
-    for entry in input.own_props::<Atom, Value>(Filter::new().string().symbol().enum_only()) {
-        let (key, value) = entry?;
-        if !key.to_value()?.is_string() || !names.contains(&key.to_string()?.as_str()) {
-            result.prop(key, Property::from(value).writable().enumerable().configurable())?;
-        }
-    }
-    Ok(result)
-}
-
-pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Result<Object<'js>> {
-    let result = Object::new(ctx.clone())?;
-    if let Some(input) = input.as_object().filter(|_| !input.is_function()) {
-        for name in names {
-            let value: Value = input.get(*name)?;
-            if !value.is_undefined() {
-                result.set(*name, value)?;
-            }
-        }
-    }
-    Ok(result)
 }
 
 fn mongo<'js>(db: &Object<'js>) -> Result<Object<'js>> {
@@ -370,7 +323,7 @@ fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         (pipeline, Object::new(ctx.clone())?)
     };
     let explain: Value = options.get("explain")?;
-    let rest = without(ctx, &options, &["explain"])?;
+    let rest = without(&options, &["explain"])?;
     let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
     let cursor: Object =
         ctor.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, Value::new_null(ctx.clone()), pipeline, rest))?;

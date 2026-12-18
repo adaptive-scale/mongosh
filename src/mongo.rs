@@ -3,38 +3,15 @@
 use std::collections::HashMap;
 
 use rquickjs::{
-    function::{Flat, IntoArgs, Rest, This},
+    function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
 };
 
+use crate::js::{argument, assign, call, object, truthy};
 use crate::{engine::msh, errors, help, native, shell};
 
-macro_rules! object {
-    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
-        let object = Object::new($ctx.clone())?;
-        $(object.set($key, $value)?;)*
-        object
-    }};
-}
-
 mod bulk;
-
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
-
-fn truthy(value: &Value<'_>) -> Result<bool> {
-    Ok(value.get::<Coerced<bool>>()?.0)
-}
-
-fn assign<'js, A: IntoArgs<'js>>(ctx: &Ctx<'js>, args: A) -> Result<Object<'js>> {
-    call(&ctx.globals().get("Object")?, "assign", args)
-}
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
@@ -76,7 +53,7 @@ fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Resu
             "MongoshInvalidInputError",
             format!(
                 "Argument at position 0 must be of type string, got {} instead (Mongo.{method})",
-                shell::js_type(&name)
+                crate::js::typeof_name(&name)
             ),
         ))
     }

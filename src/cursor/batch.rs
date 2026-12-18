@@ -7,6 +7,7 @@ use rquickjs::{
 };
 
 use super::{argument, call, truthy};
+use crate::js::object;
 use crate::{bson_bindings, engine::msh, native};
 
 fn new_batch<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

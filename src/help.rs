@@ -222,19 +222,6 @@ fn compact(object: Object<'_>) -> Result<Object<'_>> {
     Ok(out)
 }
 
-fn pick<'js>(ctx: Ctx<'js>, options: Value<'js>, keys: Array<'js>) -> Result<Object<'js>> {
-    let out = Object::new(ctx)?;
-    if let Some(options) = options.as_object().filter(|_| !options.is_function()) {
-        for key in keys.iter::<Value>() {
-            let key = Atom::from_value(options.ctx().clone(), &key?)?;
-            if !options.get::<_, Value>(key.clone())?.is_undefined() {
-                out.set(key.clone(), options.get::<_, Value>(key)?)?;
-            }
-        }
-    }
-    Ok(out)
-}
-
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     let internals = msh(ctx);
@@ -268,7 +255,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "typeOf" => shell_type,
         "required" => required,
         "compact" => compact,
-        "pick" => pick,
     }
     let classes: Object = internals.get("bsonClasses")?;
     for entry in classes.props::<String, Object>() {

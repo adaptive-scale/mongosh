@@ -7,7 +7,7 @@ use rquickjs::{
 };
 
 use super::{argument, call, shell_error};
-use crate::{engine::msh, help, shell_core::strict_equal};
+use crate::{engine::msh, help, js::strict_equal};
 
 fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")

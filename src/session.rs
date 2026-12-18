@@ -1,22 +1,15 @@
 //! MongoDB client sessions and shell transaction callbacks.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, Rest, This},
+    function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Symbol, Value,
 };
 
+use crate::js::{argument, call, pick};
 use crate::{engine::msh, errors, help, native};
 
 const RETRY_WINDOW_MS: f64 = 120_000.0;
-
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
@@ -50,13 +43,9 @@ fn new_session<'js>(
 ) -> Result<Object<'js>> {
     let mongo: Object = required(&ctx, &args, "constructor")?.get()?;
     let options = argument(&ctx, &args, 1);
-    let allowed = Array::new(ctx.clone())?;
-    for (index, key) in ["causalConsistency", "snapshot", "defaultTransactionOptions"].into_iter().enumerate() {
-        allowed.set(index, key)?;
-    }
-    let pick: Function = msh(&ctx).get("pick")?;
-    let opts: Value = pick.call((options.clone(), allowed))?;
-    let started: Object = native::session_start(ctx.clone(), Rest(vec![mongo.get("_clientId")?, opts]))?.get()?;
+    let opts = pick(&ctx, options.clone(), &["causalConsistency", "snapshot", "defaultTransactionOptions"])?;
+    let started: Object =
+        native::session_start(ctx.clone(), Rest(vec![mongo.get("_clientId")?, opts.into_value()]))?.get()?;
     let session = Object::new(ctx.clone())?;
     // The constructor records the session on the client, so install the
     // prototype before publishing it through the client's session list.

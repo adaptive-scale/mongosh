@@ -1,0 +1,130 @@
+//! Operations shared by the shell bindings at the QuickJS boundary.
+
+use rquickjs::{
+    function::{Flat, IntoArgs, This},
+    object::Property,
+    qjs, Array, Atom, Coerced, Ctx, Error, FromJs, Function, Object, Result, Value,
+};
+
+/// Build an object in property insertion order.
+macro_rules! object {
+    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
+        let object = ::rquickjs::Object::new($ctx.clone())?;
+        $(object.set($key, $value)?;)*
+        object
+    }};
+}
+pub(crate) use object;
+
+pub(crate) fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
+    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
+}
+
+pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
+    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
+}
+
+pub(crate) fn truthy(value: &Value<'_>) -> Result<bool> {
+    Ok(value.get::<Coerced<bool>>()?.0)
+}
+
+pub(crate) fn nullish(value: &Value<'_>) -> bool {
+    value.is_null() || value.is_undefined()
+}
+
+pub(crate) fn typeof_name(value: &Value<'_>) -> &'static str {
+    if value.is_number() {
+        "number"
+    } else if value.is_function() {
+        "function"
+    } else if value.is_object() || value.is_null() {
+        "object"
+    } else if value.is_bool() {
+        "boolean"
+    } else if value.is_big_int() {
+        "bigint"
+    } else {
+        value.type_name()
+    }
+}
+
+pub(crate) fn strict_equal<'js>(left: &Value<'js>, right: &Value<'js>) -> bool {
+    // Rust Value equality compares handles. QuickJS compares string and
+    // number values while retaining identity comparisons for JS objects.
+    unsafe { qjs::JS_IsStrictEqual(left.ctx().as_raw().as_ptr(), left.as_raw(), right.as_raw()) }
+}
+
+pub(crate) fn instance_of<'js>(value: &Object<'js>, class: &Object<'js>) -> Result<bool> {
+    // Both handles belong to this context. QuickJS leaves an exception
+    // pending when Symbol.hasInstance throws.
+    let result = unsafe { qjs::JS_IsInstanceOf(value.ctx().as_raw().as_ptr(), value.as_raw(), class.as_raw()) };
+    if result < 0 {
+        Err(Error::Exception)
+    } else {
+        Ok(result != 0)
+    }
+}
+
+pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Object<'js>> {
+    call(&ctx.globals().get("Object")?, "assign", args)
+}
+
+/// Copy the defined values of the specified options, reading each getter once.
+pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Result<Object<'js>> {
+    let output = Object::new(ctx.clone())?;
+    if let Some(input) = input.as_object().filter(|_| !input.is_function()) {
+        for &name in names {
+            let value: Value = input.get(name)?;
+            if !value.is_undefined() {
+                output.set(name, value)?;
+            }
+        }
+    }
+    Ok(output)
+}
+
+/// Implement object rest using real property keys, including symbols.
+pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object<'js>> {
+    let ctx = input.ctx();
+    let output = Object::new(ctx.clone())?;
+    let object: Object = ctx.globals().get("Object")?;
+    let prototype: Object = object.get("prototype")?;
+    let enumerable: Function = prototype.get("propertyIsEnumerable")?;
+    let keys: Array = call(&ctx.globals().get("Reflect")?, "ownKeys", (input.clone(),))?;
+    for key in keys.iter::<Value>() {
+        let key = key?;
+        if key.as_string().and_then(|key| key.to_string().ok()).is_some_and(|key| names.contains(&key.as_str())) {
+            continue;
+        }
+        if enumerable.call::<_, bool>((This(input.clone()), key.clone()))? {
+            let key = Atom::from_value(ctx.clone(), &key)?;
+            let value = input.get::<_, Value>(key.clone())?;
+            output.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        }
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rquickjs::{Context, Runtime};
+
+    #[test]
+    fn object_rest_preserves_symbols_even_when_their_description_is_excluded() {
+        let runtime = Runtime::new().unwrap();
+        let context = Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let source: Object = ctx
+                .eval("({ get explain() { throw 'excluded'; }, [Symbol.for('explain')]: 3, ['__proto__']: 5 })")
+                .unwrap();
+            let rest = without(&source, &["explain"]).unwrap();
+            ctx.globals().set("rest", rest).unwrap();
+            assert!(ctx
+                .eval::<bool, _>(
+                    "rest[Symbol.for('explain')] === 3 && rest.__proto__ === 5 && !Object.hasOwn(rest, 'explain')"
+                )
+                .unwrap());
+        });
+    }
+}

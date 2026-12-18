@@ -1,38 +1,19 @@
 //! Cursor state, iteration, and sort option normalization.
 
 use rquickjs::{
-    function::{Flat, FuncArg, IntoArgs, IntoJsFunc, Rest, This},
+    function::{FuncArg, IntoJsFunc, Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
 };
 
+use crate::js::{argument, call, object, truthy};
 use crate::{engine::msh, errors, help};
-
-macro_rules! object {
-    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
-        let object = Object::new($ctx.clone())?;
-        $(object.set($key, $value)?;)*
-        object
-    }};
-}
 
 mod aggregation;
 mod batch;
 mod change_stream;
 mod find;
 mod iterator;
-
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
-
-fn truthy(value: &Value<'_>) -> Result<bool> {
-    Ok(value.get::<Coerced<bool>>()?.0)
-}
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();

@@ -1,26 +1,15 @@
 //! Sharded cluster administration bindings for the shell's `sh` object.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, Opt, Rest, This},
+    function::{Opt, Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
 };
 
+use crate::js::{argument, call, object};
 use crate::{engine::msh, errors, help, native};
 
-macro_rules! object {
-    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
-        let object = Object::new($ctx.clone())?;
-        $(object.set($key, $value)?;)*
-        object
-    }};
-}
-
 mod status;
-
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
 
 fn database<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
     shard.get("_database")
@@ -28,10 +17,6 @@ fn database<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
 
 fn mongo<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
     database(shard)?.get("_mongo")
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
 }
 
 fn invalid_input(ctx: &Ctx<'_>, message: String, code: &str) -> Error {

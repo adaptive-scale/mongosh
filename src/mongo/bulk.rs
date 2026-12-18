@@ -6,7 +6,8 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, json_string, required, thrown, truthy};
-use crate::{bson_bindings, errors, shell_core::strict_equal};
+use crate::js::object;
+use crate::{bson_bindings, errors, js::strict_equal};
 
 fn pick<'js>(model: &Object<'js>, fields: &[&str]) -> Result<Object<'js>> {
     let result = Object::new(model.ctx().clone())?;

@@ -7,7 +7,8 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, invalid, mongo, required, thrown, truthy, without, write};
-use crate::{native, shell_core::strict_equal};
+use crate::js::object;
+use crate::{js::strict_equal, native};
 
 fn create_principal<'js>(
     db: Object<'js>,
@@ -34,7 +35,7 @@ fn create_principal<'js>(
         return Err(invalid(ctx, format!("Cannot set {method} field in helper method")));
     }
     let command =
-        assign(ctx, (object!(ctx; method => principal.get::<_, Value>(kind)?), without(ctx, &principal, &[kind])?))?;
+        assign(ctx, (object!(ctx; method => principal.get::<_, Value>(kind)?), without(&principal, &[kind])?))?;
     write(&db, command, argument(ctx, &args, 1))
 }
 

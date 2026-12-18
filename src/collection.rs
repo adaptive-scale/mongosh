@@ -7,18 +7,10 @@ use rquickjs::{
 };
 
 use crate::{
-    database::{argument, assign, call, pick, truthy, without},
     engine::msh,
     errors, help,
+    js::{argument, assign, call, object, pick, truthy, without},
 };
-
-macro_rules! object {
-    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
-        let object = Object::new($ctx.clone())?;
-        $(object.set($key, $value)?;)*
-        object
-    }};
-}
 
 // JavaScript methods receive undefined for omitted positional arguments.
 macro_rules! positional {

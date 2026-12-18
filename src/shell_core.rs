@@ -12,12 +12,6 @@ use rquickjs::{
 
 use crate::{engine::msh, native};
 
-pub(crate) fn strict_equal<'js>(left: &Value<'js>, right: &Value<'js>) -> bool {
-    // Rust Value equality compares handles. QuickJS compares string and
-    // number values while retaining identity comparisons for JS objects.
-    unsafe { rquickjs::qjs::JS_IsStrictEqual(left.ctx().as_raw().as_ptr(), left.as_raw(), right.as_raw()) }
-}
-
 fn js_string<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> Result<JsString<'js>> {
     let string: Function = ctx.globals().get("String")?;
     string.call((value.unwrap_or_else(|| Value::new_undefined(ctx.clone())),))

@@ -1,11 +1,12 @@
 //! Shell commands, active database state, and script loading.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, Rest, This},
+    function::Rest,
     object::{Accessor, Property},
-    Array, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
+use crate::js::{argument, call, typeof_name};
 use crate::{
     engine::{self, msh},
     errors, help, native,
@@ -17,14 +18,6 @@ pub mod output;
 pub(crate) mod show;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
-
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
 
 fn shell_error(ctx: &Ctx<'_>, message: &str, code: &str) -> Error {
     match errors::construct(ctx, "MongoshInvalidInputError", (message, code)) {
@@ -200,7 +193,7 @@ fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
         return Err(shell_error(&ctx, "Missing required argument at position 0 (connect)", "COMMON-10001"));
     }
     if !uri.is_string() {
-        let kind = js_type(&uri);
+        let kind = typeof_name(&uri);
         let message = format!("Argument at position 0 must be of type string, got {kind} instead (connect)");
         return Err(shell_error(&ctx, &message, "COMMON-10001"));
     }
@@ -214,22 +207,6 @@ fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
         call::<Value>(&mongo, "_reconnect", (credentials,))?;
     }
     call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))
-}
-
-pub(crate) fn js_type(value: &Value<'_>) -> &'static str {
-    if value.is_number() {
-        "number"
-    } else if value.is_function() {
-        "function"
-    } else if value.is_object() || value.is_null() {
-        "object"
-    } else if value.is_bool() {
-        "boolean"
-    } else if value.is_big_int() {
-        "bigint"
-    } else {
-        value.type_name()
-    }
 }
 
 fn telemetry(ctx: &Ctx<'_>, state: &str) -> Result<String> {

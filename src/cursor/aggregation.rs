@@ -11,6 +11,7 @@ use super::{
     truthy,
 };
 use crate::engine::msh;
+use crate::js::object;
 
 fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;

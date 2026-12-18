@@ -4,14 +4,7 @@ use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Error, Object, Result,
 
 use super::{argument, call, shell_error};
 use crate::engine::msh;
-
-macro_rules! object {
-    ($ctx:expr; $($key:expr => $value:expr),* $(,)?) => {{
-        let object = Object::new($ctx.clone())?;
-        $(object.set($key, $value)?;)*
-        object
-    }};
-}
+use crate::js::object;
 
 fn result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {
     let constructor: Constructor = msh(ctx).get("CommandResult")?;

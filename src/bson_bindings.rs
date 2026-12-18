@@ -1,11 +1,12 @@
 //! BSON values exposed by QuickJS, backed by the MongoDB Rust driver's BSON types.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, IntoJsFunc, This},
+    function::IntoJsFunc,
     object::{Accessor, Property},
-    Array, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, TypedArray, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
+use crate::js::{argument, call, nullish, typeof_name};
 use crate::{engine::msh, errors};
 
 mod aliases;
@@ -17,34 +18,6 @@ pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> 
     msh(ctx).get::<_, Object>("bson")?.get(name)
 }
 
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
-
-fn nullish(value: &Value<'_>) -> bool {
-    value.is_null() || value.is_undefined()
-}
-
-fn js_type(value: &Value<'_>) -> &'static str {
-    if value.is_number() {
-        "number"
-    } else if value.is_function() {
-        "function"
-    } else if value.is_object() || value.is_null() {
-        "object"
-    } else if value.is_bool() {
-        "boolean"
-    } else if value.is_big_int() {
-        "bigint"
-    } else {
-        value.type_name()
-    }
-}
-
 pub(crate) fn assert_arg<'js>(
     ctx: &Ctx<'js>,
     value: &Value<'js>,
@@ -52,7 +25,7 @@ pub(crate) fn assert_arg<'js>(
     index: usize,
     api: &str,
 ) -> Result<()> {
-    let js = js_type(value);
+    let js = typeof_name(value);
     if expected.contains(&js) {
         return Ok(());
     }

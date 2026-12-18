@@ -7,7 +7,8 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, command_result, invalid, mongo, pick, required, runtime_error, truthy, without};
-use crate::{engine::msh, shell};
+use crate::engine::msh;
+use crate::js::object;
 
 fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
@@ -22,7 +23,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, object!(ctx; "$currentOp" => current.clone()))?;
     if let Some(options) = options.as_object().filter(|_| !options.is_function()) {
-        pipeline.set(1, object!(ctx; "$match" => without(ctx, options, &["$ownOps", "$all"])?))?;
+        pipeline.set(1, object!(ctx; "$match" => without(options, &["$ownOps", "$all"])?))?;
     }
     let admin: Object = call(&db, "getSiblingDB", ("admin",))?;
     let aggregate = || {
@@ -183,7 +184,7 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     } else if !component.is_undefined() {
         return Err(invalid(
             ctx,
-            format!("setLogLevel component must be a string: got {}", shell::js_type(&component)),
+            format!("setLogLevel component must be a string: got {}", crate::js::typeof_name(&component)),
         ));
     }
     call(&db, "_adminRun", (object!(ctx; "setParameter" => 1, "logComponentVerbosity" => doc),))

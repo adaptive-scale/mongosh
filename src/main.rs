@@ -11,6 +11,7 @@ mod engine;
 mod errors;
 mod help;
 mod inspect;
+mod js;
 mod lexer;
 mod mongo;
 mod native;

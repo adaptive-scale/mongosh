@@ -1,16 +1,13 @@
 //! Replica set administration bindings for the shell's `rs` object.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, Rest, This},
+    function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Symbol, Value,
 };
 
-use crate::{engine::msh, errors, help, native, shell_core::strict_equal};
-
-fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
-}
+use crate::js::{argument, call, strict_equal};
+use crate::{engine::msh, errors, help, native};
 
 fn database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
     receiver.get("_database")
@@ -24,10 +21,6 @@ fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -
     let command = Object::new(ctx.clone())?;
     command.set(name, value)?;
     Ok(command)
-}
-
-fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
-    args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
 }
 
 fn invalid_input(ctx: &Ctx<'_>, message: String) -> Error {

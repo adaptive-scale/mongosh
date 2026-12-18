@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
-use crate::{database::call, engine::msh, shell_core::code_units};
+use crate::{engine::msh, js::call, shell_core::code_units};
 
 mod layout;
 mod structure;

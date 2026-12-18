@@ -73,7 +73,7 @@ fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'j
         return Err(invalid(ctx, "the background option is not supported for aggregate"));
     }
     let explain: Value = options.get("explain")?;
-    let cursor = aggregation_cursor(&collection, pipeline, without(ctx, options, &["explain"])?)?;
+    let cursor = aggregation_cursor(&collection, pipeline, without(options, &["explain"])?)?;
     if truthy(&explain)? {
         return call(&cursor, "explain", (explain,));
     }
