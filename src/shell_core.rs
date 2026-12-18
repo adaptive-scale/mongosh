@@ -316,7 +316,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         symbols.set(name, for_key.call::<_, Symbol>((key,))?)?;
     }
     internals.set("symbols", symbols)?;
-    internals.set("NOT_A_COMMAND", symbol.call::<_, Symbol>(("not a shell command",))?)?;
     let weak_set: Constructor = global.get("WeakSet")?;
     internals.set("serverValues", weak_set.construct::<_, Object>(())?)?;
     let set: Constructor = global.get("Set")?;

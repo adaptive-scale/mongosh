@@ -856,8 +856,12 @@ fn sleep<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
 
 fn read_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
     let path = arg_string(&ctx, &args, 0, "path")?;
+    read_text_file(&ctx, &path)
+}
+
+pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     // Worded like Node's fs errors, which is what mongosh reports.
-    std::fs::read_to_string(&path).map_err(|err| {
+    std::fs::read_to_string(path).map_err(|err| {
         let reason = match err.kind() {
             std::io::ErrorKind::NotFound => "ENOENT: no such file or directory, open".to_string(),
             std::io::ErrorKind::PermissionDenied => "EACCES: permission denied, open".to_string(),
@@ -865,7 +869,7 @@ fn read_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
             std::io::ErrorKind::InvalidData => "EILSEQ: file is not valid UTF-8, read".to_string(),
             _ => format!("EIO: {err}, open"),
         };
-        Exception::throw_message(&ctx, &format!("{reason} '{path}'"))
+        Exception::throw_message(ctx, &format!("{reason} '{path}'"))
     })
 }
 
@@ -911,8 +915,7 @@ fn password_prompt<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Strin
         .map_err(|err| Exception::throw_message(&ctx, &format!("could not read password: {err}")))
 }
 
-fn exit<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let code = arg(&ctx, &args, 0).as_number().unwrap_or(0.0) as i32;
+pub fn exit_process(code: i32) -> ! {
     let _ = std::io::stdout().flush();
     shutdown();
     std::process::exit(code);
@@ -940,16 +943,6 @@ fn promise_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'
         }
     }
     Ok(out.into_value())
-}
-
-/// evalScript(source, filename) -- used by load().
-fn eval_script<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let source = arg_string(&ctx, &args, 0, "source")?;
-    let filename = arg_string(&ctx, &args, 1, "filename")?;
-    match crate::engine::eval_user(&ctx, &source, &filename) {
-        Ok(value) => Ok(value),
-        Err(thrown) => Err(ctx.throw(thrown)),
-    }
 }
 
 fn hostname<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
@@ -992,9 +985,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
         "chdir" => chdir,
         "env" => env_var,
         "passwordPrompt" => password_prompt,
-        "exit" => exit,
         "promiseState" => promise_state,
-        "evalScript" => eval_script,
         "hostname" => hostname,
     }
     native.set("version", env!("CARGO_PKG_VERSION"))?;

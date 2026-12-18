@@ -7,7 +7,7 @@ use rquickjs::{
     context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
 };
 
-use crate::{ejson, errors, help, lexer, native, replica_set, sharding, shell_core, timers};
+use crate::{ejson, errors, help, lexer, native, replica_set, sharding, shell, shell_core, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
@@ -51,6 +51,7 @@ impl Engine {
                 .catch(&ctx)
                 .map_err(|e| format!("failed to initialize replica set helpers: {e}"))?;
             sharding::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sharding helpers: {e}"))?;
+            shell::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell commands: {e}"))?;
             load_source(&ctx, "mongo-sh:shell", include_str!("js/shell.js"))?;
             timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
             Ok(())
@@ -73,7 +74,7 @@ fn load_source(ctx: &Ctx<'_>, name: &str, source: &str) -> Result<(), String> {
 }
 
 /// Take the pending exception off the context as a JS value.
-fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'js> {
+pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'js> {
     if err.is_exception() {
         return ctx.catch();
     }
@@ -155,11 +156,8 @@ fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>)
 /// Evaluate one piece of shell input: either a direct command such as
 /// `use db` / `show dbs` / `it`, or JavaScript.
 pub fn eval_input<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
-    let internals = msh(ctx);
-    let not_a_command: Value = internals.get("NOT_A_COMMAND").map_err(|e| thrown_value(ctx, e))?;
-    let direct: Value = call_msh(ctx, "runDirectCommand", (source,))?;
-    if direct != not_a_command {
-        return Ok(direct);
+    if let Some(value) = shell::run_direct_command(ctx, source).map_err(|e| thrown_value(ctx, e))? {
+        return Ok(value);
     }
     eval_user(ctx, source, filename)
 }

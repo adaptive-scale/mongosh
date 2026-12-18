@@ -10,9 +10,6 @@
   const { MongoshInvalidInputError, MongoshUnimplementedError } = msh.errors;
 
   msh.mongo = null;
-  msh.currentDb = null;
-  msh.currentCursor = null;
-  msh.lastSource = null;
 
   // ------------------------------------------------------------------
   // Formatting
@@ -222,55 +219,6 @@
   const tojsononeline = (value) => tojson(value, '', true);
 
   // ------------------------------------------------------------------
-  // Database switching and the `db` global
-  // ------------------------------------------------------------------
-
-  msh.setCurrentDb = function (db) {
-    msh.currentDb = db;
-    msh.rs = new msh.ReplicaSet(db);
-    msh.sh = new msh.Shard(db);
-  };
-
-  const noDatabase = () => new MongoshInvalidInputError('No connected database', 'SHAPI-10004');
-
-  Object.defineProperty(g, 'db', {
-    get() {
-      if (msh.currentDb === null) throw noDatabase();
-      return msh.currentDb;
-    },
-    set(value) {
-      if (msh.typeOf(value) !== 'Database') {
-        throw new msh.errors.MongoshInvalidInputError("Cannot reassign 'db' to non-Database type", 'COMMON-10002');
-      }
-      msh.setCurrentDb(value);
-    },
-    enumerable: true,
-    configurable: true,
-  });
-  for (const name of ['rs', 'sh']) {
-    Object.defineProperty(g, name, {
-      get() {
-        if (msh[name] === undefined || msh.currentDb === null) throw noDatabase();
-        return msh[name];
-      },
-      set(value) {
-        Object.defineProperty(g, name, { value, writable: true, enumerable: true, configurable: true });
-      },
-      enumerable: true,
-      configurable: true,
-    });
-  }
-
-  // `use`, `show` and their completion act on the connection of the current
-  // `db`, as in mongosh. A --nodb shell that runs `db = connect(uri)` has a
-  // current database but no initial connection, so this must not check
-  // msh.mongo, which only the command-line connection sets.
-  function requireMongo() {
-    if (msh.currentDb === null) throw noDatabase();
-    return msh.currentDb._mongo;
-  }
-
-  // ------------------------------------------------------------------
   // show
   // ------------------------------------------------------------------
 
@@ -328,28 +276,6 @@
   // Global functions
   // ------------------------------------------------------------------
 
-  function use(db) {
-    msh.required([db], 1, 'Mongo.use');
-    return requireMongo().use(db);
-  }
-
-  function show(cmd, arg) {
-    return msh.show(requireMongo(), cmd, arg);
-  }
-
-  function it() {
-    if (msh.currentCursor === null) return new CursorIterationResult();
-    return msh.currentCursor._it();
-  }
-
-  function exit(code) {
-    native.exit(typeof code === 'number' ? code : Number(code) || 0);
-  }
-
-  function cls() {
-    console.clear();
-  }
-
   function sleep(ms) {
     native.sleep(Number(ms) || 0);
   }
@@ -364,24 +290,6 @@
 
   function passwordPrompt() {
     return native.passwordPrompt('Enter password\n');
-  }
-
-  function load(filename) {
-    msh.required([filename], 1, 'load');
-    if (typeof filename !== 'string') throw msh.invalidInput(`Argument at position 0 must be of type string, got ${typeof filename} instead (load)`);
-    const source = native.readFile(filename);
-    const previous = { filename: g.__filename, dirname: g.__dirname };
-    const slash = Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\'));
-    g.__filename = filename;
-    g.__dirname = slash === -1 ? '.' : filename.slice(0, slash) || '/';
-    try {
-      msh.lastSource = source;
-      native.evalScript(source, filename);
-    } finally {
-      g.__filename = previous.filename;
-      g.__dirname = previous.dirname;
-    }
-    return true;
   }
 
   function connect(uri, user, pwd) {
@@ -542,7 +450,7 @@
     Object.defineProperty(g, name, { value, writable: true, enumerable, configurable: true });
   }
 
-  const quit = exit;
+  const { use, show, it, exit, quit, cls, load } = msh.shellFunctions;
   for (const [name, fn] of Object.entries({
     use, show, it, exit, quit, cls, sleep, version, isInteractive, passwordPrompt, load, connect, print, printjson,
   })) {
@@ -555,7 +463,7 @@
   install('DBQuery', DBQuery);
   install('enableTelemetry', telemetry('enable'));
   install('disableTelemetry', telemetry('disable'));
-  install('convertShardKeyToHashed', (value) => requireMongo().convertShardKeyToHashed(value));
+  install('convertShardKeyToHashed', (value) => msh.requireMongo().convertShardKeyToHashed(value));
   install('buildInfo', () => ({ version: msh.version, runtimeArch: native.arch, runtimePlatform: native.platform, runtime: 'QuickJS', driver: 'mongodb (Rust)' }));
   install('edit', unsupported('edit', 'there is no external editor integration'));
   install('snippet', unsupported('snippet', 'the npm-based snippet system needs Node.js'));
@@ -569,29 +477,6 @@
   install('pwd', () => native.cwd(), false);
   install('cd', (path) => native.chdir(String(path)), false);
   install('globalThis', g, false);
-
-  // ------------------------------------------------------------------
-  // Direct shell commands: `use db`, `show dbs`, `it`, `exit`, ...
-  // ------------------------------------------------------------------
-
-  const DIRECT_COMMANDS = { use, show, it, exit, quit, cls };
-
-  function splitCommand(input) {
-    const argv = String(input).trim().replace(/;$/, '').split(/\s+/g);
-    const name = argv.shift();
-    return Object.prototype.hasOwnProperty.call(DIRECT_COMMANDS, name) ? { name, argv } : null;
-  }
-
-  msh.isDirectCommand = (input) => splitCommand(input) !== null;
-
-  msh.runDirectCommand = function (input) {
-    msh.lastSource = String(input);
-    const command = splitCommand(input);
-    if (command === null) return msh.NOT_A_COMMAND;
-    // A user variable or function with the same name wins once it is called
-    // like one, e.g. `it(...)` or `use = 5`; only bare words are commands.
-    return DIRECT_COMMANDS[command.name](...command.argv);
-  };
 
   // ------------------------------------------------------------------
   // Startup
@@ -611,8 +496,6 @@
     msh.mongo = mongo;
     msh.setCurrentDb(mongo.getDB(mongo._defaultDatabase));
   };
-
-  msh.loadFile = (path) => load(path);
 
   function topologyLabel(hello, direct) {
     if (!hello) return '';
@@ -771,7 +654,7 @@
     if ((match = /^\s*use\s+(\S*)$/.exec(line))) {
       let names = [];
       try {
-        names = requireMongo().getDBNames();
+        names = msh.requireMongo().getDBNames();
       } catch { /* not connected or not authorised */ }
       return [line.length - match[1].length, names.filter((n) => n.startsWith(match[1])).sort()];
     }

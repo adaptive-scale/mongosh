@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use rquickjs::{Array, Context, Value};
+use rquickjs::{Array, Context};
 use rustyline::{
     completion::Completer, error::ReadlineError, highlight::Highlighter, hint::Hinter, history::DefaultHistory,
     validate::Validator, CompletionType, Config, Editor, Helper,
@@ -17,7 +17,7 @@ use rustyline::{
 use crate::{
     describe_error, describe_error_interactive,
     engine::{self, call_msh, Engine},
-    lexer, native, print_result_or_nothing,
+    lexer, native, print_result_or_nothing, shell,
 };
 
 /// Prompt shown while a statement continues on the next line.
@@ -86,10 +86,6 @@ fn prompt(engine: &Engine) -> String {
     engine.context().with(|ctx| call_msh::<_, String>(&ctx, "prompt", ()).ok()).unwrap_or_else(|| "> ".to_string())
 }
 
-fn is_direct_command(engine: &Engine, input: &str) -> bool {
-    engine.context().with(|ctx| call_msh::<_, bool>(&ctx, "isDirectCommand", (input,)).unwrap_or(false))
-}
-
 /// Evaluate one complete input and print its result or error. Returns false
 /// when nothing was printed.
 fn eval_and_print(engine: &Engine, input: &str) -> bool {
@@ -141,9 +137,9 @@ fn startup(engine: &Engine, options: &Options) {
         if !options.norc {
             if let Some(rc) = crate::home_dir().map(|home| home.join(".mongoshrc.js")).filter(|p| p.is_file()) {
                 let path = rc.to_string_lossy().into_owned();
-                if let Err(thrown) = call_msh::<_, Value>(&ctx, "loadFile", (path.as_str(),)) {
+                if let Err(error) = shell::load_file(&ctx, &path) {
                     println!("Error while running ~/.mongoshrc.js:");
-                    println!("{}", describe_error(&ctx, thrown));
+                    println!("{}", describe_error(&ctx, engine::thrown_value(&ctx, error)));
                 }
             }
         }
@@ -209,7 +205,7 @@ fn run_terminal(engine: &Engine) -> i32 {
 
         // Keep reading while brackets, templates or comments are open.
         let mut aborted = false;
-        while !is_direct_command(engine, &input) && lexer::is_incomplete(&input) {
+        while !shell::is_direct_command(&input) && lexer::is_incomplete(&input) {
             match editor.readline(CONTINUATION_PROMPT) {
                 Ok(more) => {
                     input.push('\n');
@@ -268,7 +264,7 @@ fn run_piped(engine: &Engine) -> i32 {
             pending.push_str(&line);
             continuation_lines += 1;
         }
-        if !is_direct_command(engine, &pending) && lexer::is_incomplete(&pending) {
+        if !shell::is_direct_command(&pending) && lexer::is_incomplete(&pending) {
             continue;
         }
         let input = std::mem::take(&mut pending);

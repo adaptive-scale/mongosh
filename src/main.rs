@@ -11,6 +11,7 @@ mod native;
 mod repl;
 mod replica_set;
 mod sharding;
+mod shell;
 mod shell_core;
 mod timers;
 mod tls;
@@ -222,8 +223,8 @@ fn run(cli: cli::Cli) -> i32 {
                 }
             }
             for file in &cli.files {
-                if let Err(thrown) = call_msh::<_, Value>(&ctx, "loadFile", (file.as_str(),)) {
-                    return fail(&ctx, thrown, json.is_some());
+                if let Err(error) = shell::load_file(&ctx, file) {
+                    return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
                 }
             }
             0
