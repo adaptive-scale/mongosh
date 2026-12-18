@@ -16,7 +16,8 @@ fn new_batch<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
     Ok(object!(&ctx; "mongo" => argument(&ctx, &args, 0), "dbName" => argument(&ctx, &args, 1),
         "buildCommand" => argument(&ctx, &args, 2), "options" => options, "buffer" => Array::new(ctx.clone())?,
         "position" => 0, "handle" => Value::new_null(ctx.clone()), "id" => Value::new_null(ctx.clone()),
-        "started" => false, "closed" => false, "killed" => false, "resumeToken" => Value::new_undefined(ctx.clone())))
+        "started" => false, "closed" => false, "killed" => false,
+        "resumeToken" => Value::new_undefined(ctx.clone()), "postBatchResumeToken" => Value::new_undefined(ctx.clone())))
 }
 
 fn buffered(This(batch): This<Object<'_>>) -> Result<usize> {
@@ -30,9 +31,25 @@ fn take(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
     let buffer: Array = batch.get("buffer")?;
     let position = batch.get::<_, usize>("position")?;
     let doc: Value = buffer.get(position)?;
-    if position + 1 == buffer.len() {
+    let last = position + 1 == buffer.len();
+    let options: Object = batch.get("options")?;
+    if options.get::<_, Option<bool>>("trackResumeToken")? == Some(true) {
+        let post_batch: Value = batch.get("postBatchResumeToken")?;
+        let token = if last && !post_batch.is_undefined() {
+            post_batch
+        } else if let Some(event) = doc.as_object() {
+            event.get("_id")?
+        } else {
+            Value::new_undefined(ctx.clone())
+        };
+        if !token.is_undefined() {
+            batch.set("resumeToken", token)?;
+        }
+    }
+    if last {
         batch.set("buffer", Array::new(ctx.clone())?)?;
         batch.set("position", 0)?;
+        batch.set("postBatchResumeToken", Value::new_undefined(ctx.clone()))?;
     } else {
         batch.set("position", position + 1)?;
     }
@@ -67,21 +84,17 @@ fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> 
     };
     let mark: Function = msh(ctx).get("fromServer")?;
     let docs: Array = mark.call((docs,))?;
-    if call::<usize>(&batch, "buffered", ())? != 0 {
-        let buffer: Object = batch.get("buffer")?;
-        let rest: Object = call(&buffer, "slice", (batch.get::<_, Value>("position")?,))?;
-        let joined: Array = call(&rest, "concat", (docs,))?;
-        batch.set("buffer", joined)?;
-    } else {
-        batch.set("buffer", docs)?;
-    }
+    // A getMore is issued only after the previous batch is exhausted.
+    let empty = docs.is_empty();
+    batch.set("buffer", docs)?;
     batch.set("position", 0)?;
     let id: Value = cursor.get("id")?;
     batch.set("id", id.clone())?;
     let token: Value = cursor.get("postBatchResumeToken")?;
-    if !token.is_undefined() {
-        batch.set("resumeToken", token)?;
+    if empty && !token.is_undefined() {
+        batch.set("resumeToken", token.clone())?;
     }
+    batch.set("postBatchResumeToken", token)?;
     if zero_id(ctx, id)? {
         call::<()>(&batch, "finish", ())?;
     }
@@ -121,6 +134,9 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     let ctx = batch.ctx();
     if batch.get::<_, Coerced<bool>>("closed")?.0 {
         return Ok(false);
+    }
+    if buffered(This(batch.clone()))? != 0 {
+        return Ok(true);
     }
     let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? else { return Ok(false) };
     let Some(reply) = native::cursor_more(ctx, handle)? else {
@@ -195,4 +211,36 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let ctor =
         Constructor::new_prototype(ctx, prototype, new_batch)?.into_inner().with_name("BatchCursor")?.with_length(4)?;
     msh(ctx).set("BatchCursor", ctor)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn change_stream_tokens_advance_with_consumed_events() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"
+                const batch = new __msh.BatchCursor(null, 'test', null, {trackResumeToken: true});
+                batch.accept({cursor: {id: 1, nextBatch: [], postBatchResumeToken: 'empty'}});
+                const initial = batch.resumeToken;
+                batch.accept({cursor: {id: 1, nextBatch: [{_id: 'first'}, {_id: 'last'}], postBatchResumeToken: 'end'}});
+                const before = batch.resumeToken;
+                batch.take();
+                const afterFirst = batch.resumeToken;
+                batch.take();
+                const afterLast = batch.resumeToken;
+                batch.accept({cursor: {id: 1, nextBatch: [{_id: 'single'}]}});
+                batch.take();
+                [initial, before, afterFirst, afterLast, batch.resumeToken].join(',');
+                "#,
+                "<change stream token test>",
+            )
+            .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), "empty,empty,first,end,single");
+        });
+    }
 }

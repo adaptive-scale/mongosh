@@ -63,6 +63,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     set_defined(&options, "maxTimeMS", opts.get("maxAwaitTimeMS")?)?;
     options.set("tailable", true)?;
     options.set("awaitData", true)?;
+    options.set("trackResumeToken", true)?;
     open_batch(&cursor, database.get("_name")?, options, Some(command))
 }
 
