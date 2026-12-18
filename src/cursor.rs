@@ -200,12 +200,12 @@ fn assert_number(value: &Value<'_>, operation: &str) -> Result<()> {
     Err(thrown(value.ctx(), "MongoInvalidArgumentError", format!("Operation \"{operation}\" requires an integer")))
 }
 
-fn server_container<'js>(ctx: &Ctx<'js>, value: Array<'js>) -> Result<Array<'js>> {
-    msh(ctx).get::<_, Function>("serverContainer")?.call((value,))
+fn server_container<'js>(value: Array<'js>) -> Result<Array<'js>> {
+    crate::inspect::mark_server(value.into_value(), false)?.get()
 }
 
 fn iteration_result(ctx: Ctx<'_>) -> Result<Object<'_>> {
-    Ok(object!(&ctx; "cursorHasMore" => true, "documents" => server_container(&ctx, Array::new(ctx.clone())?)?))
+    Ok(object!(&ctx; "cursorHasMore" => true, "documents" => server_container(Array::new(ctx.clone())?)?))
 }
 
 fn new_abstract<'js>(ctx: Ctx<'js>, mongo: Value<'js>) -> Result<Object<'js>> {
@@ -450,7 +450,7 @@ fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
             out.set(out.len(), call::<Value>(&cursor, "_apply", (doc,))?)?;
         }
     }
-    server_container(ctx, out)
+    server_container(out)
 }
 
 fn remaining(This(cursor): This<Object<'_>>) -> Result<usize> {

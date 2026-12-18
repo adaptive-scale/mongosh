@@ -3,16 +3,16 @@ use rquickjs::{Exception, Object, Result, Value};
 use super::{text, Compact, Inspector};
 
 fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: f64) -> Result<Option<Vec<String>>> {
-    let trailing = usize::from(state.max_array_length < output.len() as f64);
+    let trailing = usize::from(state.settings.max_array_length < output.len() as f64);
     let len = output.len() - trailing;
     if len == 0 {
         return Ok(None);
     }
-    let widths = output[..len].iter().map(|entry| text::width(entry, state.colors)).collect::<Vec<_>>();
+    let widths = output[..len].iter().map(|entry| text::width(entry, state.settings.colors)).collect::<Vec<_>>();
     let total = widths.iter().sum::<usize>() + len * 2;
     let longest = widths.iter().copied().max().unwrap_or_default();
     let actual_max = longest + 2;
-    if (actual_max * 3 + state.indentation) as f64 >= state.break_length
+    if (actual_max * 3 + state.indentation) as f64 >= state.settings.break_length
         || ((total as f64 / actual_max as f64) <= 5.0 && longest > 6)
     {
         return Ok(None);
@@ -21,7 +21,7 @@ fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: 
     let biased_max = (actual_max as f64 - 3.0 - bias).max(1.0);
     let columns = ((2.5 * biased_max * len as f64).sqrt() / biased_max)
         .round()
-        .min(((state.break_length - state.indentation as f64) / actual_max as f64).floor())
+        .min(((state.settings.break_length - state.indentation as f64) / actual_max as f64).floor())
         .min(compact * 4.0)
         .min(15.0);
     if columns <= 1.0 {
@@ -71,13 +71,13 @@ fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: 
 
 fn below_break(state: &Inspector<'_>, output: &[String], start: usize, base: &str) -> bool {
     let mut length = output.len() + start;
-    if (length + output.len()) as f64 > state.break_length {
+    if (length + output.len()) as f64 > state.settings.break_length {
         return false;
     }
     for entry in output {
-        let entry = if state.colors { text::remove_colors(entry) } else { entry.as_str().into() };
+        let entry = if state.settings.colors { text::remove_colors(entry) } else { entry.as_str().into() };
         length += text::utf16_len(&entry);
-        if length as f64 > state.break_length {
+        if length as f64 > state.settings.break_length {
             return false;
         }
     }
@@ -94,7 +94,7 @@ pub(super) fn render(
     depth: usize,
 ) -> Result<String> {
     let indent = " ".repeat(state.indentation);
-    if state.compact == Compact::True {
+    if state.settings.compact == Compact::True {
         let base = if base.is_empty() { String::new() } else { format!(" {base}") };
         if below_break(state, &output, 0, &base) {
             return Ok(format!("{open}{base} {} {close}", output.join(", ")));
@@ -103,7 +103,7 @@ pub(super) fn render(
             if base.is_empty() && text::utf16_len(open) == 1 { " ".into() } else { format!("{base}\n\n{indent}  ") };
         return Ok(format!("{open}{first}{} {close}", output.join(&format!(",\n{indent}  "))));
     }
-    if let Compact::Levels(compact) = state.compact {
+    if let Compact::Levels(compact) = state.settings.compact {
         if compact >= 1.0 {
             let entries = output.len();
             if let Some(array) = array.filter(|_| entries > 6) {

@@ -339,7 +339,7 @@ fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Res
         .ok_or_else(|| rquickjs::Exception::throw_type(ctx, "database name must be a string"))?
         .to_string()?;
     let reply = native::run_command(ctx, mongo.get("_clientId")?, &database, &cmd, &options)?;
-    msh(ctx).get::<_, Function>("fromServer")?.call((reply,))
+    crate::inspect::mark_server(reply, true)
 }
 
 fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

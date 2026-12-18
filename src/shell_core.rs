@@ -6,8 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rquickjs::{
     function::{Opt, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, String as JsString, Symbol, TypedArray,
-    Undefined, Value,
+    Array, Constructor, Ctx, Error, Function, Object, Result, String as JsString, Symbol, TypedArray, Undefined, Value,
 };
 
 use crate::{engine::msh, native};
@@ -138,42 +137,9 @@ fn is_plain_object<'js>(ctx: Ctx<'js>, Opt(value): Opt<Value<'js>>) -> Result<bo
     Ok(prototype(&ctx, &value)?.is_none_or(|proto| proto == object_prototype))
 }
 
-fn mark_server_value<'js>(ctx: &Ctx<'js>, value: &Value<'js>, set: &Object<'js>) -> Result<()> {
-    if let Some(array) = value.as_array() {
-        add_to_set(set, value.clone())?;
-        for item in array.iter::<Value>() {
-            mark_server_value(ctx, &item?, set)?;
-        }
-    } else if let Some(value) = value.as_object().filter(|_| !value.is_function()) {
-        let object: Object = ctx.globals().get("Object")?;
-        let object_prototype: Object = object.get("prototype")?;
-        if prototype(ctx, value)? == Some(object_prototype) {
-            add_to_set(set, value.clone())?;
-            for entry in value.props::<Atom, Value>() {
-                mark_server_value(ctx, &entry?.1, set)?;
-            }
-        }
-    }
-    Ok(())
-}
-
 fn add_to_set<'js>(set: &Object<'js>, value: impl rquickjs::IntoJs<'js>) -> Result<()> {
     let add: Function = set.get("add")?;
     add.call((This(set.clone()), value))
-}
-
-fn mark_server<'js>(ctx: Ctx<'js>, value: Value<'js>, recursive: bool) -> Result<Value<'js>> {
-    let internals = msh(&ctx);
-    let config: Object = internals.get("config")?;
-    if config.get::<_, Coerced<bool>>("deepInspect")?.0 {
-        let set: Object = internals.get("serverValues")?;
-        if recursive {
-            mark_server_value(&ctx, &value, &set)?;
-        } else {
-            add_to_set(&set, value.clone())?;
-        }
-    }
-    Ok(value)
 }
 
 pub fn thenable_to_promise<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
@@ -300,8 +266,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         symbols.set(name, for_key.call::<_, Symbol>((key,))?)?;
     }
     internals.set("symbols", symbols)?;
-    let weak_set: Constructor = global.get("WeakSet")?;
-    internals.set("serverValues", weak_set.construct::<_, Object>(())?)?;
     let set: Constructor = global.get("Set")?;
     internals.prop("warnings", Property::from(set.construct::<_, Object>(())?))?;
 
@@ -319,8 +283,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             let value = JsString::from_str(ctx.clone(), &text)?.into_value();
             warn_once(ctx, Opt(Some(value)))
         },
-        "fromServer" => |ctx, value| mark_server(ctx, value, true),
-        "serverContainer" => |ctx, value| mark_server(ctx, value, false),
         "isPlainObject" => is_plain_object,
         "localeCompare" => locale_compare,
     }

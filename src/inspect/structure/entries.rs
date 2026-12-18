@@ -1,0 +1,295 @@
+//! Render array items, own properties, and values held by built-in objects.
+
+use rquickjs::{
+    function::This, promise::PromiseState, Atom, Coerced, Constructor, Error, Exception, Function, IntoJs, Object,
+    Result, Symbol, TypedArray, Value,
+};
+
+use super::{array_index, descriptor, equals_string, method_on, Contents, Shape};
+use crate::{
+    inspect::{flag, js_text, number, text, Compact, Inspector},
+    shell_core::code_units,
+};
+
+impl<'js> Inspector<'js> {
+    pub(super) fn entries(&mut self, value: &Object<'js>, shape: &Shape<'js>, depth: usize) -> Result<Vec<String>> {
+        let mut output = match shape.contents {
+            Contents::Properties => Vec::new(),
+            Contents::Array => self.array_entries(value, depth)?,
+            Contents::TypedArray => self.typed_array(value)?,
+            Contents::ArrayBuffer => self.array_buffer(value)?,
+            Contents::Set | Contents::Map => self.collection_entries(value, shape.contents, depth)?,
+            Contents::Promise => vec![self.promise(value, depth)?],
+            Contents::Unknown => vec![self.stylize("<items unknown>", "special")?],
+        };
+        for key in &shape.keys {
+            if shape.contents == Contents::ArrayBuffer && equals_string(key, "byteLength") {
+                output.push(format!("[byteLength]: {}", self.primitive(value.get("byteLength")?, true)?));
+            } else {
+                output.push(self.property(value, key.clone(), depth, false, !shape.contents.is_array())?);
+            }
+        }
+        Ok(output)
+    }
+
+    fn property(
+        &mut self,
+        object: &Object<'js>,
+        key: Value<'js>,
+        depth: usize,
+        index: bool,
+        object_type: bool,
+    ) -> Result<String> {
+        let desc = descriptor(object, key.clone())?;
+        let (value, getter, setter, enumerable) = if let Some(desc) = desc {
+            (
+                desc.get::<_, Value>("value")?,
+                desc.get::<_, Value>("get")?.into_function(),
+                !desc.get::<_, Value>("set")?.is_undefined(),
+                desc.get::<_, bool>("enumerable")?,
+            )
+        } else {
+            (object.get(Atom::from_value(self.ctx.clone(), &key)?)?, None, false, true)
+        };
+        let mut extra = " ".to_owned();
+        let formatted = if !value.is_undefined() {
+            let indentation = if self.settings.compact == Compact::True && object_type { 3 } else { 2 };
+            self.indentation += indentation;
+            let formatted = self.value(value, depth);
+            self.indentation -= indentation;
+            let formatted = formatted?;
+            if indentation == 3 && self.settings.break_length < text::width(&formatted, self.settings.colors) as f64 {
+                extra = format!("\n{}", " ".repeat(self.indentation + indentation));
+            }
+            formatted
+        } else if let Some(getter) = getter {
+            let label = if setter { "Getter/Setter" } else { "Getter" };
+            if self.settings.getters {
+                let result = self.inspect_getter(object, getter, label, depth);
+                match result {
+                    Ok(text) => text,
+                    Err(Error::Exception) => {
+                        let error = self.ctx.catch();
+                        let reason = match error.as_object() {
+                            Some(error) => js_text(error.get("message")?)?,
+                            None if !error.get::<Coerced<bool>>()?.0 => js_text(error)?,
+                            None => "undefined".into(),
+                        };
+                        self.stylize(&format!("[{label}: <Inspection threw ({reason})>]"), "special")?
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                self.stylize(&format!("[{label}]"), "special")?
+            }
+        } else if setter {
+            self.stylize("[Setter]", "special")?
+        } else {
+            self.stylize("undefined", "undefined")?
+        };
+        if index {
+            return Ok(formatted);
+        }
+        let name = if key.is_symbol() {
+            let string: Function = self.ctx.globals().get("String")?;
+            self.stylize(&string.call::<_, String>((key.clone(),))?, "symbol")?
+        } else {
+            let key: rquickjs::String = self.ctx.globals().get::<_, Function>("String")?.call((key,))?;
+            let units = code_units(key.clone())?;
+            if units.iter().copied().eq("__proto__".encode_utf16()) {
+                "['__proto__']".into()
+            } else if !enumerable {
+                format!("[{}]", String::from_utf16_lossy(&units))
+            } else if identifier(&units) {
+                self.stylize(&key.to_string()?, "name")?
+            } else {
+                self.stylize(&text::quote_units(&units), "string")?
+            }
+        };
+        Ok(format!("{name}:{extra}{formatted}"))
+    }
+
+    fn inspect_getter(
+        &mut self,
+        object: &Object<'js>,
+        getter: Function<'js>,
+        label: &str,
+        depth: usize,
+    ) -> Result<String> {
+        let value: Value = getter.call((This(object.clone()),))?;
+        self.indentation += 2;
+        let result = if value.is_null() || !value.is_object() || value.is_function() {
+            self.primitive(value, true).and_then(|value| {
+                Ok(format!(
+                    "{} {value}{}",
+                    self.stylize(&format!("[{label}:"), "special")?,
+                    self.stylize("]", "special")?
+                ))
+            })
+        } else {
+            self.value(value, depth)
+                .and_then(|value| Ok(format!("{} {value}", self.stylize(&format!("[{label}]"), "special")?)))
+        };
+        if result.is_ok() {
+            self.indentation -= 2;
+        }
+        result
+    }
+
+    fn array_entries(&mut self, value: &Object<'js>, depth: usize) -> Result<Vec<String>> {
+        let length: u32 = value.get("length")?;
+        let max = limit(self.settings.max_array_length, f64::from(length));
+        let mut output = Vec::new();
+        let mut index = 0u32;
+        for i in 0..max.ceil() as u32 {
+            let has: bool = method_on(value, "Object", "hasOwnProperty")?.call((This(value.clone()), i))?;
+            if !has {
+                // In sparse arrays, a run of absent elements occupies a single output entry.
+                for key in value.keys::<Atom>() {
+                    let key = key?.to_value()?;
+                    let Some(next) = array_index(&key) else { continue };
+                    if next < i {
+                        continue;
+                    }
+                    if output.len() as f64 >= max {
+                        break;
+                    }
+                    if index != next {
+                        output.push(self.empty_items(next - index)?);
+                        index = next;
+                        if output.len() as f64 >= max {
+                            break;
+                        }
+                    }
+                    output.push(self.property(value, key, depth, true, false)?);
+                    index += 1;
+                }
+                if length > index {
+                    if (output.len() as f64) < max {
+                        output.push(self.empty_items(length - index)?);
+                    } else {
+                        output.push(text::remaining(f64::from(length - index), "item"));
+                    }
+                }
+                return Ok(output);
+            }
+            output.push(self.property(value, i.into_js(&self.ctx)?, depth, true, false)?);
+            index += 1;
+        }
+        if f64::from(length) > max {
+            output.push(text::remaining(f64::from(length) - max, "item"));
+        }
+        Ok(output)
+    }
+
+    fn empty_items(&self, count: u32) -> Result<String> {
+        self.stylize(&format!("<{count} empty item{}>", if count > 1 { "s" } else { "" }), "undefined")
+    }
+
+    fn typed_array(&self, value: &Object<'js>) -> Result<Vec<String>> {
+        let length = number(value.get("length")?)?;
+        let max = limit(self.settings.max_array_length, length);
+        if !max.is_finite() || max.fract() != 0.0 {
+            return Err(Exception::throw_range(&self.ctx, "invalid array length"));
+        }
+        let mut output = Vec::new();
+        for index in 0..max as u32 {
+            output.push(self.primitive(value.get(index)?, true)?);
+        }
+        if length > max {
+            output.push(text::remaining(length - max, "item"));
+        }
+        Ok(output)
+    }
+
+    fn array_buffer(&self, value: &Object<'js>) -> Result<Vec<String>> {
+        let uint8: Constructor = self.ctx.globals().get("Uint8Array")?;
+        let view: TypedArray<u8> = uint8.construct((value.clone(),))?;
+        // No JavaScript runs while these bytes are borrowed.
+        let bytes = unsafe { view.as_bytes() }.unwrap_or_default();
+        let max = limit(self.settings.max_array_length, bytes.len() as f64);
+        let mut text = bytes.iter().take(max as usize).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
+        if bytes.len() as f64 > max {
+            text.push_str(&format!(" {}", text::remaining(bytes.len() as f64 - max, "byte")));
+        }
+        Ok(vec![format!("{}: <{text}>", self.stylize("[Uint8Contents]", "special")?)])
+    }
+
+    fn collection_entries(&mut self, value: &Object<'js>, contents: Contents, depth: usize) -> Result<Vec<String>> {
+        let size = number(value.get("size")?)?;
+        let max = limit(self.settings.max_array_length, size);
+        let iterator_symbol: Symbol = self.ctx.globals().get::<_, Object>("Symbol")?.get("iterator")?;
+        let iterator: Object = value.get::<_, Function>(iterator_symbol)?.call((This(value.clone()),))?;
+        let next: Function = iterator.get("next")?;
+        let mut output = Vec::new();
+        self.indentation += 2;
+        let result = (|| {
+            loop {
+                let item: Object = next.call((This(iterator.clone()),))?;
+                if flag(&item, "done")? {
+                    break;
+                }
+                if output.len() as f64 >= max {
+                    if let Some(finish) = iterator.get::<_, Value>("return")?.into_function() {
+                        finish.call::<_, Value>((This(iterator),))?;
+                    }
+                    break;
+                }
+                let item: Value = item.get("value")?;
+                if contents == Contents::Map {
+                    let entry: Object = item.get()?;
+                    let key = self.value(entry.get(0)?, depth)?;
+                    let value = self.value(entry.get(1)?, depth)?;
+                    output.push(format!("{key} => {value}"));
+                } else {
+                    output.push(self.value(item, depth)?);
+                }
+            }
+            Ok::<_, Error>(())
+        })();
+        self.indentation -= 2;
+        result?;
+        if size > max {
+            output.push(text::remaining(size - max, "item"));
+        }
+        Ok(output)
+    }
+
+    fn promise(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
+        let Some(promise) = value.as_promise() else { return self.stylize("<pending>", "special") };
+        let rejected = match promise.state() {
+            PromiseState::Pending => return self.stylize("<pending>", "special"),
+            PromiseState::Resolved => false,
+            PromiseState::Rejected => true,
+        };
+        let value = match promise.result::<Value>() {
+            Some(Ok(value)) => value,
+            Some(Err(Error::Exception)) if rejected => self.ctx.catch(),
+            Some(Err(error)) => return Err(error),
+            None => unreachable!("a settled promise has a result"),
+        };
+        self.indentation += 2;
+        let value = self.value(value, depth);
+        self.indentation -= 2;
+        let value = value?;
+        if rejected {
+            Ok(format!("{} {value}", self.stylize("<rejected>", "special")?))
+        } else {
+            Ok(value)
+        }
+    }
+}
+
+fn identifier(units: &[u16]) -> bool {
+    let Some((&first, rest)) = units.split_first() else { return false };
+    let letter = |unit| matches!(unit, 65..=90 | 95 | 97..=122);
+    letter(first) && rest.iter().all(|&unit| letter(unit) || (48..=57).contains(&unit))
+}
+
+fn limit(limit: f64, length: f64) -> f64 {
+    if limit.is_nan() || length.is_nan() {
+        f64::NAN
+    } else {
+        limit.max(0.0).min(length)
+    }
+}

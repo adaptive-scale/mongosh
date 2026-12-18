@@ -1,9 +1,11 @@
 //! Shell value formatting with the layout and custom hooks used by mongosh.
 
+use std::{cell::Cell, collections::HashSet};
+
 use rquickjs::{
     function::{Opt, This},
     object::Property,
-    Array, Atom, Coerced, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
 use crate::{engine::msh, js::call, shell_core::code_units};
@@ -33,6 +35,18 @@ fn stack_position(marker: &u8) -> usize {
     std::hint::black_box(marker) as *const u8 as usize
 }
 
+thread_local! {
+    static STACK_ORIGIN: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct StackOrigin(Option<usize>);
+
+impl Drop for StackOrigin {
+    fn drop(&mut self) {
+        STACK_ORIGIN.set(self.0);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Compact {
     True,
@@ -40,8 +54,8 @@ enum Compact {
     False,
 }
 
-struct Inspector<'js> {
-    ctx: Ctx<'js>,
+#[derive(Clone)]
+struct Settings<'js> {
     options: Object<'js>,
     custom_stylize: Option<Function<'js>>,
     colors: bool,
@@ -54,17 +68,12 @@ struct Inspector<'js> {
     compact: Compact,
     sorted: Value<'js>,
     getters: bool,
-    indentation: usize,
-    current_depth: usize,
-    stack_start: Option<usize>,
-    seen: Vec<Object<'js>>,
-    circular: Vec<Object<'js>>,
 }
 
-impl<'js> Inspector<'js> {
-    fn new(ctx: Ctx<'js>, opts: Option<Object<'js>>) -> Result<Self> {
+impl<'js> Settings<'js> {
+    fn new(ctx: &Ctx<'js>, opts: Option<Object<'js>>) -> Result<Self> {
         let options = Object::new(ctx.clone())?;
-        let defaults: Object = msh(&ctx).get("inspectDefaults")?;
+        let defaults: Object = msh(ctx).get("inspectDefaults")?;
         for entry in defaults.props::<String, Value>() {
             let (key, value) = entry?;
             options.set(key, value)?;
@@ -106,7 +115,6 @@ impl<'js> Inspector<'js> {
         let break_length = number(options.get("breakLength")?)?;
         let sorted = options.get("sorted")?;
         Ok(Self {
-            ctx,
             options,
             custom_stylize,
             colors,
@@ -119,34 +127,47 @@ impl<'js> Inspector<'js> {
             compact,
             sorted,
             getters,
-            indentation: 0,
-            current_depth: 0,
-            stack_start: None,
-            seen: Vec::new(),
-            circular: Vec::new(),
         })
     }
 
-    fn server_document(&self) -> Result<Self> {
-        let options = Object::new(self.ctx.clone())?;
-        for entry in self.options.props::<Atom, Value>() {
-            let (key, value) = entry?;
-            options.set(key, value)?;
-        }
+    fn for_server_document(&self) -> Result<Self> {
+        let ctx = self.options.ctx();
+        let options = crate::js::assign(ctx, (Object::new(ctx.clone())?, self.options.clone()))?;
         for key in ["depth", "maxArrayLength", "maxStringLength"] {
             options.set(key, f64::INFINITY)?;
         }
-        options.set("stylize", self.styler()?)?;
-        let mut fresh = Self::new(self.ctx.clone(), Some(options))?;
-        fresh.custom_stylize.clone_from(&self.custom_stylize);
-        fresh.stack_start = self.stack_start;
-        Ok(fresh)
+        let mut settings = self.clone();
+        settings.options = options;
+        settings.depth = Some(f64::INFINITY);
+        settings.max_array_length = f64::INFINITY;
+        settings.max_string_length = f64::INFINITY;
+        Ok(settings)
+    }
+}
+
+struct Inspector<'js> {
+    ctx: Ctx<'js>,
+    settings: Settings<'js>,
+    indentation: usize,
+    current_depth: usize,
+    stack_start: usize,
+    seen: Vec<Object<'js>>,
+    circular: Vec<Object<'js>>,
+}
+
+impl<'js> Inspector<'js> {
+    fn new(ctx: Ctx<'js>, settings: Settings<'js>, stack_start: usize) -> Self {
+        Self { ctx, settings, indentation: 0, current_depth: 0, stack_start, seen: Vec::new(), circular: Vec::new() }
+    }
+
+    fn server_document(&self) -> Result<Self> {
+        Ok(Self::new(self.ctx.clone(), self.settings.for_server_document()?, self.stack_start))
     }
 
     fn stylize(&self, value: &str, style: &str) -> Result<String> {
-        if let Some(stylize) = &self.custom_stylize {
+        if let Some(stylize) = &self.settings.custom_stylize {
             js_text(stylize.call((value, style))?)
-        } else if self.colors {
+        } else if self.settings.colors {
             Ok(text::paint(value, style))
         } else {
             Ok(value.to_owned())
@@ -154,31 +175,30 @@ impl<'js> Inspector<'js> {
     }
 
     fn styler(&self) -> Result<Function<'js>> {
-        if let Some(stylize) = self.custom_stylize.clone() {
+        if let Some(stylize) = self.settings.custom_stylize.clone() {
             return Ok(stylize);
         }
         let internals = msh(&self.ctx);
-        internals.get(if self.colors { "inspectWithColor" } else { "inspectWithoutColor" })
+        internals.get(if self.settings.colors { "inspectWithColor" } else { "inspectWithoutColor" })
     }
 
     fn user_options(&self) -> Result<Object<'js>> {
         let options = Object::new(self.ctx.clone())?;
         options.set("stylize", self.styler()?)?;
         for key in OPTION_NAMES {
-            options.set(*key, self.options.get::<_, Value>(*key)?)?;
+            options.set(*key, self.settings.options.get::<_, Value>(*key)?)?;
         }
         Ok(options)
     }
 
     fn over_depth(&self, depth: usize) -> bool {
-        self.depth.is_some_and(|max| depth as f64 > max)
+        self.settings.depth.is_some_and(|max| depth as f64 > max)
     }
 
     fn value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
         let marker = 0;
         let here = stack_position(&marker);
-        let start = *self.stack_start.get_or_insert(here);
-        if start.abs_diff(here) > STACK_BUDGET {
+        if self.stack_start.abs_diff(here) > STACK_BUDGET {
             return Err(Exception::throw_range(&self.ctx, "Maximum call stack size exceeded"));
         }
         self.format_value(value, depth)
@@ -192,7 +212,7 @@ impl<'js> Inspector<'js> {
             return self.primitive(value.clone(), true);
         };
         let internals = msh(&self.ctx);
-        if self.custom_inspect {
+        if self.settings.custom_inspect {
             let symbols: Object = internals.get("symbols")?;
             let symbol: Symbol = symbols.get("inspectCustom")?;
             let custom = quiet(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
@@ -204,7 +224,7 @@ impl<'js> Inspector<'js> {
                     .transpose()?
                     .unwrap_or(false);
                 if !is_prototype {
-                    let remaining = match self.depth {
+                    let remaining = match self.settings.depth {
                         Some(max) => (max - depth as f64).into_js(&self.ctx)?,
                         None => Value::new_null(self.ctx.clone()),
                     };
@@ -256,18 +276,18 @@ impl<'js> Inspector<'js> {
         if let Some(string) = value.as_string() {
             let mut units = code_units(string.clone())?;
             let mut trailer = String::new();
-            if units.len() as f64 > self.max_string_length {
-                trailer = text::remaining(units.len() as f64 - self.max_string_length, "character");
-                let end = if self.max_string_length < 0.0 {
-                    (units.len() as f64 + self.max_string_length.trunc()).max(0.0)
+            if units.len() as f64 > self.settings.max_string_length {
+                trailer = text::remaining(units.len() as f64 - self.settings.max_string_length, "character");
+                let end = if self.settings.max_string_length < 0.0 {
+                    (units.len() as f64 + self.settings.max_string_length.trunc()).max(0.0)
                 } else {
-                    self.max_string_length
+                    self.settings.max_string_length
                 };
                 units.truncate(end as usize);
             }
-            let formatted = if self.compact != Compact::True
+            let formatted = if self.settings.compact != Compact::True
                 && units.len() > 16
-                && units.len() as f64 > self.break_length - self.indentation as f64 - 4.0
+                && units.len() as f64 > self.settings.break_length - self.indentation as f64 - 4.0
                 && !units.is_empty()
             {
                 let lines = units.split_inclusive(|unit| *unit == u16::from(b'\n'));
@@ -340,7 +360,14 @@ fn quiet<T>(ctx: &Ctx<'_>, value: Result<T>) -> Result<Option<T>> {
 fn inspect<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>, options: Opt<Value<'js>>) -> Result<String> {
     let value = value.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     let options = options.0.filter(|value| !value.is_function()).and_then(Value::into_object);
-    Inspector::new(ctx, options)?.value(value, 0)
+    let marker = 0;
+    let here = stack_position(&marker);
+    let previous = STACK_ORIGIN.get();
+    let start = previous.unwrap_or(here);
+    STACK_ORIGIN.set(Some(start));
+    let _guard = StackOrigin(previous);
+    let settings = Settings::new(&ctx, options)?;
+    Inspector::new(ctx, settings, start).value(value, 0)
 }
 
 fn default_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -358,9 +385,48 @@ fn default_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     Ok(defaults)
 }
 
+/// Keep the server-document formatting policy in the inspector. Use a
+/// worklist so marking deeply nested replies does not recurse on the stack.
+pub(crate) fn mark_server<'js>(value: Value<'js>, recursive: bool) -> Result<Value<'js>> {
+    let ctx = value.ctx();
+    let internals = msh(ctx);
+    if !flag(&internals.get("config")?, "deepInspect")? {
+        return Ok(value);
+    }
+    let marked: Object = internals.get("serverValues")?;
+    if !recursive {
+        call::<()>(&marked, "add", (value.clone(),))?;
+        return Ok(value);
+    }
+    let object: Object = ctx.globals().get("Object")?;
+    let plain: Object = object.get("prototype")?;
+    let mut pending = vec![value.clone()];
+    let mut seen = HashSet::new();
+    while let Some(node) = pending.pop() {
+        let Some(node_object) = node.as_object().filter(|_| !node.is_function()) else { continue };
+        if !seen.insert(node_object.clone()) {
+            continue;
+        }
+        if let Some(array) = node.as_array() {
+            call::<()>(&marked, "add", (node.clone(),))?;
+            for element in array.iter::<Value>() {
+                pending.push(element?);
+            }
+        } else if call::<Option<Object>>(&object, "getPrototypeOf", (node_object.clone(),))?.as_ref() == Some(&plain) {
+            call::<()>(&marked, "add", (node.clone(),))?;
+            for property in node_object.props::<Atom, Value>() {
+                pending.push(property?.1);
+            }
+        }
+    }
+    Ok(value)
+}
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     structure::capture_intrinsics(ctx, &internals)?;
+    let weak_set: Constructor = ctx.globals().get("WeakSet")?;
+    internals.set("serverValues", weak_set.construct::<_, Object>(())?)?;
     let symbols: Object = internals.get("symbols")?;
     let defaults = default_options(ctx)?;
     internals.prop("inspectDefaults", Property::from(defaults.clone()))?;
@@ -398,4 +464,37 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             }
         })?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn plain_objects_do_not_call_boxed_primitive_methods() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                "let calls = 0; Number.prototype.valueOf = () => { ++calls; return 1; }; const text = __msh.inspect({n: 2}); text + ':' + calls;",
+                "<test>",
+            )
+            .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), "{ n: 2 }:0");
+        });
+    }
+
+    #[test]
+    fn nested_custom_inspect_calls_share_the_stack_limit() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                "let obj = { [__msh.inspect.custom](depth, opts, inspect) { return inspect(this); } }; try { __msh.inspect(obj); } catch (error) { error.name; }",
+                "<test>",
+            )
+            .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), "RangeError");
+        });
+    }
 }

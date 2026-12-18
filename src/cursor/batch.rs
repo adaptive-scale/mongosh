@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Object, Result, Value,
 };
 
 use super::{argument, call, truthy};
@@ -81,8 +81,7 @@ fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> 
             Array::new(ctx.clone())?.into_value()
         }
     };
-    let mark: Function = msh(ctx).get("fromServer")?;
-    let docs: Array = mark.call((docs,))?;
+    let docs: Array = crate::inspect::mark_server(docs, true)?.get()?;
     // A getMore is issued only after the previous batch is exhausted.
     let empty = docs.is_empty();
     batch.set("buffer", docs)?;
