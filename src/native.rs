@@ -833,6 +833,11 @@ fn bson_round_trip<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value
 fn write<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let text = arg_string(&ctx, &args, 0, "text")?;
     let to_stderr = arg(&ctx, &args, 1).as_bool().unwrap_or(false);
+    write_text(&text, to_stderr);
+    Ok(Value::new_undefined(ctx))
+}
+
+pub fn write_text(text: &str, to_stderr: bool) {
     // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
     if to_stderr {
         let mut err = std::io::stderr().lock();
@@ -844,7 +849,6 @@ fn write<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
             std::process::exit(0);
         }
     }
-    Ok(Value::new_undefined(ctx))
 }
 
 /// sleep(ms) -- interruptible
@@ -1002,6 +1006,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
     native.set("version", env!("CARGO_PKG_VERSION"))?;
     native.set("platform", std::env::consts::OS)?;
     native.set("arch", std::env::consts::ARCH)?;
-    ctx.globals().set("__native", native)?;
+    ctx.globals().prop("__native", rquickjs::object::Property::from(native))?;
     Ok(())
 }

@@ -1339,9 +1339,11 @@ name = "mongo-sh"
 version = "2.0.1"
 dependencies = [
  "aes",
+ "base64",
  "cbc",
  "des",
  "futures-util",
+ "hex",
  "md-5",
  "mongodb",
  "pkcs8",

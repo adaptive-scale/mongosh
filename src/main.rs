@@ -6,6 +6,7 @@ mod engine;
 mod lexer;
 mod native;
 mod repl;
+mod shell_core;
 mod timers;
 mod tls;
 

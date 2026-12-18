@@ -7,13 +7,12 @@ use rquickjs::{
     context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
 };
 
-use crate::{lexer, native, timers};
+use crate::{lexer, native, shell_core, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
 /// globals.
 const SOURCES: &[(&str, &str)] = &[
-    ("mongo-sh:core", include_str!("js/core.js")),
     ("mongo-sh:inspect", include_str!("js/inspect.js")),
     ("mongo-sh:bson", include_str!("js/bson.js")),
     ("mongo-sh:ejson", include_str!("js/ejson.js")),
@@ -47,6 +46,7 @@ impl Engine {
 
         context.with(|ctx| -> Result<(), String> {
             native::register(&ctx).map_err(|e| e.to_string())?;
+            shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
             for (name, source) in SOURCES {
                 let mut options = EvalOptions::default();
                 options.global = true;
@@ -113,7 +113,7 @@ pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Va
 
     // Like mongosh, a promise (or any thenable) that ends a line is awaited
     // and its result becomes the value of the line.
-    let awaited: Value = call_msh(ctx, "thenableToPromise", (value.clone(),))?;
+    let awaited = shell_core::thenable_to_promise(ctx, value.clone()).map_err(|e| thrown_value(ctx, e))?;
     match awaited.as_promise() {
         Some(pending) => settle(ctx, pending),
         None => Ok(value),
