@@ -300,9 +300,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     let internals = Object::new(ctx.clone())?;
     global.prop("__msh", Property::from(internals.clone()))?;
-    let native: Object = global.get("__native")?;
-    internals.set("version", native.get::<_, Value>("version")?)?;
-    internals.set("native", native)?;
+    internals.set("version", env!("CARGO_PKG_VERSION"))?;
     register_config(ctx, &internals)?;
     let intrinsics = Object::new(ctx.clone())?;
     for name in ["Date", "RegExp", "Map"] {

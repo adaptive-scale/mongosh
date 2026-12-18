@@ -82,7 +82,7 @@ fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -> Result<Ve
             } else {
                 object!(ctx; "d" => op.payload.clone()).into_value()
             };
-            crate::native::bson_size(ctx.clone(), Rest(vec![payload]))?
+            crate::native::bson_size(ctx, &payload)?
         };
         let index = if ordered { batches.len().checked_sub(1) } else { open[op.kind.index()] };
         let index = match index {

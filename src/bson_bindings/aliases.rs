@@ -132,8 +132,7 @@ fn legacy_uuid<'js>(
 fn bsonsize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<f64> {
     let document = argument(&ctx, &args, 0);
     assert_arg(&ctx, &document, &["object"], 0, "bsonsize")?;
-    let bridge: Object = msh(&ctx).get("native")?;
-    call(&bridge, "bsonSize", (document,))
+    native::bson_size(&ctx, &document)
 }
 
 fn alias<'js, P, F>(ctx: &Ctx<'js>, name: &str, length: usize, class: Option<&str>, binding: F) -> Result<Function<'js>>

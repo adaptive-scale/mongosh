@@ -208,8 +208,7 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
             Err(Error::Exception) if attempt < 12 => {
                 let _ = ctx.catch();
                 native::write_text("Reconfig did not succeed yet, starting new attempt...\n", false);
-                let native: Object = msh(ctx).get("native")?;
-                call::<Value>(&native, "sleep", (1000 * attempt.min(5),))?;
+                native::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
             }
             result => return result,
         }

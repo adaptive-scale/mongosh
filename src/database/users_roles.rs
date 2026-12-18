@@ -7,7 +7,7 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, invalid, mongo, required, thrown, truthy, without, write};
-use crate::{engine::msh, shell_core::strict_equal};
+use crate::{native, shell_core::strict_equal};
 
 fn create_principal<'js>(
     db: Object<'js>,
@@ -80,7 +80,7 @@ fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn prompt(ctx: &Ctx<'_>) -> Result<String> {
-    call(&msh(ctx).get("native")?, "passwordPrompt", ())
+    native::password_prompt(ctx, None)
 }
 
 fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

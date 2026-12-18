@@ -27,7 +27,6 @@ impl Engine {
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
 
         context.with(|ctx| -> Result<(), String> {
-            native::register(&ctx).map_err(|e| e.to_string())?;
             shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
             crate::inspect::register(&ctx)
                 .catch(&ctx)

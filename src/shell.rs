@@ -299,8 +299,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
         Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
             let number: Function = ctx.globals().get("Number")?;
             let ms: f64 = number.call((argument(&ctx, &args, 0),))?;
-            let native: Object = msh(&ctx).get("native")?;
-            call::<()>(&native, "sleep", (ms,))
+            native::sleep(&ctx, ms)
         })?
         .with_name("sleep")?
         .with_length(1)?,
@@ -318,10 +317,8 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     )?;
     commands.set(
         "passwordPrompt",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| {
-            call::<String>(&msh(&ctx).get("native")?, "passwordPrompt", ("Enter password\n",))
-        })?
-        .with_name("passwordPrompt")?,
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| native::password_prompt(&ctx, Some("Enter password\n")))?
+            .with_name("passwordPrompt")?,
     )?;
     commands.set("connect", Function::new(ctx.clone(), connect)?.with_name("connect")?.with_length(3)?)?;
     for name in [
@@ -386,11 +383,11 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     install("tojsononeline", commands.get("tojsononeline")?, false)?;
     def! {
         "hostname"(0, false) => crate::os_hostname;
-        "pwd"(0, false) => |ctx: Ctx<'js>| call::<String>(&msh(&ctx).get("native")?, "cwd", ());
+        "pwd"(0, false) => native::cwd;
         "cd"(1, false) => |ctx: Ctx<'js>, Rest(args)| {
             let string: Function = ctx.globals().get("String")?;
-            let path: Value = string.call((argument(&ctx, &args, 0),))?;
-            call::<Value>(&msh(&ctx).get("native")?, "chdir", (path,))
+            let path: String = string.call((argument(&ctx, &args, 0),))?;
+            native::chdir(&ctx, &path)
         };
     }
     install("globalThis", global.clone().into_value(), false)

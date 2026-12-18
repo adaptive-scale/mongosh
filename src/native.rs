@@ -1,11 +1,7 @@
-//! The `__native` bridge: the small set of blocking primitives the JS shell
-//! layer is built on.
+//! Blocking MongoDB driver operations and process helpers used by the shell.
 //!
-//! Everything the shell does against a server goes through raw commands
-//! (`runCommand`) or driver-managed cursors (`cursorOpen` / `cursorMore`), so
-//! options pass through untouched and results keep the server's shape. JS runs
-//! on a single thread; each primitive blocks that thread on the tokio runtime
-//! until the driver call finishes or the user interrupts it.
+//! The shell runs on one thread. Driver operations block it until the Tokio
+//! runtime returns a result or the user interrupts the operation.
 
 use std::{
     cell::RefCell,
@@ -30,7 +26,7 @@ use mongodb::{
     raw_batch_cursor::{RawBatch, RawBatchCursor, SessionRawBatchCursor},
     Client, ClientSession,
 };
-use rquickjs::{function::Rest, Array, Ctx, Exception, Function, Object, Result as JsResult, Value};
+use rquickjs::{function::Rest, Array, Ctx, Exception, Object, Result as JsResult, Value};
 use tokio::sync::Notify;
 
 use crate::convert::Conv;
@@ -777,34 +773,19 @@ pub(crate) fn session_advance<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsR
 // BSON helpers
 // --------------------------------------------------------------------
 
-/// bsonSize(document) -> size in bytes of its BSON encoding
-pub(crate) fn bson_size<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<f64> {
-    let conv = Conv::new(&ctx)?;
-    let doc = conv.to_document(&arg(&ctx, &args, 0))?;
+/// Size in bytes of a document's BSON encoding.
+pub(crate) fn bson_size<'js>(ctx: &Ctx<'js>, document: &Value<'js>) -> JsResult<f64> {
+    let conv = Conv::new(ctx)?;
+    let doc = conv.to_document(document)?;
     match bson::to_vec(&doc) {
         Ok(bytes) => Ok(bytes.len() as f64),
-        Err(err) => Err(Exception::throw_message(&ctx, &err.to_string())),
+        Err(err) => Err(Exception::throw_message(ctx, &err.to_string())),
     }
-}
-
-/// bsonRoundTrip(value) -> the value as it would come back from the server
-fn bson_round_trip<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let value = conv.to_bson_value(&arg(&ctx, &args, 0))?;
-    conv.to_js(&value)
 }
 
 // --------------------------------------------------------------------
 // Process and I/O helpers
 // --------------------------------------------------------------------
-
-/// write(text, toStderr)
-fn write<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let text = arg_string(&ctx, &args, 0, "text")?;
-    let to_stderr = arg(&ctx, &args, 1).as_bool().unwrap_or(false);
-    write_text(&text, to_stderr);
-    Ok(Value::new_undefined(ctx))
-}
 
 pub fn write_text(text: &str, to_stderr: bool) {
     // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
@@ -820,18 +801,11 @@ pub fn write_text(text: &str, to_stderr: bool) {
     }
 }
 
-/// sleep(ms) -- interruptible
-fn sleep<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let ms = arg(&ctx, &args, 0).as_number().unwrap_or(0.0).max(0.0);
-    match block_on(async { tokio::time::sleep(Duration::from_secs_f64(ms / 1000.0)).await }) {
-        Ok(()) => Ok(Value::new_undefined(ctx)),
-        Err(WasInterrupted) => Err(throw_interrupted(&ctx)),
+pub fn sleep(ctx: &Ctx<'_>, ms: f64) -> JsResult<()> {
+    match block_on(async { tokio::time::sleep(Duration::from_secs_f64(ms.max(0.0) / 1000.0)).await }) {
+        Ok(()) => Ok(()),
+        Err(WasInterrupted) => Err(throw_interrupted(ctx)),
     }
-}
-
-fn read_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
-    let path = arg_string(&ctx, &args, 0, "path")?;
-    read_text_file(&ctx, &path)
 }
 
 pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
@@ -848,107 +822,22 @@ pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     })
 }
 
-/// writeFile(path, text) -> true when the file was written
-fn write_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<bool> {
-    let path = arg_string(&ctx, &args, 0, "path")?;
-    let text = arg_string(&ctx, &args, 1, "text")?;
-    Ok(std::fs::write(&path, text).is_ok())
+pub fn cwd() -> String {
+    std::env::current_dir().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// stateFile(name) -> path of a file in the shell's per-user directory
-/// (~/.mongodb/mongo-sh), or null when there is no home directory.
-fn state_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let name = arg_string(&ctx, &args, 0, "name")?;
-    match crate::state_dir() {
-        Some(dir) => Ok(rquickjs::String::from_str(ctx, &dir.join(name).to_string_lossy())?.into_value()),
-        None => Ok(Value::new_null(ctx)),
-    }
+pub fn chdir(ctx: &Ctx<'_>, path: &str) -> JsResult<()> {
+    std::env::set_current_dir(path)
+        .map_err(|err| Exception::throw_message(ctx, &format!("cannot change directory to '{path}': {err}")))
 }
 
-fn cwd<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
-    Ok(std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
-}
-
-fn chdir<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let path = arg_string(&ctx, &args, 0, "path")?;
-    std::env::set_current_dir(&path)
-        .map_err(|err| Exception::throw_message(&ctx, &format!("cannot change directory to '{path}': {err}")))?;
-    Ok(Value::new_undefined(ctx))
-}
-
-fn env_var<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let name = arg_string(&ctx, &args, 0, "name")?;
-    match std::env::var(&name) {
-        Ok(value) => Ok(rquickjs::String::from_str(ctx, &value)?.into_value()),
-        Err(_) => Ok(Value::new_undefined(ctx)),
-    }
-}
-
-fn password_prompt<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
-    let prompt = args.0.first().and_then(|v| v.as_string()).and_then(|s| s.to_string().ok());
-    rpassword::prompt_password(prompt.unwrap_or_else(|| "Enter password: ".into()))
-        .map_err(|err| Exception::throw_message(&ctx, &format!("could not read password: {err}")))
+pub fn password_prompt(ctx: &Ctx<'_>, prompt: Option<&str>) -> JsResult<String> {
+    rpassword::prompt_password(prompt.unwrap_or("Enter password: "))
+        .map_err(|err| Exception::throw_message(ctx, &format!("could not read password: {err}")))
 }
 
 pub fn exit_process(code: i32) -> ! {
     let _ = std::io::stdout().flush();
     shutdown();
     std::process::exit(code);
-}
-
-/// promiseState(promise) -> ["pending"] | ["fulfilled", value] | ["rejected", reason]
-fn promise_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let out = Array::new(ctx.clone())?;
-    let value = arg(&ctx, &args, 0);
-    let Some(promise) = value.as_promise() else {
-        out.set(0, "pending")?;
-        return Ok(out.into_value());
-    };
-    match promise.state() {
-        rquickjs::promise::PromiseState::Pending => out.set(0, "pending")?,
-        rquickjs::promise::PromiseState::Resolved => {
-            out.set(0, "fulfilled")?;
-            out.set(1, promise.result::<Value>().transpose()?)?;
-        }
-        rquickjs::promise::PromiseState::Rejected => {
-            out.set(0, "rejected")?;
-            // `result` re-throws the rejection; take it back off the context.
-            let _ = promise.result::<Value>();
-            out.set(1, ctx.catch())?;
-        }
-    }
-    Ok(out.into_value())
-}
-
-fn hostname<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
-    Ok(crate::os_hostname())
-}
-
-pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
-    let native = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal => $f:expr),* $(,)?) => {
-            $( native.set($name, Function::new(ctx.clone(), $f)?.with_name($name)?)?; )*
-        };
-    }
-    def! {
-        "bsonSize" => bson_size,
-        "bsonRoundTrip" => bson_round_trip,
-        "write" => write,
-        "sleep" => sleep,
-        "readFile" => read_file,
-        "writeFile" => write_file,
-        "stateFile" => state_file,
-        "cwd" => cwd,
-        "chdir" => chdir,
-        "env" => env_var,
-        "passwordPrompt" => password_prompt,
-        "promiseState" => promise_state,
-        "hostname" => hostname,
-    }
-    native.set("version", env!("CARGO_PKG_VERSION"))?;
-    native.set("platform", std::env::consts::OS)?;
-    native.set("arch", std::env::consts::ARCH)?;
-    ctx.globals().prop("__native", rquickjs::object::Property::from(native))?;
-    Ok(())
 }
