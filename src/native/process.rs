@@ -20,11 +20,14 @@ pub fn write_text(text: &str, to_stderr: bool) {
     }
 }
 
-pub fn sleep(ctx: &Ctx<'_>, ms: f64) -> JsResult<()> {
-    match block_on(async { tokio::time::sleep(Duration::from_secs_f64(ms.max(0.0) / 1000.0)).await }) {
-        Ok(()) => Ok(()),
-        Err(WasInterrupted) => Err(throw_interrupted(ctx)),
-    }
+pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
+    let delay = Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0)
+        .map_err(|_| Exception::throw_range(ctx, "Sleep duration is out of range"))?;
+    sleep_for(ctx, delay)
+}
+
+pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
+    block_on(async { tokio::time::sleep(delay).await }).map_err(|WasInterrupted| throw_interrupted(ctx))
 }
 
 pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {

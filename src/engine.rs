@@ -1,7 +1,5 @@
 //! The QuickJS runtime, Rust shell bindings, and evaluation of user scripts.
 
-use std::time::Duration;
-
 use rquickjs::{context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
 
 use crate::{
@@ -27,27 +25,29 @@ impl Engine {
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
 
         context.with(|ctx| -> Result<(), String> {
-            shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
-            crate::inspect::register(&ctx)
-                .catch(&ctx)
-                .map_err(|e| format!("failed to initialize value formatting: {e}"))?;
-            bson_bindings::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize BSON: {e}"))?;
-            ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
-            errors::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize errors: {e}"))?;
-            help::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize help: {e}"))?;
-            session::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sessions: {e}"))?;
-            mongo::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize Mongo: {e}"))?;
-            cursor::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize cursors: {e}"))?;
-            crate::collection::register(&ctx)
-                .catch(&ctx)
-                .map_err(|e| format!("failed to initialize collections: {e}"))?;
-            database::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize Database: {e}"))?;
-            replica_set::register(&ctx)
-                .catch(&ctx)
-                .map_err(|e| format!("failed to initialize replica set helpers: {e}"))?;
-            sharding::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sharding helpers: {e}"))?;
-            shell::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell commands: {e}"))?;
-            timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
+            // Bindings that depend on other classes or intrinsics are installed
+            // after their dependencies.
+            type Register = for<'js> fn(&Ctx<'js>) -> rquickjs::Result<()>;
+            let bindings: &[(&str, Register)] = &[
+                ("shell", shell_core::register),
+                ("value formatting", crate::inspect::register),
+                ("BSON", bson_bindings::register),
+                ("EJSON", ejson::register),
+                ("errors", errors::register),
+                ("help", help::register),
+                ("sessions", session::register),
+                ("Mongo", mongo::register),
+                ("cursors", cursor::register),
+                ("collections", crate::collection::register),
+                ("Database", database::register),
+                ("replica set helpers", replica_set::register),
+                ("sharding helpers", sharding::register),
+                ("shell commands", shell::register),
+                ("timers", timers::register),
+            ];
+            for (name, register) in bindings {
+                register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize {name}: {e}"))?;
+            }
             Ok(())
         })?;
 
@@ -107,24 +107,22 @@ fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>)
         if let Some(result) = promise.result::<T>() {
             return result.map_err(|e| thrown_value(ctx, e));
         }
+        if native::interrupt_requested() {
+            let error = errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?;
+            return Err(error.into_value());
+        }
         if ctx.execute_pending_job() {
             continue;
         }
-        // Nothing left on the job queue: the script is waiting on a timer.
-        let Some(wait) = timers::tick(ctx).map_err(|e| thrown_value(ctx, e))? else {
+        let Some(delay) = timers::tick(ctx).map_err(|e| thrown_value(ctx, e))? else {
             let message = "Promise never settled: no pending timers or operations remain";
             return Err(match Exception::from_message(ctx.clone(), message) {
                 Ok(exception) => exception.into_object().into_value(),
                 Err(_) => Value::new_undefined(ctx.clone()),
             });
         };
-        if wait > 0.0 {
-            let pause = Duration::from_secs_f64(wait.min(50.0) / 1000.0);
-            native::runtime().block_on(async { tokio::time::sleep(pause).await });
-        }
-        if native::interrupt_requested() {
-            let error = errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?;
-            return Err(error.into_value());
+        if !delay.is_zero() {
+            native::sleep_for(ctx, delay).map_err(|error| thrown_value(ctx, error))?;
         }
     }
 }

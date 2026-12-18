@@ -3,16 +3,7 @@
 //! The shell runs on one thread. Driver operations block it until the Tokio
 //! runtime returns a result or the user interrupts the operation.
 
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    future::Future,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        OnceLock,
-    },
-    time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, future::Future, time::Duration};
 
 use mongodb::{
     bson::{self, Bson, Document},
@@ -23,70 +14,24 @@ use mongodb::{
     Client, ClientSession,
 };
 use rquickjs::{Array, Ctx, Exception, Object, Result as JsResult, Value};
-use tokio::sync::Notify;
 
 use crate::{convert::Conv, js::nullish};
 
 mod cursors;
 mod handles;
 mod process;
+mod runtime;
 mod sessions;
 
 use cursors::CursorEntry;
 pub(crate) use cursors::{cursor_close, cursor_more, cursor_open};
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 pub(crate) use process::*;
+use runtime::{block_on, WasInterrupted};
+pub(crate) use runtime::{clear_interrupt, interrupt_requested, request_interrupt, runtime};
 pub(crate) use sessions::{
     session_advance, session_end, session_start, session_state, session_transaction, SessionTime, TransactionAction,
 };
-
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-static INTERRUPT_NOTIFY: Notify = Notify::const_new();
-
-pub fn runtime() -> &'static tokio::runtime::Runtime {
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("failed to start the async runtime")
-    })
-}
-
-/// Ask the running evaluation to stop (Ctrl-C in the REPL).
-pub fn request_interrupt() {
-    INTERRUPTED.store(true, Ordering::SeqCst);
-    INTERRUPT_NOTIFY.notify_waiters();
-}
-
-pub fn clear_interrupt() {
-    INTERRUPTED.store(false, Ordering::SeqCst);
-}
-
-pub fn interrupt_requested() -> bool {
-    INTERRUPTED.load(Ordering::SeqCst)
-}
-
-struct WasInterrupted;
-
-/// Block the JS thread on a driver future, giving up early on Ctrl-C.
-fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
-    runtime().block_on(async {
-        let interrupted = INTERRUPT_NOTIFY.notified();
-        tokio::pin!(interrupted);
-        // Register before checking the flag so a signal cannot slip between.
-        interrupted.as_mut().enable();
-        if interrupt_requested() {
-            return Err(WasInterrupted);
-        }
-        tokio::select! {
-            biased;
-            _ = &mut interrupted => Err(WasInterrupted),
-            out = fut => Ok(out),
-        }
-    })
-}
 
 #[derive(Default)]
 struct State {
