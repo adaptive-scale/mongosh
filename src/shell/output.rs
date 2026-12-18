@@ -3,11 +3,11 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Function, IntoJs, Object, Result, Value,
 };
 
 use super::{argument, call, js_whitespace};
-use crate::{engine::msh, native};
+use crate::{engine::msh, help, native};
 
 fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")
@@ -240,7 +240,7 @@ pub fn show_banner(value: Value<'_>) -> Result<String> {
 
 fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Object<'js>) -> Result<String> {
     match kind.as_deref() {
-        Some("Help") => msh(ctx).get::<_, Function>("formatHelp")?.call((value,)),
+        Some("Help") => help::format_help(value.get()?),
         Some("ShowDatabasesResult") => {
             let color = color(ctx)?;
             let mut rows = Vec::new();
@@ -277,7 +277,7 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> R
     if has_type(&value, iteration_type.clone()) {
         return iteration(value.get()?, opts);
     }
-    let printable: Value = internals.get::<_, Function>("printable")?.call((value.clone(),))?;
+    let printable: Value = help::printable(value.clone())?;
     if has_type(&printable, iteration_type) {
         let result: Object = printable.get()?;
         if has_type(&value, internals.get("AbstractCursor")?) {
@@ -288,7 +288,7 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> R
         }
         return iteration(result, opts);
     }
-    let kind = internals.get::<_, Function>("typeOf")?.call((value,))?;
+    let kind = help::shell_type(&value)?.get()?;
     typed(ctx, kind, printable, opts)
 }
 
@@ -299,11 +299,11 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
     let json: Value = config(ctx)?.get("json")?;
     if json.get::<Coerced<bool>>()?.0 {
         let internals = msh(ctx);
-        let printable: Value = internals.get::<_, Function>("printable")?.call((value,))?;
+        let printable: Value = help::printable(value)?;
         let printable = if has_type(&printable, internals.get("CursorIterationResult")?) {
             printable.get::<Object>()?.get("documents")?
         } else if has_type(&printable, internals.get("Help")?) {
-            internals.get::<_, Function>("formatHelp")?.call((printable,))?
+            help::format_help(printable.get()?)?.into_js(ctx)?
         } else {
             printable
         };

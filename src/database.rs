@@ -24,10 +24,7 @@ fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize
 }
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>, code: &str) -> Error {
-    match errors::construct(ctx, class, (message.into(), code)) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, class, (message.into(), code))
 }
 
 fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {

@@ -17,22 +17,15 @@ mod iterator;
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
-    let error = if class == "MongoshInvalidInputError" {
-        errors::construct(ctx, class, (message, "COMMON-10001"))
+    if class == "MongoshInvalidInputError" {
+        errors::invalid(ctx, message)
     } else {
-        errors::construct(ctx, class, (message,))
-    };
-    match error {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
+        errors::raise(ctx, class, (message,))
     }
 }
 
 fn error_code(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
-    match errors::construct(ctx, class, (message, code)) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, class, (message, code))
 }
 
 fn set_defined<'js>(object: &Object<'js>, key: &str, value: Value<'js>) -> Result<()> {

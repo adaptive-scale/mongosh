@@ -1,0 +1,151 @@
+//! Translation from driver failures to mongosh's public error shapes.
+
+use mongodb::{
+    bson::Document,
+    error::{Error as MongoError, ErrorKind},
+};
+use rquickjs::{function::This, Constructor, Ctx, Object, Result};
+
+use super::{add_error_label, construct};
+use crate::convert::Conv;
+
+pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
+    let kind = error.kind.as_ref();
+    let translated = match kind {
+        ErrorKind::Command(command) => {
+            let response = error.server_response().and_then(|raw| Document::try_from(raw.as_ref()).ok());
+            let response = if let Some(response) = response {
+                conv.document_to_js(&response)?
+            } else {
+                let response = crate::js::object!(ctx;
+                    "ok" => 0, "errmsg" => command.message.as_str(),
+                    "code" => command.code, "codeName" => command.code_name.as_str());
+                response.into_value()
+            };
+            construct(ctx, "MongoServerError", (command.message.as_str(), response))?
+        }
+        ErrorKind::Authentication { .. } => authentication_error(ctx, authentication_message(&kind.to_string()))?,
+        ErrorKind::ServerSelection { .. } => match describe_selection_failure(&kind.to_string()) {
+            SelectionFailure::Authentication(reason) => authentication_error(ctx, reason)?,
+            SelectionFailure::Network(reason) => construct(ctx, "MongoNetworkError", (reason,))?,
+            SelectionFailure::Other(reason) => construct(ctx, "MongoServerSelectionError", (reason,))?,
+        },
+        ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => {
+            construct(ctx, "MongoNetworkError", (clean_driver_text(&kind.to_string()),))?
+        }
+        ErrorKind::DnsResolve { .. } => construct(ctx, "MongoNetworkError", (kind.to_string(),))?,
+        ErrorKind::InvalidArgument { message, .. } => construct(ctx, "MongoInvalidArgumentError", (message.as_str(),))?,
+        ErrorKind::Transaction { .. } => construct(ctx, "MongoTransactionError", (kind.to_string(),))?,
+        _ => construct(ctx, "MongoRuntimeError", (kind.to_string(),))?,
+    };
+    for label in error.labels() {
+        let label = rquickjs::String::from_str(ctx.clone(), label)?.into_value();
+        add_error_label(This(translated.clone()), label)?;
+    }
+    Ok(translated)
+}
+
+pub(crate) fn tls_setup_error(ctx: &Ctx<'_>, message: &str) -> rquickjs::Error {
+    let result = ctx.globals().get::<_, Constructor>("Error").and_then(|ctor| ctor.construct((message,)));
+    match result {
+        Ok(error) => ctx.throw(error),
+        Err(error) => error,
+    }
+}
+
+fn clean_driver_text(text: &str) -> String {
+    let text = regex!(r",?\s*labels: \{[^}]*\}").replace_all(text, "");
+    let text = text.strip_prefix("Kind: ").unwrap_or(&text);
+    let text = text.strip_prefix("I/O error: ").unwrap_or(text);
+    regex!(r",\s*(source|server response|wire_version): None").replace_all(text, "").trim().to_owned()
+}
+
+fn tls_reason(reason: &str) -> String {
+    let text = regex!(r": https://docs\.rs/\S*").replace(reason, "");
+    if let Some(name) =
+        regex!(r#"certificate not valid for name "([^"]*)"; certificate is only valid for (.*)$"#).captures(&text)
+    {
+        let altnames = regex!(r#"DnsName\("([^"]*)"\)"#).replace_all(&name[2], "DNS:$1");
+        let altnames = regex!(r"IpAddress\(([^)]*)\)").replace_all(&altnames, "IP Address:$1").replace(" or ", ", ");
+        return format!(
+            "Hostname/IP does not match certificate's altnames: Host: {}. is not in the cert's altnames: {altnames}",
+            &name[1],
+        );
+    }
+    let known = [
+        (regex!(r"invalid peer certificate: UnknownIssuer"), "unable to get local issuer certificate"),
+        (regex!(r"invalid peer certificate: Revoked"), "certificate revoked"),
+        (regex!(r"invalid peer certificate: (Expired|certificate expired)"), "certificate has expired"),
+        (regex!(r"invalid peer certificate: (NotValidYet|certificate not valid yet)"), "certificate is not yet valid"),
+        (regex!(r"certificate revocation list expired|ExpiredRevocationList"), "CRL has expired"),
+        (regex!(r"UnknownRevocationStatus"), "unable to get certificate CRL"),
+        (regex!(r"invalid peer certificate: BadSignature"), "certificate signature failure"),
+        (
+            regex!(r"tls handshake eof|peer closed connection without sending TLS close_notify"),
+            "the server closed the connection during the TLS handshake",
+        ),
+    ];
+    known
+        .into_iter()
+        .find(|(pattern, _)| pattern.is_match(&text))
+        .map_or_else(|| text.into_owned(), |(_, message)| message.to_owned())
+}
+
+fn authentication_message(text: &str) -> String {
+    let cleaned = clean_driver_text(text);
+    let cleaned = regex!(r"^[A-Z0-9-]+ failure: ").replace(&cleaned, "");
+    if let Some(command) = regex!(r"Command failed: Error code [0-9]+ \([^)]*\): (.*?)(, labels|$)").captures(&cleaned)
+    {
+        return command[1].trim().to_owned();
+    }
+    if regex!(r"(?i)^(Authentication failed|Could not find user|.*not authorized)").is_match(&cleaned) {
+        cleaned.into_owned()
+    } else {
+        "Authentication failed.".to_owned()
+    }
+}
+
+enum SelectionFailure {
+    Network(String),
+    Authentication(String),
+    Other(String),
+}
+
+fn describe_selection_failure(message: &str) -> SelectionFailure {
+    let address = regex!(r"Address: ([^,\s]+), Type: Unknown, Error: (.*?)(?:\s*\}\s*(?:,\s*\{|\]))")
+        .captures(message)
+        .or_else(|| regex!(r"Address: ([^,\s]+), Type: Unknown, Error: ([^}]*)").captures(message));
+    let Some(address) = address else {
+        let message =
+            clean_driver_text(message).replacen("Server selection timeout: ", "Server selection timed out: ", 1);
+        return SelectionFailure::Other(message);
+    };
+    let host_port = &address[1];
+    let reason = clean_driver_text(&address[2]);
+    if regex!(r"(?i)refused").is_match(&reason) {
+        SelectionFailure::Network(format!("connect ECONNREFUSED {host_port}"))
+    } else if regex!(r"(?i)Authentication failed|[A-Z0-9-]+ failure:|AuthenticationFailed|Could not find user")
+        .is_match(&reason)
+    {
+        SelectionFailure::Authentication(authentication_message(&reason))
+    } else if regex!(r"(?i)timed out|timeout").is_match(&reason) {
+        SelectionFailure::Network(format!("connect ETIMEDOUT {host_port}"))
+    } else if regex!(r"(?i)No such host|failed to lookup|nodename nor servname|Name or service not known|resolve")
+        .is_match(&reason)
+    {
+        SelectionFailure::Network(format!("getaddrinfo ENOTFOUND {}", regex!(r":[0-9]+$").replace(host_port, "")))
+    } else if regex!(r"(?i)tls|ssl|certificate|handshake|close_notify").is_match(&reason) {
+        SelectionFailure::Network(tls_reason(&reason))
+    } else {
+        SelectionFailure::Other(format!("connection to {host_port} failed: {reason}"))
+    }
+}
+
+fn authentication_error<'js>(ctx: &Ctx<'js>, message: String) -> Result<Object<'js>> {
+    let response = Object::new(ctx.clone())?;
+    response.set("ok", 0)?;
+    response.set("errmsg", message.as_str())?;
+    response.set("code", 18)?;
+    response.set("codeName", "AuthenticationFailed")?;
+    construct(ctx, "MongoServerError", (message, response))
+}

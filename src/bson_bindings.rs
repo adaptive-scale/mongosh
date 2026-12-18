@@ -3,11 +3,11 @@
 use rquickjs::{
     function::IntoJsFunc,
     object::{Accessor, Property},
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
+    Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
 use crate::js::{argument, call, method, nullish, typeof_name};
-use crate::{engine::msh, errors};
+use crate::{engine::msh, errors::invalid as invalid_input};
 
 mod aliases;
 mod binary;
@@ -56,13 +56,6 @@ pub(crate) fn assert_arg<'js>(
         ctx,
         format!("Argument at position {index} must be of type {options}, got {actual} instead ({api})"),
     ))
-}
-
-fn invalid_input(ctx: &Ctx<'_>, message: String) -> Error {
-    match errors::construct(ctx, "MongoshInvalidInputError", (message, "COMMON-10001")) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
 }
 
 pub fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
@@ -146,28 +139,6 @@ fn create_error<'js>(ctx: Ctx<'js>, message: rquickjs::function::Opt<Value<'js>>
     error.construct((message.0.unwrap_or_else(|| Value::new_undefined(ctx)),))
 }
 
-fn assert_args<'js>(ctx: Ctx<'js>, args: Array<'js>, expected: Array<'js>, api: String) -> Result<()> {
-    for (index, value) in args.iter::<Value>().enumerate() {
-        let value = value?;
-        let expected = expected.get::<Value>(index)?;
-        let Some(expected) = expected.as_array() else { continue };
-        let allowed = expected
-            .iter::<Value>()
-            .map(|kind| {
-                let kind = kind?;
-                if nullish(&kind) {
-                    Ok("undefined".to_owned())
-                } else {
-                    kind.get::<String>()
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let allowed = allowed.iter().map(String::as_str).collect::<Vec<_>>();
-        assert_arg(&ctx, &value, &allowed, index, &api)?;
-    }
-    Ok(())
-}
-
 pub fn object_id_from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<Value<'js>> {
     let prototype: Object = constructor(ctx, "ObjectId")?.get("prototype")?;
     let oid = Object::new_proto(ctx.clone(), Some(&prototype))?;
@@ -196,12 +167,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             Ok(value.get::<_, Value>("bsonError")?.as_bool() == Some(true))
         },
     )?;
-    internals.set(
-        "bsonError",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, message: Value<'js>| {
-            constructor(&ctx, "BSONError")?.construct::<_, Object>((message,))
-        })?,
-    )?;
     scalars::register(&bson)?;
     let long = long::register_long(&bson)?;
     long::register_timestamp(&bson, &long)?;
@@ -227,6 +192,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         classes.set(name, bson.get::<_, Value>(name)?)?;
     }
     internals.set("bsonClasses", classes)?;
-    internals.set("assertArgs", Function::new(ctx.clone(), assert_args)?)?;
     aliases::register(ctx, &bson)
 }

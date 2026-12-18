@@ -15,14 +15,10 @@ const RETRY_WINDOW: Duration = Duration::from_secs(120);
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
-    let error = if class == "MongoshInvalidInputError" {
-        errors::construct(ctx, class, (message, "COMMON-10001"))
+    if class == "MongoshInvalidInputError" {
+        errors::invalid(ctx, message)
     } else {
-        errors::construct(ctx, class, (message,))
-    };
-    match error {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
+        errors::raise(ctx, class, (message,))
     }
 }
 

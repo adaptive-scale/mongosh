@@ -28,10 +28,7 @@ fn invalid_input(ctx: &Ctx<'_>, message: String) -> Error {
 }
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
-    match errors::construct(ctx, class, (message, code)) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, class, (message, code))
 }
 
 fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result<()> {

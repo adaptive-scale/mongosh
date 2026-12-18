@@ -25,10 +25,7 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
         "MongoshRuntimeError" => "COMMON-10004",
         _ => "",
     };
-    match errors::construct(ctx, class, (message, code)) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, class, (message, code))
 }
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<Value<'js>> {

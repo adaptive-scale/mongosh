@@ -8,7 +8,8 @@ use rquickjs::{
 
 use crate::{
     engine::msh,
-    errors, help,
+    errors::{invalid, raise as throw},
+    help,
     js::{argument, assign, call, constructor as class, method, object, pick, truthy, without},
 };
 
@@ -35,17 +36,6 @@ fn internal<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs
 
 fn argument_error(ctx: &Ctx<'_>, message: &str) -> Error {
     throw(ctx, "MongoInvalidArgumentError", (message,))
-}
-
-fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
-    throw(ctx, "MongoshInvalidInputError", (message.into(), "COMMON-10001"))
-}
-
-fn throw<'js>(ctx: &Ctx<'js>, class: &str, args: impl IntoArgs<'js>) -> Error {
-    match errors::construct(ctx, class, args) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
 }
 
 fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize) -> Result<()> {

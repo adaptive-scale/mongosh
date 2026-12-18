@@ -6,14 +6,14 @@
 use std::{cell::RefCell, collections::HashMap, future::Future, time::Duration};
 
 use mongodb::{
-    bson::{self, Bson, Document},
-    error::{Error as MongoError, ErrorKind},
+    bson::{self, Bson},
+    error::Error as MongoError,
     options::{
         ClientOptions, ReadPreference, ReadPreferenceOptions, SelectionCriteria, ServerApi, ServerApiVersion, TagSet,
     },
     Client, ClientSession,
 };
-use rquickjs::{Array, Ctx, Exception, Object, Result as JsResult, Value};
+use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use crate::{convert::Conv, js::nullish};
 
@@ -103,62 +103,9 @@ fn with_session<T>(
 
 /// Turn a driver error into the shell error mongosh users expect.
 fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) -> rquickjs::Error {
-    match driver_error_value(ctx, conv, &err) {
-        Ok(value) => ctx.throw(value),
-        Err(e) => e,
-    }
-}
-
-fn driver_error_value<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: &MongoError) -> JsResult<Value<'js>> {
-    let info = Object::new(ctx.clone())?;
-    let kind = match err.kind.as_ref() {
-        ErrorKind::Command(cmd) => {
-            info.set("code", cmd.code)?;
-            info.set("codeName", cmd.code_name.as_str())?;
-            info.set("message", cmd.message.as_str())?;
-            "command"
-        }
-        ErrorKind::Authentication { .. } => "authentication",
-        ErrorKind::ServerSelection { .. } => "serverSelection",
-        ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => "network",
-        ErrorKind::DnsResolve { .. } => "dns",
-        ErrorKind::InvalidArgument { message, .. } => {
-            info.set("message", message.as_str())?;
-            "invalidArgument"
-        }
-        ErrorKind::Transaction { .. } => "transaction",
-        ErrorKind::InvalidTlsConfig { .. } => "tls",
-        _ => "other",
-    };
-    info.set("kind", kind)?;
-    if !info.contains_key("message")? {
-        info.set("message", err.kind.to_string())?;
-    }
-    let labels = Array::new(ctx.clone())?;
-    for (i, label) in err.labels().iter().enumerate() {
-        labels.set(i, label.as_str())?;
-    }
-    info.set("errorLabels", labels)?;
-    if let Some(raw) = err.server_response() {
-        if let Ok(doc) = Document::try_from(raw.as_ref()) {
-            info.set("response", conv.document_to_js(&doc)?)?;
-        }
-    }
-    crate::errors::driver_error(ctx.clone(), info).map(Object::into_value)
-}
-
-/// Throw a translated error for failures found before the driver is involved.
-fn throw_error_kind<'js>(ctx: &Ctx<'js>, kind: &str, message: &str) -> rquickjs::Error {
-    let error = (|| -> JsResult<Object<'js>> {
-        let info = Object::new(ctx.clone())?;
-        info.set("kind", kind)?;
-        info.set("message", message)?;
-        info.set("errorLabels", Array::new(ctx.clone())?)?;
-        crate::errors::driver_error(ctx.clone(), info)
-    })();
-    match error {
-        Ok(value) => ctx.throw(value.into_value()),
-        Err(e) => e,
+    match crate::errors::driver::translate(ctx, conv, &err) {
+        Ok(error) => ctx.throw(error.into_value()),
+        Err(error) => error,
     }
 }
 
@@ -262,10 +209,11 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     let conv = Conv::new(ctx)?;
     // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
     // rustls; they are handled with the rest of TLS in crate::tls.
-    let (uri, tls_options) =
-        crate::tls::take_uri_options(uri).map_err(|message| throw_error_kind(ctx, "invalidArgument", &message))?;
+    let (uri, tls_options) = crate::tls::take_uri_options(uri)
+        .map_err(|message| crate::errors::raise(ctx, "MongoInvalidArgumentError", (message,)))?;
     let mut options = drive(ctx, &conv, async { ClientOptions::parse(&uri).await })?;
-    crate::tls::apply(&mut options, &tls_options).map_err(|message| throw_error_kind(ctx, "tlsSetup", &message))?;
+    crate::tls::apply(&mut options, &tls_options)
+        .map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         let version: String = api.get("version")?;
         if version != "1" {
@@ -366,8 +314,7 @@ pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Ob
         Ok(conn) => conn_string_result(ctx, &conn),
         Err(message) => {
             let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ");
-            let error = crate::errors::construct(ctx, "MongoshInvalidInputError", (message, "COMMON-10001"))?;
-            Err(ctx.throw(error.into_value()))
+            Err(crate::errors::invalid(ctx, message))
         }
     }
 }

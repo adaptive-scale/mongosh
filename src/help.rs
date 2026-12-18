@@ -2,8 +2,8 @@
 
 use rquickjs::{
     function::{FuncArg, This},
-    object::{Filter, Property},
-    Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Symbol, Value,
+    object::Property,
+    Array, Coerced, Constructor, Ctx, Function, Object, Result, Symbol, Value,
 };
 
 use crate::engine::msh;
@@ -28,7 +28,7 @@ fn help_value<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Object<'js>> {
     Ok(value)
 }
 
-fn format_help(value: Object<'_>) -> Result<String> {
+pub(crate) fn format_help(value: Object<'_>) -> Result<String> {
     let config: Object = msh(value.ctx()).get("config")?;
     let colors = config.get::<_, Coerced<bool>>("colors")?.0;
     let paint = |text: &str, codes: &str| {
@@ -103,7 +103,7 @@ pub(crate) fn help_function(spec: Object<'_>) -> Result<Function<'_>> {
     Ok(help)
 }
 
-fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
+pub(crate) fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = value.as_object() {
         let method: Value = object.get(symbol(value.ctx(), "asPrintable")?)?;
         if let Some(method) = method.into_function() {
@@ -113,14 +113,14 @@ fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
     Ok(value)
 }
 
-fn shell_type<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
+pub(crate) fn shell_type<'js>(value: &Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = value.as_object() {
-        let name: Value = object.get(symbol(&ctx, "shellApiType")?)?;
+        let name: Value = object.get(symbol(value.ctx(), "shellApiType")?)?;
         if name.is_string() {
             return Ok(name);
         }
     }
-    Ok(Value::new_null(ctx))
+    Ok(Value::new_null(value.ctx().clone()))
 }
 
 fn default_printable<'js>(ctx: Ctx<'js>, This(value): This<Object<'js>>) -> Result<Value<'js>> {
@@ -129,12 +129,7 @@ fn default_printable<'js>(ctx: Ctx<'js>, This(value): This<Object<'js>>) -> Resu
         let from: Function = array.get("from")?;
         return from.call((This(array), value));
     }
-    let output = Object::new(ctx)?;
-    for entry in value.own_props::<Atom, Value>(Filter::new().string().symbol().enum_only()) {
-        let (key, value) = entry?;
-        output.prop(key, Property::from(value).writable().enumerable().configurable())?;
-    }
-    Ok(output.into_value())
+    Ok(crate::js::without(&value, &[])?.into_value())
 }
 
 fn inspect_printable<'js>(This(value): This<Object<'js>>) -> Result<Value<'js>> {
@@ -200,28 +195,6 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
     Ok(class)
 }
 
-fn required<'js>(ctx: Ctx<'js>, args: Object<'js>, count: usize, name: String) -> Result<()> {
-    for index in 0..count {
-        if args.get::<_, Value>(index as u32)?.is_undefined() {
-            let invalid_input: Function = msh(&ctx).get("invalidInput")?;
-            let error = invalid_input.call((format!("Missing required argument at position {index} ({name})"),))?;
-            return Err(ctx.throw(error));
-        }
-    }
-    Ok(())
-}
-
-fn compact(object: Object<'_>) -> Result<Object<'_>> {
-    let out = Object::new(object.ctx().clone())?;
-    for key in object.keys::<Atom>() {
-        let key = key?;
-        if !object.get::<_, Value>(key.clone())?.is_undefined() {
-            out.set(key.clone(), object.get::<_, Value>(key)?)?;
-        }
-    }
-    Ok(out)
-}
-
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     let internals = msh(ctx);
@@ -242,20 +215,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let ctor = Constructor::new_prototype(ctx, proto, help_value)?.into_inner().with_name("Help")?;
     internals.set("Help", ctor)?;
 
-    macro_rules! def {
-        ($($name:literal => $func:expr),* $(,)?) => {
-            $(internals.set($name, Function::new(ctx.clone(), $func)?)?;)*
-        };
-    }
-    def! {
-        "formatHelp" => format_help,
-        "helpFunction" => help_function,
-        "describeClass" => describe_class,
-        "printable" => printable,
-        "typeOf" => shell_type,
-        "required" => required,
-        "compact" => compact,
-    }
     let classes: Object = internals.get("bsonClasses")?;
     for entry in classes.props::<String, Object>() {
         let (name, class) = entry?;

@@ -6,8 +6,8 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
-use crate::engine::msh;
 use crate::js::{call, instance_of, nullish, truthy};
+use crate::{bson_bindings::bson_error, engine::msh};
 
 const INT64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
@@ -21,14 +21,6 @@ fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
 
 fn construct<'js>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<Value<'js>> {
     bson(ctx, name)?.into_value().get::<Constructor>()?.construct(args)
-}
-
-fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error {
-    let result = msh(ctx).get::<_, Function>("bsonError").and_then(|make| make.call((message.into(),)));
-    match result {
-        Ok(value) => ctx.throw(value),
-        Err(error) => error,
-    }
 }
 
 fn assign_options<'js>(ctx: &Ctx<'js>, input: Value<'js>, parsing: bool, use_strict: bool) -> Result<Object<'js>> {

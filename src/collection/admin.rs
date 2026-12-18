@@ -43,11 +43,7 @@ fn rename<'js>(
     drop_target: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    internal::<()>(
-        ctx,
-        "assertArgs",
-        (array(ctx, [new_name.clone()])?, array(ctx, [array(ctx, ["string"])?])?, "Collection.renameCollection"),
-    )?;
+    crate::bson_bindings::assert_arg(ctx, &new_name, &["string"], 0, "Collection.renameCollection")?;
     let db = text(database(&collection)?.get("_name")?)?;
     let command = object!(ctx; "renameCollection" => full_name(&collection)?,
         "to" => format!("{db}.{}", text(new_name)?), "dropTarget" => truthy(&drop_target)?);

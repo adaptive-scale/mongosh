@@ -224,22 +224,6 @@ fn locale_compare<'js>(ctx: Ctx<'js>, Opt(left): Opt<Value<'js>>, Opt(right): Op
     Ok(order as i32)
 }
 
-fn hide<'js>(target: Object<'js>, props: Object<'js>) -> Result<Object<'js>> {
-    let ctx = target.ctx();
-    let object: Object = ctx.globals().get("Object")?;
-    let define: Function = object.get("defineProperty")?;
-    for key in props.keys::<Atom>() {
-        let key = key?;
-        let descriptor = Object::new(ctx.clone())?;
-        descriptor.set("value", props.get::<_, Value>(key.clone())?)?;
-        descriptor.set("enumerable", false)?;
-        descriptor.set("writable", true)?;
-        descriptor.set("configurable", true)?;
-        define.call::<_, ()>((target.clone(), key.to_value()?, descriptor))?;
-    }
-    Ok(target)
-}
-
 fn write<'js>(ctx: Ctx<'js>, Opt(value): Opt<Value<'js>>) -> Result<()> {
     native::write_text(&js_string(&ctx, value)?.to_string()?, false);
     Ok(())
@@ -339,7 +323,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "serverContainer" => |ctx, value| mark_server(ctx, value, false),
         "isPlainObject" => is_plain_object,
         "localeCompare" => locale_compare,
-        "hide" => hide,
     }
     register_bytes(ctx, &internals)
 }

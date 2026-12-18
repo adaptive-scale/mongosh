@@ -20,10 +20,7 @@ pub(crate) mod show;
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
 
 fn shell_error(ctx: &Ctx<'_>, message: &str, code: &str) -> Error {
-    match errors::construct(ctx, "MongoshInvalidInputError", (message, code)) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, "MongoshInvalidInputError", (message, code))
 }
 
 fn no_database(ctx: &Ctx<'_>) -> Error {
@@ -48,9 +45,7 @@ pub(crate) fn set_current_db<'js>(ctx: Ctx<'js>, db: Object<'js>) -> Result<()> 
 }
 
 fn set_db<'js>(ctx: Ctx<'js>, db: Value<'js>) -> Result<()> {
-    let internals = msh(&ctx);
-    let shell_type: Function = internals.get("typeOf")?;
-    let is_database = shell_type.call::<_, Option<String>>((db.clone(),))?.as_deref() == Some("Database");
+    let is_database = help::shell_type(&db)?.get::<Option<String>>()?.as_deref() == Some("Database");
     if !is_database {
         return Err(shell_error(&ctx, "Cannot reassign 'db' to non-Database type", "COMMON-10002"));
     }
@@ -216,10 +211,7 @@ fn telemetry(ctx: &Ctx<'_>, state: &str) -> Result<String> {
 }
 
 fn unimplemented(ctx: &Ctx<'_>, message: String) -> Error {
-    match errors::construct(ctx, "MongoshUnimplementedError", (message, "COMMON-90002")) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, "MongoshUnimplementedError", (message, "COMMON-90002"))
 }
 
 fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {

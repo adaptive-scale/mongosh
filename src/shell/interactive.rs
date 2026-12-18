@@ -376,8 +376,7 @@ pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
             after_call(ctx, &line[..paren.end()])?
         } else if let Some(chain) = entry.get(1) {
             if let Some(target) = ignored(ctx, member_target(ctx, chain.as_str())).flatten() {
-                let info: Function = msh(ctx).get("typeOf")?;
-                let kind: Option<String> = info.call((target.clone(),))?;
+                let kind: Option<String> = crate::help::shell_type(&target)?.get()?;
                 if kind.as_deref() == Some("Database") {
                     extra = collection_names(ctx)?.into_iter().filter(|name| identifier(name)).collect();
                 }

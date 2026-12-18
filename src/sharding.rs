@@ -20,10 +20,7 @@ fn mongo<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
 }
 
 fn invalid_input(ctx: &Ctx<'_>, message: String, code: &str) -> Error {
-    match errors::construct(ctx, "MongoshInvalidInputError", (message, code)) {
-        Ok(error) => ctx.throw(error.into_value()),
-        Err(error) => error,
-    }
+    errors::raise(ctx, "MongoshInvalidInputError", (message, code))
 }
 
 fn require<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], count: usize, method: &str) -> Result<()> {
