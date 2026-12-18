@@ -7,7 +7,7 @@ use rquickjs::{
     context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
 };
 
-use crate::{ejson, errors, help, lexer, native, shell_core, timers};
+use crate::{ejson, errors, help, lexer, native, replica_set, sharding, shell_core, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
@@ -17,9 +17,6 @@ const SOURCES: &[(&str, &str)] = &[
     ("mongo-sh:collection", include_str!("js/collection.js")),
     ("mongo-sh:database", include_str!("js/database.js")),
     ("mongo-sh:mongo", include_str!("js/mongo.js")),
-    ("mongo-sh:replica-set", include_str!("js/rs.js")),
-    ("mongo-sh:sharding", include_str!("js/sh.js")),
-    ("mongo-sh:shell", include_str!("js/shell.js")),
 ];
 
 /// JS call depth is bounded by this much native stack. The engine runs on a
@@ -50,6 +47,11 @@ impl Engine {
             for &(name, source) in SOURCES {
                 load_source(&ctx, name, source)?;
             }
+            replica_set::register(&ctx)
+                .catch(&ctx)
+                .map_err(|e| format!("failed to initialize replica set helpers: {e}"))?;
+            sharding::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize sharding helpers: {e}"))?;
+            load_source(&ctx, "mongo-sh:shell", include_str!("js/shell.js"))?;
             timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
             Ok(())
         })?;

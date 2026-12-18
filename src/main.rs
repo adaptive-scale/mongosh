@@ -9,6 +9,8 @@ mod help;
 mod lexer;
 mod native;
 mod repl;
+mod replica_set;
+mod sharding;
 mod shell_core;
 mod timers;
 mod tls;

@@ -150,7 +150,7 @@ fn spec<'js>(ctx: &Ctx<'js>, help: Value<'js>, docs: Value<'js>, attr: Array<'js
     Ok(spec)
 }
 
-fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description: Object<'js>) -> Result<Object<'js>> {
+pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description: Object<'js>) -> Result<Object<'js>> {
     let proto: Object = class.get("prototype")?;
     let kind: Value = description.get("type")?;
     let docs: Value = description.get("docs")?;
