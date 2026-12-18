@@ -6,17 +6,15 @@ use std::time::Duration;
 use rquickjs::{context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
 
 use crate::{
-    bson_bindings, ejson, errors, help, lexer, mongo, native, replica_set, session, sharding, shell, shell_core, timers,
+    bson_bindings, database, ejson, errors, help, lexer, mongo, native, replica_set, session, sharding, shell,
+    shell_core, timers,
 };
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
 /// globals.
-const SOURCES: &[(&str, &str)] = &[
-    ("mongo-sh:cursor", include_str!("js/cursor.js")),
-    ("mongo-sh:collection", include_str!("js/collection.js")),
-    ("mongo-sh:database", include_str!("js/database.js")),
-];
+const SOURCES: &[(&str, &str)] =
+    &[("mongo-sh:cursor", include_str!("js/cursor.js")), ("mongo-sh:collection", include_str!("js/collection.js"))];
 
 /// JS call depth is bounded by this much native stack. The engine runs on a
 /// thread created with more room than this (see `main`).
@@ -48,6 +46,7 @@ impl Engine {
             for &(name, source) in SOURCES {
                 load_source(&ctx, name, source)?;
             }
+            database::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize Database: {e}"))?;
             replica_set::register(&ctx)
                 .catch(&ctx)
                 .map_err(|e| format!("failed to initialize replica set helpers: {e}"))?;

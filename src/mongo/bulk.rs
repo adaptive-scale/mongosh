@@ -6,7 +6,7 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, json_string, required, thrown, truthy};
-use crate::{bson_bindings, errors};
+use crate::{bson_bindings, errors, shell_core::strict_equal};
 
 fn pick<'js>(model: &Object<'js>, fields: &[&str]) -> Result<Object<'js>> {
     let result = Object::new(model.ctx().clone())?;
@@ -110,7 +110,7 @@ pub fn bulk_write<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'j
     for (model_index, model) in models.iter::<Object>().enumerate() {
         let model = model?;
         let namespace: Value = model.get("namespace")?;
-        let index = if let Some(existing) = namespaces.iter().position(|ns| ns == &namespace) {
+        let index = if let Some(existing) = namespaces.iter().position(|ns| strict_equal(ns, &namespace)) {
             existing
         } else {
             let index = namespaces.len();

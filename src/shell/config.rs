@@ -7,7 +7,7 @@ use rquickjs::{
 };
 
 use super::{argument, call, shell_error};
-use crate::{engine::msh, help};
+use crate::{engine::msh, help, shell_core::strict_equal};
 
 fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")
@@ -98,11 +98,7 @@ fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let delta = Object::new(ctx.clone())?;
     for (key, value) in user.props::<Atom, Value>().collect::<Result<Vec<_>>>()? {
         let default: Value = defaults.get(key.clone())?;
-        let equal = match (value.as_number(), default.as_number()) {
-            (Some(value), Some(default)) => value == default,
-            _ => value == default,
-        };
-        if !equal {
+        if !strict_equal(&value, &default) {
             delta.set(key, value)?;
         }
     }

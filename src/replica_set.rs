@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, Object, Result, Symbol, Value,
 };
 
-use crate::{engine::msh, errors, help, native};
+use crate::{engine::msh, errors, help, native, shell_core::strict_equal};
 
 fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
     receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
@@ -176,7 +176,7 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
     let mut old = None;
     for candidate in current.get::<_, Array>("members")?.iter::<Object>() {
         let candidate = candidate?;
-        if candidate.get::<_, Value>("_id")? == id {
+        if strict_equal(&candidate.get::<_, Value>("_id")?, &id) {
             old = Some(candidate);
             break;
         }
@@ -307,7 +307,7 @@ fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     }
     let (config, members) = config_members(&receiver)?;
     for (index, member) in members.iter::<Object>().enumerate() {
-        if member?.get::<_, Value>("host")? == hostname {
+        if strict_equal(&member?.get::<_, Value>("host")?, &hostname) {
             call::<Value>(members.as_object(), "splice", (index, 1))?;
             return call(&receiver, "_admin", (command(ctx, "replSetReconfig", config)?,));
         }

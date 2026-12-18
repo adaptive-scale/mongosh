@@ -45,7 +45,13 @@ fn js_type(value: &Value<'_>) -> &'static str {
     }
 }
 
-fn assert_arg<'js>(ctx: &Ctx<'js>, value: &Value<'js>, expected: &[&str], index: usize, api: &str) -> Result<()> {
+pub(crate) fn assert_arg<'js>(
+    ctx: &Ctx<'js>,
+    value: &Value<'js>,
+    expected: &[&str],
+    index: usize,
+    api: &str,
+) -> Result<()> {
     let js = js_type(value);
     if expected.contains(&js) {
         return Ok(());

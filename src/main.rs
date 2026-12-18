@@ -3,6 +3,7 @@
 mod bson_bindings;
 mod cli;
 mod convert;
+mod database;
 mod ejson;
 mod engine;
 mod errors;

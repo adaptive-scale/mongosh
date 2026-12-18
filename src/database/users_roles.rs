@@ -1,0 +1,223 @@
+//! Database-level user, role, and authentication helpers.
+
+use rquickjs::{
+    function::{Rest, This},
+    object::Property,
+    Coerced, Ctx, Function, Object, Result, Value,
+};
+
+use super::{argument, assign, call, invalid, mongo, required, thrown, truthy, without, write};
+use crate::{engine::msh, shell_core::strict_equal};
+
+fn create_principal<'js>(
+    db: Object<'js>,
+    Rest(args): Rest<Value<'js>>,
+    method: &str,
+    kind: &str,
+    fields: &[&str],
+) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    required(ctx, &args, method, 1)?;
+    let principal: Object = argument(ctx, &args, 0).get()?;
+    for key in fields {
+        if principal.get::<_, Value>(*key)?.is_undefined() {
+            return Err(invalid(ctx, format!("Missing required property: \"{key}\"")));
+        }
+    }
+    if kind == "user"
+        && db.get::<_, String>("_name")? != "$external"
+        && principal.get::<_, Value>("pwd")?.is_undefined()
+    {
+        return Err(invalid(ctx, "Missing required property: \"pwd\""));
+    }
+    if principal.get::<_, Coerced<bool>>(method)?.0 {
+        return Err(invalid(ctx, format!("Cannot set {method} field in helper method")));
+    }
+    let command =
+        assign(ctx, (object!(ctx; method => principal.get::<_, Value>(kind)?), without(ctx, &principal, &[kind])?))?;
+    write(&db, command, argument(ctx, &args, 1))
+}
+
+fn update_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    required(ctx, &args, method, 2)?;
+    let change = argument(ctx, &args, 1);
+    if method == "updateUser" {
+        if let Some(doc) = change.as_object() {
+            let digest: Value = doc.get("passwordDigestor")?;
+            if truthy(&digest)?
+                && !digest.as_string().is_some_and(|digest| {
+                    digest.to_string().is_ok_and(|digest| matches!(digest.as_str(), "server" | "client"))
+                })
+            {
+                return Err(invalid(
+                    ctx,
+                    format!(
+                        "Invalid field: passwordDigestor must be 'client' or 'server', got {}",
+                        digest.get::<Coerced<String>>()?.0
+                    ),
+                ));
+            }
+        }
+    }
+    let command = assign(ctx, (object!(ctx; method => argument(ctx, &args, 0)), change))?;
+    write(&db, command, argument(ctx, &args, 2))
+}
+
+fn change_password<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    required(ctx, &args, "changeUserPassword", 2)?;
+    let cmd = object!(ctx; "updateUser" => argument(ctx, &args, 0), "pwd" => argument(ctx, &args, 1));
+    write(&db, cmd, argument(ctx, &args, 2))
+}
+
+fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
+    let ctx = db.ctx();
+    let credentials =
+        object!(ctx; "username" => Value::new_null(ctx.clone()), "password" => Value::new_null(ctx.clone()));
+    call::<Value>(&mongo(&db)?, "_reconnect", (credentials,))?;
+    Ok(object!(ctx; "ok" => 1))
+}
+
+fn prompt(ctx: &Ctx<'_>) -> Result<String> {
+    call(&msh(ctx).get("native")?, "passwordPrompt", ())
+}
+
+fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let ctx = db.ctx();
+    let credentials = match args.as_slice() {
+        [user] if user.is_string() => object!(ctx; "user" => user.clone(), "pwd" => prompt(ctx)?),
+        [doc] => {
+            let credentials = assign(ctx, (Object::new(ctx.clone())?, doc.clone()))?;
+            if credentials.get::<_, Value>("pwd")?.is_undefined()
+                && credentials.get::<_, Value>("mechanism")?.is_undefined()
+            {
+                credentials.set("pwd", prompt(ctx)?)?;
+            }
+            credentials
+        }
+        [user, password] => object!(ctx; "user" => user.clone(), "pwd" => password.clone()),
+        _ => {
+            return Err(invalid(
+                ctx,
+                "auth expects (username), (username, password), or ({ user: username, pwd: password })",
+            ))
+        }
+    };
+    let user: Value = credentials.get("user")?;
+    if !truthy(&user)? {
+        return Err(invalid(ctx, "auth expects user document with at least 'user' and 'pwd' fields"));
+    }
+    if credentials.contains_key("digestPassword")? {
+        return Err(thrown(
+            ctx,
+            "MongoshUnimplementedError",
+            "digestPassword is not supported for authentication.",
+            "COMMON-90002",
+        ));
+    }
+    let auth_db: Value = credentials.get("authDb")?;
+    let auth_source = if truthy(&auth_db)? { auth_db } else { db.get("_name")? };
+    let rewritten = object!(ctx; "username" => user, "password" => credentials.get::<_, Value>("pwd")?,
+        "authSource" => auth_source, "authMechanism" => credentials.get::<_, Value>("mechanism")?);
+    call::<Value>(&mongo(&db)?, "_reconnect", (rewritten,))?;
+    Ok(object!(ctx; "ok" => 1))
+}
+
+fn drop_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    required(ctx, &args, method, 1)?;
+    let cmd = object!(ctx; method => argument(ctx, &args, 0));
+    write(&db, cmd, argument(ctx, &args, 1))
+}
+
+fn drop_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    write(&db, object!(ctx; method => 1), argument(ctx, &args, 0))
+}
+
+fn permission_change<'js>(
+    db: Object<'js>,
+    Rest(args): Rest<Value<'js>>,
+    method: &str,
+    field: &str,
+) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    required(ctx, &args, method, 2)?;
+    let cmd = object!(ctx; method => argument(ctx, &args, 0), field => argument(ctx, &args, 1));
+    write(&db, cmd, argument(ctx, &args, 2))
+}
+
+fn get_principal<'js>(
+    db: Object<'js>,
+    Rest(args): Rest<Value<'js>>,
+    method: &str,
+    kind: &str,
+    command: &str,
+    field: &str,
+) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    required(ctx, &args, method, 1)?;
+    let name = argument(ctx, &args, 0);
+    let selector = object!(ctx; kind => name.clone(), "db" => db.get::<_, Value>("_name")?);
+    let cmd = assign(ctx, (object!(ctx; command => selector), argument(ctx, &args, 1)))?;
+    let reply: Object = call(&db, "_run", (cmd,))?;
+    if let Some(entries) = reply.get::<_, Value>(field)?.as_array() {
+        for entry in entries.iter::<Object>() {
+            let entry = entry?;
+            if strict_equal(&entry.get::<_, Value>(kind)?, &name) {
+                return Ok(entry.into_value());
+            }
+        }
+    }
+    Ok(Value::new_null(ctx.clone()))
+}
+
+fn get_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    let cmd = assign(ctx, (object!(ctx; command => 1), argument(ctx, &args, 0)))?;
+    call(&db, "_run", (cmd,))
+}
+
+macro_rules! bind {
+    ($ctx:expr, $proto:expr, $methods:expr; $($name:literal($length:literal) => $func:expr, $description:literal;)+) => {
+        $(
+            let method = Function::new($ctx.clone(), $func)?.with_name($name)?.with_length($length)?;
+            $proto.prop($name, Property::from(method).writable().configurable())?;
+            $methods.set($name, $description)?;
+        )+
+    };
+}
+
+pub fn register_users<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
+    bind! {ctx, proto, methods;
+        "createUser"(2) => |This(db), args| create_principal(db, args, "createUser", "user", &["user", "roles"]), "Creates a user in this database.";
+        "updateUser"(3) => |This(db), args| update_principal(db, args, "updateUser"), "Replaces fields of a user's definition, such as roles or password.";
+        "changeUserPassword"(3) => change_password, "Changes a user's password.";
+        "logout"(0) => logout, "Drops the credentials of the current connection.";
+        "dropUser"(2) => |This(db), args| drop_principal(db, args, "dropUser"), "Removes a user from this database.";
+        "dropAllUsers"(1) => |This(db), args| drop_all(db, args, "dropAllUsersFromDatabase"), "Removes every user defined in this database.";
+        "auth"(0) => auth, "Authenticates the connection as the given user.";
+        "grantRolesToUser"(3) => |This(db), args| permission_change(db, args, "grantRolesToUser", "roles"), "Adds roles to a user.";
+        "revokeRolesFromUser"(3) => |This(db), args| permission_change(db, args, "revokeRolesFromUser", "roles"), "Removes roles from a user.";
+        "getUser"(2) => |This(db), args| get_principal(db, args, "getUser", "user", "usersInfo", "users"), "Returns the definition of one user, or null.";
+        "getUsers"(1) => |This(db), args| get_all(db, args, "usersInfo"), "Returns the definitions of all users in this database.";
+    }
+    Ok(())
+}
+
+pub fn register_roles<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
+    bind! {ctx, proto, methods;
+        "createRole"(2) => |This(db), args| create_principal(db, args, "createRole", "role", &["role", "privileges", "roles"]), "Creates a role with the given privileges and inherited roles.";
+        "updateRole"(3) => |This(db), args| update_principal(db, args, "updateRole"), "Replaces fields of a role's definition.";
+        "dropRole"(2) => |This(db), args| drop_principal(db, args, "dropRole"), "Removes a user-defined role.";
+        "dropAllRoles"(1) => |This(db), args| drop_all(db, args, "dropAllRolesFromDatabase"), "Removes every user-defined role in this database.";
+        "grantRolesToRole"(3) => |This(db), args| permission_change(db, args, "grantRolesToRole", "roles"), "Makes a role inherit from additional roles.";
+        "revokeRolesFromRole"(3) => |This(db), args| permission_change(db, args, "revokeRolesFromRole", "roles"), "Removes inherited roles from a role.";
+        "grantPrivilegesToRole"(3) => |This(db), args| permission_change(db, args, "grantPrivilegesToRole", "privileges"), "Adds privileges to a role.";
+        "revokePrivilegesFromRole"(3) => |This(db), args| permission_change(db, args, "revokePrivilegesFromRole", "privileges"), "Removes privileges from a role.";
+        "getRole"(2) => |This(db), args| get_principal(db, args, "getRole", "role", "rolesInfo", "roles"), "Returns the definition of one role, or null.";
+        "getRoles"(1) => |This(db), args| get_all(db, args, "rolesInfo"), "Returns the definitions of the roles in this database.";
+    }
+    Ok(())
+}
