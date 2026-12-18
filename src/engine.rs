@@ -7,7 +7,7 @@ use rquickjs::{
     context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
 };
 
-use crate::{lexer, native, shell_core, timers};
+use crate::{help, lexer, native, shell_core, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
@@ -17,7 +17,6 @@ const SOURCES: &[(&str, &str)] = &[
     ("mongo-sh:bson", include_str!("js/bson.js")),
     ("mongo-sh:ejson", include_str!("js/ejson.js")),
     ("mongo-sh:errors", include_str!("js/errors.js")),
-    ("mongo-sh:help", include_str!("js/help.js")),
     ("mongo-sh:cursor", include_str!("js/cursor.js")),
     ("mongo-sh:collection", include_str!("js/collection.js")),
     ("mongo-sh:database", include_str!("js/database.js")),
@@ -55,6 +54,9 @@ impl Engine {
                 ctx.eval_with_options::<(), _>(*source, options)
                     .catch(&ctx)
                     .map_err(|e| format!("failed to load {name}: {e}"))?;
+                if *name == "mongo-sh:errors" {
+                    help::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize help: {e}"))?;
+                }
             }
             timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
             Ok(())

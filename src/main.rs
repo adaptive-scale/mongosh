@@ -3,6 +3,7 @@
 mod cli;
 mod convert;
 mod engine;
+mod help;
 mod lexer;
 mod native;
 mod repl;
