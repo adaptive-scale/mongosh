@@ -142,7 +142,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     if truthy(&await_data)? {
         options.set("awaitData", await_data)?;
     }
-    open_batch(&cursor, database.get("_name")?, options, None)
+    open_batch(&cursor, database, options, None)
 }
 
 fn set<'js>(This(cursor): This<Object<'js>>, key: String, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

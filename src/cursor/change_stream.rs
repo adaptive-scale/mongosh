@@ -64,7 +64,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     options.set("tailable", true)?;
     options.set("awaitData", true)?;
     options.set("trackResumeToken", true)?;
-    open_batch(&cursor, database.get("_name")?, options, Some(command))
+    open_batch(&cursor, database, options, Some(command))
 }
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {

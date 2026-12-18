@@ -306,13 +306,14 @@ fn parse_command_opts<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, value: &Value<'js>)
 // Connections and commands
 // --------------------------------------------------------------------
 
-pub(crate) struct ConnectionInfo {
+pub(crate) struct ConnectionInfo<'js> {
     pub id: ClientId,
     pub hosts: Vec<String>,
     pub default_database: Option<String>,
+    pub write_concern: Option<Value<'js>>,
 }
 
-pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsResult<ConnectionInfo> {
+pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsResult<ConnectionInfo<'js>> {
     let conv = Conv::new(ctx)?;
     // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
     // rustls; they are handled with the rest of TLS in crate::tls.
@@ -337,6 +338,15 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     }
     let hosts = options.hosts.iter().map(ToString::to_string).collect();
     let default_database = options.default_database.clone();
+    let write_concern = options
+        .write_concern
+        .as_ref()
+        .map(|concern| {
+            let document = bson::to_document(concern)
+                .map_err(|error| Exception::throw_type(ctx, &format!("Invalid writeConcern: {error}")))?;
+            conv.document_to_js(&document)
+        })
+        .transpose()?;
     let client = {
         let _guard = runtime().enter();
         Client::with_options(options)
@@ -351,7 +361,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         s.clients.insert(id, client);
         id
     });
-    Ok(ConnectionInfo { id, hosts, default_database })
+    Ok(ConnectionInfo { id, hosts, default_database, write_concern })
 }
 
 pub(crate) fn client_close(id: ClientId) {

@@ -170,6 +170,7 @@ fn run<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Resul
     let handle: Value = call(&db, "_sessionHandle", ())?;
     if !handle.is_undefined() {
         options.set("session", handle)?;
+        options.set("inTransaction", session_active(This(db.clone()))?)?;
     }
     let name = if admin { rquickjs::String::from_str(ctx.clone(), "admin")?.into_value() } else { db.get("_name")? };
     call(&mongo(&db)?, "_run", (name, cmd, options))

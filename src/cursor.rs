@@ -47,22 +47,30 @@ fn build_batch_command(FuncArg(builder): FuncArg<Function<'_>>) -> Result<Value<
         Ok(command.into_value())
     } else {
         let owner: Object = builder.get("owner")?;
-        call(&owner, "_command", ())
+        let command = call::<Object>(&owner, "_command", ())?;
+        let database: Object = builder.get("database")?;
+        let in_transaction = call(&database, "_inTransaction", ())?;
+        if let Some(concern) = crate::mongo::default_read_concern(&owner.get("_mongo")?, &command, in_transaction)? {
+            command.set("readConcern", concern)?;
+        }
+        Ok(command.into_value())
     }
 }
 
 fn open_batch<'js>(
     cursor: &Object<'js>,
-    database: Value<'js>,
+    database: Object<'js>,
     options: Object<'js>,
     command: Option<Object<'js>>,
 ) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
     let builder = Function::new(ctx.clone(), build_batch_command)?;
     builder.prop("owner", Property::from(cursor.clone()))?;
+    let name: Value = database.get("_name")?;
+    builder.prop("database", Property::from(database))?;
     builder.prop("command", Property::from(command))?;
     let ctor: Constructor = msh(ctx).get("BatchCursor")?;
-    ctor.construct((cursor.get::<_, Value>("_mongo")?, database, builder, options))
+    ctor.construct((cursor.get::<_, Value>("_mongo")?, name, builder, options))
 }
 
 fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {

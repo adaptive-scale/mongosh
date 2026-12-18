@@ -93,7 +93,7 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         options.set("batchSize", size)?;
     }
     set_defined(&options, "comment", opts.get("comment")?)?;
-    open_batch(&cursor, database.get("_name")?, options, None)
+    open_batch(&cursor, database, options, None)
 }
 
 fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
@@ -105,7 +105,7 @@ fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     for key in ["batchSize", "maxTimeMS", "comment"] {
         set_defined(&options, key, opts.get(key)?)?;
     }
-    open_batch(&cursor, database.get("_name")?, options, Some(cursor.get("_commandDoc")?))
+    open_batch(&cursor, database, options, Some(cursor.get("_commandDoc")?))
 }
 
 fn add_stage<'js>(This(cursor): This<Object<'js>>, stage: Object<'js>) -> Result<Object<'js>> {

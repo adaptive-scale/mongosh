@@ -205,8 +205,14 @@ fn constructor_mongo<'js>(
 fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
     let ctx = mongo.ctx();
     let uri: String = mongo.get("_uri")?;
+    let initial = mongo.get::<_, Option<native::ClientId>>("_clientId")?.is_none();
     let info = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
     mongo.set("_clientId", info.id)?;
+    if initial {
+        if let Some(concern) = info.write_concern {
+            mongo.set("_writeConcern", concern)?;
+        }
+    }
     let default = info.default_database.as_deref().filter(|name| !name.is_empty()).unwrap_or("test");
     hide(&mongo, "_defaultDatabase", default)?;
     hide(&mongo, "_hosts", info.hosts)?;
@@ -299,6 +305,20 @@ fn read_preference_for_reads<'js>(This(mongo): This<Object<'js>>) -> Result<Valu
     Ok(Value::new_undefined(mongo.ctx().clone()))
 }
 
+/// Supply a connection-level read concern only when a read has no explicit
+/// concern and the driver is not responsible for a transaction's read concern.
+pub(crate) fn default_read_concern<'js>(
+    mongo: &Object<'js>,
+    command: &Object<'js>,
+    in_transaction: bool,
+) -> Result<Option<Value<'js>>> {
+    if in_transaction || !command.get::<_, Value>("readConcern")?.is_undefined() {
+        return Ok(None);
+    }
+    let concern: Value = mongo.get("_readConcern")?;
+    Ok(truthy(&concern)?.then_some(concern))
+}
+
 fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
     call::<()>(&mongo, "_assertOpen", ())?;
@@ -319,16 +339,12 @@ fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Res
         if truthy(&pref)? {
             options.set("readPreference", pref)?;
         }
-        let concern: Value = mongo.get("_readConcern")?;
-        if read
-            && truthy(&concern)?
-            && session.is_undefined()
-            && cmd
-                .as_object()
-                .is_some_and(|cmd| cmd.get::<_, Value>("readConcern").is_ok_and(|value| value.is_undefined()))
-        {
-            let extra = object!(ctx; "readConcern" => concern);
-            cmd = assign(ctx, (Object::new(ctx.clone())?, cmd, extra))?.into_value();
+        let in_transaction = opts.get::<_, Option<bool>>("inTransaction")?.unwrap_or(!session.is_undefined());
+        if let Some(command) = cmd.as_object().filter(|_| read) {
+            if let Some(concern) = default_read_concern(&mongo, command, in_transaction)? {
+                let extra = object!(ctx; "readConcern" => concern);
+                cmd = assign(ctx, (Object::new(ctx.clone())?, cmd, extra))?.into_value();
+            }
         }
     }
     let database = database
