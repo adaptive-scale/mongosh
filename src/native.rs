@@ -437,7 +437,7 @@ fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch) -> JsRes
 /// ...). `opts` may carry `session`, `readPreference` and the settings the
 /// driver applies to follow-up getMores: `batchSize`, `maxTimeMS`, `comment`,
 /// `tailable`, `awaitData`.
-fn cursor_open<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn cursor_open<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let client = client_for(&ctx, arg_u32(&ctx, &args, 0, "client")?)?;
     let db = client.database(&arg_string(&ctx, &args, 1, "database name")?);
@@ -527,7 +527,7 @@ fn cursor_open<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js
 ///
 /// Fetches the next server batch. Returns null once the cursor is exhausted;
 /// a tailable cursor instead yields replies with an empty batch.
-fn cursor_more<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn cursor_more<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let conv = Conv::new(&ctx)?;
     let handle = arg_u32(&ctx, &args, 0, "cursor")?;
     let Some(entry) = STATE.with(|s| s.borrow_mut().cursors.remove(&handle)) else {
@@ -564,7 +564,7 @@ fn cursor_more<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js
 }
 
 /// cursorClose(handle) -- dropping the driver cursor kills it server-side.
-fn cursor_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
+pub(crate) fn cursor_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
     let handle = arg_u32(&ctx, &args, 0, "cursor")?;
     let entry = STATE.with(|s| s.borrow_mut().cursors.remove(&handle));
     let _guard = runtime().enter();
@@ -932,9 +932,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
         };
     }
     def! {
-        "cursorOpen" => cursor_open,
-        "cursorMore" => cursor_more,
-        "cursorClose" => cursor_close,
         "bsonSize" => bson_size,
         "bsonRoundTrip" => bson_round_trip,
         "write" => write,
