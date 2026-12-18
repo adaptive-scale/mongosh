@@ -2,6 +2,7 @@
 
 mod cli;
 mod convert;
+mod ejson;
 mod engine;
 mod help;
 mod lexer;

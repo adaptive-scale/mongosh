@@ -1,0 +1,537 @@
+//! Extended JSON conversion for the shell's JavaScript values.
+
+use rquickjs::{
+    function::{FuncArg, IntoArgs, Rest, This},
+    object::Property,
+    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+};
+
+use crate::engine::msh;
+
+const INT64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+
+fn undefined<'js>(ctx: &Ctx<'js>, value: Option<&Value<'js>>) -> Value<'js> {
+    value.cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
+}
+
+fn truthy(value: Value<'_>) -> Result<bool> {
+    Ok(value.get::<Coerced<bool>>()?.0)
+}
+
+fn nullish(value: &Value<'_>) -> bool {
+    value.is_null() || value.is_undefined()
+}
+
+fn method<'js, A, T>(object: &Object<'js>, name: &str, args: A) -> Result<T>
+where
+    (This<Object<'js>>, A): IntoArgs<'js>,
+    T: rquickjs::FromJs<'js>,
+{
+    object.get::<_, Function>(name)?.call((This(object.clone()), args))
+}
+
+fn call_no_args<'js, T: rquickjs::FromJs<'js>>(object: &Object<'js>, name: &str) -> Result<T> {
+    object.get::<_, Function>(name)?.call((This(object.clone()),))
+}
+
+fn instance_of<'js>(value: &Object<'js>, class: Object<'js>) -> Result<bool> {
+    // Both borrowed values belong to the same context. QuickJS reports a
+    // thrown Symbol.hasInstance as -1, with the exception still pending.
+    let result = unsafe {
+        qjs::JS_IsInstanceOf(value.ctx().as_raw().as_ptr(), value.as_value().as_raw(), class.as_value().as_raw())
+    };
+    match result {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(Error::Exception),
+    }
+}
+
+fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
+    msh(ctx).get::<_, Object>("bson")?.get(name)
+}
+
+fn construct<'js>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<Value<'js>> {
+    bson(ctx, name)?.into_value().get::<Constructor>()?.construct(args)
+}
+
+fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error {
+    let result = msh(ctx).get::<_, Function>("bsonError").and_then(|make| make.call((message.into(),)));
+    match result {
+        Ok(value) => ctx.throw(value),
+        Err(error) => error,
+    }
+}
+
+fn assign_options<'js>(ctx: &Ctx<'js>, input: Value<'js>, parsing: bool, use_strict: bool) -> Result<Object<'js>> {
+    let opts = Object::new(ctx.clone())?;
+    opts.set("relaxed", true)?;
+    opts.set("legacy", false)?;
+    if parsing {
+        opts.set("useBigInt64", false)?;
+    }
+    let object: Object = ctx.globals().get("Object")?;
+    let assign: Function = object.get("assign")?;
+    assign.call::<_, ()>((opts.clone(), input))?;
+    if use_strict {
+        if let Some(strict) = opts.get::<_, Value>("strict")?.as_bool() {
+            opts.set("relaxed", !strict)?;
+        }
+    }
+    Ok(opts)
+}
+
+fn tagged<'js>(ctx: &Ctx<'js>, key: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {
+    let out = Object::new(ctx.clone())?;
+    out.set(key, value)?;
+    Ok(out.into_value())
+}
+
+fn ejson_number_tag(value: f64) -> &'static str {
+    if value.fract() == 0.0 && !(value == 0.0 && value.is_sign_negative()) {
+        if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
+            return "$numberInt";
+        }
+        if (-INT64_LIMIT..=INT64_LIMIT).contains(&value) {
+            return "$numberLong";
+        }
+    }
+    "$numberDouble"
+}
+
+fn serialize_date<'js>(date: &Object<'js>, opts: &Object<'js>) -> Result<Value<'js>> {
+    let ctx = date.ctx();
+    let time: Value = call_no_args(date, "getTime")?;
+    let ms = time.get::<Coerced<f64>>()?.0;
+    let relaxed = opts.get::<_, Coerced<bool>>("relaxed")?.0 && ms > -1.0 && ms < 253_402_318_800_000.0;
+    let fraction: Value = call_no_args(date, "getUTCMilliseconds")?;
+    let mut iso: String = call_no_args(date, "toISOString")?;
+    if fraction.as_number() == Some(0.0) && iso.len() >= 5 {
+        let boundary = iso.len() - 5;
+        if iso.is_char_boundary(boundary) {
+            iso.truncate(boundary);
+            iso.push('Z');
+        }
+    }
+    if opts.get::<_, Coerced<bool>>("legacy")?.0 {
+        return if relaxed { tagged(ctx, "$date", time) } else { tagged(ctx, "$date", iso) };
+    }
+    if relaxed {
+        tagged(ctx, "$date", iso)
+    } else {
+        let Coerced(text): Coerced<String> = time.get()?;
+        tagged(ctx, "$date", tagged(ctx, "$numberLong", text)?)
+    }
+}
+
+fn serialize_value<'js>(
+    ctx: &Ctx<'js>,
+    value: Value<'js>,
+    opts: &Object<'js>,
+    seen: &mut Vec<Value<'js>>,
+) -> Result<Value<'js>> {
+    if value.is_undefined() {
+        return Ok(Value::new_null(ctx.clone()));
+    }
+    if let Some(n) = value.as_number() {
+        if !n.is_finite() || !opts.get::<_, Coerced<bool>>("relaxed")?.0 {
+            let text =
+                if n == 0.0 && n.is_sign_negative() { "-0.0".to_owned() } else { value.get::<Coerced<String>>()?.0 };
+            return tagged(ctx, ejson_number_tag(n), text);
+        }
+    }
+    if value.is_big_int() {
+        let bigint: Object = ctx.globals().get("BigInt")?;
+        let signed: Value = method(&bigint, "asIntN", rquickjs::function::Flat((64, value)))?;
+        return if opts.get::<_, Coerced<bool>>("relaxed")?.0 {
+            ctx.globals().get::<_, Function>("Number")?.call((signed,))
+        } else {
+            tagged(ctx, "$numberLong", signed.get::<Coerced<String>>()?.0)
+        };
+    }
+    let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(value) };
+    if object.is_array() {
+        check_cycle(ctx, &value, seen)?;
+        let out = Array::new(ctx.clone())?;
+        let length: u32 = object.get("length")?;
+        out.as_object().set("length", length)?;
+        seen.push(value.clone());
+        for index in 0..length {
+            if object.contains_key(index)? {
+                out.set(index as usize, serialize_value(ctx, object.get(index)?, opts, seen)?)?;
+            }
+        }
+        seen.pop();
+        return Ok(out.into_value());
+    }
+    let date: Object = ctx.globals().get("Date")?;
+    if instance_of(object, date)? {
+        return serialize_date(object, opts);
+    }
+    let regexp: Object = ctx.globals().get("RegExp")?;
+    if instance_of(object, regexp)? {
+        let flags: String = object.get("flags")?;
+        let allowed: String = "ilmsux".chars().filter(|c| flags.contains(*c)).collect();
+        let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, allowed))?;
+        return method(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", opts.clone());
+    }
+    if let Some(kind) = object.get::<_, Value>("_bsontype")?.as_string() {
+        let to_extended: Value = object.get("toExtendedJSON")?;
+        if let Some(to_extended) = to_extended.into_function() {
+            check_cycle(ctx, &value, seen)?;
+            seen.push(value.clone());
+            let result = match kind.to_string()?.as_str() {
+                "Code" if object.get::<_, Coerced<bool>>("scope")?.0 => {
+                    let out = Object::new(ctx.clone())?;
+                    out.set("$code", object.get::<_, Value>("code")?)?;
+                    out.set("$scope", serialize_value(ctx, object.get("scope")?, opts, seen)?)?;
+                    Ok(out.into_value())
+                }
+                "DBRef" => serialize_dbref(object, opts, seen),
+                _ => to_extended.call((This(object.clone()), opts.clone())),
+            };
+            seen.pop();
+            return result;
+        }
+    }
+    check_cycle(ctx, &value, seen)?;
+    let out = Object::new(ctx.clone())?;
+    seen.push(value.clone());
+    for key in object.keys::<Atom>() {
+        let key = key?;
+        let value = serialize_value(ctx, object.get(key.clone())?, opts, seen)?;
+        out.prop(key, Property::from(value).writable().enumerable().configurable())?;
+    }
+    seen.pop();
+    Ok(out.into_value())
+}
+
+fn check_cycle<'js>(ctx: &Ctx<'js>, value: &Value<'js>, seen: &[Value<'js>]) -> Result<()> {
+    if seen.contains(value) {
+        Err(bson_error(ctx, "Converting circular structure to EJSON"))
+    } else {
+        Ok(())
+    }
+}
+
+fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Vec<Value<'js>>) -> Result<Value<'js>> {
+    let ctx = object.ctx();
+    let out = Object::new(ctx.clone())?;
+    out.set("$ref", object.get::<_, Value>("collection")?)?;
+    out.set("$id", serialize_value(ctx, object.get("oid")?, opts, seen)?)?;
+    let db: Value = object.get("db")?;
+    if truthy(db.clone())? {
+        out.set("$db", db)?;
+    }
+    if let Some(fields) = object.get::<_, Value>("fields")?.into_object() {
+        for entry in fields.props::<Atom, Value>() {
+            let (key, value) = entry?;
+            out.set(key, serialize_value(ctx, value, opts, seen)?)?;
+        }
+    }
+    Ok(out.into_value())
+}
+
+fn serialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let opts = assign_options(&ctx, undefined(&ctx, args.get(1)), false, false)?;
+    serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new())
+}
+
+fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> {
+    let validate = value.is_string();
+    if !value.is_number() && !validate {
+        let is_long: bool = method(&bson(ctx, "Long")?, "isLong", value.clone())?;
+        if is_long {
+            value = call_no_args(value.as_object().expect("Long is an object"), "toNumber")?;
+        } else if let Some(obj) = value.as_object().filter(|_| !value.is_function()) {
+            if !obj.contains_key("$numberLong")? {
+                return Err(bson_error(ctx, "Unrecognized type for EJSON date: object"));
+            }
+            let number: Function = ctx.globals().get("Number")?;
+            value = number.call((obj.get::<_, Value>("$numberLong")?,))?;
+        } else if value.is_big_int() {
+            value = ctx.globals().get::<_, Function>("Number")?.call((value,))?;
+        } else {
+            let kind = if value.is_null() {
+                "object"
+            } else if value.is_bool() {
+                "boolean"
+            } else {
+                value.type_name()
+            };
+            return Err(bson_error(ctx, format!("Unrecognized type for EJSON date: {kind}")));
+        }
+    }
+    let date: Constructor = ctx.globals().get("Date")?;
+    let date: Object = date.construct((value.clone(),))?;
+    if validate && call_no_args::<f64>(&date, "getTime")?.is_nan() {
+        return Err(bson_error(ctx, format!("Unable to parse `{}` as a Date", value.get::<String>()?)));
+    }
+    Ok(date.into_value())
+}
+
+fn codec<'js>(
+    ctx: &Ctx<'js>,
+    doc: &Object<'js>,
+    key: &str,
+    value: Value<'js>,
+    opts: &Object<'js>,
+) -> Result<Option<Value<'js>>> {
+    let relaxed = opts.get::<_, Coerced<bool>>("relaxed")?.0;
+    let legacy = opts.get::<_, Coerced<bool>>("legacy")?.0;
+    let value = match key {
+        "$oid" => construct(ctx, "ObjectId", (value,))?,
+        "$binary" => {
+            let (data, subtype) = if value.is_string() {
+                (value, doc.get::<_, Value>("$type")?)
+            } else if let Some(binary) = value.as_object() {
+                (binary.get("base64")?, binary.get("subType")?)
+            } else {
+                (Value::new_undefined(ctx.clone()), Value::new_undefined(ctx.clone()))
+            };
+            let subtype = if truthy(subtype.clone())? {
+                ctx.globals().get::<_, Function>("parseInt")?.call((subtype, 16))?
+            } else {
+                Value::new_int(ctx.clone(), 0)
+            };
+            let binary = bson(ctx, "Binary")?;
+            binary.get::<_, Function>("createFromBase64")?.call((This(binary), data, subtype))?
+        }
+        "$uuid" => {
+            let uuid = construct(ctx, "UUID", (value,))?;
+            call_no_args(uuid.as_object().expect("UUID is an object"), "toBinary")?
+        }
+        "$numberDecimal" => method(&bson(ctx, "Decimal128")?, "fromString", value)?,
+        "$numberDouble" => {
+            let parsed: Value = ctx.globals().get::<_, Function>("parseFloat")?.call((value,))?;
+            if relaxed || legacy {
+                parsed
+            } else {
+                construct(ctx, "Double", (parsed,))?
+            }
+        }
+        "$numberInt" if relaxed || legacy => ctx.globals().get::<_, Function>("parseInt")?.call((value, 10))?,
+        "$numberInt" => construct(ctx, "Int32", (value,))?,
+        "$numberLong" => {
+            let long: Object = method(&bson(ctx, "Long")?, "fromString", value)?;
+            if opts.get::<_, Coerced<bool>>("useBigInt64")?.0 {
+                call_no_args(&long, "toBigInt")?
+            } else if relaxed {
+                call_no_args(&long, "toNumber")?
+            } else {
+                long.into_value()
+            }
+        }
+        "$minKey" => construct(ctx, "MinKey", ())?,
+        "$maxKey" => construct(ctx, "MaxKey", ())?,
+        "$regex" => {
+            let regex = bson(ctx, "BSONRegExp")?;
+            let options: Value = doc.get("$options")?;
+            let options = if regex.get::<_, Coerced<bool>>("parseOptions")?.0 {
+                method(&regex, "parseOptions", options)?
+            } else {
+                options
+            };
+            construct(ctx, "BSONRegExp", (value, options))?
+        }
+        "$regularExpression" => {
+            construct(ctx, "BSONRegExp", (get_field(&value, "pattern")?, get_field(&value, "options")?))?
+        }
+        "$symbol" => construct(ctx, "BSONSymbol", (value,))?,
+        "$timestamp" => {
+            let fields = Object::new(ctx.clone())?;
+            fields.set("t", get_field(&value, "t")?)?;
+            fields.set("i", get_field(&value, "i")?)?;
+            construct(ctx, "Timestamp", (fields,))?
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
+}
+
+fn get_field<'js>(value: &Value<'js>, key: &str) -> Result<Value<'js>> {
+    match value.as_object() {
+        Some(object) => object.get(key),
+        None => Ok(Value::new_undefined(value.ctx().clone())),
+    }
+}
+
+fn dbref_like(object: &Object<'_>) -> Result<bool> {
+    Ok(!nullish(&object.get::<_, Value>("$id")?)
+        && object.get::<_, Value>("$ref")?.is_string()
+        && (!object.contains_key("$db")? || object.get::<_, Value>("$db")?.is_string()))
+}
+
+fn deserialize_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<Value<'js>> {
+    if let Some(number) = value.as_number() {
+        if opts.get::<_, Coerced<bool>>("relaxed")?.0 || opts.get::<_, Coerced<bool>>("legacy")?.0 {
+            return Ok(value);
+        }
+        return match ejson_number_tag(number) {
+            "$numberInt" => construct(ctx, "Int32", (value,)),
+            "$numberLong" => method(&bson(ctx, "Long")?, "fromNumber", value),
+            _ => construct(ctx, "Double", (value,)),
+        };
+    }
+    let Some(obj) = value.as_object().filter(|_| !value.is_function()) else { return Ok(value) };
+    if obj.get::<_, Coerced<bool>>("$undefined")?.0 {
+        return Ok(Value::new_null(ctx.clone()));
+    }
+    for key in obj.keys::<String>() {
+        let key = key?;
+        if key.starts_with('$') {
+            let value: Value = obj.get(key.as_str())?;
+            if !nullish(&value) {
+                if let Some(decoded) = codec(ctx, obj, &key, value, opts)? {
+                    return Ok(decoded);
+                }
+            }
+        }
+    }
+    let date: Value = obj.get("$date")?;
+    if !nullish(&date) {
+        return parse_date(ctx, date);
+    }
+    let code: Value = obj.get("$code")?;
+    if !nullish(&code) {
+        let mut scope: Value = obj.get("$scope")?;
+        if truthy(scope.clone())? {
+            scope = deserialize_value(ctx, scope, opts)?;
+        }
+        return construct(ctx, "Code", (code, scope));
+    }
+    let pointer: Value = obj.get("$dbPointer")?;
+    if dbref_like(obj)? || truthy(pointer.clone())? {
+        let ptr = if obj.get::<_, Coerced<bool>>("$ref")?.0 { value.clone() } else { pointer };
+        if let Some(reference) = ptr.as_object() {
+            if instance_of(reference, bson(ctx, "DBRef")?)? {
+                return Ok(ptr);
+            }
+            let fields = Object::new(ctx.clone())?;
+            for entry in reference.props::<String, Value>() {
+                let (name, field) = entry?;
+                match name.as_str() {
+                    "$ref" | "$id" | "$db" => continue,
+                    name if name.starts_with('$') => return Ok(value),
+                    _ => fields.prop(name, Property::from(field).writable().enumerable().configurable())?,
+                }
+            }
+            return construct(
+                ctx,
+                "DBRef",
+                (
+                    reference.get::<_, Value>("$ref")?,
+                    reference.get::<_, Value>("$id")?,
+                    reference.get::<_, Value>("$db")?,
+                    fields,
+                ),
+            );
+        }
+    }
+    Ok(value)
+}
+
+fn reviver<'js>(
+    ctx: Ctx<'js>,
+    FuncArg(function): FuncArg<Function<'js>>,
+    key: rquickjs::String<'js>,
+    value: Value<'js>,
+) -> Result<Value<'js>> {
+    if key.to_string().is_ok_and(|key| key.contains('\0')) {
+        let json: Object = ctx.globals().get("JSON")?;
+        let quoted: String = method(&json, "stringify", key)?;
+        return Err(bson_error(&ctx, format!("BSON Document field names cannot contain null bytes, found: {quoted}")));
+    }
+    deserialize_value(&ctx, value, &function.get("options")?)
+}
+
+fn parse_value<'js>(ctx: &Ctx<'js>, text: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+    let json: Object = ctx.globals().get("JSON")?;
+    let callback = Function::new(ctx.clone(), reviver)?;
+    callback.prop("options", Property::from(assign_options(ctx, options, true, true)?))?;
+    json.get::<_, Function>("parse")?.call((This(json), text, callback))
+}
+
+fn parse<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    parse_value(&ctx, undefined(&ctx, args.first()), undefined(&ctx, args.get(1)))
+}
+
+fn deserialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let json: Object = ctx.globals().get("JSON")?;
+    let text = method(&json, "stringify", undefined(&ctx, args.first()))?;
+    parse_value(&ctx, text, undefined(&ctx, args.get(1)))
+}
+
+fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let mut replacer = undefined(&ctx, args.get(1));
+    let mut space = undefined(&ctx, args.get(2));
+    let mut options = undefined(&ctx, args.get(3));
+    if space.is_object() && !space.is_function() {
+        options = space;
+        space = Value::new_int(ctx.clone(), 0);
+    }
+    if replacer.is_object() && !replacer.is_array() && !replacer.is_function() {
+        options = replacer;
+        replacer = Value::new_undefined(ctx.clone());
+        space = Value::new_int(ctx.clone(), 0);
+    }
+    let opts = assign_options(&ctx, options, false, true)?;
+    let value = serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new())?;
+    let json: Object = ctx.globals().get("JSON")?;
+    json.get::<_, Function>("stringify")?.call((This(json), value, replacer, space))
+}
+
+pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+    let global = ctx.globals();
+    let object: Object = global.get("Object")?;
+    let api = Object::new_proto(ctx.clone(), None)?;
+    api.set("parse", Function::new(ctx.clone(), parse)?.with_name("parse")?.with_length(2)?)?;
+    api.set("stringify", Function::new(ctx.clone(), stringify)?.with_name("stringify")?.with_length(4)?)?;
+    api.set("serialize", Function::new(ctx.clone(), serialize)?.with_name("serialize")?.with_length(2)?)?;
+    api.set("deserialize", Function::new(ctx.clone(), deserialize)?.with_name("deserialize")?.with_length(2)?)?;
+    object.get::<_, Function>("freeze")?.call::<_, ()>((api.clone(),))?;
+    msh(ctx).set("EJSON", api.clone())?;
+    global.set("EJSON", api)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn canonical_ejson_preserves_numeric_types_and_signed_bigints() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"EJSON.stringify({ small: 4, negativeZero: -0, big: 18446744073709551615n }, { strict: true })"#,
+                "<test>",
+            )
+            .unwrap();
+            assert_eq!(
+                result.get::<String>().unwrap(),
+                r#"{"small":{"$numberInt":"4"},"negativeZero":{"$numberDouble":"-0.0"},"big":{"$numberLong":"-1"}}"#,
+            );
+            let result =
+                eval_user(&ctx, r#"EJSON.parse('{"$numberLong":"-1"}', { useBigInt64: true }) === -1n"#, "<test>")
+                    .unwrap();
+            assert_eq!(result.as_bool(), Some(true));
+        });
+    }
+
+    #[test]
+    fn ejson_rejects_cycles_and_preserves_a_proto_key() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result =
+                eval_user(&ctx, r#"EJSON.stringify(EJSON.parse('{"__proto__":{"a":1},"value":2}'))"#, "<test>")
+                    .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), r#"{"__proto__":{"a":1},"value":2}"#);
+            let error =
+                eval_user(&ctx, "const cycle = []; cycle.push(cycle); EJSON.serialize(cycle)", "<test>").unwrap_err();
+            let error = error.as_object().unwrap();
+            assert_eq!(error.get::<_, String>("name").unwrap(), "BSONError");
+            assert_eq!(error.get::<_, String>("message").unwrap(), "Converting circular structure to EJSON");
+        });
+    }
+}
