@@ -1,6 +1,6 @@
 # Plan for mongosh compatibility
 
-Proposed on 2026-12-17 against commit `d777574`. Implementation has not started.
+Proposed on 2026-12-17 against commit `d777574`. Phase 1 is implemented and covered by focused regression tests.
 
 ## Goal
 
@@ -20,24 +20,28 @@ The audit used an isolated, authenticated, single-node MongoDB 8.0.40 replica se
 
 Both new differences, `bson:42` and `roundtrip:4`, concern enumerable `ObjectId` properties. Replaying the older fixtures on 8.0.40 also changes the literal server version in `crud:44`. Keep that environment difference separate from shell regressions.
 
-## Phase 1 — Proposed first PR
+## Phase 1 — Correctness fixes
 
-Fix the seven differences reproduced outside the existing suite. Add a failing regression case for each before changing behavior. Compare the returned value, error and persisted state with the reference shell.
+The fixes cover seven behaviors found during the audit. The original measurements above are retained as a baseline.
 
 | Priority | Work | Acceptance test |
 | --- | --- | --- |
-| P0 | [Honor update explain options](src/collection/writes.rs) | Run `updateOne` and `updateMany` with `{ explain: "queryPlanner" }`. Each returns a plan and leaves all matching documents unchanged. Ordinary updates still write. |
-| P0 | [Wait for async transaction callbacks](src/session.rs) | Insert through the session before and after an `await`, then reject. A separate session sees neither document. A successful callback commits once and returns its resolved value. Preserve synchronous callback behavior. |
-| P0 | [Apply URI write concern](src/collection/writes.rs) | On a single-node replica set, an insert with URI `w=2&wtimeoutMS=1000` reports a write concern error. Check an explicit operation override and avoid adding per-operation write concern inside a transaction. A write concern error can still leave a stored document. |
-| P0 | [Advance change stream tokens as events are consumed](src/cursor/batch.rs) | Verify that events 1 and 2 arrived in the same batch. Consume only 1, capture `getResumeToken()`, reopen with `resumeAfter`, then insert 3. The next events must be 2 then 3, each exactly once. Also test empty and fully consumed batches. |
-| P1 | [Propagate connection read concern](src/cursor/find.rs) | After `setReadConcern("majority")`, verify that both `find` and `aggregate` send the requested level. Inspect commands using the database profiler in the isolated fixture and restore its prior settings. Test explicit overrides. |
-| P1 | [Await cursor callbacks](src/cursor.rs) | With three documents, `forEach(async () => false)` invokes the callback once. Verify ordered execution, rejected promises and synchronous callbacks. |
-| P1 | [Keep the active connection consistent](src/shell.rs) | Start with `--nodb`, assign `db = connect(uri)`, then verify `use`, `show dbs` and `db.getName()` operate on that connection. Verify the disconnected case still reports an error. |
+| P0 | [Honor update explain options](tests/test_explain.sh) | Update explain returns a query plan and leaves documents unchanged. Ordinary updates still write. |
+| P0 | [Wait for async transaction callbacks](tests/test_session.sh) | Rejection rolls back writes on both sides of an `await`. Success commits once and returns the resolved value. Synchronous callbacks still return their value directly. |
+| P0 | [Apply URI write concern](tests/test_concerns.sh) | An unsatisfiable URI write concern produces a write concern error, and an explicit per-operation override takes precedence. Transactions keep their own write concern. |
+| P0 | [Advance change stream tokens as events are consumed](tests/test_change_stream.sh) | Resuming after event 1 returns events 2 and 3 in order. The [batch unit test](src/cursor/batch.rs) also checks buffered events and empty batches. |
+| P1 | [Propagate connection read concern](tests/test_concerns.sh) | The database profiler verifies that `find` and `aggregate` send connection defaults and explicit overrides. |
+| P1 | [Await cursor callbacks](tests/test_cursor_advanced.sh) | `forEach(async () => false)` stops after one callback. The suite also checks ordering, rejections and synchronous callbacks. |
+| P1 | [Keep the active connection consistent](tests/test_connection.sh) | After `db = connect(uri)` under `--nodb`, `use` and `show dbs` operate on that connection. Disconnected commands still report an error. |
 
-### Verification before opening the PR
+### Verification
 
-- [ ] Add cases to [the parity suite](tests/parity/cases) or focused integration tests. Use bounded waits for change streams. Verify that each case catches the original failure.
-- [ ] Run `cargo test --locked` and the applicable end-to-end tests against a disposable deployment. Keep test credentials out of version control.
+On an isolated MongoDB 8.0.32 replica set, the 20 end-to-end suites passed all 353 checks, including the seven behaviors above. All 57 Rust unit tests passed.
+
+The recorded mongosh 2.12.0 parity replay matched 534 of 546 cases on the same replica set. All 12 differences are in the [known differences list](tests/parity/known-differences.txt).
+
+### Remaining PR checks
+
 - [ ] Run the reference shell and candidate against the same server version. Pin both versions and record them in the PR. Use a temporary copy of the suite for fresh reference output.
 - [ ] Review every difference in stdout, stderr and exit status. Require all seven regressions to pass and no new unexplained failures. Account for the two existing `ObjectId` differences separately.
 - [ ] Update the README with verified behavior, remaining limitations and the new test totals.
