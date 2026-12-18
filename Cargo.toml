@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22"
 hex = "0.4"
+regex = "1"
 mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "cert-key-password"] }
 rquickjs = { version = "0.14", features = ["properties"] }
 rustyline = "18"

@@ -7,15 +7,12 @@ use rquickjs::{
     context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
 };
 
-use crate::{ejson, help, lexer, native, shell_core, timers};
+use crate::{ejson, errors, help, lexer, native, shell_core, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
 /// globals.
 const SOURCES: &[(&str, &str)] = &[
-    ("mongo-sh:inspect", include_str!("js/inspect.js")),
-    ("mongo-sh:bson", include_str!("js/bson.js")),
-    ("mongo-sh:errors", include_str!("js/errors.js")),
     ("mongo-sh:cursor", include_str!("js/cursor.js")),
     ("mongo-sh:collection", include_str!("js/collection.js")),
     ("mongo-sh:database", include_str!("js/database.js")),
@@ -45,20 +42,13 @@ impl Engine {
         context.with(|ctx| -> Result<(), String> {
             native::register(&ctx).map_err(|e| e.to_string())?;
             shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
-            for (name, source) in SOURCES {
-                let mut options = EvalOptions::default();
-                options.global = true;
-                options.strict = false;
-                options.filename = Some((*name).to_string());
-                ctx.eval_with_options::<(), _>(*source, options)
-                    .catch(&ctx)
-                    .map_err(|e| format!("failed to load {name}: {e}"))?;
-                if *name == "mongo-sh:bson" {
-                    ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
-                }
-                if *name == "mongo-sh:errors" {
-                    help::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize help: {e}"))?;
-                }
+            load_source(&ctx, "mongo-sh:inspect", include_str!("js/inspect.js"))?;
+            load_source(&ctx, "mongo-sh:bson", include_str!("js/bson.js"))?;
+            ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
+            errors::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize errors: {e}"))?;
+            help::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize help: {e}"))?;
+            for &(name, source) in SOURCES {
+                load_source(&ctx, name, source)?;
             }
             timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
             Ok(())
@@ -70,6 +60,14 @@ impl Engine {
     pub fn context(&self) -> &Context {
         &self.context
     }
+}
+
+fn load_source(ctx: &Ctx<'_>, name: &str, source: &str) -> Result<(), String> {
+    let mut options = EvalOptions::default();
+    options.global = true;
+    options.strict = false;
+    options.filename = Some(name.to_string());
+    ctx.eval_with_options::<(), _>(source, options).catch(ctx).map_err(|e| format!("failed to load {name}: {e}"))
 }
 
 /// Take the pending exception off the context as a JS value.
@@ -146,7 +144,8 @@ fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>)
             native::runtime().block_on(async { tokio::time::sleep(pause).await });
         }
         if native::interrupt_requested() {
-            return Err(call_msh(ctx, "interruptedError", ()).unwrap_or_else(|e| e));
+            let error = errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?;
+            return Err(error.into_value());
         }
     }
 }

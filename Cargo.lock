@@ -1347,6 +1347,7 @@ dependencies = [
  "md-5",
  "mongodb",
  "pkcs8",
+ "regex",
  "ring",
  "rpassword",
  "rquickjs",

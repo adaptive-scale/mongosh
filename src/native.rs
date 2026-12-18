@@ -175,8 +175,7 @@ fn put_session(id: u32, session: ClientSession) {
 // Errors
 // --------------------------------------------------------------------
 
-/// Turn a driver error into the JS error mongosh users expect. The shaping
-/// (MongoServerError, MongoNetworkError, ...) happens in js/errors.js.
+/// Turn a driver error into the shell error mongosh users expect.
 fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) -> rquickjs::Error {
     match driver_error_value(ctx, conv, &err) {
         Ok(value) => ctx.throw(value),
@@ -219,31 +218,27 @@ fn driver_error_value<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: &MongoError) -
             info.set("response", conv.document_to_js(&doc)?)?;
         }
     }
-    let make: Function = ctx.globals().get::<_, Object>("__msh")?.get("driverError")?;
-    make.call((info,))
+    crate::errors::driver_error(ctx.clone(), info).map(Object::into_value)
 }
 
-/// Throw an error built by `__msh.driverError` from a kind and a message,
-/// for failures found before the driver is involved.
+/// Throw a translated error for failures found before the driver is involved.
 fn throw_error_kind<'js>(ctx: &Ctx<'js>, kind: &str, message: &str) -> rquickjs::Error {
-    let error = (|| -> JsResult<Value<'js>> {
+    let error = (|| -> JsResult<Object<'js>> {
         let info = Object::new(ctx.clone())?;
         info.set("kind", kind)?;
         info.set("message", message)?;
         info.set("errorLabels", Array::new(ctx.clone())?)?;
-        let make: Function = ctx.globals().get::<_, Object>("__msh")?.get("driverError")?;
-        make.call((info,))
+        crate::errors::driver_error(ctx.clone(), info)
     })();
     match error {
-        Ok(value) => ctx.throw(value),
+        Ok(value) => ctx.throw(value.into_value()),
         Err(e) => e,
     }
 }
 
 fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
-    let make: JsResult<Function> = ctx.globals().get::<_, Object>("__msh").and_then(|m| m.get("interruptedError"));
-    match make.and_then(|f| f.call::<_, Value>(())) {
-        Ok(value) => ctx.throw(value),
+    match crate::errors::interrupted(ctx.clone()) {
+        Ok(value) => ctx.throw(value.into_value()),
         Err(e) => e,
     }
 }
@@ -596,10 +591,9 @@ fn normalize_uri<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'
     match crate::cli::build_conn_string(&cli) {
         Ok(conn) => conn_string_result(&ctx, &conn),
         Err(message) => {
-            let make: Function = ctx.globals().get::<_, Object>("__msh")?.get("invalidInput")?;
-            let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ").to_string();
-            let error: Value = make.call((message,))?;
-            Err(ctx.throw(error))
+            let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ");
+            let error = crate::errors::construct(&ctx, "MongoshInvalidInputError", (message, "COMMON-10001"))?;
+            Err(ctx.throw(error.into_value()))
         }
     }
 }

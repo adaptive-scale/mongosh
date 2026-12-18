@@ -4,6 +4,7 @@ mod cli;
 mod convert;
 mod ejson;
 mod engine;
+mod errors;
 mod help;
 mod lexer;
 mod native;
@@ -14,7 +15,7 @@ mod tls;
 
 use std::io::{IsTerminal, Write};
 
-use rquickjs::{Ctx, Object, Value};
+use rquickjs::{CatchResultExt, Ctx, Object, Value};
 
 use engine::{call_msh, Engine};
 
@@ -59,13 +60,15 @@ fn build_info() -> String {
 
 /// How a script (--eval, file) reports an error it did not catch.
 pub fn describe_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    call_msh::<_, String>(ctx, "formatUncaught", (thrown,))
+    errors::format::uncaught(ctx.clone(), thrown)
+        .catch(ctx)
         .unwrap_or_else(|_| "Error: failed to format an error".to_string())
 }
 
 /// How the interactive shell reports an error thrown by a line.
 pub fn describe_error_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    call_msh::<_, String>(ctx, "formatUncaughtInteractive", (thrown,))
+    errors::format::interactive(ctx.clone(), thrown)
+        .catch(ctx)
         .unwrap_or_else(|_| "Uncaught Error: failed to format an error".to_string())
 }
 
@@ -93,7 +96,7 @@ pub fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<(), Value<
 fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
     if json {
         // --json reports errors as Extended JSON on stdout.
-        let text = call_msh::<_, String>(ctx, "formatErrorJson", (thrown,)).unwrap_or_default();
+        let text = errors::format::json(ctx.clone(), thrown).catch(ctx).unwrap_or_default();
         println!("{text}");
     } else {
         eprintln!("{}", describe_error(ctx, thrown));
