@@ -242,26 +242,30 @@ make parity-server-stop
 
 ## Architecture
 
+The CLI, shell commands, MongoDB APIs, BSON types, and result formatting are implemented in Rust. QuickJS evaluates user JavaScript in the REPL, `--eval`, script files, and startup scripts. Rust registers the shell APIs in the QuickJS context and passes MongoDB operations to the Rust driver.
+
 ```
 src/
-  main.rs       entry point: modes (--eval, files, interactive), exit codes
-  cli.rs        mongosh-compatible argument parsing and connection strings
-  engine.rs     QuickJS setup, evaluation of user code, top-level await
-  lexer.rs      multi-line detection and REPL-style redeclaration of let/const/class
-  native.rs     the bridge to the MongoDB driver: commands, cursors, sessions
-  convert.rs    JS <-> BSON conversion
-  repl.rs       line editing, history, completion
-  js/           the shell itself, in JavaScript:
-    inspect.js    value formatting (Node's util.inspect algorithm)
-    bson.js       BSON types          ejson.js    Extended JSON
-    errors.js     error classes       help.js     help system
-    cursor.js  collection.js  database.js  mongo.js  rs.js  sh.js  shell.js
+  main.rs          shell entry point and execution modes
+  cli.rs           argument parsing and connection strings
+  engine.rs        QuickJS setup, user code evaluation, and top-level await
+  lexer.rs         multiline input and REPL declaration handling
+  repl.rs          line editing, history, and completion
+  shell.rs         shell globals and commands
+  native.rs        MongoDB driver commands, cursors, and sessions
+  mongo.rs         connection settings and management
+  database.rs      database commands and collection lookup
+  collection.rs    collection operations, indexes, and bulk writes
+  cursor.rs        query, aggregation, and change stream cursors
+  session.rs       shell sessions and transactions
+  bson_bindings.rs Rust implementations of the BSON types exposed to scripts
+  convert.rs       JavaScript and BSON conversion
+  ejson.rs         Extended JSON
+  inspect.rs       value formatting
 tests/
-  parity/       output comparison against the real mongosh
-  test_*.sh     end-to-end shell tests
+  parity/          JavaScript fixtures and recorded mongosh output
+  test_*.sh        end-to-end shell tests
 ```
-
-The shell API is implemented in JavaScript on top of a small native bridge: `runCommand`, driver-managed cursors and sessions. Every helper builds the same server command the Node.js driver would send, which is why options pass through unchanged.
 
 ## Coming from go-mongosh 1.x
 

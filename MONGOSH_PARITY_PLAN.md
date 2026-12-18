@@ -26,13 +26,13 @@ Fix the seven differences reproduced outside the existing suite. Add a failing r
 
 | Priority | Work | Acceptance test |
 | --- | --- | --- |
-| P0 | [Honor update explain options](src/js/collection.js) | Run `updateOne` and `updateMany` with `{ explain: "queryPlanner" }`. Each returns a plan and leaves all matching documents unchanged. Ordinary updates still write. |
-| P0 | [Wait for async transaction callbacks](src/js/mongo.js) | Insert through the session before and after an `await`, then reject. A separate session sees neither document. A successful callback commits once and returns its resolved value. Preserve synchronous callback behavior. |
-| P0 | [Apply URI write concern](src/js/collection.js) | On a single-node replica set, an insert with URI `w=2&wtimeoutMS=1000` reports a write concern error. Check an explicit operation override and avoid adding per-operation write concern inside a transaction. A write concern error can still leave a stored document. |
-| P0 | [Advance change stream tokens as events are consumed](src/js/cursor.js) | Verify that events 1 and 2 arrived in the same batch. Consume only 1, capture `getResumeToken()`, reopen with `resumeAfter`, then insert 3. The next events must be 2 then 3, each exactly once. Also test empty and fully consumed batches. |
-| P1 | [Propagate connection read concern](src/js/cursor.js) | After `setReadConcern("majority")`, verify that both `find` and `aggregate` send the requested level. Inspect commands using the database profiler in the isolated fixture and restore its prior settings. Test explicit overrides. |
-| P1 | [Await cursor callbacks](src/js/cursor.js) | With three documents, `forEach(async () => false)` invokes the callback once. Verify ordered execution, rejected promises and synchronous callbacks. |
-| P1 | [Keep the active connection consistent](src/js/shell.js) | Start with `--nodb`, assign `db = connect(uri)`, then verify `use`, `show dbs` and `db.getName()` operate on that connection. Verify the disconnected case still reports an error. |
+| P0 | [Honor update explain options](src/collection/writes.rs) | Run `updateOne` and `updateMany` with `{ explain: "queryPlanner" }`. Each returns a plan and leaves all matching documents unchanged. Ordinary updates still write. |
+| P0 | [Wait for async transaction callbacks](src/session.rs) | Insert through the session before and after an `await`, then reject. A separate session sees neither document. A successful callback commits once and returns its resolved value. Preserve synchronous callback behavior. |
+| P0 | [Apply URI write concern](src/collection/writes.rs) | On a single-node replica set, an insert with URI `w=2&wtimeoutMS=1000` reports a write concern error. Check an explicit operation override and avoid adding per-operation write concern inside a transaction. A write concern error can still leave a stored document. |
+| P0 | [Advance change stream tokens as events are consumed](src/cursor/batch.rs) | Verify that events 1 and 2 arrived in the same batch. Consume only 1, capture `getResumeToken()`, reopen with `resumeAfter`, then insert 3. The next events must be 2 then 3, each exactly once. Also test empty and fully consumed batches. |
+| P1 | [Propagate connection read concern](src/cursor/find.rs) | After `setReadConcern("majority")`, verify that both `find` and `aggregate` send the requested level. Inspect commands using the database profiler in the isolated fixture and restore its prior settings. Test explicit overrides. |
+| P1 | [Await cursor callbacks](src/cursor.rs) | With three documents, `forEach(async () => false)` invokes the callback once. Verify ordered execution, rejected promises and synchronous callbacks. |
+| P1 | [Keep the active connection consistent](src/shell.rs) | Start with `--nodb`, assign `db = connect(uri)`, then verify `use`, `show dbs` and `db.getName()` operate on that connection. Verify the disconnected case still reports an error. |
 
 ### Verification before opening the PR
 
