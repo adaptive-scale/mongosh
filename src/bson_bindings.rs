@@ -3,11 +3,14 @@
 use rquickjs::{
     function::{Flat, IntoArgs, IntoJsFunc, This},
     object::{Accessor, Property},
-    Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
 use crate::{engine::msh, errors};
 
+mod aliases;
+mod binary;
+mod long;
 mod scalars;
 
 pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
@@ -176,6 +179,35 @@ fn create_error<'js>(ctx: Ctx<'js>, message: rquickjs::function::Opt<Value<'js>>
     error.construct((message.0.unwrap_or_else(|| Value::new_undefined(ctx)),))
 }
 
+fn assert_args<'js>(ctx: Ctx<'js>, args: Array<'js>, expected: Array<'js>, api: String) -> Result<()> {
+    for (index, value) in args.iter::<Value>().enumerate() {
+        let value = value?;
+        let expected = expected.get::<Value>(index)?;
+        let Some(expected) = expected.as_array() else { continue };
+        let allowed = expected
+            .iter::<Value>()
+            .map(|kind| {
+                let kind = kind?;
+                if nullish(&kind) {
+                    Ok("undefined".to_owned())
+                } else {
+                    kind.get::<String>()
+                }
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let allowed = allowed.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_arg(&ctx, &value, &allowed, index, &api)?;
+    }
+    Ok(())
+}
+
+pub fn object_id_from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<Value<'js>> {
+    let prototype: Object = constructor(ctx, "ObjectId")?.get("prototype")?;
+    let oid = Object::new_proto(ctx.clone(), Some(&prototype))?;
+    oid.set("buffer", TypedArray::new_copy(ctx.clone(), bytes)?)?;
+    Ok(oid.into_value())
+}
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let bson = Object::new(ctx.clone())?;
     let internals = msh(ctx);
@@ -203,5 +235,31 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             constructor(&ctx, "BSONError")?.construct::<_, Object>((message,))
         })?,
     )?;
-    scalars::register(&bson)
+    scalars::register(&bson)?;
+    let long = long::register_long(&bson)?;
+    long::register_timestamp(&bson, &long)?;
+    let binary = binary::register_binary(&bson)?;
+    binary::register_uuid(&bson, &binary)?;
+    let classes = Object::new(ctx.clone())?;
+    for name in [
+        "ObjectId",
+        "Long",
+        "Timestamp",
+        "Int32",
+        "Double",
+        "Decimal128",
+        "Binary",
+        "UUID",
+        "MinKey",
+        "MaxKey",
+        "BSONRegExp",
+        "BSONSymbol",
+        "Code",
+        "DBRef",
+    ] {
+        classes.set(name, bson.get::<_, Value>(name)?)?;
+    }
+    internals.set("bsonClasses", classes)?;
+    internals.set("assertArgs", Function::new(ctx.clone(), assert_args)?)?;
+    aliases::register(ctx, &bson)
 }

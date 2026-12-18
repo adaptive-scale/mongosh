@@ -17,7 +17,7 @@ fn js_string<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> Result<JsString<
     string.call((value.unwrap_or_else(|| Value::new_undefined(ctx.clone())),))
 }
 
-fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
+pub(crate) fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
     if let Ok(text) = value.to_string() {
         return Ok(text.encode_utf16().collect());
     }
@@ -42,7 +42,7 @@ fn to_base64(bytes: TypedArray<'_, u8>) -> String {
     STANDARD.encode(unsafe { bytes.as_bytes() }.unwrap_or_default())
 }
 
-fn from_base64(text: JsString<'_>) -> Result<Vec<u8>> {
+pub(crate) fn from_base64(text: JsString<'_>) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     let mut accumulator = 0u16;
     let mut bits = 0;
@@ -69,7 +69,7 @@ fn to_hex(bytes: TypedArray<'_, u8>) -> String {
     hex::encode(unsafe { bytes.as_bytes() }.unwrap_or_default())
 }
 
-fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
+pub(crate) fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     for pair in code_units(text)?.chunks_exact(2) {
         let Some(high) = char::from_u32(u32::from(pair[0])).and_then(|ch| ch.to_digit(16)) else { break };
@@ -79,7 +79,7 @@ fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn latin1(text: JsString<'_>) -> Result<Vec<u8>> {
+pub(crate) fn latin1(text: JsString<'_>) -> Result<Vec<u8>> {
     Ok(code_units(text)?.into_iter().map(|unit| unit as u8).collect())
 }
 

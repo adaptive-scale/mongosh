@@ -30,10 +30,10 @@ use mongodb::{
     raw_batch_cursor::{RawBatch, RawBatchCursor, SessionRawBatchCursor},
     Client, ClientSession,
 };
-use rquickjs::{function::Rest, Array, Ctx, Exception, Function, Object, Result as JsResult, TypedArray, Value};
+use rquickjs::{function::Rest, Array, Ctx, Exception, Function, Object, Result as JsResult, Value};
 use tokio::sync::Notify;
 
-use crate::convert::{uint8_bytes, Conv};
+use crate::convert::Conv;
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -777,31 +777,6 @@ fn session_advance<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value
 // BSON helpers
 // --------------------------------------------------------------------
 
-fn new_object_id<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
-    Ok(bson::oid::ObjectId::new().to_hex())
-}
-
-fn new_uuid<'js>(ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    Ok(TypedArray::<u8>::new(ctx, bson::Uuid::new().bytes().to_vec())?.into_value())
-}
-
-/// decimalFromString(str) -> Uint8Array(16), or null when it does not parse.
-fn decimal_from_string<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let text = arg_string(&ctx, &args, 0, "decimal")?;
-    match text.parse::<bson::Decimal128>() {
-        Ok(d) => Ok(TypedArray::<u8>::new(ctx, d.bytes().to_vec())?.into_value()),
-        Err(_) => Ok(Value::new_null(ctx)),
-    }
-}
-
-fn decimal_to_string<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
-    let bytes = arg(&ctx, &args, 0).as_object().and_then(uint8_bytes).and_then(|b| <[u8; 16]>::try_from(b).ok());
-    match bytes {
-        Some(raw) => Ok(bson::Decimal128::from_bytes(raw).to_string()),
-        None => Err(Exception::throw_type(&ctx, "expected the 16 bytes of a Decimal128")),
-    }
-}
-
 /// bsonSize(document) -> size in bytes of its BSON encoding
 fn bson_size<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<f64> {
     let conv = Conv::new(&ctx)?;
@@ -970,10 +945,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
         "sessionTransaction" => session_transaction,
         "sessionState" => session_state,
         "sessionAdvance" => session_advance,
-        "newObjectId" => new_object_id,
-        "newUuid" => new_uuid,
-        "decimalFromString" => decimal_from_string,
-        "decimalToString" => decimal_to_string,
         "bsonSize" => bson_size,
         "bsonRoundTrip" => bson_round_trip,
         "write" => write,

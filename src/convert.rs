@@ -6,39 +6,26 @@
 //! * JS numbers become Int32 when they are integers in the int32 range and
 //!   Double otherwise; `undefined` is stored as null.
 //! * Int64 comes back as a `Long` object, Int32/Double as plain numbers.
-//! * Wrapper classes (ObjectId, Long, Decimal128, ...) are implemented in
-//!   `js/bson.js` and recognised here through their `_bsontype` tag.
+//! * The shell's BSON wrapper classes expose a `_bsontype` tag.
 
 use mongodb::bson::{
     oid::ObjectId, spec::BinarySubtype, Binary, Bson, DateTime, Decimal128, Document, JavaScriptCodeWithScope, Regex,
     Timestamp,
 };
 use rquickjs::{
-    object::Property, Array, Ctx, Exception, Function, Object, Result as JsResult, Type, TypedArray, Value,
+    object::Property, Array, Constructor, Ctx, Error, Exception, Function, Object, Result as JsResult, Type,
+    TypedArray, Value,
 };
+
+use crate::bson_bindings::{bson_error, constructor, object_id_from_bytes};
 
 /// BSON nesting deeper than this is treated as a circular structure.
 const MAX_DEPTH: usize = 200;
-
-// Tags understood by `__msh.fromBson` in js/bson.js.
-const TAG_OBJECT_ID: i32 = 1;
-const TAG_LONG: i32 = 2;
-const TAG_DECIMAL: i32 = 3;
-const TAG_TIMESTAMP: i32 = 4;
-const TAG_BINARY: i32 = 5;
-const TAG_MIN_KEY: i32 = 6;
-const TAG_MAX_KEY: i32 = 7;
-const TAG_REGEXP: i32 = 8;
-const TAG_CODE: i32 = 9;
-const TAG_DB_POINTER: i32 = 11;
-const TAG_DATE: i32 = 12;
-const TAG_DB_REF: i32 = 14;
 
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
 pub struct Conv<'js> {
     ctx: Ctx<'js>,
-    from_bson: Function<'js>,
     date_ctor: Object<'js>,
     regexp_ctor: Object<'js>,
     map_ctor: Object<'js>,
@@ -51,7 +38,6 @@ impl<'js> Conv<'js> {
         let intrinsics: Object = msh.get("intrinsics")?;
         Ok(Conv {
             ctx: ctx.clone(),
-            from_bson: msh.get("fromBson")?,
             date_ctor: intrinsics.get("Date")?,
             regexp_ctor: intrinsics.get("RegExp")?,
             map_ctor: intrinsics.get("Map")?,
@@ -65,9 +51,7 @@ impl<'js> Conv<'js> {
 
     /// Throw a `BSONError`, the class the BSON library reports problems with.
     fn bson_error<T>(&self, msg: &str) -> JsResult<T> {
-        let make: Function = self.ctx.globals().get::<_, Object>("__msh")?.get("bsonError")?;
-        let error: Value = make.call((msg,))?;
-        Err(self.ctx.throw(error))
+        Err(bson_error(&self.ctx, msg))
     }
 
     // ----------------------------------------------------------------
@@ -319,7 +303,13 @@ impl<'js> Conv<'js> {
             }
         }
         if is_db_ref(doc) {
-            return self.from_bson.call((TAG_DB_REF, obj));
+            let collection: Value = obj.get("$ref")?;
+            let id: Value = obj.get("$id")?;
+            let database: Value = obj.get("$db")?;
+            for name in ["$ref", "$id", "$db"] {
+                obj.remove(name)?;
+            }
+            return constructor(&self.ctx, "DBRef")?.construct((collection, id, database, obj));
         }
         Ok(obj.into_value())
     }
@@ -342,30 +332,60 @@ impl<'js> Conv<'js> {
             Bson::Null => Value::new_null(ctx.clone()),
             Bson::Undefined => Value::new_undefined(ctx.clone()),
             Bson::Int32(v) => Value::new_int(ctx.clone(), *v),
-            Bson::Int64(v) => self.from_bson.call((TAG_LONG, *v as i32, (*v >> 32) as i32))?,
-            Bson::ObjectId(oid) => {
-                let bytes = TypedArray::<u8>::new(ctx.clone(), oid.bytes().to_vec())?;
-                self.from_bson.call((TAG_OBJECT_ID, bytes))?
+            Bson::Int64(v) => constructor(ctx, "Long")?.construct((*v as i32, (*v >> 32) as i32, false))?,
+            Bson::ObjectId(oid) => object_id_from_bytes(ctx, &oid.bytes())?,
+            Bson::DateTime(dt) => {
+                ctx.globals().get::<_, Constructor>("Date")?.construct((dt.timestamp_millis() as f64,))?
             }
-            Bson::DateTime(dt) => self.from_bson.call((TAG_DATE, dt.timestamp_millis() as f64))?,
             Bson::Decimal128(d) => {
-                let bytes = TypedArray::<u8>::new(ctx.clone(), d.bytes().to_vec())?;
-                self.from_bson.call((TAG_DECIMAL, bytes))?
+                let bytes = TypedArray::<u8>::new_copy(ctx.clone(), d.bytes())?;
+                constructor(ctx, "Decimal128")?.construct((bytes,))?
             }
-            Bson::Timestamp(ts) => self.from_bson.call((TAG_TIMESTAMP, ts.time as f64, ts.increment as f64))?,
+            Bson::Timestamp(ts) => {
+                let parts = Object::new(ctx.clone())?;
+                parts.set("t", ts.time)?;
+                parts.set("i", ts.increment)?;
+                constructor(ctx, "Timestamp")?.construct((parts,))?
+            }
             Bson::Binary(bin) => {
-                let bytes = TypedArray::<u8>::new(ctx.clone(), bin.bytes.clone())?;
-                self.from_bson.call((TAG_BINARY, bytes, u8::from(bin.subtype) as i32))?
+                let bytes = TypedArray::<u8>::new_copy(ctx.clone(), &bin.bytes)?;
+                if bin.subtype == BinarySubtype::Uuid && bin.bytes.len() == 16 {
+                    constructor(ctx, "UUID")?.construct((bytes,))?
+                } else {
+                    constructor(ctx, "Binary")?.construct((bytes, u8::from(bin.subtype)))?
+                }
             }
-            Bson::MinKey => self.from_bson.call((TAG_MIN_KEY,))?,
-            Bson::MaxKey => self.from_bson.call((TAG_MAX_KEY,))?,
+            Bson::MinKey => constructor(ctx, "MinKey")?.construct(())?,
+            Bson::MaxKey => constructor(ctx, "MaxKey")?.construct(())?,
             Bson::RegularExpression(re) => {
-                self.from_bson.call((TAG_REGEXP, re.pattern.as_str(), re.options.as_str()))?
+                // BSON uses 's' for the flag JavaScript exposes as 'g'.
+                let options: String = re
+                    .options
+                    .chars()
+                    .filter_map(|flag| match flag {
+                        's' => Some('g'),
+                        'i' | 'm' => Some(flag),
+                        _ => None,
+                    })
+                    .collect();
+                let result = ctx
+                    .globals()
+                    .get::<_, Constructor>("RegExp")
+                    .and_then(|ctor| ctor.construct((re.pattern.as_str(), options)));
+                match result {
+                    Ok(value) => value,
+                    Err(error) => {
+                        if let Error::Exception = error {
+                            let _ = ctx.catch();
+                        }
+                        constructor(ctx, "BSONRegExp")?.construct((re.pattern.as_str(), re.options.as_str()))?
+                    }
+                }
             }
-            Bson::JavaScriptCode(code) => self.from_bson.call((TAG_CODE, code.as_str()))?,
+            Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
                 let scope = self.document_to_js(&cws.scope)?;
-                self.from_bson.call((TAG_CODE, cws.code.as_str(), scope))?
+                constructor(ctx, "Code")?.construct((cws.code.as_str(), scope))?
             }
             // promoteValues: deprecated symbols come back as plain strings.
             Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
@@ -375,8 +395,8 @@ impl<'js> Conv<'js> {
                 let ext = value.clone().into_canonical_extjson();
                 let ns = ext["$dbPointer"]["$ref"].as_str().unwrap_or_default().to_string();
                 let id = ext["$dbPointer"]["$id"]["$oid"].as_str().unwrap_or_default();
-                let id = ObjectId::parse_str(id).map(|oid| oid.bytes().to_vec()).unwrap_or_else(|_| vec![0; 12]);
-                self.from_bson.call((TAG_DB_POINTER, ns, TypedArray::<u8>::new(ctx.clone(), id)?))?
+                let id = ObjectId::parse_str(id).map(|oid| oid.bytes()).unwrap_or([0; 12]);
+                constructor(ctx, "DBRef")?.construct((ns, object_id_from_bytes(ctx, &id)?))?
             }
         })
     }

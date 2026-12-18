@@ -39,7 +39,6 @@ impl Engine {
             shell_core::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize shell: {e}"))?;
             load_source(&ctx, "mongo-sh:inspect", include_str!("js/inspect.js"))?;
             bson_bindings::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize BSON: {e}"))?;
-            load_source(&ctx, "mongo-sh:bson", include_str!("js/bson.js"))?;
             ejson::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize EJSON: {e}"))?;
             errors::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize errors: {e}"))?;
             help::register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize help: {e}"))?;
