@@ -1,0 +1,86 @@
+#!/bin/bash
+# Session behavior against a replica set or sharded deployment.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/helpers.sh"
+
+print_header "Session and Transaction Tests"
+
+supports_transactions=$(run_eval '
+    const hello = db.adminCommand({hello: 1});
+    Boolean(hello.setName || hello.msg === "isdbgrid");
+')
+if [ "$supports_transactions" != "true" ]; then
+    echo "  Skipped transaction checks on a standalone server."
+    exit 0
+fi
+
+setup_test_db
+trap teardown_test_db EXIT
+run_eval "db.getSiblingDB('${TEST_DB}').createCollection('transactions')" >/dev/null
+
+output=$(run_eval "
+    const session = db.getMongo().startSession();
+    const writes = session.getDatabase('${TEST_DB}').transactions;
+    const reader = db.getSiblingDB('${TEST_DB}').transactions;
+    let reason = 'no error';
+    try {
+        await session.withTransaction(async () => {
+            writes.insertOne({_id: 'before'});
+            await Promise.resolve();
+            writes.insertOne({_id: 'after'});
+            throw Error('rollback');
+        });
+    } catch (error) {
+        reason = error.message;
+    } finally {
+        session.endSession();
+    }
+    reason + ':' + reader.countDocuments({});
+")
+assert_equals "$output" "rollback:0" "rejected async transaction rolls back every write"
+
+output=$(run_eval "
+    const session = db.getMongo().startSession();
+    const writes = session.getDatabase('${TEST_DB}').transactions;
+    const reader = db.getSiblingDB('${TEST_DB}').transactions;
+    const completion = session.withTransaction(async () => {
+        writes.insertOne({_id: 'committed'});
+        await new Promise(resolve => setTimeout(resolve, 1));
+        writes.updateOne({_id: 'committed'}, {\$set: {ready: true}});
+        return reader.findOne({_id: 'committed'}) === null ? 'done' : 'visible too early';
+    });
+    const result = await completion;
+    session.endSession();
+    result + ':' + reader.countDocuments({ready: true});
+")
+assert_equals "$output" "done:1" "fulfilled async transaction commits after the final write"
+
+output=$(run_eval "
+    const session = db.getMongo().startSession();
+    let attempts = 0;
+    const result = await session.withTransaction(async () => {
+        await Promise.resolve();
+        if (++attempts === 1) {
+            const error = Error('retry the callback');
+            error.hasErrorLabel = label => label === 'TransientTransactionError';
+            throw error;
+        }
+        session.getDatabase('${TEST_DB}').transactions.insertOne({_id: 'retried'});
+        return 'retried';
+    });
+    session.endSession();
+    result + ':' + attempts;
+")
+assert_equals "$output" "retried:2" "async transient transaction error retries the callback"
+
+output=$(run_eval "
+    const session = db.getMongo().startSession();
+    const result = session.withTransaction(() => 42);
+    session.endSession();
+    typeof result + ':' + result;
+")
+assert_equals "$output" "number:42" "synchronous transaction returns the callback value"
+
+print_summary

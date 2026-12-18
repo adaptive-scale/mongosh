@@ -1,15 +1,17 @@
 //! MongoDB client sessions and shell transaction callbacks.
 
+use std::time::{Duration, Instant};
+
 use rquickjs::{
-    function::{Rest, This},
+    function::{FuncArg, Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Promise, Result, Symbol, Value,
 };
 
-use crate::js::{argument, call, pick};
+use crate::js::{argument, call, callback_value, object, pick};
 use crate::{engine::msh, errors, help, native};
 
-const RETRY_WINDOW_MS: f64 = 120_000.0;
+const RETRY_WINDOW: Duration = Duration::from_secs(120);
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
@@ -176,10 +178,6 @@ fn finish_transaction(session: Object<'_>, operation: native::TransactionAction)
     }
 }
 
-fn now(ctx: &Ctx<'_>) -> Result<f64> {
-    call(&ctx.globals().get("Date")?, "now", ())
-}
-
 fn has_label(error: &Value<'_>, label: &str) -> Result<bool> {
     if let Some(error) = error.as_object() {
         if let Some(method) = error.get::<_, Value>("hasErrorLabel")?.into_function() {
@@ -189,45 +187,72 @@ fn has_label(error: &Value<'_>, label: &str) -> Result<bool> {
     Ok(false)
 }
 
-fn with_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = session.ctx();
-    let callback = required(ctx, &args, "withTransaction")?;
-    let options = argument(ctx, &args, 1);
-    let deadline = now(ctx)? + RETRY_WINDOW_MS;
-    loop {
-        call::<()>(&session, "startTransaction", (options.clone(),))?;
-        let result = callback.as_function().map_or_else(
-            || Err(Exception::throw_type(ctx, "fn is not a function")),
-            |callback| callback.call((session.clone(),)),
-        );
-        let result: Value = match result {
-            Ok(result) => result,
-            Err(Error::Exception) => {
-                let error = ctx.catch();
-                if session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
-                    call::<()>(&session, "abortTransaction", ())?;
-                }
-                if has_label(&error, "TransientTransactionError")? && now(ctx)? < deadline {
+struct Transaction<'js> {
+    session: Object<'js>,
+    callback: Value<'js>,
+    options: Value<'js>,
+    deadline: Instant,
+}
+
+impl<'js> Transaction<'js> {
+    fn run(&self) -> Result<Value<'js>> {
+        let ctx = self.session.ctx();
+        loop {
+            call::<()>(&self.session, "startTransaction", (self.options.clone(),))?;
+            let result = self
+                .callback
+                .as_function()
+                .ok_or_else(|| Exception::throw_type(ctx, "fn is not a function"))
+                .and_then(|callback| callback.call((self.session.clone(),)))
+                .and_then(callback_value);
+            let result = match result {
+                Ok(result) => result,
+                Err(Error::Exception) => {
+                    self.on_rejection(ctx.catch())?;
                     continue;
                 }
-                return Err(ctx.throw(error));
+                Err(error) => return Err(error),
+            };
+            if let Some(promise) = result.as_promise() {
+                return self.await_callback(promise.clone());
             }
-            Err(error) => return Err(error),
-        };
-        if !session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
-            return Ok(result);
+            if self.commit()? {
+                return Ok(result);
+            }
         }
+    }
+
+    /// Abort a failed callback. Return successfully only if it can be retried.
+    fn on_rejection(&self, error: Value<'js>) -> Result<()> {
+        if self.session.get::<_, bool>("_inTransaction")? {
+            call::<()>(&self.session, "abortTransaction", ())?;
+        }
+        if Instant::now() < self.deadline && has_label(&error, "TransientTransactionError")? {
+            Ok(())
+        } else {
+            Err(self.session.ctx().throw(error))
+        }
+    }
+
+    /// Return false when the server requires retrying the whole transaction.
+    fn commit(&self) -> Result<bool> {
+        if !self.session.get::<_, bool>("_inTransaction")? {
+            return Ok(true);
+        }
+        let ctx = self.session.ctx();
         loop {
-            match call::<()>(&session, "commitTransaction", ()) {
-                Ok(()) => return Ok(result),
+            match call::<()>(&self.session, "commitTransaction", ()) {
+                Ok(()) => return Ok(true),
                 Err(Error::Exception) => {
                     let error = ctx.catch();
-                    if has_label(&error, "UnknownTransactionCommitResult")? && now(ctx)? < deadline {
-                        session.set("_inTransaction", true)?;
-                        continue;
-                    }
-                    if has_label(&error, "TransientTransactionError")? && now(ctx)? < deadline {
-                        break;
+                    if Instant::now() < self.deadline {
+                        if has_label(&error, "UnknownTransactionCommitResult")? {
+                            self.session.set("_inTransaction", true)?;
+                            continue;
+                        }
+                        if has_label(&error, "TransientTransactionError")? {
+                            return Ok(false);
+                        }
                     }
                     return Err(ctx.throw(error));
                 }
@@ -235,6 +260,52 @@ fn with_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Valu
             }
         }
     }
+
+    fn await_callback(&self, promise: Promise<'js>) -> Result<Value<'js>> {
+        let ctx = self.session.ctx();
+        // Keep QuickJS values in traced properties of the continuation. The
+        // Rust callback captures only a monotonic deadline.
+        let state = object!(ctx; "session" => self.session.clone(), "callback" => self.callback.clone(),
+            "options" => self.options.clone());
+        let deadline = self.deadline;
+        let fulfilled = Function::new(ctx.clone(), move |FuncArg(function), value| {
+            let transaction = Self::resume(function, deadline)?;
+            if transaction.commit()? {
+                Ok(value)
+            } else {
+                transaction.run()
+            }
+        })?;
+        let rejected = Function::new(ctx.clone(), move |FuncArg(function), error| {
+            let transaction = Self::resume(function, deadline)?;
+            transaction.on_rejection(error)?;
+            transaction.run()
+        })?;
+        fulfilled.prop("state", Property::from(state.clone()))?;
+        rejected.prop("state", Property::from(state))?;
+        promise.then()?.call((This(promise), fulfilled, rejected))
+    }
+
+    fn resume(function: Function<'js>, deadline: Instant) -> Result<Self> {
+        let state: Object = function.get("state")?;
+        Ok(Self {
+            session: state.get("session")?,
+            callback: state.get("callback")?,
+            options: state.get("options")?,
+            deadline,
+        })
+    }
+}
+
+fn with_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let ctx = session.ctx();
+    Transaction {
+        callback: required(ctx, &args, "withTransaction")?,
+        options: argument(ctx, &args, 1),
+        deadline: Instant::now() + RETRY_WINDOW,
+        session,
+    }
+    .run()
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
 };
 
-use crate::js::{argument, call, object, truthy};
+use crate::js::{argument, call, callback_value, object, truthy};
 use crate::{engine::msh, errors, help};
 
 mod aggregation;
@@ -311,26 +311,47 @@ fn close(This(cursor): This<Object<'_>>) -> Result<()> {
     call(&call(&cursor, "_cursor", ())?, "close", ())
 }
 
-fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let value = argument(cursor.ctx(), &args, 0);
-    let Some(callback) = value.as_function() else {
+    let Some(callback) = value.into_function() else {
         return Err(thrown(
             cursor.ctx(),
             "MongoshInvalidInputError",
             "Missing required argument at position 0 (Cursor.forEach)",
         ));
     };
+    iterate_callback(&cursor, &callback)
+}
+
+fn iterate_callback<'js>(cursor: &Object<'js>, callback: &Function<'js>) -> Result<Value<'js>> {
+    let ctx = cursor.ctx();
     loop {
-        let doc: Value = call(&cursor, "tryNext", ())?;
+        let doc: Value = call(cursor, "tryNext", ())?;
         if doc.is_null() {
-            if call::<bool>(&cursor, "isExhausted", ())? || !call::<bool>(&cursor, "_tailable", ())? {
-                return Ok(());
+            if call::<bool>(cursor, "isExhausted", ())? || !call::<bool>(cursor, "_tailable", ())? {
+                break;
             }
             continue;
         }
-        if callback.call::<_, Value>((doc,))?.as_bool() == Some(false) {
-            return Ok(());
+        let result = callback_value(callback.call((doc,))?)?;
+        if result.as_bool() == Some(false) {
+            break;
         }
+        if let Some(promise) = result.into_promise() {
+            let continuation = Function::new(ctx.clone(), resume_callback)?;
+            continuation.prop("cursor", Property::from(cursor.clone()))?;
+            continuation.prop("callback", Property::from(callback.clone()))?;
+            return promise.then()?.call((This(promise), continuation));
+        }
+    }
+    Ok(Value::new_undefined(ctx.clone()))
+}
+
+fn resume_callback<'js>(FuncArg(continuation): FuncArg<Function<'js>>, result: Value<'js>) -> Result<Value<'js>> {
+    if result.as_bool() == Some(false) {
+        Ok(Value::new_undefined(result.ctx().clone()))
+    } else {
+        iterate_callback(&continuation.get("cursor")?, &continuation.get("callback")?)
     }
 }
 

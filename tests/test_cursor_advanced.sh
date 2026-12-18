@@ -112,6 +112,39 @@ print_group "explain with executionStats verbosity"
 output=$(run_eval "${COLL}.find({name: 'item_1'}).explain('executionStats')")
 assert_contains "$output" "executionStats" "explain executionStats: returns executionStats field"
 
+print_group "forEach with async callbacks"
+output=$(run_eval "
+    const visited = [];
+    await ${COLL}.find().sort({seq: 1}).forEach(async doc => {
+        await new Promise(resolve => setTimeout(resolve, 1));
+        visited.push(doc.seq);
+        return false;
+    });
+    visited.join(',');
+")
+assert_equals "$output" "1" "forEach waits for and honors an async false result"
+
+output=$(run_eval "
+    const visited = [];
+    await ${COLL}.find().sort({seq: 1}).limit(3).forEach(async doc => {
+        await new Promise(resolve => setTimeout(resolve, 4 - doc.seq));
+        visited.push(doc.seq);
+    });
+    visited.join(',');
+")
+assert_equals "$output" "1,2,3" "forEach waits before passing the next document"
+
+output=$(run_eval "
+    let reason = 'no error';
+    try {
+        await ${COLL}.find().limit(1).forEach(async () => { throw Error('callback failed'); });
+    } catch (error) {
+        reason = error.message;
+    }
+    reason;
+")
+assert_equals "$output" "callback failed" "forEach propagates callback rejection"
+
 teardown_test_db
 
 print_summary

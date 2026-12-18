@@ -105,6 +105,23 @@ pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object
     Ok(output)
 }
 
+/// Keep synchronous results synchronous. Assimilate a custom thenable on the
+/// job queue using the method obtained by the first property read.
+pub(crate) fn callback_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
+    if value.is_promise() {
+        return Ok(value);
+    }
+    let Some(object) = value.as_object() else { return Ok(value) };
+    let Some(then) = object.get::<_, Value>("then")?.into_function() else { return Ok(value) };
+    let ctx = value.ctx().clone();
+    let function: Object = ctx.globals().get("Function")?;
+    let prototype: Object = function.get("prototype")?;
+    let bind: Function = prototype.get("bind")?;
+    let bound: Function = bind.call((This(then), value))?;
+    let thenable = object!(&ctx; "then" => bound);
+    call(&ctx.globals().get("Promise")?, "resolve", (thenable,))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +142,18 @@ mod tests {
                     "rest[Symbol.for('explain')] === 3 && rest.__proto__ === 5 && !Object.hasOwn(rest, 'explain')"
                 )
                 .unwrap());
+        });
+    }
+    #[test]
+    fn resolves_thenables_without_reading_the_getter_twice() {
+        let engine = crate::engine::Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let input: Value = ctx
+                .eval("({ reads: 0, get then() { ++this.reads; return function(resolve) { resolve(this.reads); }; } })")
+                .unwrap();
+            let pending = callback_value(input).unwrap().into_promise().unwrap();
+            assert!(ctx.execute_pending_job());
+            assert_eq!(pending.result::<u32>().unwrap().unwrap(), 1);
         });
     }
 }
