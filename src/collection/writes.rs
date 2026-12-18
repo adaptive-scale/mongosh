@@ -146,6 +146,11 @@ fn update<'js>(
             pick(ctx, options.clone(), &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?,
         ),
     )?;
+    let explain: Value = get(&options, "explain")?;
+    if truthy(&explain)? {
+        let verbosity = explain_verbosity_value(explain)?;
+        return run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false);
+    }
     let reply: Object = run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?;
     single_write_error(&reply)?;
     let upserted: Value = reply.get("upserted")?;

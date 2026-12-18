@@ -63,6 +63,20 @@ exit_code=$?
 assert_exit_success "$exit_code" "explain multi-stage aggregate: succeeds"
 assert_contains "$output" "queryPlanner\|stages" "explain multi-stage: returns plan info"
 
+print_group "Update explain options"
+output=$(run_eval "
+    const coll = ${COLL};
+    const one = coll.updateOne({name: 'Alice'}, {\$inc: {score: 100}},
+        {explain: 'queryPlanner', comment: 'explain-one'});
+    const many = coll.updateMany({dept: 'eng'}, {\$inc: {score: 100}},
+        {explain: 'executionStats'});
+    const unchanged = coll.find().sort({score: 1}).toArray().map(doc => doc.score).join(',');
+    const updated = coll.updateOne({name: 'Alice'}, {\$inc: {score: 1}});
+    [Boolean(one.queryPlanner?.winningPlan), one.command?.comment,
+        Boolean(many.executionStats), unchanged, updated.modifiedCount].join('|');
+")
+assert_equals "$output" "true|explain-one|true|10,20,30|1" "explain returns plans without running either update"
+
 teardown_test_db
 
 print_summary
