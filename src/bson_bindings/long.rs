@@ -518,17 +518,14 @@ pub fn register_timestamp<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result
     describe(&proto, "Timestamp", |This(value): This<Object<'js>>, Rest(args)| {
         let ctx = value.ctx();
         let opts = argument(ctx, &args, 1);
-        let t = show(ctx, value.get::<_, Coerced<i32>>("high")?.0 as u32, &opts)?;
-        let i = show(ctx, value.get::<_, Coerced<i32>>("low")?.0 as u32, &opts)?;
+        let t = show(ctx, unsigned_part(&value, "high")?, &opts)?;
+        let i = show(ctx, unsigned_part(&value, "low")?, &opts)?;
         Ok::<_, Error>(format!("Timestamp({{ t: {t}, i: {i} }})"))
     })?;
     for (key, field) in [("t", "high"), ("i", "low")] {
         proto.prop(
             key,
-            Accessor::from(move |This(value): This<Object<'js>>| {
-                Ok::<_, Error>(value.get::<_, Coerced<i32>>(field)?.0 as u32)
-            })
-            .configurable(),
+            Accessor::from(move |This(value): This<Object<'js>>| unsigned_part(&value, field)).configurable(),
         )?;
     }
     method(&proto, "toJSON", 0, |This(value): This<Object<'js>>| {
@@ -536,13 +533,13 @@ pub fn register_timestamp<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result
         tagged(value.ctx(), "$timestamp", string)
     })?;
     method(&proto, "toExtendedJSON", 0, |This(value): This<Object<'js>>| {
-        let parts = tagged(value.ctx(), "t", value.get::<_, Coerced<i32>>("high")?.0 as u32)?;
-        parts.set("i", value.get::<_, Coerced<i32>>("low")?.0 as u32)?;
+        let parts = tagged(value.ctx(), "t", unsigned_part(&value, "high")?)?;
+        parts.set("i", unsigned_part(&value, "low")?)?;
         tagged(value.ctx(), "$timestamp", parts)
     })?;
     static_method(&ctor, "fromBits", 2, |ctx: Ctx<'js>, Rest(args)| {
-        let parts = tagged(&ctx, "i", argument(&ctx, &args, 0).get::<Coerced<i32>>()?.0 as u32)?;
-        parts.set("t", argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u32)?;
+        let parts = tagged(&ctx, "i", f64::from(argument(&ctx, &args, 0).get::<Coerced<i32>>()?.0 as u32))?;
+        parts.set("t", f64::from(argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u32))?;
         constructor(&ctx, "Timestamp")?.construct::<_, Object>((parts,))
     })?;
     for (name, length) in [("fromInt", 1), ("fromNumber", 1), ("fromString", 2)] {
@@ -554,4 +551,30 @@ pub fn register_timestamp<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result
         })?;
     }
     ctor.set("MAX_VALUE", long.get::<_, Value>("MAX_UNSIGNED_VALUE")?)
+}
+
+fn unsigned_part(value: &Object<'_>, field: &str) -> Result<f64> {
+    // rquickjs's IntoJs for unsigned integers can wrap through i32.
+    Ok(f64::from(value.get::<_, Coerced<i32>>(field)?.0 as u32))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn timestamp_preserves_unsigned_components() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"const ts = Timestamp.fromBits(-1, -2);
+                   ts.t === 4294967294 && ts.i === 4294967295 && EJSON.stringify(ts) ===
+                      '{"$timestamp":{"t":4294967294,"i":4294967295}}'"#,
+                "<test>",
+            )
+            .unwrap();
+            assert_eq!(result.as_bool(), Some(true));
+        });
+    }
 }

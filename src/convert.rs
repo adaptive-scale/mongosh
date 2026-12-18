@@ -343,8 +343,8 @@ impl<'js> Conv<'js> {
             }
             Bson::Timestamp(ts) => {
                 let parts = Object::new(ctx.clone())?;
-                parts.set("t", ts.time)?;
-                parts.set("i", ts.increment)?;
+                parts.set("t", f64::from(ts.time))?;
+                parts.set("i", f64::from(ts.increment))?;
                 constructor(ctx, "Timestamp")?.construct((parts,))?
             }
             Bson::Binary(bin) => {
