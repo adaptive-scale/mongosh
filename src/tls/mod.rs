@@ -255,7 +255,7 @@ pub fn take_uri_options(uri: &str) -> Result<(String, UriOptions), String> {
                 options.allow_invalid_hostnames = uri_bool(key, value)?;
                 hostnames_set = true;
             }
-            "tlscrlfile" => options.crl_file = Some(PathBuf::from(crate::cli::percent_decode(value))),
+            "tlscrlfile" => options.crl_file = Some(PathBuf::from(crate::connection_string::percent_decode(value))),
             "tlsinsecure" => {
                 insecure = true;
                 kept.push(param);

@@ -1,0 +1,278 @@
+//! MongoDB connection strings and their safe display forms.
+
+use std::{fmt, fmt::Write as _};
+
+#[derive(Clone)]
+pub struct ConnString {
+    srv: bool,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    hosts: String,
+    database: String,
+    params: Vec<(String, String)>,
+}
+
+pub(crate) fn percent_encode(input: &str) -> String {
+    encode(input, false)
+}
+
+/// Query encoding leaves endpoint and tag delimiters intact and uses '+' for spaces.
+pub(crate) fn encode_param(input: &str) -> String {
+    encode(input, true)
+}
+
+fn encode(input: &str, query: bool) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
+        if unreserved || query && matches!(byte, b':' | b',' | b'/' | b'@') {
+            out.push(char::from(byte));
+        } else if query && byte == b' ' {
+            out.push('+');
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+pub(crate) fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl ConnString {
+    pub fn parse(uri: &str) -> Result<ConnString, String> {
+        let (srv, rest) = if let Some(rest) = uri.strip_prefix("mongodb+srv://") {
+            (true, rest)
+        } else if let Some(rest) = uri.strip_prefix("mongodb://") {
+            (false, rest)
+        } else {
+            return Err(format!("Invalid connection string \"{}\"", redact_input(uri)));
+        };
+        let (rest, query) = match rest.split_once('?') {
+            Some((r, q)) => (r, q),
+            None => (rest, ""),
+        };
+        let (authority, database) = match rest.split_once('/') {
+            Some((a, d)) => (a, d),
+            None => (rest, ""),
+        };
+        let (userinfo, hosts) = match authority.rsplit_once('@') {
+            Some((u, h)) => (Some(u), h),
+            None => (None, authority),
+        };
+        if hosts.is_empty() {
+            return Err(format!("Invalid connection string \"{}\"", redact_input(uri)));
+        }
+        let (username, password) = match userinfo {
+            Some(info) => match info.split_once(':') {
+                Some((u, p)) => (Some(percent_decode(u)), Some(percent_decode(p))),
+                None => (Some(percent_decode(info)), None),
+            },
+            None => (None, None),
+        };
+        let params = query
+            .split('&')
+            .filter(|p| !p.is_empty())
+            .map(|p| match p.split_once('=') {
+                Some((k, v)) => (k.to_string(), v.to_string()),
+                None => (p.to_string(), String::new()),
+            })
+            .collect();
+        Ok(ConnString {
+            srv,
+            username: username.filter(|u| !u.is_empty()),
+            password,
+            hosts: hosts.to_string(),
+            database: database.to_string(),
+            params,
+        })
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.params.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+    }
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.params.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+    }
+
+    /// Set a parameter, replacing an existing one. `value` must already be
+    /// safe to place in a query string.
+    pub fn set(&mut self, key: &str, value: &str) {
+        match self.params.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+            Some(entry) => entry.1 = value.to_string(),
+            None => self.params.push((key.to_string(), value.to_string())),
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.params.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
+    }
+
+    fn render(&self, credentials: Option<String>, redact: bool) -> String {
+        let mut out = String::from(if self.srv { "mongodb+srv://" } else { "mongodb://" });
+        if let Some(credentials) = credentials {
+            out.push_str(&credentials);
+            out.push('@');
+        }
+        out.push_str(&self.hosts);
+        out.push('/');
+        out.push_str(&self.database);
+        for (index, (name, value)) in self.params.iter().enumerate() {
+            out.push(if index == 0 { '?' } else { '&' });
+            out.push_str(name);
+            out.push('=');
+            out.push_str(if redact && sensitive_option(name, value) { "<credentials>" } else { value });
+        }
+        out
+    }
+
+    /// The string handed to the driver.
+    pub fn to_uri(&self) -> String {
+        let credentials = self.username.as_ref().map(|user| match &self.password {
+            Some(password) => format!("{}:{}", percent_encode(user), percent_encode(password)),
+            None => percent_encode(user),
+        });
+        self.render(credentials, false)
+    }
+
+    /// The string shown to the user, with credentials (and the TLS key
+    /// password) hidden.
+    pub fn to_redacted(&self) -> String {
+        self.render(self.username.as_ref().map(|_| "<credentials>".to_string()), true)
+    }
+
+    /// Whether mongosh would ask for the TLS key password: the key in
+    /// tlsCertificateKeyFile is encrypted and no password was given.
+    pub fn tls_key_needs_password(&self) -> bool {
+        if self.has("tlsCertificateKeyFilePassword") {
+            return false;
+        }
+        let Some(path) = self.get("tlsCertificateKeyFile") else {
+            return false;
+        };
+        std::fs::read(percent_decode(path)).is_ok_and(|data| crate::tls::has_encrypted_key(&data))
+    }
+
+    pub fn set_tls_key_password(&mut self, password: &str) {
+        self.set("tlsCertificateKeyFilePassword", &percent_encode(password));
+    }
+
+    pub fn is_srv(&self) -> bool {
+        self.srv
+    }
+
+    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+        self.hosts.split(',')
+    }
+
+    pub fn all_hosts_loopback(&self) -> bool {
+        !self.srv
+            && self.hosts().all(|address| {
+                let host = if let Some(bracketed) = address.strip_prefix('[') {
+                    bracketed.split_once(']').map_or(bracketed, |(host, _)| host)
+                } else {
+                    address.rsplit_once(':').map_or(address, |(host, _)| host)
+                };
+                host.eq_ignore_ascii_case("localhost")
+                    || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
+                    || host == "0.0.0.0"
+            })
+    }
+
+    pub fn needs_password(&self) -> bool {
+        if self.username.is_none() || self.password.is_some() {
+            return false;
+        }
+        let mechanism = self.get("authMechanism").unwrap_or("").to_ascii_uppercase();
+        !matches!(mechanism.as_str(), "GSSAPI" | "MONGODB-X509" | "MONGODB-AWS" | "MONGODB-OIDC")
+    }
+}
+
+impl fmt::Debug for ConnString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("ConnString").field(&self.to_redacted()).finish()
+    }
+}
+
+fn sensitive_option(name: &str, value: &str) -> bool {
+    let name = percent_decode(name);
+    if ["tlsCertificateKeyFilePassword", "sslPEMKeyPassword", "awsIamSessionToken"]
+        .iter()
+        .any(|key| name.eq_ignore_ascii_case(key))
+    {
+        return true;
+    }
+    name.eq_ignore_ascii_case("authMechanismProperties")
+        && percent_decode(value).split(',').any(|property| {
+            property.split_once(':').is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("AWS_SESSION_TOKEN"))
+        })
+}
+
+/// Keep secrets out of diagnostics even when parsing fails before a ConnString exists.
+pub(crate) fn redact_input(input: &str) -> String {
+    let (main, query) = input.split_once('?').map_or((input, None), |(main, query)| (main, Some(query)));
+    let (scheme, address) = if let Some(index) = main.find("://") { main.split_at(index + 3) } else { ("", main) };
+    let mut result = String::from(scheme);
+    if let Some((_, rest)) = address.rsplit_once('@') {
+        result.push_str("<credentials>@");
+        result.push_str(rest);
+    } else {
+        result.push_str(address);
+    }
+    if let Some(query) = query {
+        result.push('?');
+        for (index, param) in query.split('&').enumerate() {
+            if index != 0 {
+                result.push('&');
+            }
+            match param.split_once('=') {
+                Some((name, value)) if sensitive_option(name, value) => {
+                    result.push_str(name);
+                    result.push_str("=<credentials>");
+                }
+                _ => result.push_str(param),
+            }
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_are_redacted_from_display_and_debug_output() {
+        let connection = ConnString::parse(
+            "mongodb://alice:secret@example.com/?authMechanismProperties=AWS_SESSION_TOKEN%3Aaws-secret&tlsCertificateKeyFilePassword=tls-secret&appName=test",
+        ).unwrap();
+        let redacted = connection.to_redacted();
+        assert_eq!(redacted, "mongodb://<credentials>@example.com/?authMechanismProperties=<credentials>&tlsCertificateKeyFilePassword=<credentials>&appName=test");
+        assert!(!format!("{connection:?}").contains("secret"));
+        assert!(connection.to_uri().contains("aws-secret"));
+    }
+
+    #[test]
+    fn parse_errors_redact_secrets_in_malformed_inputs() {
+        let error = ConnString::parse("mongodb://alice:secret@/?tlsCertificateKeyFilePassword=tls-secret").unwrap_err();
+        assert!(!error.contains("secret"));
+        assert!(error.contains("mongodb://<credentials>@/"));
+    }
+}

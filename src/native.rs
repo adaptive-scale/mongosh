@@ -393,7 +393,7 @@ pub(crate) fn run_command<'js>(
     conv.document_to_js(&reply)
 }
 
-fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::cli::ConnString) -> JsResult<Object<'js>> {
+fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::connection_string::ConnString) -> JsResult<Object<'js>> {
     let out = Object::new(ctx.clone())?;
     out.set("uri", conn.to_uri())?;
     out.set("redacted", conn.to_redacted())?;
@@ -418,7 +418,8 @@ pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Ob
 
 /// A string sets a credential, null clears it, and undefined leaves it alone.
 pub(crate) fn with_credentials<'js>(ctx: &Ctx<'js>, uri: &str, changes: &Object<'js>) -> JsResult<Object<'js>> {
-    let mut conn = crate::cli::ConnString::parse(uri).map_err(|message| Exception::throw_message(ctx, &message))?;
+    let mut conn =
+        crate::connection_string::ConnString::parse(uri).map_err(|message| Exception::throw_message(ctx, &message))?;
     let username: Value = changes.get("username")?;
     if !username.is_undefined() {
         conn.username = credential_text(username)?;
@@ -434,9 +435,9 @@ pub(crate) fn with_credentials<'js>(ctx: &Ctx<'js>, uri: &str, changes: &Object<
         let value: Value = changes.get(key)?;
         if crate::js::truthy(&value)? {
             let text = value.get::<rquickjs::Coerced<String>>()?.0;
-            conn.set(key, &crate::cli::encode_param(&text));
+            conn.set(key, &crate::connection_string::encode_param(&text));
         } else if key == "authSource" && conn.username.is_none() {
-            conn.params.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
+            conn.remove(key);
         }
     }
     conn_string_result(ctx, &conn)
