@@ -80,5 +80,28 @@ assert_contains "$output" "system.version" "show collections lists the collectio
 output=$(printf 'show dbs\n' | "${MONGOSH}" --nodb --quiet 2>&1)
 assert_contains "$output" "No connected database" "show dbs without a connection still reports an error"
 
+print_group "Failed authentication preserves the active connection"
+output=$(run_eval "
+    const original = db.getMongo();
+    const originalUri = original.getURI();
+    const separator = originalUri.includes('?') ? '&' : '?';
+    const candidate = new Mongo(originalUri + separator + 'readConcernLevel=local');
+    try {
+        candidate.setReadConcern('majority');
+        const before = candidate.getURI();
+        let reason;
+        try {
+            candidate.getDB('admin').auth('missing-quality-user', 'invalid-password');
+        } catch (error) {
+            reason = error.name;
+        }
+        [reason, candidate.getURI() === before, candidate.getReadConcern(),
+            candidate.getDB('admin').runCommand({ping: 1}).ok].join(',');
+    } finally {
+        candidate.close();
+    }
+")
+assert_equals "$output" "MongoServerError,true,majority,1" "failed login keeps authentication and connection settings"
+
 print_summary
 exit $?

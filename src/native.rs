@@ -355,6 +355,13 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         Ok(client) => client,
         Err(err) => return Err(throw_driver_error(ctx, &conv, err)),
     };
+    // Authenticate before publishing a handle. A failed constructor or login
+    // must not change the shell's current connection or retain an unused pool.
+    let admin = client.database("admin");
+    if let Err(error) = drive(ctx, &conv, async { admin.run_command(bson::doc! { "ping": 1 }).await }) {
+        shutdown_client(client);
+        return Err(error);
+    }
     let id = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = ClientId(s.new_id());
@@ -367,8 +374,12 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
 pub(crate) fn client_close(id: ClientId) {
     let client = STATE.with(|state| state.borrow_mut().clients.remove(&id));
     if let Some(client) = client {
-        let _ = block_on(async { client.shutdown().await });
+        shutdown_client(client);
     }
+}
+
+fn shutdown_client(client: Client) {
+    let _ = block_on(async { client.shutdown().await });
 }
 
 pub(crate) fn run_command<'js>(
