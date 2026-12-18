@@ -91,9 +91,8 @@ fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> 
 fn finish(This(batch): This<Object<'_>>) -> Result<()> {
     let ctx = batch.ctx();
     batch.set("closed", true)?;
-    let handle: Value = batch.get("handle")?;
-    if !handle.is_null() {
-        native::cursor_close(ctx.clone(), Rest(vec![handle]))?;
+    if let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? {
+        native::cursor_close(handle);
         batch.set("handle", Value::new_null(ctx.clone()))?;
     }
     Ok(())
@@ -108,27 +107,27 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
     call::<()>(&mongo, "_assertOpen", ())?;
     batch.set("started", true)?;
     let command: Value = call(&batch, "buildCommand", ())?;
-    let opened = native::cursor_open(
-        ctx.clone(),
-        Rest(vec![mongo.get("_clientId")?, batch.get("dbName")?, command, batch.get("options")?]),
-    )?;
-    let opened: Object = opened.get()?;
-    batch.set("handle", opened.get::<_, Value>("handle")?)?;
-    call(&batch, "accept", (opened.get::<_, Value>("reply")?,))
+    let database: Value = batch.get("dbName")?;
+    let database = database
+        .as_string()
+        .ok_or_else(|| rquickjs::Exception::throw_type(ctx, "database name must be a string"))?
+        .to_string()?;
+    let opened = native::cursor_open(ctx, mongo.get("_clientId")?, &database, &command, &batch.get("options")?)?;
+    batch.set("handle", opened.handle)?;
+    call(&batch, "accept", (opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone())),))
 }
 
 fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     let ctx = batch.ctx();
-    let handle: Value = batch.get("handle")?;
-    if batch.get::<_, Coerced<bool>>("closed")?.0 || handle.is_null() {
+    if batch.get::<_, Coerced<bool>>("closed")?.0 {
         return Ok(false);
     }
-    let reply = native::cursor_more(ctx.clone(), Rest(vec![handle]))?;
-    if reply.is_null() {
+    let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? else { return Ok(false) };
+    let Some(reply) = native::cursor_more(ctx, handle)? else {
         batch.set("handle", Value::new_null(ctx.clone()))?;
         batch.set("closed", true)?;
         return Ok(false);
-    }
+    };
     call::<()>(&batch, "accept", (reply,))?;
     Ok(true)
 }

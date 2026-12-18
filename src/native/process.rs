@@ -1,0 +1,62 @@
+//! Terminal and operating-system operations exposed to shell commands.
+
+use std::{io::Write, time::Duration};
+
+use rquickjs::{Ctx, Exception, Result as JsResult};
+
+use super::{block_on, shutdown, throw_interrupted, WasInterrupted};
+
+pub fn write_text(text: &str, to_stderr: bool) {
+    // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
+    if to_stderr {
+        let mut err = std::io::stderr().lock();
+        let _ = err.write_all(text.as_bytes());
+        let _ = err.flush();
+    } else {
+        let mut out = std::io::stdout().lock();
+        if out.write_all(text.as_bytes()).is_err() || out.flush().is_err() {
+            std::process::exit(0);
+        }
+    }
+}
+
+pub fn sleep(ctx: &Ctx<'_>, ms: f64) -> JsResult<()> {
+    match block_on(async { tokio::time::sleep(Duration::from_secs_f64(ms.max(0.0) / 1000.0)).await }) {
+        Ok(()) => Ok(()),
+        Err(WasInterrupted) => Err(throw_interrupted(ctx)),
+    }
+}
+
+pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
+    // Worded like Node's fs errors, which is what mongosh reports.
+    std::fs::read_to_string(path).map_err(|err| {
+        let reason = match err.kind() {
+            std::io::ErrorKind::NotFound => "ENOENT: no such file or directory, open".to_string(),
+            std::io::ErrorKind::PermissionDenied => "EACCES: permission denied, open".to_string(),
+            std::io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_string(),
+            std::io::ErrorKind::InvalidData => "EILSEQ: file is not valid UTF-8, read".to_string(),
+            _ => format!("EIO: {err}, open"),
+        };
+        Exception::throw_message(ctx, &format!("{reason} '{path}'"))
+    })
+}
+
+pub fn cwd() -> String {
+    std::env::current_dir().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+pub fn chdir(ctx: &Ctx<'_>, path: &str) -> JsResult<()> {
+    std::env::set_current_dir(path)
+        .map_err(|err| Exception::throw_message(ctx, &format!("cannot change directory to '{path}': {err}")))
+}
+
+pub fn password_prompt(ctx: &Ctx<'_>, prompt: Option<&str>) -> JsResult<String> {
+    rpassword::prompt_password(prompt.unwrap_or("Enter password: "))
+        .map_err(|err| Exception::throw_message(ctx, &format!("could not read password: {err}")))
+}
+
+pub fn exit_process(code: i32) -> ! {
+    let _ = std::io::stdout().flush();
+    shutdown();
+    std::process::exit(code);
+}

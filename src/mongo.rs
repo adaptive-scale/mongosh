@@ -167,8 +167,7 @@ fn constructor_mongo<'js>(
             } else {
                 ctx.globals().get::<_, Function>("String")?.call((uri,))?
             };
-            let text = rquickjs::String::from_str(ctx.clone(), &uri)?.into_value();
-            native::normalize_uri(ctx.clone(), Rest(vec![text]))?.get()?
+            native::normalize_uri(&ctx, uri)?
         };
     let mongo = Object::new(ctx.clone())?;
     let proto: Object = receiver
@@ -205,22 +204,13 @@ fn constructor_mongo<'js>(
 
 fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
     let ctx = mongo.ctx();
-    let options = Object::new(ctx.clone())?;
-    let api: Value = mongo.get("_serverApi")?;
-    if !api.is_undefined() {
-        options.set("serverApi", api)?;
-    }
-    let uri: Value = mongo.get("_uri")?;
-    let info: Object = native::connect(ctx.clone(), Rest(vec![uri.clone(), options.into_value()]))?.get()?;
-    mongo.set("_clientId", info.get::<_, Value>("id")?)?;
-    let default: Value = info.get("defaultDatabase")?;
-    if truthy(&default)? {
-        hide(&mongo, "_defaultDatabase", default)?;
-    } else {
-        hide(&mongo, "_defaultDatabase", "test")?;
-    }
-    hide(&mongo, "_hosts", info.get::<_, Value>("hosts")?)?;
-    let params = query_params(ctx, &uri.get::<String>()?)?;
+    let uri: String = mongo.get("_uri")?;
+    let info = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
+    mongo.set("_clientId", info.id)?;
+    let default = info.default_database.as_deref().filter(|name| !name.is_empty()).unwrap_or("test");
+    hide(&mongo, "_defaultDatabase", default)?;
+    hide(&mongo, "_hosts", info.hosts)?;
+    let params = query_params(ctx, &uri)?;
     if let Some(mode) = params.get("readpreference").filter(|values| values.len() == 1 && values[0] != "primary") {
         let pref = object!(ctx; "mode" => mode[0].as_str());
         if let Some(tags) = params.get("readpreferencetags") {
@@ -256,38 +246,33 @@ fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
     call::<()>(&mongo, "_run", ("admin", object!(ctx; "ping" => 1), Object::new(ctx.clone())?))
 }
 
-fn close_client<'js>(ctx: &Ctx<'js>, id: Value<'js>) -> Result<()> {
-    native::client_close(ctx.clone(), Rest(vec![id]))?;
-    Ok(())
-}
-
 fn reconnect<'js>(This(mongo): This<Object<'js>>, changes: Object<'js>) -> Result<()> {
     let ctx = mongo.ctx();
     let uri: Value = mongo.get("_uri")?;
     let redacted: Value = mongo.get("_redactedUri")?;
-    let previous: Value = mongo.get("_clientId")?;
-    let mut credentials = vec![uri.clone(), changes.get("username")?, changes.get("password")?];
-    for field in ["authSource", "authMechanism"] {
-        let field: Value = changes.get(field)?;
-        credentials.push(if truthy(&field)? { field } else { Value::new_null(ctx.clone()) });
-    }
-    let rewritten: Object = native::with_credentials(ctx.clone(), Rest(credentials))?.get()?;
+    let previous: Option<native::ClientId> = mongo.get("_clientId")?;
+    let rewritten = native::with_credentials(ctx, &uri.get::<String>()?, &changes)?;
     mongo.set("_uri", rewritten.get::<_, Value>("uri")?)?;
     mongo.set("_redactedUri", rewritten.get::<_, Value>("redacted")?)?;
     match call::<()>(&mongo, "_connect", ()) {
         Ok(()) => {
-            close_client(ctx, previous)?;
+            if let Some(previous) = previous {
+                native::client_close(previous);
+            }
             mongo.set("_helloCache", Value::new_null(ctx.clone()))
         }
         Err(error) => {
             let thrown = matches!(error, Error::Exception).then(|| ctx.catch());
             mongo.set("_uri", uri)?;
             mongo.set("_redactedUri", redacted)?;
-            let current: Value = mongo.get("_clientId")?;
-            if current != previous && !current.is_null() {
-                close_client(ctx, current)?;
+            let current: Option<native::ClientId> = mongo.get("_clientId")?;
+            if let Some(current) = current.filter(|current| Some(*current) != previous) {
+                native::client_close(current);
             }
-            mongo.set("_clientId", previous)?;
+            match previous {
+                Some(previous) => mongo.set("_clientId", previous)?,
+                None => mongo.set("_clientId", Value::new_null(ctx.clone()))?,
+            }
             Err(thrown.map_or(error, |value| ctx.throw(value)))
         }
     }
@@ -346,8 +331,11 @@ fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Res
             cmd = assign(ctx, (Object::new(ctx.clone())?, cmd, extra))?.into_value();
         }
     }
-    let reply =
-        native::run_command(ctx.clone(), Rest(vec![mongo.get("_clientId")?, database, cmd, options.into_value()]))?;
+    let database = database
+        .as_string()
+        .ok_or_else(|| rquickjs::Exception::throw_type(ctx, "database name must be a string"))?
+        .to_string()?;
+    let reply = native::run_command(ctx, mongo.get("_clientId")?, &database, &cmd, &options)?;
     msh(ctx).get::<_, Function>("fromServer")?.call((reply,))
 }
 
@@ -561,7 +549,7 @@ fn close(This(mongo): This<Object<'_>>) -> Result<()> {
     for session in sessions.iter::<Object>().collect::<Result<Vec<_>>>()? {
         call::<()>(&session, "endSession", ())?;
     }
-    close_client(mongo.ctx(), mongo.get("_clientId")?)?;
+    native::client_close(mongo.get("_clientId")?);
     mongo.set("_closed", true)
 }
 

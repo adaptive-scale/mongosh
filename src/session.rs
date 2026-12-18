@@ -44,8 +44,7 @@ fn new_session<'js>(
     let mongo: Object = required(&ctx, &args, "constructor")?.get()?;
     let options = argument(&ctx, &args, 1);
     let opts = pick(&ctx, options.clone(), &["causalConsistency", "snapshot", "defaultTransactionOptions"])?;
-    let started: Object =
-        native::session_start(ctx.clone(), Rest(vec![mongo.get("_clientId")?, opts.into_value()]))?.get()?;
+    let started = native::session_start(&ctx, mongo.get("_clientId")?, &opts)?;
     let session = Object::new(ctx.clone())?;
     // The constructor records the session on the client, so install the
     // prototype before publishing it through the client's session list.
@@ -56,11 +55,11 @@ fn new_session<'js>(
     session.set_prototype(Some(&proto))?;
     session.prop("_mongo", Property::from(mongo.clone()).writable().configurable())?;
     session.prop("_options", Property::from(options).writable().configurable())?;
-    session.prop("_handle", Property::from(started.get::<_, Value>("handle")?).writable().configurable())?;
+    session.prop("_handle", Property::from(started.handle).writable().configurable())?;
     session.prop("_ended", Property::from(false).writable().configurable())?;
     session.prop("_inTransaction", Property::from(false).writable().configurable())?;
     session.prop("_databases", Property::from(Object::new_proto(ctx.clone(), None)?).writable().configurable())?;
-    session.set("id", started.get::<_, Value>("id")?)?;
+    session.set("id", started.id)?;
     let sessions: Array = mongo.get("_sessions")?;
     sessions.set(sessions.len(), session.clone())?;
     Ok(session)
@@ -121,7 +120,7 @@ fn end_session(This(session): This<Object<'_>>) -> Result<()> {
             let _ = ctx.catch();
         }
     }
-    native::session_end(ctx.clone(), Rest(vec![session.get("_handle")?]))?;
+    native::session_end(session.get("_handle")?);
     session.set("_ended", true)?;
     let mongo: Object = session.get("_mongo")?;
     let sessions: Object = mongo.get("_sessions")?;
@@ -132,10 +131,9 @@ fn end_session(This(session): This<Object<'_>>) -> Result<()> {
     Ok(())
 }
 
-fn session_time<'js>(session: Object<'js>, field: &str) -> Result<Value<'js>> {
+fn session_time<'js>(session: Object<'js>, field: native::SessionTime) -> Result<Value<'js>> {
     call::<()>(&session, "_assertActive", ())?;
-    let state: Object = native::session_state(session.ctx().clone(), Rest(vec![session.get("_handle")?]))?.get()?;
-    state.get(field)
+    native::session_state(session.ctx(), session.get("_handle")?, field)
 }
 
 fn advance<'js>(session: Object<'js>, Rest(args): Rest<Value<'js>>, cluster: bool) -> Result<()> {
@@ -143,15 +141,12 @@ fn advance<'js>(session: Object<'js>, Rest(args): Rest<Value<'js>>, cluster: boo
     call::<()>(&session, "_assertActive", ())?;
     let time = argument(ctx, &args, 0);
     let null = Value::new_null(ctx.clone());
-    let (cluster_time, operation_time) = if cluster { (time, null) } else { (null, time) };
-    native::session_advance(ctx.clone(), Rest(vec![session.get("_handle")?, cluster_time, operation_time]))?;
-    Ok(())
+    let (cluster_time, operation_time) = if cluster { (&time, &null) } else { (&null, &time) };
+    native::session_advance(ctx, session.get("_handle")?, cluster_time, operation_time)
 }
 
-fn txn_action<'js>(session: &Object<'js>, operation: &str, options: Value<'js>) -> Result<Value<'js>> {
-    let ctx = session.ctx();
-    let operation = rquickjs::String::from_str(ctx.clone(), operation)?.into_value();
-    native::session_transaction(ctx.clone(), Rest(vec![session.get("_handle")?, operation, options]))
+fn txn_action<'js>(session: &Object<'js>, action: native::TransactionAction, options: Value<'js>) -> Result<()> {
+    native::session_transaction(session.ctx(), session.get("_handle")?, action, &options)
 }
 
 fn start_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
@@ -162,11 +157,11 @@ fn start_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Val
     }
     let opts = argument(ctx, &args, 0);
     let opts = if opts.get::<Coerced<bool>>()?.0 { opts } else { Value::new_null(ctx.clone()) };
-    txn_action(&session, "start", opts)?;
+    txn_action(&session, native::TransactionAction::Start, opts)?;
     session.set("_inTransaction", true)
 }
 
-fn finish_transaction(session: Object<'_>, operation: &str) -> Result<()> {
+fn finish_transaction(session: Object<'_>, operation: native::TransactionAction) -> Result<()> {
     let ctx = session.ctx();
     call::<()>(&session, "_assertActive", ())?;
     if !session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
@@ -269,12 +264,12 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "advanceClusterTime"(1) => |This(session), args| advance(session, args, true), "Moves the cluster time of the session forward.";
         "endSession"(0) => end_session, "Ends the session, aborting a transaction that is still open.";
         "hasEnded"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_ended"), "Returns true once the session has ended.";
-        "getClusterTime"(0) => |This(session)| session_time(session, "clusterTime"), "Returns the latest cluster time seen by the session.";
-        "getOperationTime"(0) => |This(session)| session_time(session, "operationTime"), "Returns the time of the last acknowledged operation in the session.";
+        "getClusterTime"(0) => |This(session)| session_time(session, native::SessionTime::Cluster), "Returns the latest cluster time seen by the session.";
+        "getOperationTime"(0) => |This(session)| session_time(session, native::SessionTime::Operation), "Returns the time of the last acknowledged operation in the session.";
         "getOptions"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_options"), "Returns the options the session was started with.";
         "startTransaction"(1) => start_transaction, "Starts a multi-document transaction in the session.";
-        "commitTransaction"(0) => |This(session)| finish_transaction(session, "commit"), "Commits the open transaction.";
-        "abortTransaction"(0) => |This(session)| finish_transaction(session, "abort"), "Rolls the open transaction back.";
+        "commitTransaction"(0) => |This(session)| finish_transaction(session, native::TransactionAction::Commit), "Commits the open transaction.";
+        "abortTransaction"(0) => |This(session)| finish_transaction(session, native::TransactionAction::Abort), "Rolls the open transaction back.";
         "withTransaction"(2) => with_transaction, "Runs a function in a transaction, retrying on transient errors.";
     }
     let ctor =

@@ -1,0 +1,32 @@
+use rquickjs::{Ctx, Exception, FromJs, IntoJs, Result, Value};
+
+// The shell stores handles as JavaScript numbers. Distinct Rust types keep a
+// connection, a session, and a cursor from being mixed up at driver call sites.
+macro_rules! handle {
+    ($name:ident, $kind:literal) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        pub(crate) struct $name(pub(super) u32);
+
+        impl<'js> FromJs<'js> for $name {
+            fn from_js(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Self> {
+                if let Some(number) = value.as_number() {
+                    let id = number as u32;
+                    if id != 0 && f64::from(id) == number {
+                        return Ok(Self(id));
+                    }
+                }
+                Err(Exception::throw_type(ctx, concat!($kind, " must be a handle")))
+            }
+        }
+
+        impl<'js> IntoJs<'js> for $name {
+            fn into_js(self, ctx: &Ctx<'js>) -> Result<Value<'js>> {
+                Ok(Value::new_number(ctx.clone(), f64::from(self.0)))
+            }
+        }
+    };
+}
+
+handle!(ClientId, "client");
+handle!(CursorId, "cursor");
+handle!(SessionId, "session");
