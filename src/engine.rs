@@ -7,7 +7,7 @@ use rquickjs::{
     context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
 };
 
-use crate::{lexer, native};
+use crate::{lexer, native, timers};
 
 /// The shell itself, in evaluation order. Each file is an IIFE that hangs its
 /// internals off the hidden `__msh` object and publishes the user-facing
@@ -56,6 +56,7 @@ impl Engine {
                     .catch(&ctx)
                     .map_err(|e| format!("failed to load {name}: {e}"))?;
             }
+            timers::register(&ctx).catch(&ctx).map_err(|e| e.to_string())?;
             Ok(())
         })?;
 
@@ -129,14 +130,13 @@ fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>)
             continue;
         }
         // Nothing left on the job queue: the script is waiting on a timer.
-        let wait: f64 = call_msh(ctx, "runTimers", ())?;
-        if wait < 0.0 {
+        let Some(wait) = timers::tick(ctx).map_err(|e| thrown_value(ctx, e))? else {
             let message = "Promise never settled: no pending timers or operations remain";
             return Err(match Exception::from_message(ctx.clone(), message) {
                 Ok(exception) => exception.into_object().into_value(),
                 Err(_) => Value::new_undefined(ctx.clone()),
             });
-        }
+        };
         if wait > 0.0 {
             let pause = Duration::from_secs_f64(wait.min(50.0) / 1000.0);
             native::runtime().block_on(async { tokio::time::sleep(pause).await });

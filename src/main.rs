@@ -6,6 +6,7 @@ mod engine;
 mod lexer;
 mod native;
 mod repl;
+mod timers;
 mod tls;
 
 use std::io::{IsTerminal, Write};

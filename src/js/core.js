@@ -67,54 +67,6 @@
   };
   msh.deprecated = (message) => msh.warnOnce(`DeprecationWarning: ${message}`);
 
-  // ------------------------------------------------------------------
-  // Timers. The engine has no event loop; the evaluator calls runTimers()
-  // whenever a script is waiting on a promise and the job queue is empty.
-  // ------------------------------------------------------------------
-
-  const timers = [];
-  let nextTimerId = 1;
-
-  function schedule(fn, delay, repeat, args) {
-    if (typeof fn !== 'function') throw new TypeError('The "callback" argument must be of type function');
-    const ms = Math.max(0, Number(delay) || 0);
-    const timer = { id: nextTimerId++, fn, at: Date.now() + ms, every: repeat ? Math.max(1, ms) : 0, args };
-    timers.push(timer);
-    return timer.id;
-  }
-
-  function cancel(id) {
-    const index = timers.findIndex((t) => t.id === id);
-    if (index !== -1) timers.splice(index, 1);
-  }
-
-  /**
-   * Run every timer that is due. Returns 0 when something ran, the number of
-   * milliseconds until the next timer otherwise, or -1 when none are pending.
-   */
-  msh.runTimers = function () {
-    if (timers.length === 0) return -1;
-    const now = Date.now();
-    let ran = false;
-    for (const timer of timers.slice().sort((a, b) => a.at - b.at)) {
-      if (timer.at > now) break;
-      if (!timers.includes(timer)) continue;
-      if (timer.every) timer.at = now + timer.every;
-      else cancel(timer.id);
-      ran = true;
-      timer.fn(...timer.args);
-    }
-    if (ran) return 0;
-    let next = Infinity;
-    for (const timer of timers) next = Math.min(next, timer.at - now);
-    return Math.max(1, next);
-  };
-
-  g.setTimeout = (fn, delay, ...args) => schedule(fn, delay, false, args);
-  g.setInterval = (fn, delay, ...args) => schedule(fn, delay, true, args);
-  g.setImmediate = (fn, ...args) => schedule(fn, 0, false, args);
-  g.clearTimeout = g.clearInterval = g.clearImmediate = (id) => cancel(id);
-
   // Objects and arrays that were read from the server (see inspect.js).
   msh.serverValues = new WeakSet();
 
