@@ -25,8 +25,6 @@ trial_crud:8   replaceOne supports explain without executing the replacement
 trial_crud:9   distinct ignores explain and returns the distinct values
 trial_crud:10  explained writes omit some default command fields
 trial_sessions:11  change stream cursor modifiers report different errors or accept batchSize
-trial_admin:2   currentOp forwards the legacy truncate option to the server
-trial_admin:3   getLastError returns an error string and getLastErrorObj flattens the error response
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
 trial_sharding:1  mongos warning repeats for each command on a replica set

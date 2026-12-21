@@ -1,0 +1,6 @@
+DeprecationWarning: Database.getLastError() is deprecated and will be removed in the future.
+simple true
+DeprecationWarning: Database.getLastErrorObj() is deprecated and will be removed in the future.
+MongoServerError MongoServerError 59 CommandNotFound 0
+true true true true
+[exit 0]

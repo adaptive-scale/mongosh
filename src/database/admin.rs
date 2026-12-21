@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Error, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Error, Exception, Function, Object, Result, Value,
 };
 
 use super::{argument, assign, call, command_result, invalid, mongo, pick, required, runtime_error, truthy, without};
@@ -15,15 +15,19 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     let options = argument(ctx, &args, 0);
     let (all, own) = if let Some(all) = options.as_bool() {
         (all, false)
-    } else {
-        let object: Object = options.clone().get()?;
+    } else if let Some(object) = options.as_object() {
         (object.get::<_, Coerced<bool>>("$all")?.0, object.get::<_, Coerced<bool>>("$ownOps")?.0)
+    } else if options.is_null() || options.is_undefined() {
+        let value = if options.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '$all')")));
+    } else {
+        (false, false)
     };
     let current = object!(ctx; "allUsers" => !own, "idleConnections" => all, "truncateOps" => false);
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, object!(ctx; "$currentOp" => current.clone()))?;
     if let Some(options) = options.as_object().filter(|_| !options.is_function()) {
-        pipeline.set(1, object!(ctx; "$match" => without(options, &["$ownOps", "$all"])?))?;
+        pipeline.set(1, object!(ctx; "$match" => without(options, &["$ownOps", "$all", "$truncateOps"])?))?;
     }
     let admin: Object = call(&db, "getSiblingDB", ("admin",))?;
     let aggregate = || {
@@ -38,8 +42,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
             let error = ctx.catch();
             if let Some(object) = error.as_object() {
                 let code: Option<String> = object.get("codeName")?;
-                let message = object.get::<_, Coerced<String>>("errmsg")?.0;
-                if code.as_deref() == Some("FailedToParse") && message.contains("unrecognized option 'truncateOps'") {
+                if code.as_deref() == Some("FailedToParse") {
                     current.remove("truncateOps")?;
                     return aggregate();
                 }
@@ -244,28 +247,21 @@ fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) ->
             cmd.set("j", journal)?;
         }
     }
-    match call::<Object>(&db, "_run", (cmd,)) {
-        Ok(reply) if full => Ok(reply.into_value()),
-        Ok(reply) => {
-            let error: Value = reply.get("err")?;
-            Ok(if truthy(&error)? { error } else { Value::new_null(ctx.clone()) })
-        }
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            let error: Object = error.get()?;
-            if full {
-                let result = Object::new(ctx.clone())?;
-                for key in ["ok", "errmsg", "code", "codeName"] {
-                    result.set(key, error.get::<_, Value>(key)?)?;
-                }
-                Ok(result.into_value())
-            } else {
-                let message: Value = error.get("errmsg")?;
-                Ok(if truthy(&message)? { message } else { Value::new_null(ctx.clone()) })
-            }
-        }
-        Err(error) => Err(error),
+    let reply: Value = match call(&db, "_run", (cmd,)) {
+        Ok(reply) => reply,
+        Err(Error::Exception) => ctx.catch(),
+        Err(error) => return Err(error),
+    };
+    if full {
+        return Ok(reply);
     }
+    if let Some(reply) = reply.as_object() {
+        let error: Value = reply.get("err")?;
+        if truthy(&error)? {
+            return Ok(error);
+        }
+    }
+    Ok(Value::new_null(ctx.clone()))
 }
 
 pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
