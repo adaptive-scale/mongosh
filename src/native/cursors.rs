@@ -11,7 +11,11 @@ use mongodb::{
 };
 use rquickjs::{Ctx, Exception, Result as JsResult, Value};
 
-use super::{client_for, drive, runtime, selection_criteria, with_session, CursorId, SessionId, STATE};
+use super::{
+    client_for, drive,
+    handles::{self, Slot},
+    runtime, selection_criteria, with_session, CursorId, SessionId, STATE,
+};
 use crate::{command::Request, convert::Conv};
 
 pub(super) enum CursorEntry {
@@ -121,7 +125,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId(state.new_id());
-        state.cursors.insert(id, entry);
+        state.cursors.insert(id, Slot::Available(entry));
         id
     });
     Ok(OpenedCursor { handle, first_batch })
@@ -131,32 +135,27 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
 /// is represented by a reply with zero documents.
 pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'js>) -> JsResult<Option<Value<'js>>> {
     let conv = Conv::new(ctx)?;
-    let Some(entry) = STATE.with(|s| s.borrow_mut().cursors.remove(&handle)) else {
+    let Some(mut entry) = STATE.with(|s| s.borrow_mut().cursors.get_mut(&handle).and_then(Slot::checkout)) else {
         return Ok(None);
     };
-    let (entry, result) = match entry {
-        CursorEntry::Implicit(mut cursor) => {
-            let result = drive_with_signal(ctx, &conv, &signal, async { cursor.next().await.transpose() });
-            (CursorEntry::Implicit(cursor), result)
+    let result = match &mut entry {
+        CursorEntry::Implicit(cursor) => {
+            drive_with_signal(ctx, &conv, &signal, async { cursor.next().await.transpose() })
         }
-        CursorEntry::WithSession { mut cursor, session: sid } => {
-            let result = with_session(ctx, sid, |session| {
-                drive_with_signal(ctx, &conv, &signal, async { cursor.stream(session).next().await.transpose() })
-            });
-            (CursorEntry::WithSession { cursor, session: sid }, result)
-        }
+        CursorEntry::WithSession { cursor, session } => with_session(ctx, *session, |session| {
+            drive_with_signal(ctx, &conv, &signal, async { cursor.stream(session).next().await.transpose() })
+        }),
     };
     let reply = result.and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch)).transpose());
-    if matches!(reply, Ok(Some(_))) {
-        STATE.with(|state| state.borrow_mut().cursors.insert(handle, entry));
-    } else {
+    let keep = matches!(reply, Ok(Some(_)));
+    if let Some(entry) = STATE.with(|state| handles::complete(&mut state.borrow_mut().cursors, &handle, entry, keep)) {
         drop_cursor(entry);
     }
     reply
 }
 
 pub(crate) fn cursor_close(handle: CursorId) {
-    if let Some(entry) = STATE.with(|state| state.borrow_mut().cursors.remove(&handle)) {
+    if let Some(entry) = STATE.with(|state| handles::close(&mut state.borrow_mut().cursors, &handle)) {
         drop_cursor(entry);
     }
 }
@@ -164,7 +163,7 @@ pub(crate) fn cursor_close(handle: CursorId) {
 /// Close an opened cursor before returning to the shell.
 pub(crate) fn cursor_kill(ctx: &Ctx<'_>, handle: CursorId) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let Some(mut entry) = STATE.with(|state| state.borrow_mut().cursors.remove(&handle)) else {
+    let Some(mut entry) = STATE.with(|state| handles::close(&mut state.borrow_mut().cursors, &handle)) else {
         return Ok(());
     };
     let result = match &mut entry {

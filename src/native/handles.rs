@@ -58,3 +58,87 @@ impl<T: Copy> Drop for Pending<T> {
         }
     }
 }
+
+// Driver calls may run JavaScript while a resource is checked out. Keep its
+// slot reserved until the call returns, or until a callback closes it.
+pub(super) enum Slot<T> {
+    Available(T),
+    InFlight,
+    Closing,
+}
+
+impl<T> Slot<T> {
+    pub(super) fn available(&self) -> Option<&T> {
+        match self {
+            Self::Available(value) => Some(value),
+            Self::InFlight | Self::Closing => None,
+        }
+    }
+
+    pub(super) fn checkout(&mut self) -> Option<T> {
+        if !matches!(self, Self::Available(_)) {
+            return None;
+        }
+        let Self::Available(value) = std::mem::replace(self, Self::InFlight) else { unreachable!() };
+        Some(value)
+    }
+
+    pub(super) fn request_close(&mut self) -> bool {
+        if matches!(self, Self::Available(_)) {
+            return true;
+        }
+        *self = Self::Closing;
+        false
+    }
+
+    pub(super) fn into_available(self) -> Option<T> {
+        match self {
+            Self::Available(value) => Some(value),
+            Self::InFlight | Self::Closing => None,
+        }
+    }
+}
+
+pub(super) fn complete<K: Eq + std::hash::Hash, T>(
+    entries: &mut std::collections::HashMap<K, Slot<T>>,
+    key: &K,
+    value: T,
+    keep: bool,
+) -> Option<T> {
+    let Some(slot) = entries.get_mut(key) else { return Some(value) };
+    if keep && matches!(slot, Slot::InFlight) {
+        *slot = Slot::Available(value);
+        return None;
+    }
+    entries.remove(key);
+    Some(value)
+}
+
+pub(super) fn close<K: Eq + std::hash::Hash, T>(
+    entries: &mut std::collections::HashMap<K, Slot<T>>,
+    key: &K,
+) -> Option<T> {
+    if entries.get_mut(key)?.request_close() {
+        entries.remove(key)?.into_available()
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn closing_a_checked_out_handle_prevents_its_restoration() {
+        let mut entries = HashMap::from([(1, Slot::Available("cursor"))]);
+        let cursor = entries.get_mut(&1).unwrap().checkout().unwrap();
+        assert_eq!(entries.get_mut(&1).unwrap().checkout(), None);
+        assert_eq!(complete(&mut entries, &1, cursor, true), None);
+        let cursor = entries.get_mut(&1).unwrap().checkout().unwrap();
+        assert_eq!(close(&mut entries, &1), None);
+        assert_eq!(complete(&mut entries, &1, cursor, true), Some("cursor"));
+        assert!(entries.is_empty());
+    }
+}

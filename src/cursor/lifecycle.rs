@@ -13,6 +13,7 @@ pub(super) enum Lifecycle {
     Unopened,
     Opening,
     Live(CursorId),
+    Fetching(CursorId),
     Failed,
     Exhausted,
     Killed,
@@ -33,7 +34,7 @@ impl Lifecycle {
 
     pub(super) fn handle(self) -> Option<CursorId> {
         match self {
-            Self::Live(handle) => Some(handle),
+            Self::Live(handle) | Self::Fetching(handle) => Some(handle),
             _ => None,
         }
     }

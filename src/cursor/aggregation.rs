@@ -139,7 +139,12 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let verbosity: Value = verbosity.call((argument(ctx, &args, 0),))?;
     let command = object!(ctx; "explain" => cmd, "verbosity" => verbosity);
     let options = crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() };
-    crate::database::execute(&cursor.get("_database")?, command.into_value(), options, false)
+    crate::database::execute(
+        &cursor.get("_database")?,
+        command.into_value(),
+        options,
+        crate::database::CommandTarget::Database,
+    )
 }
 
 fn projection<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

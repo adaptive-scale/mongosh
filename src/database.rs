@@ -105,16 +105,29 @@ pub(crate) fn command_session(db: &Object<'_>) -> Result<crate::command::Session
     Ok(crate::command::Session { id, in_transaction })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum CommandTarget {
+    Database,
+    Admin,
+}
+
+impl CommandTarget {
+    fn name<'js>(self, db: &Object<'js>) -> Result<Value<'js>> {
+        match self {
+            Self::Database => db.get("_name"),
+            Self::Admin => Ok(rquickjs::String::from_str(db.ctx().clone(), "admin")?.into_value()),
+        }
+    }
+}
+
 pub(crate) fn execute<'js, T: rquickjs::FromJs<'js>>(
     db: &Object<'js>,
     command: Value<'js>,
     mut options: crate::command::Options<'js>,
-    admin: bool,
+    target: CommandTarget,
 ) -> Result<T> {
     options.session = command_session(db)?;
-    let name =
-        if admin { rquickjs::String::from_str(db.ctx().clone(), "admin")?.into_value() } else { db.get("_name")? };
-    crate::command::run(&mongo(db)?, name, command, options)?.get()
+    crate::command::run(&mongo(db)?, target.name(db)?, command, options)?.get()
 }
 
 fn run<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Result<Value<'js>> {
@@ -126,7 +139,8 @@ fn run<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Resul
         options.set("session", handle)?;
         options.set("inTransaction", session_active(This(db.clone()))?)?;
     }
-    let name = if admin { rquickjs::String::from_str(ctx.clone(), "admin")?.into_value() } else { db.get("_name")? };
+    let target = if admin { CommandTarget::Admin } else { CommandTarget::Database };
+    let name = target.name(&db)?;
     call(&mongo(&db)?, "_run", (name, cmd, options))
 }
 
@@ -243,7 +257,7 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
         }
     }
     if admin {
-        return execute(&db, command, crate::command::Options::default(), true);
+        return execute(&db, command, crate::command::Options::default(), CommandTarget::Admin);
     }
     let source = argument(ctx, &args, 1);
     let mut options = crate::command::Options::default();
@@ -254,22 +268,15 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
             options.read_preference = Some(normalize.call((pref,))?);
         }
     }
-    execute(&db, command, options, false)
+    execute(&db, command, options, CommandTarget::Database)
 }
 
 fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let input = argument(ctx, &args, 0);
-    let (pipeline, options) = if let Some(pipeline) = input.as_array() {
-        let options: Object =
-            ctx.globals().get::<_, Function>("Object")?.call((object_default(ctx, argument(ctx, &args, 1))?,))?;
-        (pipeline.clone(), options)
-    } else {
-        let pipeline = Array::new(ctx.clone())?;
-        for (index, stage) in args.into_iter().enumerate() {
-            pipeline.set(index, stage)?;
-        }
-        (pipeline, Object::new(ctx.clone())?)
+    let (pipeline, input_options) = crate::cursor::aggregation_arguments(ctx, args)?;
+    let options: Object = match input_options {
+        Some(options) => ctx.globals().get::<_, Function>("Object")?.call((object_default(ctx, options)?,))?,
+        None => Object::new(ctx.clone())?,
     };
     let explain: Value = options.get("explain")?;
     let rest = without(&options, &["explain"])?;

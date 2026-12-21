@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
 use crate::{
@@ -13,6 +13,67 @@ use crate::{
 };
 
 use super::{lifecycle::end_sessions, required, thrown};
+
+pub(crate) mod driver;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Primary,
+    PrimaryPreferred,
+    Secondary,
+    SecondaryPreferred,
+    Nearest,
+}
+
+impl Mode {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "primary" => Self::Primary,
+            "primaryPreferred" => Self::PrimaryPreferred,
+            "secondary" => Self::Secondary,
+            "secondaryPreferred" => Self::SecondaryPreferred,
+            "nearest" => Self::Nearest,
+            _ => return None,
+        })
+    }
+}
+
+pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
+    let ctx = mongo.ctx();
+    let options = crate::connection_string::ReadOptions::from_uri(uri);
+    if let Some(mode) = options.preference.first().filter(|mode| options.preference.len() == 1 && *mode != "primary") {
+        let preference = object!(ctx; "mode" => mode.as_str());
+        if !options.tags.is_empty() {
+            let sets = Array::new(ctx.clone())?;
+            for (index, tag) in options.tags.iter().enumerate() {
+                let set = Object::new(ctx.clone())?;
+                for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
+                    let mut parts = pair.split(':');
+                    let key = parts.next().unwrap_or_default();
+                    match parts.next() {
+                        Some(value) => set.set(key, value)?,
+                        None => set.set(key, Value::new_undefined(ctx.clone()))?,
+                    }
+                }
+                sets.set(index, set)?;
+            }
+            preference.set("tagSet", sets)?;
+        }
+        if !options.max_staleness.is_empty() {
+            let number: Function = ctx.globals().get("Number")?;
+            preference.set("maxStalenessSeconds", number.call::<_, Value>((options.max_staleness.join(","),))?)?;
+        }
+        mongo.set("_readPref", preference)?;
+    }
+    let levels = options.concern;
+    match levels.as_slice() {
+        [] => {}
+        [level] if level.is_empty() => {}
+        [level] => mongo.set("_readConcern", object!(ctx; "level" => level.as_str()))?,
+        _ => mongo.set("_readConcern", object!(ctx; "level" => levels))?,
+    }
+    Ok(())
+}
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
@@ -39,19 +100,15 @@ fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -
     } else {
         input
     };
-    let valid = mode.as_string().is_some_and(|mode| {
-        mode.to_string().is_ok_and(|mode| {
-            matches!(mode.as_str(), "primary" | "primaryPreferred" | "secondary" | "secondaryPreferred" | "nearest")
-        })
-    });
-    if !valid {
+    let parsed = mode.as_string().and_then(|mode| Mode::parse(&mode.to_string().ok()?));
+    let Some(parsed) = parsed else {
         let json = json_string(&ctx, mode)?;
         return Err(thrown(&ctx, "MongoInvalidArgumentError", format!("Invalid read preference mode {json}")));
-    }
+    };
     if truthy(&tag)? && !tag.is_array() {
         return Err(thrown(&ctx, "MongoInvalidArgumentError", "ReadPreference tags must be an array"));
     }
-    if mode.get::<String>()? == "primary" {
+    if parsed == Mode::Primary {
         if tag.as_array().is_some_and(|tags| !tags.is_empty()) {
             return Err(thrown(
                 &ctx,
@@ -199,7 +256,7 @@ pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) 
             let ctx = mongo.ctx();
             required(ctx, &args, "setReadPref")?;
             let preference = normalize_read_preference(ctx.clone(), Rest(args))?;
-            native::validate_connection_hedge(ctx, &preference)?;
+            driver::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
             mongo.set("_readPref", preference)
         }, "Sets the read preference used for reads on this connection.";

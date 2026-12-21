@@ -11,7 +11,7 @@ use crate::{engine::msh, errors, help, shell};
 
 pub(crate) mod bulk;
 mod lifecycle;
-mod preferences;
+pub(crate) mod preferences;
 
 use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
 pub(crate) mod topology;

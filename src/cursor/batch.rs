@@ -181,17 +181,19 @@ fn check_signal(batch: &Object<'_>) -> Result<()> {
 
 fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     let ctx = batch.ctx();
-    let Some(handle) = Lifecycle::get(&batch)?.handle() else { return Ok(false) };
+    let Lifecycle::Live(handle) = Lifecycle::get(&batch)? else { return Ok(false) };
     if buffered(This(batch.clone()))? != 0 {
         return Ok(true);
     }
     let options: Object = batch.get("options")?;
-    let result = native::cursor_more(ctx, handle, options.get("signal")?);
-    if Lifecycle::get(&batch)?.closed() {
+    let signal = options.get("signal")?;
+    Lifecycle::Fetching(handle).set(&batch)?;
+    let result = native::cursor_more(ctx, handle, signal);
+    if !matches!(Lifecycle::get(&batch)?, Lifecycle::Fetching(_)) {
         // A callback closed the cursor while the driver owned the handle.
-        native::cursor_close(handle);
         return result.map(|_| false);
     }
+    Lifecycle::Live(handle).set(&batch)?;
     let reply = match result {
         Ok(Some(reply)) => reply,
         result => {

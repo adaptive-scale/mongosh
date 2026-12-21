@@ -34,6 +34,22 @@ fn error_code(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
     errors::raise(ctx, class, (message, code))
 }
 
+/// Parse the two aggregate overloads. Each caller still interprets its own
+/// options argument, including an explicit undefined in the array overload.
+pub(crate) fn aggregation_arguments<'js>(
+    ctx: &Ctx<'js>,
+    args: Vec<Value<'js>>,
+) -> Result<(Array<'js>, Option<Value<'js>>)> {
+    if let Some(pipeline) = args.first().and_then(Value::as_array) {
+        return Ok((pipeline.clone(), Some(crate::js::argument(ctx, &args, 1))));
+    }
+    let pipeline = Array::new(ctx.clone())?;
+    for (index, stage) in args.into_iter().enumerate() {
+        pipeline.set(index, stage)?;
+    }
+    Ok((pipeline, None))
+}
+
 pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) -> Result<Value<'js>> {
     if truthy(&explain)? {
         return call(&cursor, "explain", (explain,));

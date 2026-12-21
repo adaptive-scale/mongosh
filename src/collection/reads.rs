@@ -54,15 +54,12 @@ fn find_one<'js>(
 }
 
 pub(super) fn pipeline_options<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Value<'js>)> {
-    if args.is_empty() || args[0].is_array() {
-        let pipeline = match args.first().and_then(Value::as_array) {
-            Some(pipeline) => pipeline.clone(),
-            None => Array::new(ctx.clone())?,
-        };
-        Ok((pipeline, or_object(ctx, argument(ctx, &args, 1))?))
-    } else {
-        Ok((array(ctx, args)?, Object::new(ctx.clone())?.into_value()))
-    }
+    let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
+    let options = match options {
+        Some(options) => or_object(ctx, options)?,
+        None => Object::new(ctx.clone())?.into_value(),
+    };
+    Ok((pipeline, options))
 }
 
 pub(super) fn aggregation_cursor<'js>(

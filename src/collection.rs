@@ -130,7 +130,7 @@ fn run<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>, read
         &database(collection)?,
         command.into_value(),
         CommandOptions { operation, ..CommandOptions::default() },
-        false,
+        crate::database::CommandTarget::Database,
     )
 }
 
@@ -139,7 +139,7 @@ fn run_write<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>
         &database(collection)?,
         command.into_value(),
         CommandOptions { operation: Operation::CollectionWrite, ..CommandOptions::default() },
-        false,
+        crate::database::CommandTarget::Database,
     )
 }
 

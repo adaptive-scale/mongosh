@@ -240,7 +240,12 @@ fn run_read<'js>(cursor: &Object<'js>, command: Object<'js>) -> Result<Value<'js
         read_preference: Some(cursor.get("_readPref")?),
         ..Default::default()
     };
-    crate::database::execute(&collection.get("_database")?, command.into_value(), options, false)
+    crate::database::execute(
+        &collection.get("_database")?,
+        command.into_value(),
+        options,
+        crate::database::CommandTarget::Database,
+    )
 }
 
 fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

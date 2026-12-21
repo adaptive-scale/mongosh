@@ -59,13 +59,14 @@ fn current_op<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) ->
 }
 
 fn bare_command<'js>(db: Object<'js>, admin: bool, command: &str, value: i32) -> Result<Value<'js>> {
-    call(&db, if admin { "_adminRun" } else { "_run" }, (object!(db.ctx(); command => value),))
+    let target = if admin { super::CommandTarget::Admin } else { super::CommandTarget::Database };
+    super::execute(&db, object!(db.ctx(); command => value).into_value(), Default::default(), target)
 }
 
 fn admin_options<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = assign(ctx, (object!(ctx; method => 1), argument(ctx, &args, 0)))?;
-    call(&db, "_adminRun", (cmd,))
+    super::execute(&db, cmd.into_value(), Default::default(), super::CommandTarget::Admin)
 }
 
 fn field<'js>(db: &Object<'js>, reply: Value<'js>, command: &str, name: &str) -> Result<Value<'js>> {
