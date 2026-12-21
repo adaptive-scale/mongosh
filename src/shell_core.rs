@@ -88,6 +88,63 @@ fn to_utf8(bytes: TypedArray<'_, u8>) -> String {
     String::from_utf8_lossy(unsafe { bytes.as_bytes() }.unwrap_or_default()).into_owned()
 }
 
+fn base64_input<'js>(ctx: &Ctx<'js>, input: Option<Value<'js>>) -> Result<JsString<'js>> {
+    if input.is_none() {
+        return Err(web_text_error(ctx, "TypeError", "ERR_MISSING_ARGS", "The \"input\" argument must be specified"));
+    }
+    js_string(ctx, input)
+}
+
+fn web_text_error<'js>(ctx: &Ctx<'js>, name: &str, code: impl rquickjs::IntoJs<'js>, message: &str) -> Error {
+    let result = (|| {
+        let ctor: Constructor = ctx.globals().get(if name == "TypeError" { "TypeError" } else { "Error" })?;
+        let error: Object = ctor.construct((message,))?;
+        error.prop("name", Property::from(name).configurable())?;
+        error.set("code", code)?;
+        Ok::<_, Error>(error)
+    })();
+    result.map_or_else(|error| error, |error| ctx.throw(error.into_value()))
+}
+
+fn btoa<'js>(ctx: Ctx<'js>, Opt(input): Opt<Value<'js>>) -> Result<String> {
+    let units = code_units(base64_input(&ctx, input)?)?;
+    let bytes = units
+        .into_iter()
+        .map(u8::try_from)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| web_text_error(&ctx, "InvalidCharacterError", 5, "Invalid character"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
+fn atob<'js>(ctx: Ctx<'js>, Opt(input): Opt<Value<'js>>) -> Result<String> {
+    let units = code_units(base64_input(&ctx, input)?)?;
+    let invalid = || web_text_error(&ctx, "InvalidCharacterError", 5, "Invalid character");
+    let mut bytes =
+        units.into_iter().map(u8::try_from).collect::<std::result::Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    bytes.retain(|byte| !matches!(byte, b'\t' | b'\n' | b'\x0c' | b'\r' | b' '));
+    if bytes.len() % 4 == 0 {
+        for _ in 0..2 {
+            if bytes.last() == Some(&b'=') {
+                bytes.pop();
+            }
+        }
+    }
+    if !bytes.iter().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/')) {
+        return Err(invalid());
+    }
+    if bytes.len() % 4 == 1 {
+        return Err(web_text_error(
+            &ctx,
+            "InvalidCharacterError",
+            5,
+            "The string to be decoded is not correctly encoded.",
+        ));
+    }
+    let alphabet = std::str::from_utf8(&bytes).expect("validated ASCII");
+    let text = JsString::from_str(ctx, alphabet)?;
+    Ok(from_base64(text)?.into_iter().map(char::from).collect())
+}
+
 fn register_bytes<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
     let global = ctx.globals();
     let bytes = Object::new(ctx.clone())?;
@@ -107,18 +164,8 @@ fn register_bytes<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
     )?;
     bytes.set("toUtf8", Function::new(ctx.clone(), to_utf8)?)?;
     bytes.set("fromLatin1", Function::new(ctx.clone(), |ctx: Ctx<'js>, text| TypedArray::new(ctx, latin1(text)?))?)?;
-    global.set(
-        "btoa",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Opt(text)| {
-            Ok::<_, Error>(STANDARD.encode(latin1(js_string(&ctx, text)?)?))
-        })?,
-    )?;
-    global.set(
-        "atob",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Opt(text)| {
-            Ok::<String, Error>(from_base64(js_string(&ctx, text)?)?.into_iter().map(char::from).collect())
-        })?,
-    )?;
+    global.set("btoa", Function::new(ctx.clone(), btoa)?.with_name("btoa")?.with_length(1)?)?;
+    global.set("atob", Function::new(ctx.clone(), atob)?.with_name("atob")?.with_length(1)?)?;
     internals.set("bytes", bytes)
 }
 
@@ -291,21 +338,22 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::engine::{eval_user, msh, Engine};
 
     #[test]
     fn binary_text_helpers_preserve_utf16_units_and_lenient_base64() {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
+            let helpers: rquickjs::Object = msh(&ctx).get("bytes").unwrap();
+            ctx.globals().set("binaryHelpers", helpers).unwrap();
             let result = eval_user(
                 &ctx,
-                r#"[btoa('\u0101\ud800'), atob('Z!m_\n='), atob('Z')].map(
-                    s => Array.from(s, c => c.charCodeAt(0)).join(',')
-                ).join(';')"#,
+                r#"[binaryHelpers.fromLatin1('\u0101\ud800'), binaryHelpers.fromBase64('Z!m_\n='),
+                    binaryHelpers.fromBase64('Z')].map(s => Array.from(s).join(',')).join(';')"#,
                 "<test>",
             )
             .unwrap();
-            assert_eq!(result.get::<String>().unwrap(), "65,81,65,61;102,111;");
+            assert_eq!(result.get::<String>().unwrap(), "1,0;102,111;");
         });
     }
 

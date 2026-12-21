@@ -2,12 +2,12 @@
 
 use std::{
     collections::BTreeMap,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
-    function::{Args, Rest},
+    function::{Args, Opt, Rest, This},
     object::Property,
     Array, Class, Coerced, Constructor, Ctx, Exception, Function, JsLifetime, Object, Result, Value,
 };
@@ -55,11 +55,7 @@ fn queue<'js>(ctx: &Ctx<'js>) -> Result<Class<'js, Timers<'js>>> {
     crate::engine::msh(ctx).get("timers")
 }
 
-fn now_ms() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64
-}
-
-fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat: bool) -> Result<f64> {
+fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat: bool) -> Result<Object<'js>> {
     let mut args = args.0.into_iter();
     let Some(callback) = args.next().and_then(Value::into_function) else {
         return Err(Exception::throw_type(&ctx, "The \"callback\" argument must be of type function"));
@@ -84,14 +80,22 @@ fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat:
         timers.next_id += 1;
         timers.next_id
     };
-    let receiver = Object::new(ctx)?;
-    receiver.set("id", id as f64)?;
-    receiver.set("fn", callback.clone())?;
-    receiver.set("at", now_ms() + milliseconds_from(delay))?;
-    receiver.set("every", interval.map_or(0.0, milliseconds_from))?;
-    receiver.set("args", arguments.clone())?;
-    queue.try_borrow_mut()?.pending.insert(id, Timer { deadline, interval, callback, arguments, receiver });
-    Ok(id as f64)
+    let proto: Object =
+        crate::engine::msh(&ctx).get(if immediate { "immediatePrototype" } else { "timeoutPrototype" })?;
+    let receiver = Object::new_proto(ctx, Some(&proto))?;
+    receiver.prop("_timerId", Property::from(id as f64))?;
+    receiver.prop("_timerImmediate", Property::from(immediate))?;
+    receiver.prop("_timerDelay", Property::from(milliseconds_from(delay)))?;
+    receiver.prop("_timerEvery", Property::from(interval.map_or(0.0, milliseconds_from)))?;
+    receiver.prop("_timerArgs", Property::from(arguments.clone()))?;
+    receiver.prop("_timerCallback", Property::from(callback.clone()))?;
+    receiver.prop("_timerReferenced", Property::from(true).writable())?;
+    receiver.prop("_timerCancelled", Property::from(false).writable())?;
+    queue
+        .try_borrow_mut()?
+        .pending
+        .insert(id, Timer { deadline, interval, callback, arguments, receiver: receiver.clone() });
+    Ok(receiver)
 }
 
 fn milliseconds_from(duration: Duration) -> f64 {
@@ -108,14 +112,55 @@ fn timer_delay(milliseconds: f64) -> Duration {
     }
 }
 
-fn cancel<'js>(ctx: Ctx<'js>, id: rquickjs::function::Opt<Value<'js>>) -> Result<()> {
-    if let Some(number) = id.0.as_ref().and_then(Value::as_number) {
+fn cancel<'js>(ctx: Ctx<'js>, id: Opt<Value<'js>>, immediate: bool) -> Result<()> {
+    let Some(value) = id.0 else { return Ok(()) };
+    let number = if let Some(handle) = value.as_object() {
+        if handle.get::<_, Value>("_timerImmediate")?.as_bool() != Some(immediate) {
+            return Ok(());
+        }
+        handle.get::<_, Value>("_timerId")?.as_number()
+    } else if immediate {
+        None
+    } else if value.is_string() {
+        Some(value.get::<Coerced<f64>>()?.0)
+    } else {
+        value.as_number()
+    };
+    if let Some(number) = number {
         let id = number as u64;
         if id as f64 == number {
-            queue(&ctx)?.try_borrow_mut()?.pending.remove(&id);
+            let queue = queue(&ctx)?;
+            let mut queue = queue.try_borrow_mut()?;
+            if let Some(timer) = queue.pending.get(&id) {
+                if timer.receiver.get::<_, bool>("_timerImmediate")? != immediate {
+                    return Ok(());
+                }
+                timer.receiver.set("_timerCancelled", true)?;
+            } else if let Some(handle) = value.as_object() {
+                handle.set("_timerCancelled", true)?;
+            }
+            queue.pending.remove(&id);
         }
     }
     Ok(())
+}
+
+fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
+    if receiver.get::<_, bool>("_timerCancelled")? {
+        return Ok(receiver);
+    }
+    let delay = timer_delay(receiver.get("_timerDelay")?);
+    let every: f64 = receiver.get("_timerEvery")?;
+    let timer = Timer {
+        deadline: Instant::now() + delay,
+        interval: (every > 0.0).then(|| timer_delay(every)),
+        callback: receiver.get("_timerCallback")?,
+        arguments: receiver.get("_timerArgs")?,
+        receiver: receiver.clone(),
+    };
+    let id = receiver.get::<_, f64>("_timerId")? as u64;
+    queue(receiver.ctx())?.try_borrow_mut()?.pending.insert(id, timer);
+    Ok(receiver)
 }
 
 /// Run the timers due at the start of this tick. Timers scheduled by a
@@ -143,9 +188,6 @@ pub fn tick(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
             }
             timer
         };
-        if let Some(interval) = timer.interval {
-            timer.receiver.set("at", now_ms() + milliseconds_from(interval))?;
-        }
         let mut call = Args::new(ctx.clone(), timer.arguments.len());
         call.this(timer.receiver)?;
         for index in 0..timer.arguments.len() {
@@ -160,16 +202,48 @@ pub fn tick(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
     Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
-    crate::engine::msh(ctx).prop("timers", Property::from(Class::instance(ctx.clone(), Timers::default())?))?;
-    global.set("setTimeout", Function::new(ctx.clone(), |ctx, args| schedule(ctx, args, false, false))?)?;
-    global.set("setInterval", Function::new(ctx.clone(), |ctx, args| schedule(ctx, args, false, true))?)?;
-    global.set("setImmediate", Function::new(ctx.clone(), |ctx, args| schedule(ctx, args, true, false))?)?;
-    let cancel = Function::new(ctx.clone(), cancel)?;
-    global.set("clearTimeout", cancel.clone())?;
-    global.set("clearInterval", cancel.clone())?;
-    global.set("clearImmediate", cancel)?;
+    let internals = crate::engine::msh(ctx);
+    internals.prop("timers", Property::from(Class::instance(ctx.clone(), Timers::default())?))?;
+    for (name, internal, immediate) in
+        [("Timeout", "timeoutPrototype", false), ("Immediate", "immediatePrototype", true)]
+    {
+        let proto = Object::new(ctx.clone())?;
+        let ctor = Function::new(ctx.clone(), || ())?.with_name(name)?;
+        proto.prop("constructor", Property::from(ctor).configurable())?;
+        for (method, referenced) in [("ref", true), ("unref", false)] {
+            crate::js::method(&proto, method, 0, move |This(handle): This<Object<'js>>| {
+                handle.set("_timerReferenced", referenced)?;
+                Ok::<_, rquickjs::Error>(handle)
+            })?;
+        }
+        crate::js::method(&proto, "hasRef", 0, |This(handle): This<Object<'js>>| {
+            handle.get::<_, bool>("_timerReferenced")
+        })?;
+        if !immediate {
+            crate::js::method(&proto, "refresh", 0, refresh)?;
+            let symbols: Object = global.get("Symbol")?;
+            let primitive: rquickjs::Symbol = symbols.get("toPrimitive")?;
+            proto.prop(
+                primitive,
+                Property::from(Function::new(ctx.clone(), |This(handle): This<Object<'js>>| {
+                    handle.get::<_, f64>("_timerId")
+                })?),
+            )?;
+        }
+        internals.set(internal, proto)?;
+    }
+    for (name, length, immediate, repeat) in
+        [("setTimeout", 2, false, false), ("setInterval", 2, false, true), ("setImmediate", 1, true, false)]
+    {
+        let func = Function::new(ctx.clone(), move |ctx, args| schedule(ctx, args, immediate, repeat))?;
+        global.set(name, func.with_name(name)?.with_length(length)?)?;
+    }
+    for (name, immediate) in [("clearTimeout", false), ("clearInterval", false), ("clearImmediate", true)] {
+        let func = Function::new(ctx.clone(), move |ctx, value| cancel(ctx, value, immediate))?;
+        global.set(name, func.with_name(name)?.with_length(1)?)?;
+    }
     Ok(())
 }
 

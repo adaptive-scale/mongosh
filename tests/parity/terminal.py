@@ -260,6 +260,16 @@ def cli_arguments(binary, home):
         yield label, matched, None
 
 
+def locale_environment(binary, home):
+    env = {**environment(home), "LC_ALL": "", "LC_MESSAGES": "", "LANG": "de_DE.UTF-8"}
+    result = subprocess.run(
+        [binary, "--nodb", "--quiet", "--locale", "fr_FR", "--eval",
+         "print(Intl.NumberFormat().resolvedOptions().locale, (1234567.891).toLocaleString())"],
+        env=env, capture_output=True, timeout=10,
+    )
+    return result.returncode == 0 and result.stdout == b"de-DE 1.234.567,891\n"
+
+
 def terminal_outcome(binary, label, probe, uri=None):
     with tempfile.TemporaryDirectory() as home:
         try:
@@ -301,6 +311,8 @@ def main():
     outcomes.append(terminal_outcome(binary, "prompt redraw on resize", resize_prompt))
     if args.uri:
         outcomes.append(terminal_outcome(binary, "completion pager interrupt", completion_pager, args.uri))
+    with tempfile.TemporaryDirectory() as home:
+        outcomes.append(("LANG and --locale", locale_environment(binary, home), None))
 
     failures = 0
     for index, (label, matched, error) in enumerate(outcomes, 1):

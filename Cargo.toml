@@ -16,6 +16,11 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22"
 hex = "0.4"
+fixed_decimal = "0.7"
+icu_decimal = "2.4"
+icu_datetime = "2.4"
+icu_locale_core = "2.4"
+writeable = "0.6"
 regex = "1"
 oxc_allocator = "0.90"
 oxc_parser = { version = "0.90", default-features = false }

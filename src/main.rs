@@ -14,6 +14,7 @@ mod help;
 mod inspect;
 mod js;
 mod lexer;
+mod locale;
 mod mongo;
 mod native;
 mod repl;

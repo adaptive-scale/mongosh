@@ -1,0 +1,5 @@
+object true true false
+true true function undefined function
+cancelled callback ran false
+object true
+[exit 0]

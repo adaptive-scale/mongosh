@@ -131,6 +131,7 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("build-info", Kind::Flag),
     ("buildInfo", Kind::Flag),
     ("quiet", Kind::Flag),
+    ("locale", Kind::Value),
     ("shell", Kind::Flag),
     ("nodb", Kind::Flag),
     ("norc", Kind::Flag),
@@ -304,6 +305,8 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             "version" => cli.version = flag(&text)?,
             "build-info" | "buildInfo" => cli.build_info = flag(&text)?,
             "quiet" => cli.quiet = flag(&text)?,
+            // mongosh accepts --locale without changing the JS runtime locale.
+            "locale" => (),
             "shell" => cli.shell = flag(&text)?,
             "nodb" => cli.nodb = flag(&text)?,
             "norc" => cli.norc = flag(&text)?,

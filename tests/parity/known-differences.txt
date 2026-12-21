@@ -17,7 +17,6 @@ cli:33       the usage text printed after a bad option lists mongo-sh's own opti
 
 # December 2026 compatibility trial on MongoDB 8.0.32.
 trial_bson:3   packed Binary vectors print the zero padding argument
-trial_bson:8   btoa truncates non-Latin-1 input and atob accepts malformed base64
 trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of serializing its invalid timestamp
 trial_sessions:11  change stream cursor modifiers report different errors or accept batchSize
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
@@ -41,17 +40,13 @@ trial_inspect:1  console.table prints ordinary inspected objects instead of a ta
 trial_inspect:2  console.assert omits the colon before the failure message
 trial_inspect:3  console.countReset returns a boolean instead of undefined
 trial_inspect:4  console.time returns an object instead of undefined
-trial_inspect:5  timer handles are numbers without ref and unref methods
 
 # Supplementary compatibility trials on MongoDB 8.0.32.
-trial_surface:1   timer and base64 functions report zero arity
-trial_surface:2   ISODate does not expose a prototype object
 trial_surface:5   BSON prototypes omit shell metadata
 trial_surface:6   legacy Binary alias constructors expose a different prototype
 trial_surface:7   shell globals, DBQuery and EJSON omit help metadata
 trial_surface:8   Mongo lacks connect and platforms and nested help metadata is absent
 trial_surface:9   collection and connection methods advertise different arities
-trial_surface:10  Intl is absent and locale formatting falls back to plain numbers
 trial_surface:11  structuredClone is absent
 trial_surface:12  URL and URLSearchParams are absent
 trial_surface:13  Node web globals are absent
@@ -67,7 +62,6 @@ trial_uri:4   SRV port validation uses a different driver error
 trial_uri:11  compressor support and fallback differ between the drivers
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
-trial_more_cli:1  --locale is unimplemented
 trial_more_cli:2  --verbose is unimplemented
 terminal:4  password prompt suppresses echo without displaying asterisks
 terminal:9  result-display error headlines emit a raw NUL byte
@@ -130,7 +124,6 @@ wave4_files:2  load rejects JavaScript source containing a literal NUL
 wave4_files:7  load includes the path in its directory-read error
 wave4_files:8  the TypeError for new Symbol omits the constructor name
 wave4_files:9  script-mode syntax errors for an interactive use command have different diagnostics
-wave4_locale:1  Number.toLocaleString ignores explicit German and French locales
 wave4_wire:1  size helpers fetch storage stats and sum them client-side
 wave4_wire:2  findAndModify omits explicit false defaults and a retryable write transaction number
 wave4_wire:4  client metadata omits OS name and version and lowercases the OS type

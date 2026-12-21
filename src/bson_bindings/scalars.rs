@@ -746,8 +746,10 @@ pub fn register(bson: &Object<'_>) -> Result<()> {
     register_symbol(bson)?;
     register_code(bson)?;
     register_dbref(bson)?;
-    msh(bson.ctx()).set(
-        "ISODate",
-        Function::new(bson.ctx().clone(), iso_date)?.with_name("ISODate")?.with_length(1)?.with_constructor(true),
-    )
+    let ctx = bson.ctx();
+    let function = Function::new(ctx.clone(), iso_date)?.with_name("ISODate")?.with_length(1)?.with_constructor(true);
+    let prototype = Object::new(ctx.clone())?;
+    prototype.prop("constructor", rquickjs::object::Property::from(function.clone()).writable().configurable())?;
+    function.prop("prototype", rquickjs::object::Property::from(prototype).writable())?;
+    msh(ctx).set("ISODate", function)
 }
