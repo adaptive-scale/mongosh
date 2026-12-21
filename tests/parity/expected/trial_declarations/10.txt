@@ -1,0 +1,9 @@
+[stderr]
+SyntaxError: Identifier 'value' has already been declared. (3:9)
+
+  1 | print("unreachable");
+  2 | const { value } = {};
+> 3 | function value() {}
+    |          ^
+  4 |
+[exit 1]

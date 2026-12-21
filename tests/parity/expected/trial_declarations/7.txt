@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Identifier 'item' has already been declared. (1:33)
+
+> 1 | const item = 1; if (false) { var item; }
+    |                                  ^
+[exit 1]

@@ -10,6 +10,11 @@
 //! It skips literals and comments when looking for declarations and tracks
 //! delimiters for continuation prompts.
 
+use oxc_allocator::Allocator;
+use oxc_parser::{ParseOptions, Parser};
+use oxc_semantic::SemanticBuilder;
+use oxc_span::SourceType;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prev {
     /// Start of input.
@@ -378,6 +383,41 @@ fn scan_template(
 /// Does this input need more lines before it can be evaluated?
 pub fn is_incomplete(src: &str) -> bool {
     scan(src).incomplete
+}
+
+/// Find the first lexical conflict in one script before making its bindings
+/// compatible with declarations on later REPL lines or in later files.
+pub fn duplicate_top_level_binding(src: &str) -> Option<(String, usize)> {
+    if !src.contains("let") && !src.contains("const") && !src.contains("class") {
+        return None;
+    }
+
+    let allocator = Allocator::default();
+    let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
+    let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
+    if parsed.panicked {
+        return None;
+    }
+    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    let scopes = semantic.scoping();
+    scopes
+        .get_bindings(scopes.root_scope_id())
+        .values()
+        .filter_map(|&symbol| {
+            let declarations = scopes.symbol_redeclarations(symbol);
+            let mut seen_lexical = false;
+            for (index, declaration) in declarations.iter().enumerate() {
+                let flags = declaration.flags;
+                let lexical = flags.is_class() || flags.is_variable() && !flags.is_function_scoped_declaration();
+                if index > 0 && (lexical || seen_lexical) {
+                    return Some((scopes.symbol_name(symbol), declaration.span.start as usize));
+                }
+                seen_lexical |= lexical;
+            }
+            None
+        })
+        .min_by_key(|&(_, offset)| offset)
+        .map(|(name, offset)| (name.to_owned(), offset))
 }
 
 /// Rewrite top-level lexical declarations to `var` bindings.

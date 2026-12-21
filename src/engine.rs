@@ -80,6 +80,16 @@ pub fn msh<'js>(ctx: &Ctx<'js>) -> Object<'js> {
 /// and any pending timers are driven until the script settles. `Err` carries
 /// the thrown value.
 pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
+    if let Some((name, offset)) = lexer::duplicate_top_level_binding(source) {
+        let message = errors::format::duplicate_binding_message(source, &name, offset);
+        Exception::throw_syntax(ctx, "");
+        let error = ctx.catch();
+        if let Some(obj) = error.as_object() {
+            obj.set("message", message).map_err(|err| thrown_value(ctx, err))?;
+            obj.set("stack", "").map_err(|err| thrown_value(ctx, err))?;
+        }
+        return Err(error);
+    }
     let code = lexer::rewrite_toplevel(source);
     let mut options = EvalOptions::default();
     options.global = true;
