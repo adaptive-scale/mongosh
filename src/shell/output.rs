@@ -271,10 +271,10 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
     }
 }
 
-fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<String> {
+fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, display: bool) -> Result<String> {
     let internals = msh(ctx);
     if has_type(&value, ctx.globals().get("Error")?) {
-        return internals.get::<_, Function>("formatError")?.call((value,));
+        return internals.get::<_, Function>("formatError")?.call((value, display));
     }
     let iteration_type: Object = internals.get("CursorIterationResult")?;
     if has_type(&value, iteration_type.clone()) {
@@ -315,12 +315,12 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
         let ejson: Object = internals.get("EJSON")?;
         call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))
     } else {
-        format_value(ctx, value, &options(ctx, true)?).map(Some)
+        format_value(ctx, value, &options(ctx, true)?, true).map(Some)
     }
 }
 
 fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, opts: Object<'js>) -> Result<()> {
-    let lines = values.into_iter().map(|value| format_value(ctx, value, &opts)).collect::<Result<Vec<_>>>()?;
+    let lines = values.into_iter().map(|value| format_value(ctx, value, &opts, false)).collect::<Result<Vec<_>>>()?;
     native::write_text(&format!("{}\n", lines.join(" ")), false);
     Ok(())
 }

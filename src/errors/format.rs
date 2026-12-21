@@ -1,5 +1,7 @@
 //! Error display for scripts, interactive input, and JSON output.
 
+use std::{borrow::Cow, fmt::Write};
+
 use rquickjs::{
     function::This,
     object::{Filter, Property},
@@ -298,7 +300,23 @@ pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     Ok(result)
 }
 
-fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>) -> Result<String> {
+fn headline(text: &str, escape: bool) -> Cow<'_, str> {
+    let control = |ch: char| matches!(ch, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}') && !matches!(ch, '\t' | '\n');
+    if !escape || !text.chars().any(control) {
+        return Cow::Borrowed(text);
+    }
+    let mut rendered = String::new();
+    for ch in text.chars() {
+        if control(ch) {
+            write!(rendered, "\\x{:02X}", u32::from(ch)).expect("writing to a string cannot fail");
+        } else {
+            rendered.push(ch);
+        }
+    }
+    Cow::Owned(rendered)
+}
+
+fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) -> Result<String> {
     let ctx = error.ctx();
     if seen.contains(&error) {
         return Err(Exception::throw_range(ctx, "Maximum call stack size exceeded"));
@@ -307,12 +325,14 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>) -> Result<String
     let config: Object = msh(ctx).get("config")?;
     let colored = config.get::<_, Coerced<bool>>("colors")?.0;
     let name = error_name(&error)?;
-    let mut result = if colored { format!("\r\x1b[1m\x1b[31m{name}\x1b[39m\x1b[22m") } else { format!("\r{name}") };
+    let shown_name = headline(&name, escape);
+    let mut result =
+        if colored { format!("\r\x1b[1m\x1b[31m{shown_name}\x1b[39m\x1b[22m") } else { format!("\r{shown_name}") };
     if let Some(code) = error.get::<_, Value>("codeName")?.as_string() {
-        result.push_str(&format!("[{}]", code.to_string()?));
+        result.push_str(&format!("[{}]", headline(&code.to_string()?, escape)));
     }
     result.push_str(": ");
-    result.push_str(&display_message(&error, &name)?);
+    result.push_str(&headline(&display_message(&error, &name)?, escape));
     if name == "SyntaxError" {
         result.push_str(&syntax_location(&error)?);
         result.push('\n');
@@ -339,18 +359,18 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>) -> Result<String
     let cause: Value = error.get("cause")?;
     if is_error_like(ctx, &cause)? {
         result.push_str("\nCaused by: \n");
-        result.push_str(&render(cause.get()?, seen)?);
+        result.push_str(&render(cause.get()?, seen, escape)?);
     }
     seen.pop();
     Ok(result)
 }
 
-fn display<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
-    render(normalize(&ctx, thrown)?, &mut Vec::new())
+fn display<'js>(ctx: Ctx<'js>, thrown: Value<'js>, escape: bool) -> Result<String> {
+    render(normalize(&ctx, thrown)?, &mut Vec::new(), escape)
 }
 
 pub fn interactive<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
-    let text = display(ctx, thrown)?;
+    let text = display(ctx, thrown, true)?;
     if text.contains('\n') {
         Ok(format!("Uncaught:\n{text}"))
     } else {

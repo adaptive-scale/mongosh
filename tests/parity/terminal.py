@@ -220,18 +220,34 @@ def resize_prompt(terminal):
 
 
 def error_headline(binary, home):
-    # mongosh 2.14.4 escapes NUL in displayed error messages.
-    # Capture bytes so that the control character never reaches the terminal.
-    result = subprocess.run(
-        [binary, "--nodb", "--quiet", "--eval",
-         'const error = new Error("before" + String.fromCharCode(0) + "after"); '
-         'print(error.message.charCodeAt(6)); error'],
-        env=environment(home), capture_output=True, check=True, timeout=10,
+    # Capture the exact 2.14.4 output without writing control bytes to the terminal.
+    code = (
+        'const message = String.fromCharCode(0,7,9,10,13,27,31,127,128,133,155,160); '
+        'const error = new Error(message); error.name = "Odd"+String.fromCharCode(27); '
+        'error.codeName = "Code"+String.fromCharCode(7); '
     )
+    headline = (
+        b"\rOdd\\x1B[Code\\x07]: \\x00\\x07\t\n\\x0D\\x1B\\x1F\\x7F"
+        b"\\x80\\x85\\x9B\xc2\xa0\n"
+    )
+    original = b"Odd\x1b: \x00\x07\t\n\r\x1b\x1f\x7f\xc2\x80\xc2\x85\xc2\x9b\xc2\xa0\n"
+
+    def run(*args, input=b""):
+        result = subprocess.run(
+            [binary, "--nodb", "--quiet", *args], input=input, env=environment(home),
+            capture_output=True, timeout=10,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    returned = run("--eval", code + 'print(error.message === message); error')
+    repl = run(input=(code + "throw error\nerror\nerror.message === message\n").encode())
+    script = Path(home) / "throw-headline.js"
+    script.write_text(code + "throw error\n", encoding="utf-8")
     return (
-        b"0" in result.stdout.splitlines()
-        and rb"Error: before\x00after" in result.stdout
-        and b"\x00" not in result.stdout
+        returned == (0, b"true\n" + headline, b"")
+        and repl == (0, b"> Uncaught:\n" + headline + b"> " + headline + b"> true\n> ", b"")
+        and run("--eval", code + "throw error") == (1, b"", original)
+        and run("--file", str(script)) == (1, b"", original)
     )
 
 
