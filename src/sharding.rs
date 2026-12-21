@@ -11,6 +11,19 @@ use crate::{engine::msh, errors, help};
 
 mod status;
 
+pub(crate) fn chunk_filter<'js>(
+    entry: &Object<'js>,
+    namespace: impl FnOnce() -> Result<Value<'js>>,
+) -> Result<Object<'js>> {
+    let ctx = entry.ctx();
+    let object: Object = ctx.globals().get("Object")?;
+    if call::<bool>(&object, "hasOwn", (entry.clone(), "timestamp"))? {
+        Ok(object!(ctx; "uuid" => entry.get::<_, Value>("uuid")?))
+    } else {
+        Ok(object!(ctx; "ns" => namespace()?))
+    }
+}
+
 fn database<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
     shard.get("_database")
 }
@@ -53,9 +66,9 @@ fn admin<'js>(This(shard): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<
 }
 
 pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
-    let result = call::<Object>(&mongo, "_hello", ()).and_then(|hello| hello.get::<_, Value>("msg"));
+    let result = call::<Object>(&mongo, "_hello", ()).and_then(|hello| crate::mongo::topology::is_mongos(&hello));
     let is_mongos = match result {
-        Ok(value) => value.as_string().is_some_and(|msg| msg.to_string().is_ok_and(|msg| msg == "isdbgrid")),
+        Ok(router) => router,
         Err(Error::Exception) => {
             let _ = mongo.ctx().catch();
             false
@@ -197,7 +210,7 @@ fn command_not_found<'js>(ctx: &Ctx<'js>, result: Result<Value<'js>>, suffix: &s
         Err(Error::Exception) => {
             let error = ctx.catch();
             if let Some(object) = error.as_object() {
-                if object.get::<_, Option<String>>("codeName")?.as_deref() == Some("CommandNotFound") {
+                if errors::has_code_name(&error, "CommandNotFound")? {
                     let message: Coerced<String> = object.get("message")?;
                     object.set("message", format!("{}{suffix}", message.0))?;
                 }

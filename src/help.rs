@@ -8,6 +8,9 @@ use rquickjs::{
 
 use crate::engine::msh;
 
+mod methods;
+pub(crate) use methods::completion_result;
+
 const NAME_COLUMN: usize = 47;
 
 fn help_value<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Object<'js>> {
@@ -143,6 +146,7 @@ fn spec<'js>(ctx: &Ctx<'js>, help: Value<'js>, docs: Value<'js>, attr: Array<'js
 pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description: Object<'js>) -> Result<Object<'js>> {
     let proto: Object = class.get("prototype")?;
     let kind: Value = description.get("type")?;
+    let receiver = kind.as_string().map(|name| name.to_string()).transpose()?.unwrap_or_default();
     let docs: Value = description.get("docs")?;
     let prefix = if description.get::<_, Coerced<bool>>("prefix")?.0 {
         description.get("prefix")?
@@ -162,6 +166,7 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
             attr.set(index, item)?;
             let value: Value = proto.get(name.as_str())?;
             if let Some(function) = value.into_function() {
+                methods::record(&receiver, &name, &function)?;
                 if !has_own.call::<_, bool>((function.clone(), "help"))? {
                     let method_attr = Array::new(ctx.clone())?;
                     let item = Object::new(ctx.clone())?;
@@ -195,6 +200,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     let weak_map: Constructor = global.get("WeakMap")?;
     internals.prop("helpSpecs", Property::from(weak_map.construct::<_, Object>(())?))?;
+    internals.prop("methodResults", Property::from(weak_map.construct::<_, Object>(())?))?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(
         crate::js::ShellSymbol::Printable.get(ctx)?,

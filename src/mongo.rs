@@ -10,6 +10,7 @@ use crate::js::{argument, assign, call, object, truthy};
 use crate::{engine::msh, errors, help, native, shell};
 
 pub(crate) mod bulk;
+pub(crate) mod topology;
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)

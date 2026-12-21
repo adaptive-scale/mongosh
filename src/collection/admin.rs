@@ -465,6 +465,16 @@ struct ShardRow {
     average: f64,
 }
 
+fn shard_storage(storage: &Value<'_>) -> Result<(f64, f64, f64)> {
+    let count: Value = get(storage, "count")?;
+    let count = if crate::js::nullish(&count) { f64::NAN } else { to_number(count)? };
+    let average = to_number(get(storage, "avgObjSize")?)?;
+    let orphans = to_number(get(storage, "numOrphanDocs")?)?;
+    // Storage statistics still include documents awaiting range deletion.
+    let size = to_number(get(storage, "size")?)? - orphans * average;
+    Ok((size, count, average))
+}
+
 fn data_format<'js>(ctx: &Ctx<'js>, size: f64) -> Result<String> {
     crate::sharding::data_format(ctx.clone(), Rest(vec![size.into_js(ctx)?]))
 }
@@ -482,12 +492,7 @@ fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object
     let config: Object = call(&mongo(&collection)?, "getDB", ("config",))?;
     let stats = storage_stats(&collection, Object::new(ctx.clone())?)?;
     let entry = sharded_collection_info(&collection, &config, &stats)?;
-    let object: Object = ctx.globals().get("Object")?;
-    let chunk_namespace = if call::<bool>(&object, "hasOwn", (entry.clone(), "timestamp"))? {
-        object!(ctx; "uuid" => entry.get::<_, Value>("uuid")?)
-    } else {
-        object!(ctx; "ns" => entry.get::<_, Value>("_id")?)
-    };
+    let chunk_namespace = crate::sharding::chunk_filter(&entry, || entry.get("_id"))?;
     let config_chunks = config_collection(&config, "chunks")?;
     let config_shards = config_collection(&config, "shards")?;
     let result = Object::new(ctx.clone())?;
@@ -502,12 +507,7 @@ fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object
         let storage: Value = stat.get("storageStats")?;
         let chunk_query = assign(ctx, (object!(ctx; "shard" => name.clone()), chunk_namespace.clone()))?;
         let chunks: f64 = call(&config_chunks, "countDocuments", (chunk_query,))?;
-        let count: Value = get(&storage, "count")?;
-        let count = if crate::js::nullish(&count) { f64::NAN } else { to_number(count)? };
-        let average = to_number(get(&storage, "avgObjSize")?)?;
-        let orphans = to_number(get(&storage, "numOrphanDocs")?)?;
-        // Storage statistics still include documents awaiting range deletion.
-        let size = to_number(get(&storage, "size")?)? - orphans * average;
+        let (size, count, average) = shard_storage(&storage)?;
         let shard_info: Option<Object> = call(&config_shards, "findOne", (object!(ctx; "_id" => name.clone()),))?;
         let host = if let Some(shard_info) = shard_info { text(shard_info.get("host")?)? } else { "null".to_owned() };
         let shard = text(name)?;

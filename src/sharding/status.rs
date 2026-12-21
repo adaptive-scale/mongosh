@@ -296,13 +296,8 @@ fn chunk_map<'js>(
     let ctx = config.ctx();
     let info = object!(ctx; "shardKey" => entry.get::<_, Value>("key")?,
         "unique" => flag(entry, "unique", false)?, "balancing" => flag(entry, "noBalance", true)?);
-    let object: Object = ctx.globals().get("Object")?;
     let namespace: Value = entry.get("_id")?;
-    let filter = if call::<bool>(&object, "hasOwn", (entry.clone(), "timestamp"))? {
-        object!(ctx; "uuid" => entry.get::<_, Value>("uuid")?)
-    } else {
-        object!(ctx; "ns" => namespace.clone())
-    };
+    let filter = super::chunk_filter(entry, || Ok(namespace.clone()))?;
     let conv = Conv::new(ctx)?;
     let per_shard = aggregate(
         chunks,
