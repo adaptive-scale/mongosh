@@ -14,19 +14,49 @@ print("getLastError", JSON.stringify(db.getLastError()));
 const result = db.getLastErrorObj();
 print("getLastErrorObj", result.ok, "errorResponse" in result, "$clusterTime" in result);
 ###
-const mongo = db.getMongo();
-mongo.setWriteConcern({w: "majority", j: true});
-for (const update of [{wtimeout: 100}, {}]) {
-  mongo.setWriteConcern(update);
-  const updated = mongo.getWriteConcern();
-  print(updated.w, updated.j, updated.wtimeout);
+const d = db.getSiblingDB("__DB__");
+const mongo = d.getMongo();
+d.createCollection("c");
+d.setProfilingLevel(2);
+try {
+  mongo.setWriteConcern({w: "majority", j: true});
+  for (const [label, update] of [
+    ["timeout only", {wtimeout: 5000}],
+    ["empty object", {}],
+    ["undefined field", {j: undefined}],
+    ["positional w", 1],
+    ["journal off", {j: false}],
+    ["clear timeout", {wtimeout: null}],
+    ["legacy fsync", {fsync: true}],
+  ]) {
+    mongo.setWriteConcern(update);
+    const updated = mongo.getWriteConcern();
+    print(label, "getter", [updated.w, updated.j, updated.wtimeout]);
+    d.c.insertOne({_id: label}, {comment: label});
+    const {command} = d.system.profile.findOne({"command.insert": "c", "command.comment": label});
+    const sent = command.writeConcern;
+    print(label, "command", [sent.w, sent.j, sent.wtimeout]);
+  }
+  print("inserted", d.c.countDocuments());
+} finally {
+  void d.setProfilingLevel(0);
 }
 ###
-const mongo = db.getMongo();
-mongo.setReadConcern("majority");
-print("before", String(mongo.getReadConcern()));
-mongo.setReadConcern(null);
-print("after", String(mongo.getReadConcern()));
+const d = db.getSiblingDB("__DB__");
+const mongo = d.getMongo();
+d.c.insertOne({_id: 1});
+d.setProfilingLevel(2);
+try {
+  for (const [label, level] of [["before", "majority"], ["after", null]]) {
+    mongo.setReadConcern(level);
+    print(label, "getter", String(mongo.getReadConcern()));
+    print(label, "documents", d.c.find().comment(label).toArray());
+    const {command} = d.system.profile.findOne({"command.find": "c", "command.comment": label});
+    print(label, "command", command.readConcern === undefined ? "absent" : command.readConcern.level);
+  }
+} finally {
+  void d.setProfilingLevel(0);
+}
 ###
 const d = db.getSiblingDB("__DB__");
 for (const [label, attempt] of [

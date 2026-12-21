@@ -1,3 +1,16 @@
-majority true 100
-majority true 100
+timeout only getter [ 'majority', true, 5000 ]
+timeout only command [ 'majority', true, 5000 ]
+empty object getter [ 'majority', true, 5000 ]
+empty object command [ 'majority', true, 5000 ]
+undefined field getter [ 'majority', true, 5000 ]
+undefined field command [ 'majority', true, 5000 ]
+positional w getter [ 1, true, 5000 ]
+positional w command [ 1, true, 5000 ]
+journal off getter [ 1, false, 5000 ]
+journal off command [ 1, false, 5000 ]
+clear timeout getter [ 1, false, undefined ]
+clear timeout command [ 1, false, undefined ]
+legacy fsync getter [ 1, true, undefined ]
+legacy fsync command [ 1, true, undefined ]
+inserted 7
 [exit 0]

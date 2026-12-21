@@ -1,3 +1,7 @@
-before majority
-after undefined
+before getter majority
+before documents [ { _id: 1 } ]
+before command majority
+after getter undefined
+after documents [ { _id: 1 } ]
+after command absent
 [exit 0]

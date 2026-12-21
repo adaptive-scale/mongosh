@@ -461,7 +461,7 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
     let value = required(ctx, &args, "setWriteConcern")?;
     let timeout = argument(ctx, &args, 1);
     let journal = argument(ctx, &args, 2);
-    let concern = if value.is_object() && !value.is_function() {
+    let update = if let Some(concern) = value.as_object().filter(|_| !value.is_function()) {
         if !timeout.is_undefined() || !journal.is_undefined() {
             return Err(thrown(
                 ctx,
@@ -469,7 +469,7 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
                 "If concern is given as an object no other arguments must be specified",
             ));
         }
-        value
+        concern.clone()
     } else {
         let concern = object!(ctx; "w" => value);
         if !timeout.is_undefined() {
@@ -478,9 +478,27 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
         if !journal.is_undefined() {
             concern.set("j", journal)?;
         }
-        concern.into_value()
+        concern
     };
-    mongo.set("_writeConcern", concern)
+    let current: Option<Object> = mongo.get("_writeConcern")?;
+    let merged = Object::new(ctx.clone())?;
+    let fsync: Value = update.get("fsync")?;
+    for key in ["w", "wtimeout", "j"] {
+        let value: Value = if key == "j" && !fsync.is_undefined() {
+            Value::new_bool(ctx.clone(), truthy(&fsync)?)
+        } else {
+            update.get(key)?
+        };
+        let value = if value.is_undefined() {
+            current.as_ref().map(|concern| concern.get(key)).transpose()?.unwrap_or(value)
+        } else {
+            value
+        };
+        if !crate::js::nullish(&value) {
+            merged.set(key, value)?;
+        }
+    }
+    mongo.set("_writeConcern", (!merged.is_empty()).then_some(merged))
 }
 
 fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
@@ -639,7 +657,12 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "setReadConcern"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let level = required(ctx, &args, "setReadConcern")?;
-            mongo.set("_readConcern", object!(ctx; "level" => level))
+            let concern = if level.is_null() {
+                Value::new_undefined(ctx.clone())
+            } else {
+                object!(ctx; "level" => level).into_value()
+            };
+            mongo.set("_readConcern", concern)
         }, "Sets the read concern level used for reads on this connection.";
         "getWriteConcern"(0) => |This(mongo): This<Object<'js>>| {
             let ctx = mongo.ctx();

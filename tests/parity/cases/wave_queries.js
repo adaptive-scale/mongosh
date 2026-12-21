@@ -36,7 +36,8 @@ print(c.findOne());
 const c = db.getSiblingDB("__DB__").c;
 const filter = {_id: 1, "profile.active": true, tags: {$in: ["x"]}, name: /^A/};
 print(c.updateOne(filter, {$setOnInsert: {created: true}}, {upsert: true}).upsertedId);
-print(c.findOne());
+const stored = c.findOne();
+print(Object.fromEntries(Object.keys(stored).sort().map(key => [key, stored[key]])));
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertMany([{_id: 1, key: "Item 10"}, {_id: 2, key: "item 2"}, {_id: 3, key: "ITEM 2"}]);

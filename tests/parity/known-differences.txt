@@ -32,8 +32,6 @@ trial_sessions:11  change stream cursor modifiers report different errors or acc
 trial_admin:1   db.isMaster and rs.isMaster omit isWritablePrimary
 trial_admin:2   currentOp forwards the legacy truncate option to the server
 trial_admin:3   getLastError returns an error string and getLastErrorObj flattens the error response
-trial_admin:4   setWriteConcern replaces existing options instead of merging them
-trial_admin:5   getReadConcern returns null after clearing instead of undefined
 trial_admin:6   auth and createUser report different missing-password, mechanism and external-password errors
 trial_admin:7   SCRAM mechanism mismatch surfaces AuthenticationFailed instead of MechanismUnavailable
 trial_admin:8   repeated logout succeeds instead of reporting Unauthorized
