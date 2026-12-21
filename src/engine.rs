@@ -1,6 +1,6 @@
 //! The QuickJS runtime, Rust shell bindings, and evaluation of user scripts.
 
-use rquickjs::{context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
+use rquickjs::{context::EvalOptions, qjs, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
 
 use crate::{
     bson_bindings, cursor, database, ejson, errors, help, lexer, mongo, native, replica_set, session, sharding, shell,
@@ -75,6 +75,36 @@ pub fn msh<'js>(ctx: &Ctx<'js>) -> Object<'js> {
     ctx.globals().get("__msh").expect("shell internals are installed at startup")
 }
 
+fn eval_script<'js>(ctx: &Ctx<'js>, code: String, filename: &str) -> rquickjs::Result<Promise<'js>> {
+    if code.as_bytes().contains(&0) {
+        // The high-level binding requires a CString. QuickJS accepts a byte
+        // length and can lex literal NULs without rewriting the source.
+        let filename = std::ffi::CString::new(filename)?;
+        let mut bytes = code.into_bytes();
+        let len = bytes.len();
+        bytes.push(0);
+        let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_ASYNC | qjs::JS_EVAL_FLAG_BACKTRACE_BARRIER;
+        // The buffers stay alive through evaluation. The source has a trailing
+        // terminator and the returned value belongs to this context.
+        let raw = unsafe {
+            qjs::JS_Eval(ctx.as_raw().as_ptr(), bytes.as_ptr().cast(), len as _, filename.as_ptr(), flags as _)
+        };
+        if unsafe { qjs::JS_IsException(raw) } {
+            return Err(rquickjs::Error::Exception);
+        }
+        let value = unsafe { Value::from_raw(ctx.clone(), raw) };
+        return value.get();
+    }
+
+    let mut options = EvalOptions::default();
+    options.global = true;
+    options.strict = false;
+    options.promise = true;
+    options.backtrace_barrier = true;
+    options.filename = Some(filename.to_string());
+    ctx.eval_with_options(code, options)
+}
+
 /// Evaluate user code in the global scope and return its completion value.
 ///
 /// The code runs as an async script so top-level `await` works; the job queue
@@ -93,15 +123,7 @@ pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Va
         }
         return Err(error);
     }
-    let code = lexer::rewrite_toplevel(source);
-    let mut options = EvalOptions::default();
-    options.global = true;
-    options.strict = false;
-    options.promise = true;
-    options.backtrace_barrier = true;
-    options.filename = Some(filename.to_string());
-
-    let promise: Promise = ctx.eval_with_options(code, options).map_err(|e| thrown_value(ctx, e))?;
+    let promise = eval_script(ctx, lexer::rewrite_toplevel(source), filename).map_err(|e| thrown_value(ctx, e))?;
     let completion: Object = settle(ctx, &promise)?;
     let value: Value = completion.get("value").map_err(|e| thrown_value(ctx, e))?;
 

@@ -86,8 +86,6 @@ wave4_bulk:3  insertOne sends unknown write concern fields to the server
 wave4_conversion:1  an enumerable query getter is read only once
 wave4_conversion:3  BSON string encoding rejects lone surrogates instead of replacing them
 wave4_conversion:5  stored regular expressions hydrate as native RegExp objects
-wave4_files:1  --file rejects JavaScript source containing a literal NUL
-wave4_files:2  load rejects JavaScript source containing a literal NUL
 wave4_files:7  load includes the path in its directory-read error
 wave4_files:8  the TypeError for new Symbol omits the constructor name
 wave4_files:9  script-mode syntax errors for an interactive use command have different diagnostics
