@@ -340,25 +340,15 @@ fn iterate_callback<'js>(cursor: &Object<'js>, callback: &Function<'js>) -> Resu
             continue;
         }
         let result = callback_value(callback.call((doc,))?)?;
+        let result = match result.as_promise() {
+            Some(promise) => crate::engine::settle::<Value>(ctx, promise).map_err(|error| ctx.throw(error))?,
+            None => result,
+        };
         if result.as_bool() == Some(false) {
             break;
         }
-        if let Some(promise) = result.into_promise() {
-            let continuation = Function::new(ctx.clone(), resume_callback)?;
-            continuation.prop("cursor", Property::from(cursor.clone()))?;
-            continuation.prop("callback", Property::from(callback.clone()))?;
-            return promise.then()?.call((This(promise), continuation));
-        }
     }
     Ok(Value::new_undefined(ctx.clone()))
-}
-
-fn resume_callback<'js>(FuncArg(continuation): FuncArg<Function<'js>>, result: Value<'js>) -> Result<Value<'js>> {
-    if result.as_bool() == Some(false) {
-        Ok(Value::new_undefined(result.ctx().clone()))
-    } else {
-        iterate_callback(&continuation.get("cursor")?, &continuation.get("callback")?)
-    }
 }
 
 fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {

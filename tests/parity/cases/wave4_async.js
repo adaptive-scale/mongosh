@@ -19,18 +19,26 @@
 (async () => {
     const d = db.getSiblingDB("__DB__");
     d.c.insertMany([{_id: 1}, {_id: 2}]);
+    const session = d.getMongo().startSession();
+    const scoped = session.getDatabase(d.getName());
     const events = [];
-    const result = d.c.find().sort({_id: 1}).forEach(async doc => {
-        events.push("start " + doc._id);
-        await new Promise(resolve => setTimeout(resolve, 1));
-        d.side.insertOne({_id: doc._id});
-        events.push("end " + doc._id);
-    });
-    print("at return", typeof result, events.join(","));
-    await result;
-    print("after await", events.join(","), d.side.countDocuments());
+    try {
+        const result = scoped.c.find().sort({_id: 1}).batchSize(1).forEach(async doc => {
+            events.push("start " + doc._id);
+            await new Promise(resolve => setTimeout(resolve, 1));
+            const read = scoped.c.findOne({_id: doc._id});
+            scoped.side.insertOne({_id: read._id});
+            events.push("end " + doc._id);
+        });
+        print("at return", typeof result, events.join(","), d.side.find().sort({_id: 1}).toArray().map(doc => doc._id));
+        await result;
+        print("after await", events.join(","), d.side.countDocuments());
+    } finally {
+        session.endSession();
+    }
 })()
 ###
+// parity: async error diagnostic
 print("before rejection");
 void Promise.reject(new Error("unhandled parity rejection"));
 print("after rejection");
@@ -38,7 +46,6 @@ print("after rejection");
 (async () => {
     const c = db.getSiblingDB("__DB__").c;
     c.insertMany([{_id: 1}, {_id: 2}, {_id: 3}]);
-// parity: async error diagnostic
     const cursor = c.find().sort({_id: 1}).batchSize(1);
     const results = await Promise.all([cursor.next(), cursor.next()]);
     print(results.map(doc => doc._id), cursor.next()._id, cursor.next());
