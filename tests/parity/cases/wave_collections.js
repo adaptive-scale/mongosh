@@ -3,7 +3,7 @@ d.c.insertMany([{_id: 1}, {_id: 2}]);
 try {
     d.c.convertToCapped();
 } catch (error) {
-    print(error.name, error.code, error.codeName);
+    print(error.name, error.code, error.codeName, error.message);
 }
 print(d.c.isCapped(), d.c.countDocuments());
 print(d.c.convertToCapped(100001).ok);
@@ -33,21 +33,33 @@ cursor.close();
 print("after close", cursor.isClosed(), cursor.isExhausted());
 ###
 const d = db.getSiblingDB("__DB__");
-try {
-    d.createView(7, "source", []);
-} catch (error) {
-    print(error.name, error.code, error.message);
+d.source.insertOne({_id: 1});
+for (const [label, args] of [
+    ["view name", [7, "source", []]],
+    ["source name", ["view", 7, []]],
+    ["missing pipeline", ["view", "source"]],
+]) {
+    try {
+        d.createView(...args);
+    } catch (error) {
+        print(label, error.name, error.code, error.message);
+    }
+    print("collections", d.getCollectionNames().sort(), "views", d.getCollectionInfos({type: "view"}).length,
+        "source", d.source.findOne());
 }
-print(d.getCollectionNames());
 ###
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 1});
-try {
-    d.c.renameCollection("c");
-} catch (error) {
-    print(error.name, error.code, error.codeName, error.message);
+for (const dropTarget of [false, true]) {
+    try {
+        d.c.renameCollection("c", dropTarget);
+    } catch (error) {
+        const original = error.originalError;
+        print(dropTarget, error.name, error.code, error.codeName, error.message);
+        print("original", original?.code, original?.codeName, original?.message);
+    }
+    print(d.getCollectionNames(), d.c.findOne());
 }
-print(d.getCollectionNames(), d.c.findOne());
 ###
 const d = db.getSiblingDB("__DB__");
 d.source.insertOne({_id: 1, visible: true});

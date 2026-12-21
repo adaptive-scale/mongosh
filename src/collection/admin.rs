@@ -52,7 +52,11 @@ fn rename<'js>(
         Ok(_) => Ok(object!(ctx; "ok" => 1)),
         Err(Error::Exception) => {
             let error = ctx.catch();
-            if string_equals(&get(&error, "name")?, "MongoError")? {
+            if get::<Value>(&error, "code")?.as_number() == Some(20.0) {
+                let message = "This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.";
+                let response = object!(ctx; "message" => message, "errmsg" => message, "originalError" => error);
+                Err(crate::errors::raise(ctx, "MongoServerError", (message, response)))
+            } else if string_equals(&get(&error, "name")?, "MongoError")? {
                 Ok(object!(ctx; "ok" => 0, "errmsg" => get::<Value>(&error, "errmsg")?,
                     "code" => get::<Value>(&error, "code")?, "codeName" => get::<Value>(&error, "codeName")?))
             } else {
@@ -548,8 +552,11 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         "convertToCapped",
         1,
         positional!(|This(c): This<Object<'js>>, size: Value<'js>| {
-        required(c.ctx(), "convertToCapped", std::slice::from_ref(&size), 1)?;
-        run::<Value>(&c, object!(c.ctx(); "convertToCapped" => name(&c)?, "size" => size), false)
+        let command = object!(c.ctx(); "convertToCapped" => name(&c)?);
+        if !size.is_undefined() {
+            command.set("size", size)?;
+        }
+        run::<Value>(&c, command, false)
     }; 0),
     )?;
     method(proto, "runCommand", 2, positional!(run_command; 0, 1))?;

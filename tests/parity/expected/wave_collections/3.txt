@@ -1,3 +1,7 @@
-MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.createView)
-[]
+view name MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.createView)
+collections [ 'source' ] views 0 source { _id: 1 }
+source name MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 1 must be of type string, got number instead (Database.createView)
+collections [ 'source' ] views 0 source { _id: 1 }
+missing pipeline MongoshInvalidInputError COMMON-10001 [COMMON-10001] Missing required argument at position 2 (Database.createView)
+collections [ 'source' ] views 0 source { _id: 1 }
 [exit 0]

@@ -370,13 +370,15 @@ fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'j
 
 fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, "createView", 3)?;
     let name = argument(ctx, &args, 0);
     let source = argument(ctx, &args, 1);
-    if !name.is_string() || !source.is_string() {
-        return Err(invalid(ctx, "createView requires string names for the view and its source"));
+    let pipeline = argument(ctx, &args, 2);
+    crate::bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.createView")?;
+    crate::bson_bindings::assert_arg(ctx, &source, &["string"], 1, "Database.createView")?;
+    if pipeline.is_undefined() {
+        return Err(invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
     }
-    let cmd = object!(ctx; "create" => name, "viewOn" => source, "pipeline" => argument(ctx, &args, 2));
+    let cmd = object!(ctx; "create" => name, "viewOn" => source, "pipeline" => pipeline);
     if let Some(options) = argument(ctx, &args, 3).as_object() {
         let collation: Value = options.get("collation")?;
         if truthy(&collation)? {
