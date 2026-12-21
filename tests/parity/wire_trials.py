@@ -177,6 +177,10 @@ class Handler(socketserver.StreamRequestHandler):
             return {"ok": 1, "featureCompatibilityVersion": {"version": "8.0"}}
         if command == "replsetgetstatus":
             return {"ok": 1, "set": "rs0", "members": []}
+        if variant == "empty-command" and command in ("lsid", "$db"):
+            return {"ok": 0, "code": 59, "codeName": "CommandNotFound", "errmsg": f"no such command: '{command}'"}
+        if variant == "empty-command" and command == "insert":
+            return {"ok": 0, "code": 15, "codeName": "Overflow", "errmsg": "fixture rejected nested BSON"}
         if command == "ping":
             if variant == "codeless":
                 return {"ok": 0, "errmsg": "fixture rejected command"}
@@ -211,6 +215,17 @@ class Handler(socketserver.StreamRequestHandler):
 
 
 PROBES = {
+    "empty-command": """
+try { db.runCommand({}); }
+catch (error) { print(error.name, error.code, error.message); }
+try { db.c.stats("bad scale"); }
+catch (error) { print("stats", error.name); }
+let nested = {};
+for (let depth = 0; depth < 500; depth++) nested = {child: nested};
+try { db.c.insertOne({_id: 1, nested}); }
+catch (error) { print("insert", error.name, error.code); }
+print("ping", db.runCommand({ping: 1}).ok);
+""",
     "ping": """
 try { print("ping", db.runCommand({ping: 1}).ok); }
 catch (error) { print("ping", error.name, typeof error.code, error.code ?? null, error.message); }
@@ -237,6 +252,7 @@ print("done");
 """,
 }
 SCENARIOS = {
+    "empty-command": "empty-command",
     **dict.fromkeys(CURSOR_BATCHES, "cursor"),
     **dict.fromkeys(["codeless", "string-code", "string-ok", "duplicate-ok", "old-wire-version", "invalid-bson"], "ping"),
     "string-cursor-id": "cursor",
@@ -282,6 +298,9 @@ def run(binary, variant):
         if variant == "capture":
             outcome.append([[command, list(values)] for command, values in server.requests
                             if command in ("insert", "find", "update")])
+        if variant == "empty-command":
+            outcome.append([command for command, values in server.requests
+                            if command in ("lsid", "$db", "insert") or values.get("aggregate") == "c"])
     for index in (1, 2):
         outcome[index] = re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:<port>", outcome[index])
         outcome[index] = re.sub(r"\bconnection \d+ to ", "connection <id> to ", outcome[index])

@@ -75,12 +75,9 @@ impl BaseOperation for RunCommand<'_> {
     const NAME: &'static CStr = cstr!("$genericRunCommand");
 
     fn build(&mut self, description: &StreamDescription) -> Result<Command> {
-        if self.command_name().is_none() {
-            return Err(Error::invalid_argument(
-                "an empty document cannot be passed to a run_command operation",
-            ));
+        if !self.command.is_empty() && self.command_name().is_none() {
+            return Err(Error::invalid_argument("invalid BSON document passed to a run_command operation"));
         }
-
         self.retryable_write &= description.supports_retryable_writes();
         Ok(Command::from_operation(self, self.command.clone()))
     }
@@ -118,7 +115,7 @@ impl BaseOperation for RunCommand<'_> {
             .map(|command_name| {
                 !SESSIONS_UNSUPPORTED_COMMANDS.contains(command_name.to_lowercase().as_str())
             })
-            .unwrap_or(false)
+            .unwrap_or_else(|| self.command.is_empty())
     }
 
     fn retryability(&self, options: &ClientOptions) -> Retryability {

@@ -21,11 +21,8 @@ use crate::{
         scalars::{decimal, number, object_id},
         timestamp, Kind,
     },
-    js::instance_of,
+    js::{instance_of, stack::StackBudget},
 };
-
-/// Bound the native stack even for paths without a repeated object.
-const MAX_DEPTH: usize = 200;
 
 /// mongosh walks query documents before passing them to the BSON serializer.
 /// Keep the original objects for encoding so a second lookup can supply a
@@ -33,7 +30,7 @@ const MAX_DEPTH: usize = 200;
 pub(crate) fn prepare_query(value: &Value<'_>) -> JsResult<()> {
     fn visit<'js>(value: &Value<'js>, ancestors: &mut HashSet<Object<'js>>) -> JsResult<()> {
         let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(()) };
-        if ancestors.len() > MAX_DEPTH || !ancestors.insert(object.clone()) {
+        if StackBudget::exceeded() || !ancestors.insert(object.clone()) {
             return Ok(());
         }
         for value in object.values::<Value>() {
@@ -43,6 +40,8 @@ pub(crate) fn prepare_query(value: &Value<'_>) -> JsResult<()> {
         Ok(())
     }
 
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
     visit(value, &mut HashSet::new())
 }
 
@@ -69,28 +68,26 @@ impl<'a, 'js> Encoder<'a, 'js> {
     // JS -> BSON
     // ----------------------------------------------------------------
 
-    pub(super) fn document(&mut self, value: &Value<'js>, depth: usize) -> JsResult<RawDocumentBuf> {
-        match self.value(value, depth)? {
+    pub(super) fn document(&mut self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
+        match self.value(value)? {
             Some(RawBson::Document(document)) => Ok(document),
             _ => self.type_error("expected a document (plain object)"),
         }
     }
 
-    pub(super) fn value(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Option<RawBson>> {
-        if depth > MAX_DEPTH {
-            return self.bson_error("Cannot convert circular structure to BSON");
-        }
-        let Some(object) = value.as_object() else { return self.encode_value(value, depth) };
+    pub(super) fn value(&mut self, value: &Value<'js>) -> JsResult<Option<RawBson>> {
+        StackBudget::check(&self.conv.ctx)?;
+        let Some(object) = value.as_object() else { return self.encode_value(value) };
         if !self.ancestors.insert(object.clone()) {
             return self.bson_error("Cannot convert circular structure to BSON");
         }
-        let encoded = self.encode_value(value, depth);
+        let encoded = self.encode_value(value);
         self.ancestors.remove(object);
         encoded
     }
 
     /// Returns `None` for values that are left out of documents (symbols).
-    fn encode_value(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Option<RawBson>> {
+    fn encode_value(&mut self, value: &Value<'js>) -> JsResult<Option<RawBson>> {
         Ok(Some(match value.type_of() {
             Type::Uninitialized | Type::Undefined | Type::Null => RawBson::Null,
             Type::Bool => RawBson::Boolean(value.as_bool().unwrap_or(false)),
@@ -111,7 +108,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 let mut out = RawArrayBuf::new();
                 for i in 0..len {
                     let item: Value = arr.get(i)?;
-                    out.push(self.value(&item, depth + 1)?.unwrap_or(RawBson::Null));
+                    out.push(self.value(&item)?.unwrap_or(RawBson::Null));
                 }
                 RawBson::Array(out)
             }
@@ -122,7 +119,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
                     let to_bson: Value = obj.get("toBSON")?;
                     if let Some(f) = to_bson.as_function() {
                         let replaced: Value = f.call((This(obj.clone()),))?;
-                        return self.value(&replaced, depth + 1);
+                        return self.value(&replaced);
                     }
                 }
                 // serializeFunctions: true -- functions are stored as Code.
@@ -131,17 +128,17 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 RawBson::JavaScriptCode(code)
             }
             _ => match value.as_object() {
-                Some(obj) => return self.object_to_bson(obj, depth).map(Some),
+                Some(obj) => return self.object_to_bson(obj).map(Some),
                 None => RawBson::Null,
             },
         }))
     }
 
-    fn object_to_bson(&mut self, obj: &Object<'js>, depth: usize) -> JsResult<RawBson> {
+    fn object_to_bson(&mut self, obj: &Object<'js>) -> JsResult<RawBson> {
         let tag: Value = obj.get("_bsontype")?;
         if let Some(tag) = tag.as_string() {
             let tag = tag.to_string()?;
-            if let Some(bson) = self.wrapper_to_bson(obj, &tag, depth)? {
+            if let Some(bson) = self.wrapper_to_bson(obj, &tag)? {
                 return Ok(bson);
             }
         }
@@ -177,7 +174,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
         let to_bson: Value = obj.get("toBSON")?;
         if let Some(f) = to_bson.as_function() {
             let replaced: Value = f.call((This(obj.clone()),))?;
-            return Ok(self.value(&replaced, depth + 1)?.unwrap_or(RawBson::Null));
+            return Ok(self.value(&replaced)?.unwrap_or(RawBson::Null));
         }
 
         let mut doc = RawDocumentBuf::new();
@@ -198,7 +195,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
                     return self.bson_error(&format!("key {key} must not contain null bytes"));
                 }
                 let value: Value = pair.get(1)?;
-                if let Some(bson) = self.value(&value, depth + 1)? {
+                if let Some(bson) = self.value(&value)? {
                     doc.append(key, bson);
                 }
             }
@@ -208,7 +205,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
             let key = key?;
             // Read the original property before normalizing its name for BSON.
             let value: Value = obj.get(key.clone())?;
-            if let Some(bson) = self.value(&value, depth + 1)? {
+            if let Some(bson) = self.value(&value)? {
                 let key = bson_string(&key.to_js_string()?)?;
                 self.check_key(&key)?;
                 doc.append(key, bson);
@@ -233,7 +230,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
         Ok(())
     }
 
-    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str, depth: usize) -> JsResult<Option<RawBson>> {
+    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str) -> JsResult<Option<RawBson>> {
         let Some(kind) = Kind::from_tag(tag) else { return Ok(None) };
         Ok(Some(match kind {
             Kind::ObjectId => RawBson::ObjectId(object_id::to_bson(obj)?),
@@ -257,7 +254,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 if scope.is_object() {
                     RawBson::JavaScriptCodeWithScope(RawJavaScriptCodeWithScope {
                         code: code.0,
-                        scope: self.document(&scope, depth + 1)?,
+                        scope: self.document(&scope)?,
                     })
                 } else {
                     RawBson::JavaScriptCode(code.0)
@@ -268,14 +265,14 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 let collection: String = obj.get("collection")?;
                 doc.append("$ref", collection);
                 let oid: Value = obj.get("oid")?;
-                doc.append("$id", self.value(&oid, depth + 1)?.unwrap_or(RawBson::Null));
+                doc.append("$id", self.value(&oid)?.unwrap_or(RawBson::Null));
                 let db: Value = obj.get("db")?;
                 if let Some(db) = db.as_string() {
                     doc.append("$db", db.to_string()?);
                 }
                 let fields: Value = obj.get("fields")?;
                 if fields.is_object() {
-                    for field in &self.document(&fields, depth + 1)? {
+                    for field in &self.document(&fields)? {
                         let (key, value) =
                             field.map_err(|error| Exception::throw_message(&self.conv.ctx, &error.to_string()))?;
                         doc.append_ref(key, value);

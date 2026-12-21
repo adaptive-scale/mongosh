@@ -1,2 +1,4 @@
 advanced null
+after timestamp TypeError
+operation time 1
 [exit 0]

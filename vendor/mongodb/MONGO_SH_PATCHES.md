@@ -7,7 +7,7 @@ patch series is in [mongodb-patches](../mongodb-patches/series).
 | Patch | Contract | Verification |
 | --- | --- | --- |
 | Handshake metadata limit | Truncate the BSON `client` subdocument at 512 bytes. Speculative authentication and the other handshake fields are outside that budget. This is a standalone candidate for upstream. | Capture the initial authenticated `hello` with long client metadata. |
-| Raw command retries and cursor close | Opt eligible shell operations into the driver's retry machinery and attach the retryable-write error label. Await an explicit cursor close on its original server and session. | `failpoint/wave4_retry`, `failpoint/retry_reads`, `aggregation_wire`, and the cursor cases in `tests/parity/wire_trials.py`. |
+| Raw commands and cursor close | Opt eligible shell operations into driver retries, attach the retryable-write error label, and dispatch empty raw commands with the session field first. Await an explicit cursor close on its original server and session. | `failpoint/wave4_retry`, `failpoint/retry_reads`, `aggregation_wire`, and `tests/parity/wire_trials.py`. |
 | Application transport options | Pass the shell's library-backed TLS configuration to rustls and apply `socketTimeoutMS` to stalled application I/O. Monitor and pool handshakes use their own timeouts. | `tests/tls/run.sh` and the socket timeout case in `wave56_cli`. |
 | Topology recovery | Recheck a server promptly when a shutdown reply clears its pool. Preserve the command error if reselection times out. Keep the measured optimizations for topology snapshots and redundant cluster-time updates. | `failpoint/wave_audit` and streaming monitor recovery on a disposable replica set. |
 

@@ -173,7 +173,7 @@ fn has_label(error: &Value<'_>, label: &str) -> Result<bool> {
 
 struct Transaction<'js> {
     session: Object<'js>,
-    callback: Value<'js>,
+    callback: Function<'js>,
     options: Value<'js>,
     deadline: Instant,
 }
@@ -183,12 +183,7 @@ impl<'js> Transaction<'js> {
         let ctx = self.session.ctx();
         loop {
             call::<()>(&self.session, "startTransaction", (self.options.clone(),))?;
-            let result = self
-                .callback
-                .as_function()
-                .ok_or_else(|| Exception::throw_type(ctx, "fn is not a function"))
-                .and_then(|callback| callback.call((self.session.clone(),)))
-                .and_then(callback_value);
+            let result = self.callback.call((self.session.clone(),)).and_then(callback_value);
             let result = match result {
                 Ok(result) => match result.as_promise() {
                     Some(promise) => crate::scheduler::settle(ctx, promise),
@@ -258,13 +253,16 @@ impl<'js> Transaction<'js> {
 
 fn with_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = session.ctx();
-    Transaction {
-        callback: required(ctx, &args, "withTransaction")?,
-        options: argument(ctx, &args, 1),
-        deadline: Instant::now() + RETRY_WINDOW,
-        session,
-    }
-    .run()
+    let callback = argument(ctx, &args, 0);
+    let kind = crate::js::typeof_name(&callback);
+    let callback = if callback.is_undefined() {
+        return Err(errors::invalid(ctx, "Missing required argument at position 0"));
+    } else {
+        callback.into_function().ok_or_else(|| {
+            errors::invalid(ctx, format!("Argument at position 0 must be of type function, got {kind} instead"))
+        })?
+    };
+    Transaction { callback, options: argument(ctx, &args, 1), deadline: Instant::now() + RETRY_WINDOW, session }.run()
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

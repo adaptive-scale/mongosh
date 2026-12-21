@@ -115,9 +115,10 @@ fn now(ctx: &Ctx<'_>) -> Result<f64> {
     call(&ctx.globals().get("Date")?, "now", ())
 }
 
-fn console_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn console_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let map: Object = msh(&ctx).get("consoleTimers")?;
-    call(&map, "set", (label(&ctx, &args)?, now(&ctx)?))
+    call::<Value>(&map, "set", (label(&ctx, &args)?, now(&ctx)?))?;
+    Ok(())
 }
 
 fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
@@ -151,8 +152,9 @@ fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()>
     Ok(())
 }
 
-fn console_count_reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
-    call(&msh(&ctx).get("consoleCounts")?, "delete", (label(&ctx, &args)?,))
+fn console_count_reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    call::<bool>(&msh(&ctx).get("consoleCounts")?, "delete", (label(&ctx, &args)?,))?;
+    Ok(())
 }
 
 pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
@@ -184,11 +186,12 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
             native::write_text(&format!("{text}\n"), false);
             Ok::<_, rquickjs::Error>(())
         };
-        "table"(1) => |ctx: Ctx<'js>, Rest(args)| print_values(&ctx, vec![argument(&ctx, &args, 0)], print_options(&ctx, false)?);
+        "table"(1) => super::table::console_table;
         "assert"(1) => |ctx: Ctx<'js>, Rest(args)| {
             if !argument(&ctx, &args, 0).get::<Coerced<bool>>()?.0 {
-                let prefix = rquickjs::String::from_str(ctx.clone(), "Assertion failed")?.into_value();
-                let values = std::iter::once(prefix).chain(args.into_iter().skip(1)).collect();
+                let mut values = args.into_iter().skip(1).collect::<Vec<_>>();
+                let prefix = if values.first().is_some_and(Value::is_string) { "Assertion failed:" } else { "Assertion failed" };
+                values.insert(0, rquickjs::String::from_str(ctx.clone(), prefix)?.into_value());
                 print_values(&ctx, values, print_options(&ctx, false)?)?;
             }
             Ok::<_, rquickjs::Error>(())
@@ -208,4 +211,23 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
         "groupEnd"(0) => || ();
     }
     internals.prop("outputConsole", Property::from(console))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_registers_a_label_until_time_end() {
+        crate::engine::Engine::new().unwrap().context().with(|ctx| {
+            let internals = msh(&ctx);
+            let console: Object = internals.get("outputConsole").unwrap();
+            let timers: Object = internals.get("consoleTimers").unwrap();
+            let result: Value = call(&console, "time", ("trial",)).unwrap();
+            assert!(result.is_undefined());
+            assert!(call::<bool>(&timers, "has", ("trial",)).unwrap());
+            call::<()>(&console, "timeEnd", ("trial",)).unwrap();
+            assert!(!call::<bool>(&timers, "has", ("trial",)).unwrap());
+        });
+    }
 }

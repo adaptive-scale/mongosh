@@ -9,6 +9,7 @@ use super::{argument, call, js_whitespace};
 use crate::{engine::msh, help, native};
 
 mod console;
+mod table;
 
 fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")

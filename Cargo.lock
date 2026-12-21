@@ -1632,6 +1632,7 @@ dependencies = [
  "rustyline",
  "security-framework",
  "tokio",
+ "unicode-width",
  "webpki-roots",
  "writeable",
 ]

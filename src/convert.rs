@@ -19,7 +19,7 @@ use rquickjs::{
 
 use crate::{
     bson_bindings::{binary, constructor, long, object_id_from_bytes, timestamp},
-    js::Intrinsics,
+    js::{stack::StackBudget, Intrinsics},
 };
 
 mod encode;
@@ -51,7 +51,9 @@ impl<'js> Conv<'js> {
 
     /// Keep field order and repeated keys after UTF-16 names normalize to UTF-8.
     pub fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
-        encode::Encoder::new(self).document(value, 0)
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        encode::Encoder::new(self).document(value)
     }
 
     pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
@@ -65,8 +67,10 @@ impl<'js> Conv<'js> {
     }
 
     pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
         encode::Encoder::new(self)
-            .value(value, 0)?
+            .value(value)?
             .unwrap_or(RawBson::Null)
             .try_into()
             .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))

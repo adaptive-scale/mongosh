@@ -61,7 +61,14 @@ pub(crate) struct DocumentSequence {
 impl TryFrom<Command> for Message {
     type Error = Error;
 
-    fn try_from(command: Command) -> Result<Self> {
+    fn try_from(mut command: Command) -> Result<Self> {
+        // On an empty runCommand, the session field is the first wire field
+        // and therefore the name MongoDB reports in CommandNotFound.
+        if command.body.is_empty() {
+            if let Some(lsid) = command.lsid.take() {
+                command.body.append("lsid", crate::bson_compat::serialize_to_raw_document_buf(&lsid)?);
+            }
+        }
         let document_payload = crate::bson_compat::serialize_to_raw_document_buf(&command)?;
         #[cfg(any(
             feature = "zstd-compression",

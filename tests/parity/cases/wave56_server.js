@@ -213,6 +213,10 @@ try {
     try {
         session.advanceOperationTime();
         print("advanced", session.getOperationTime() ?? null);
+        session.advanceOperationTime(Timestamp({t: 1, i: 1}));
+        try { session.advanceOperationTime(); }
+        catch (error) { print("after timestamp", error.name); }
+        print("operation time", session.getOperationTime().t);
     } catch (error) {
         print(error.name);
     }
@@ -311,6 +315,9 @@ try {
             print(label, error.name, error.code ?? null);
         }
     }
+    const c = session.getDatabase(d.getName()).recovery;
+    session.withTransaction(() => c.insertOne({_id: 1}).acknowledged);
+    print("stored after recovery", c.countDocuments());
 } finally {
     void session.endSession();
 }

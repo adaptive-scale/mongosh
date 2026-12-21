@@ -143,6 +143,9 @@ pub(crate) fn session_advance<'js>(
     let conv = Conv::new(ctx)?;
     match field {
         SessionTime::Operation => {
+            if time.is_undefined() && with_session(ctx, handle, |session| Ok(session.operation_time().is_none()))? {
+                return Ok(());
+            }
             let ts = timestamp(ctx, &conv, time)?.ok_or_else(|| {
                 let message = if time.is_undefined() {
                     "Cannot read properties of undefined (reading 'greaterThan')"

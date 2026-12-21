@@ -1,30 +1,26 @@
 const c = db.getSiblingDB("__DB__").deep;
-const root = {};
-let node = root;
-for (let depth = 0; depth < 500; depth++) {
-  node.child = {};
-  node = node.child;
+for (const limit of [179, 180, 500]) {
+  let root = {};
+  for (let depth = 0; depth < limit; depth++) root = {child: root};
+  try {
+    print(limit, c.insertOne({_id: limit, root}).acknowledged);
+  } catch (error) {
+    print(limit, error.name, error.code);
+  }
 }
-try {
-  print("inserted", c.insertOne({_id: 1, root}).acknowledged);
-} catch (error) {
-  print(error.name);
-}
-print("stored", c.countDocuments());
+print("stored", c.find({}, {_id: 1}).toArray().map(doc => doc._id));
 ###
 const c = db.getSiblingDB("__DB__").mixed;
-const root = {};
-let node = root;
-for (let depth = 0; depth < 300; depth++) {
-  node.children = [{}, {depth}];
-  node = node.children[0];
+for (const limit of [89, 90, 300]) {
+  let root = {};
+  for (let depth = 0; depth < limit; depth++) root = {children: [root, {depth}]};
+  try {
+    print(limit, c.insertOne({_id: limit, root}).acknowledged);
+  } catch (error) {
+    print(limit, error.name, error.code);
+  }
 }
-try {
-  print("inserted", c.insertOne({_id: 1, root}).acknowledged);
-} catch (error) {
-  print(error.name);
-}
-print("stored", c.countDocuments());
+print("stored", c.find({}, {_id: 1}).toArray().map(doc => doc._id));
 ###
 const c = db.getSiblingDB("__DB__").large;
 const numbers = Array.from({length: 20000}, (_, index) => index % 97);

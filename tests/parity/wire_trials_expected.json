@@ -1,4 +1,5 @@
 {
+  "empty-command": [[0, "MongoServerError 59 no such command: 'lsid'\nstats TypeError\ninsert MongoServerError 15\nping 1\n", "", ["lsid", "insert"]]],
   "empty-first": [[0, "ids [5]\nping 1\n", "", [["find", null, false], ["getmore", 777, false]]]],
   "early-close": [[0, "ids [1]\nping 1\n", "", [["find", null, false]]]],
   "different-namespace": [[0, "ids [1,2,3]\nping 1\n", "", [["find", null, false], ["getmore", 777, false]]]],

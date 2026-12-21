@@ -31,10 +31,6 @@ trial_cli:27  --awsSecretAccessKey is unimplemented
 trial_cli:28  --awsSessionToken is unimplemented
 trial_cli:29  --sspiHostnameCanonicalization is unimplemented
 trial_cli:30  --sspiRealmOverride is unimplemented
-trial_inspect:1  console.table prints ordinary inspected objects instead of a table
-trial_inspect:2  console.assert omits the colon before the failure message
-trial_inspect:3  console.countReset returns a boolean instead of undefined
-trial_inspect:4  console.time returns an object instead of undefined
 
 # Supplementary compatibility trials on MongoDB 8.0.32.
 trial_surface:5   BSON prototypes omit shell metadata
@@ -48,10 +44,7 @@ trial_surface:13  Node web globals are absent
 trial_surface:14  hostname, pwd and cd are exposed in eval mode
 trial_surface:15  console.groupCollapsed and console.dirxml are absent
 trial_surface:19  config.defaults is absent
-trial_limits:1  depth validation throws BSONError before the document reaches the server
-trial_limits:2  depth validation of mixed arrays and objects throws BSONError locally
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
-trial_server_gaps:7  Collection.stats ignores an invalid scale argument
 trial_uri:12     the bundled Snappy and Zstandard codecs work where the reference package reports missing optional modules
 
 # Waves 2 and 3
@@ -79,10 +72,8 @@ wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
 wave56_surface:3  config argument validation and snippet availability differ
 wave56_surface:4  help is a named function with apply and has no nested title
-wave56_server:12 advanceOperationTime rejects a missing argument
 wave56_server:13 convertShardKeyToHashed returns undefined
 wave56_server:16 change-stream modifiers lack help
-wave56_server:19 empty commands and invalid withTransaction callbacks use different error classes
 wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 terminal:17     Enter keeps paging after completion navigation, and Escape then Ctrl-C cannot restore the prompt

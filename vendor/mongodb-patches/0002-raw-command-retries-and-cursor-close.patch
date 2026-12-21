@@ -122,6 +122,26 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
          let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
          let client = self.db.client();
          client
+diff --git a/src/cmap/conn/wire/message.rs b/src/cmap/conn/wire/message.rs
+index 067243ce9cdf6adcb69d7ae554055adca4f01373..036d0adba8cb01b2b674579a34a18c6993c7bedd 100644
+--- a/src/cmap/conn/wire/message.rs
++++ b/src/cmap/conn/wire/message.rs
+@@ -61,7 +61,14 @@ pub(crate) struct DocumentSequence {
+ impl TryFrom<Command> for Message {
+     type Error = Error;
+ 
+-    fn try_from(command: Command) -> Result<Self> {
++    fn try_from(mut command: Command) -> Result<Self> {
++        // On an empty runCommand, the session field is the first wire field
++        // and therefore the name MongoDB reports in CommandNotFound.
++        if command.body.is_empty() {
++            if let Some(lsid) = command.lsid.take() {
++                command.body.append("lsid", crate::bson_compat::serialize_to_raw_document_buf(&lsid)?);
++            }
++        }
+         let document_payload = crate::bson_compat::serialize_to_raw_document_buf(&command)?;
+         #[cfg(any(
+             feature = "zstd-compression",
 diff --git a/src/coll.rs b/src/coll.rs
 index 8c7a9d9c1cf4a2b5ae2dfa18bb55ef842ee8a86e..2365ae4c68b71c55f46a4bdcd1d23ba600f0f31d 100644
 --- a/src/coll.rs
@@ -226,7 +246,7 @@ index 1bcddbf9b22e676d50d4af2245509994b53c1a55..5e0afd674ea7b73e337d5ad00417bb6a
          &self.state.info.address
      }
 diff --git a/src/operation/run_command.rs b/src/operation/run_command.rs
-index 3156c373a484902095642637d5148a409527af49..5098ca0be9ec83e298f1f1340df420967a00382e 100644
+index 3156c373a484902095642637d5148a409527af49..b36c876894942aaaeb56067e2bc061868ee76f81 100644
 --- a/src/operation/run_command.rs
 +++ b/src/operation/run_command.rs
 @@ -5,8 +5,8 @@ use crate::{
@@ -278,23 +298,25 @@ index 3156c373a484902095642637d5148a409527af49..5098ca0be9ec83e298f1f1340df42096
      fn command_name(&self) -> Option<&CStr> {
          self.command
              .into_iter()
-@@ -53,13 +74,14 @@ impl BaseOperation for RunCommand<'_> {
+@@ -53,13 +74,11 @@ impl BaseOperation for RunCommand<'_> {
      // that should fail loudly if accidentally passed to the server.
      const NAME: &'static CStr = cstr!("$genericRunCommand");
  
 -    fn build(&mut self, _description: &StreamDescription) -> Result<Command> {
+-        if self.command_name().is_none() {
+-            return Err(Error::invalid_argument(
+-                "an empty document cannot be passed to a run_command operation",
+-            ));
 +    fn build(&mut self, description: &StreamDescription) -> Result<Command> {
-         if self.command_name().is_none() {
-             return Err(Error::invalid_argument(
-                 "an empty document cannot be passed to a run_command operation",
-             ));
++        if !self.command.is_empty() && self.command_name().is_none() {
++            return Err(Error::invalid_argument("invalid BSON document passed to a run_command operation"));
          }
- 
+-
 +        self.retryable_write &= description.supports_retryable_writes();
          Ok(Command::from_operation(self, self.command.clone()))
      }
  
-@@ -92,15 +114,40 @@ impl BaseOperation for RunCommand<'_> {
+@@ -92,15 +111,40 @@ impl BaseOperation for RunCommand<'_> {
      }
  
      fn supports_sessions(&self) -> bool {
@@ -303,9 +325,10 @@ index 3156c373a484902095642637d5148a409527af49..5098ca0be9ec83e298f1f1340df42096
              .map(|command_name| {
                  !SESSIONS_UNSUPPORTED_COMMANDS.contains(command_name.to_lowercase().as_str())
              })
-             .unwrap_or(false)
-     }
- 
+-            .unwrap_or(false)
++            .unwrap_or_else(|| self.command.is_empty())
++    }
++
 +    fn retryability(&self, options: &ClientOptions) -> Retryability {
 +        if self.retryable_write {
 +            Retryability::Write
@@ -325,8 +348,8 @@ index 3156c373a484902095642637d5148a409527af49..5098ca0be9ec83e298f1f1340df42096
 +            error.add_label(RETRYABLE_WRITE_ERROR);
 +        }
 +        Err(error)
-+    }
-+
+     }
+ 
      fn is_backpressure_retryable(&self, options: &ClientOptions) -> bool {
 -        options.retry_reads != Some(false) && options.retry_writes != Some(false)
 +        if self.retryable_read {

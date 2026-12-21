@@ -1,8 +1,15 @@
 console.table([{name: "one", value: 1}, {name: "two", value: 2}]);
+console.table([{name: "前🧋", extra: true}, {value: 2}], ["value", "name", "missing"]);
+console.table([, "sparse", {count: null}]);
+console.table(new Map([["key", {value: 2}]]));
+try { console.table([{name: "one"}], "name"); }
+catch (error) { print(error.name, error.code); }
 ###
 console.assert(true, "hidden");
 console.assert(false, "trial assertion");
 console.assert(false);
+console.assert(false, 123, {value: 1});
+console.assert(false, "%s = %d", "n", 2);
 ###
 console.count("trial");
 console.count("trial");

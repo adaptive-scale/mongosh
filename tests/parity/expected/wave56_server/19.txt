@@ -1,3 +1,4 @@
 command MongoServerError 59
 transaction MongoshInvalidInputError COMMON-10001
+stored after recovery 1
 [exit 0]

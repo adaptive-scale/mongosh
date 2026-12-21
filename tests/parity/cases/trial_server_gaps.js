@@ -89,9 +89,11 @@ for (const [label, tags, hedge] of [
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertOne({_id: 1});
-try {
-  const result = c.stats("bad scale");
-  print("ok", result.ok, "count", result.count);
-} catch (error) {
-  print(error.name, String(error.code));
+for (const options of ["bad scale", null, false, undefined, 2, {scale: 2}]) {
+  try {
+    const result = c.stats(options);
+    print("scale", result.scaleFactor, "count", result.count);
+  } catch (error) {
+    print(error.name, error.message);
+  }
 }

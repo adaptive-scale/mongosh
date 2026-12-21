@@ -149,7 +149,15 @@ pub(in crate::collection) fn stats<'js>(
     let ctx = collection.ctx();
     let options = if options.is_number() {
         object!(ctx; "scale" => options)
+    } else if options.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'indexDetailsKey')"));
     } else {
+        if !options.is_undefined() && !options.is_object() {
+            let kind = typeof_name(&options);
+            let string: rquickjs::Function = ctx.globals().get("String")?;
+            let value: String = string.call((options,))?;
+            return Err(Exception::throw_type(ctx, &format!("Cannot create property 'scale' on {kind} '{value}'")));
+        }
         assign(ctx, (Object::new(ctx.clone())?, options))?
     };
     let key: Value = options.get("indexDetailsKey")?;
