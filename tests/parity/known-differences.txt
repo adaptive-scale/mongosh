@@ -125,7 +125,6 @@ trial_server_gaps:6  malformed read preference hedge settings are accepted
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
 trial_more_cli:1  --locale is unimplemented
 trial_more_cli:2  --verbose is unimplemented
-secondary_trial:1  transactions on connections with secondary read preference fail to write to the primary
 mongos_supplement:1  Mongo and session bulkWrite fail at different stages on mongos
 terminal:1  unbracketed multiline paste loses lines
 terminal:2  tab completion does not complete JavaScript members

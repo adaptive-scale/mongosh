@@ -109,7 +109,7 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
             pick(ctx, options.clone(), &["bypassDocumentValidation", "comment"])?,
         ),
     )?;
-    single_write_error(&run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?)?;
+    single_write_error(&run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?)?;
     construct(
         ctx,
         "InsertOneResult",
@@ -164,7 +164,7 @@ fn update<'js>(
         let verbosity = explain_verbosity_value(explain)?;
         return run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false);
     }
-    let reply: Object = run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?;
+    let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     single_write_error(&reply)?;
     let upserted: Value = reply.get("upserted")?;
     let count = upserted.as_array().map_or(0, Array::len);
@@ -252,7 +252,7 @@ fn delete<'js>(
             pick(ctx, options.clone(), &["let", "comment", "maxTimeMS"])?,
         ),
     )?;
-    let reply: Object = run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?;
+    let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     single_write_error(&reply)?;
     construct(
         ctx,
@@ -381,7 +381,7 @@ fn modify<'js>(
         command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
     }
     let value: Value =
-        run::<Object>(&collection, call(&collection, "_withWriteConcern", (command, options))?, false)?.get("value")?;
+        run_write::<Object>(&collection, call(&collection, "_withWriteConcern", (command, options))?)?.get("value")?;
     Ok(if value.is_undefined() { Value::new_null(ctx.clone()) } else { value })
 }
 

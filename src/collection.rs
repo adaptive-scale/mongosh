@@ -122,6 +122,18 @@ fn run<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>, read
     }
 }
 
+fn run_write<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>) -> Result<T> {
+    if call::<bool>(&database(collection)?, "_inTransaction", ())? {
+        let ctx = collection.ctx();
+        // The driver otherwise inherits the transaction's read preference for
+        // raw commands, even when the shell is executing a collection write.
+        let options = object!(ctx; "readPreference" => object!(ctx; "mode" => "primary"));
+        call(collection, "_run", (command, options))
+    } else {
+        run(collection, command, false)
+    }
+}
+
 fn run_method<'js>(
     This(collection): This<Object<'js>>,
     command: Value<'js>,

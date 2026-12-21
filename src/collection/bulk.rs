@@ -193,7 +193,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
         if !concern.is_undefined() {
             command.set("writeConcern", concern.clone())?;
         }
-        let reply: Object = run(collection, command, false)?;
+        let reply: Object = run_write(collection, command)?;
         counts.record(&batch, &reply)?;
         let errors: Value = reply.get("writeErrors")?;
         if let Some(errors) = errors.as_array() {
