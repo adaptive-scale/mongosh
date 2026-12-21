@@ -88,7 +88,6 @@ wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
 wave56_surface:3  config argument validation and snippet availability differ
 wave56_surface:4  help is a named function with apply and has no nested title
-wave56_server:1  insertOne ignores the session option and the write persists after abort
 wave56_server:2  an unpaired surrogate in a BSON field name makes the stored document unreadable
 wave56_server:3  find ignores the explain option and returns a cursor
 wave56_server:4  explained legacy writes omit ordered from the command

@@ -10,7 +10,7 @@ try {
     try {
         print("per-operation insert", d.c.insertOne({_id: 2}, {session}).acknowledged);
     } catch (error) {
-        print("per-operation insert", error.name);
+        print("per-operation insert", error.name, error.message);
     }
     print("outside before abort", d.c.countDocuments({_id: 2}));
     void session.abortTransaction();
@@ -18,6 +18,20 @@ try {
 } finally {
     void session.endSession();
 }
+for (const [label, options] of [
+    ["undefined", {session: undefined}],
+    ["null", {session: null}],
+    ["false", {session: false}],
+    ["inherited", Object.create({session})],
+    ["non-enumerable", Object.defineProperty({}, "session", {value: session})],
+]) {
+    try {
+        print(label, d.c.insertOne({_id: label}, options).acknowledged);
+    } catch (error) {
+        print(label, error.name, error.message);
+    }
+}
+print("stored", d.c.find().sort({_id: 1}).toArray().map(doc => doc._id));
 ###
 // Field names with an unpaired surrogate must remain readable after storage.
 const c = db.getSiblingDB("__DB__").c;

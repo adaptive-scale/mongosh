@@ -1,3 +1,5 @@
+use rquickjs::Atom;
+
 use super::*;
 
 pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
@@ -127,6 +129,17 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
     let ctx = collection.ctx();
     required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
     let doc = copy_with_id(doc)?;
+    if let Some(options) = options.as_object() {
+        // A shell session must come from the collection's database. Silently
+        // dropping a session option could send this insert outside its transaction.
+        let session = Atom::from_str(ctx.clone(), "session")?;
+        for key in options.keys::<Atom>() {
+            let key = key?;
+            if key == session && !crate::js::nullish(&options.get(key)?) {
+                return Err(Exception::throw_type(ctx, "o?.inTransaction is not a function"));
+            }
+        }
+    }
     let command = assign(
         ctx,
         (
