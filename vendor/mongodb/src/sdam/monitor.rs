@@ -176,6 +176,10 @@ impl Monitor {
                     HelloResult::Err(e)
                 }
             }
+            HelloResult::Cancelled { ref reason } if reason.is_shutting_down() => {
+                tokio::time::sleep(self.client_options.min_heartbeat_frequency()).await;
+                self.perform_hello().await
+            }
             other => other,
         };
 

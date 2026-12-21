@@ -1,9 +1,13 @@
 mod command;
 pub(crate) mod pooled;
+mod socket_timeout;
 mod stream_description;
 pub(crate) mod wire;
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use derive_where::derive_where;
 use serde::Serialize;
@@ -56,7 +60,7 @@ pub struct ConnectionInfo {
 #[derive_where(Debug)]
 pub(crate) struct Connection {
     /// The stream this connection reads from and writes to.
-    stream: BufStream<AsyncStream>,
+    stream: BufStream<socket_timeout::SocketStream>,
 
     /// The cached stream description from the connection's handshake.
     pub(crate) stream_description: Option<StreamDescription>,
@@ -111,7 +115,7 @@ impl Connection {
         time_created: Instant,
     ) -> Self {
         Self {
-            stream: BufStream::new(stream),
+            stream: BufStream::new(socket_timeout::SocketStream::new(stream)),
             stream_description: None,
             address,
             id,
@@ -132,7 +136,10 @@ impl Connection {
 
     pub(crate) fn take(&mut self) -> Self {
         Self {
-            stream: std::mem::replace(&mut self.stream, BufStream::new(AsyncStream::Null)),
+            stream: std::mem::replace(
+                &mut self.stream,
+                BufStream::new(socket_timeout::SocketStream::new(AsyncStream::Null)),
+            ),
             stream_description: self.stream_description.take(),
             address: self.address.clone(),
             id: self.id,
@@ -149,6 +156,10 @@ impl Connection {
             ))]
             compressor: self.compressor.clone(),
         }
+    }
+
+    pub(crate) fn set_socket_timeout(&mut self, timeout: Option<Duration>) {
+        self.stream.get_mut().timeout = timeout;
     }
 
     pub(crate) fn address(&self) -> &ServerAddress {
@@ -218,6 +229,15 @@ impl Connection {
                 "attempted to send a new message to {} but moreToCome bit was set",
                 Redact(self.address())
             )));
+        }
+
+        #[cfg(any(
+            feature = "zstd-compression",
+            feature = "zlib-compression",
+            feature = "snappy-compression"
+        ))]
+        if let Some(compressor) = self.compressor.as_ref().filter(|_| message.should_compress) {
+            compressor.check_available()?;
         }
 
         self.command_executing = true;

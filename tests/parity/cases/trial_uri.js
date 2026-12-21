@@ -114,15 +114,22 @@ const mongo = new Mongo(address + "?" + options.join("&"));
 print("ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
 mongo.close();
 ###
+// Negotiate ordered compressor lists against the fixture server, which advertises all three codecs.
 const uri = db.getMongo().getURI();
-for (const [id, compressor] of [[1, "zlib"], [2, "snappy"], [3, "zstd"]]) {
-  try {
-    const mongo = new Mongo(uri + (uri.includes("?") ? "&" : "?") + "compressors=" + compressor);
-    const c = mongo.getDB("__DB__").compressed;
-    print(compressor, c.insertOne({_id: id, text: compressor.repeat(1024)}).acknowledged, c.findOne({_id: id}).text.length);
-    mongo.close();
-  } catch (error) {
-    print(compressor, error.name);
-  }
+for (const [id, compressors] of [
+    [1, "zlib"], [2, "snappy"], [3, "zstd"], [4, "zlib,snappy"], [5, "snappy,zlib"],
+    [6, "none"], [7, "none,zlib"], [8, "ZLIB"], [9, "bogus"], [10, ""],
+]) {
+    const label = compressors || "(empty)";
+    let mongo;
+    try {
+        mongo = new Mongo(uri + (uri.includes("?") ? "&" : "?") + "compressors=" + compressors);
+        const c = mongo.getDB("__DB__").compressed;
+        print(label, c.insertOne({_id: id, text: "data".repeat(1024)}).acknowledged, c.findOne({_id: id}).text.length);
+    } catch (error) {
+        print(label, mongo ? "operation" : "constructor", error.name, error.dependencyName ?? null);
+    } finally {
+        if (mongo) mongo.close();
+    }
 }
 print("stored ids", db.getSiblingDB("__DB__").compressed.find().sort({_id: 1}).toArray().map(doc => doc._id));

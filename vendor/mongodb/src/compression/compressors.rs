@@ -30,6 +30,9 @@ pub enum Compressor {
     /// for more information.
     #[cfg(feature = "snappy-compression")]
     Snappy,
+    /// A recognized compressor whose optional implementation is absent.
+    #[doc(hidden)]
+    Unavailable { name: &'static str, id: u8 },
 }
 
 impl Compressor {
@@ -41,6 +44,7 @@ impl Compressor {
             Compressor::Zlib { .. } => "zlib",
             #[cfg(feature = "snappy-compression")]
             Compressor::Snappy => "snappy",
+            Compressor::Unavailable { name, .. } => name,
         }
     }
 
@@ -52,6 +56,14 @@ impl Compressor {
             Self::Zlib { .. } => super::ZLIB_COMPRESSOR_ID,
             #[cfg(feature = "snappy-compression")]
             Self::Snappy => super::SNAPPY_COMPRESSOR_ID,
+            Self::Unavailable { id, .. } => *id,
+        }
+    }
+
+    pub(crate) fn check_available(&self) -> Result<()> {
+        match self {
+            Self::Unavailable { name, .. } => Err(ErrorKind::MissingCompressor { name }.into()),
+            _ => Ok(()),
         }
     }
 
@@ -113,23 +125,23 @@ impl FromStr for Compressor {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self> {
-        match s.to_lowercase().as_str() {
+        match s {
             #[cfg(feature = "zstd-compression")]
             "zstd" => Ok(Self::Zstd { level: None }),
             #[cfg(feature = "zlib-compression")]
             "zlib" => Ok(Self::Zlib { level: None }),
             #[cfg(feature = "snappy-compression")]
             "snappy" => Ok(Self::Snappy),
-            other if other == "zstd" || other == "zlib" || other == "snappy" => {
-                Err(ErrorKind::InvalidArgument {
-                    message: format!(
-                        "Enable the {other}-compression feature flag to use {other} compression"
-                    ),
-                }
-                .into())
-            }
+            #[cfg(not(feature = "snappy-compression"))]
+            "snappy" => Ok(Self::Unavailable { name: "snappy", id: 1 }),
+            #[cfg(not(feature = "zlib-compression"))]
+            "zlib" => Ok(Self::Unavailable { name: "zlib", id: 2 }),
+            #[cfg(not(feature = "zstd-compression"))]
+            "zstd" => Ok(Self::Unavailable { name: "zstd", id: 3 }),
             other => Err(ErrorKind::InvalidArgument {
-                message: format!("Unsupported compressor: {other}"),
+                message: format!(
+                    "{other} is not a valid compression mechanism. Must be one of: none,snappy,zlib,zstd."
+                ),
             }
             .into()),
         }

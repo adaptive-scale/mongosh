@@ -1,9 +1,14 @@
 'mongodb://127.0.0.1:__PORT__/parity_wave56_socket?directConnection=true&socketTimeoutMS=700' __AUTH__ --quiet --eval '
-    db.c.insertOne({_id: 1});
+    db.c.replaceOne({_id: 1}, {_id: 1}, {upsert: true});
     try {
         print("slow query", db.c.find({$where: "sleep(3000); return true"}).toArray().length);
     } catch (error) {
         print("slow query", error.name);
     }
     print("ping after timeout", db.runCommand({ping: 1}).ok);
+    try {
+        db.c.find({$where: "sleep(3000); return true"}, {}, {maxTimeMS: 100}).toArray();
+    } catch (error) {
+        print("server time limit", error.name, error.code);
+    }
 '

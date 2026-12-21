@@ -21,30 +21,41 @@ for (const [label, mode, data, id] of [
     print("stored", d.c.countDocuments({_id: id}));
 }
 ###
-// Verify the original shutdown error and subsequent selection on the same connection.
+// A shutdown reply clears the pool, and the next command must recover on the same connection.
 const d = db.getSiblingDB("__DB__".replace("/", "_"));
 const admin = d.getSiblingDB("admin");
-d.c.insertOne({_id: 1});
-admin.runCommand({
-    configureFailPoint: "failCommand", mode: {times: 1},
-    data: {failCommands: ["insert"], errorCode: 11600},
-});
-function outcome(label, fn) {
-    try {
-        print(label, fn());
-    } catch (error) {
-        print(label, error.name, error.code ?? null, (error.errorLabels ?? []).sort(),
-            error.message.includes("RawDocumentBuf"));
-    }
-}
+const host = d.getMongo().getURI().match(/^mongodb:\/\/(?:[^/]*@)?([^/?]+)/)[1];
+// Use polling on both shells so the fixture does not depend on the phase of a streaming heartbeat.
+const uri = "mongodb://" + host + "/?directConnection=true&serverSelectionTimeoutMS=2000"
+    + "&serverMonitoringMode=poll&heartbeatFrequencyMS=500";
+const retryMongo = new Mongo(uri + "&retryWrites=true");
+const noRetryMongo = new Mongo(uri + "&retryWrites=false");
+d.createCollection("c");
+d.setProfilingLevel(2);
 try {
-    outcome("insert", () => d.c.insertOne({_id: 2}).acknowledged);
-    outcome("next ping", () => d.runCommand({ping: 1}).ok);
-} finally {
-    try {
-        void admin.runCommand({configureFailPoint: "failCommand", mode: "off"});
-    } catch (error) {
-        // The one-shot failpoint disarms once consumed, even if selection is still stale here.
-        if (error.name !== "MongoServerSelectionError") throw error;
+    for (const [target, retry, id] of [[retryMongo.getDB(d.getName()), true, 1], [noRetryMongo.getDB(d.getName()), false, 2]]) {
+        const comment = retry ? "shutdown retry" : "shutdown no retry";
+        const before = admin.runCommand({
+            configureFailPoint: "failCommand", mode: {times: 1},
+            data: {failCommands: ["insert"], errorCode: 11600},
+        }).count;
+        try {
+            print(comment, target.c.insertOne({_id: id}, {comment}).acknowledged);
+        } catch (error) {
+            print(comment, error.name, error.code, error.errorLabels.sort(), error.message.includes("RawDocumentBuf"));
+        }
+        print("next ping", target.runCommand({ping: 1}).ok);
+        const after = admin.runCommand({configureFailPoint: "failCommand", mode: "off"}).count;
+        print("failed attempts", Number(after) - Number(before));
+        print("stored", target.c.countDocuments({_id: id}));
+        if (retry) {
+            const profile = d.system.profile.findOne({"command.comment": comment, ninserted: 1});
+            print("retry wire", !!profile?.command.lsid, profile?.command.txnNumber instanceof Long);
+        }
     }
+} finally {
+    void admin.runCommand({configureFailPoint: "failCommand", mode: "off"});
+    retryMongo.close();
+    noRetryMongo.close();
+    void d.setProfilingLevel(0);
 }

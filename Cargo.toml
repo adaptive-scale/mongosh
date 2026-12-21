@@ -26,7 +26,7 @@ oxc_allocator = "0.90"
 oxc_parser = { version = "0.90", default-features = false }
 oxc_semantic = "0.90"
 oxc_span = "0.90"
-mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "cert-key-password"] }
+mongodb = { version = "3.9", features = ["zlib-compression", "cert-key-password"] }
 rquickjs = { version = "0.14", features = ["properties"] }
 # Preserve unread terminal input between readline calls on Unix.
 rustyline = { version = "18", features = ["buffer-redux"] }

@@ -1,3 +1,4 @@
 slow query MongoNetworkTimeoutError
 ping after timeout 1
+server time limit MongoServerError 50
 [exit 0]

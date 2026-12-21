@@ -684,7 +684,12 @@ impl TopologyWorker {
                 is_load_balanced || self.mark_server_as_unknown(address, error.clone()).await;
 
             if updated && (error.is_shutting_down() || handshake.wire_version().unwrap_or(0) < 8) {
-                server.pool.clear(error, handshake.service_id()).await;
+                server.pool.clear(error.clone(), handshake.service_id()).await;
+            }
+            // An awaitable hello can otherwise leave a server unavailable
+            // until the regular heartbeat completes, even after a pool clear.
+            if updated && !is_load_balanced && error.is_shutting_down() {
+                server.monitor_manager.cancel_in_progress_check(error);
             }
             server.monitor_manager.request_immediate_check();
 

@@ -30,6 +30,18 @@ For eligible shell writes, the operation also adds the Node driver's
 read-only aggregation into the driver's retry loop. It uses `retryReads`
 independently of `retryWrites`.
 
+## Socket inactivity, shutdown recovery, and compression
+
+`socketTimeoutMS` times out stalled reads and writes on authenticated application
+connections. Pool handshakes and topology monitoring keep their own timeouts.
+When a shutdown reply clears a server's pool, the monitor restarts its awaitable
+hello promptly so a retry can reselect the server. Selection errors retain a
+recorded shutdown command error as their cause.
+
+Compressor negotiation follows URI order and includes recognized optional codecs
+even when their implementation is absent. A regular command reports a missing
+codec only when the server negotiated it. The shell's default build includes zlib.
+
 ## Explicit shell cursor close and handshake OS fields
 
 The shell's explicit raw-cursor close awaits `killCursors` on the server
@@ -53,6 +65,9 @@ for submitted updates, and session cluster and snapshot times update separately.
 | Supply the shell's library-backed TLS configuration | `src/client/options.rs`, `src/runtime/tls_rustls.rs` | `tests/tls/run.sh` plus the TLS unit tests |
 | Retry eligible collection writes and attach the server error label | `src/action/run_command.rs`, `src/operation/run_command.rs` | `failpoint/wave4_retry` and `failpoint/wave_audit` transcripts |
 | Retry eligible cursor reads using the driver's read policy | `src/action/run_command.rs`, `src/operation/run_command.rs` | `failpoint/retry_reads` on a disposable replica set with test commands enabled |
+| Time out application socket inactivity and preserve independent command limits | `src/cmap/conn/socket_timeout.rs`, `src/cmap/establish.rs` | `wave56_cli` socket timeout transcript |
+| Reselect promptly after a shutdown reply clears the pool | `src/sdam/monitor.rs`, `src/sdam/topology.rs`, `src/client/executor.rs` | `failpoint/wave_audit` on a disposable replica set with test commands enabled |
+| Negotiate compressors in URI order and report an unavailable codec on first use | `src/compression/compressors.rs`, `src/cmap/establish/handshake.rs` | `trial_uri` against a server offering snappy, zlib, and zstd |
 | Await explicit cursor close on the original server and session | `src/cursor/raw_batch.rs` | `aggregation_wire`, `wave4_wire`, and the cursor cases in `tests/parity/wire_trials.py` |
 | Preserve shell OS metadata and the handshake size limit | `src/cmap/establish/handshake.rs` | Inspect `hello.client.os` in a local wire capture and exercise authenticated topology setup with `tests/parity/replica_trials.py` |
 | Keep topology and session times monotonic | `src/client/executor.rs`, `src/sdam/topology.rs`, `src/sdam/description/topology.rs` | Replica-set causal sessions, transactions, and failover |

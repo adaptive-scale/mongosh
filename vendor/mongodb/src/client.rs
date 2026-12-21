@@ -583,6 +583,12 @@ impl Client {
                             }
                             .into();
 
+                            let error = if let Some(source) = state.description.shutdown_selection_error() {
+                                error.with_source(source)
+                            } else {
+                                error
+                            };
+
                             #[cfg(feature = "tracing-unstable")]
                             event_emitter.emit_failed_event(&state.description, &error);
 

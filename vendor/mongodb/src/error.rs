@@ -547,6 +547,7 @@ impl Error {
             | ErrorKind::ConnectionPoolCleared { .. }
             | ErrorKind::InvalidResponse { .. }
             | ErrorKind::ServerSelection { .. }
+            | ErrorKind::MissingCompressor { .. }
             | ErrorKind::SessionsNotSupported
             | ErrorKind::InvalidTlsConfig { .. }
             | ErrorKind::Transaction { .. }
@@ -717,6 +718,11 @@ pub enum ErrorKind {
     #[non_exhaustive]
     ServerSelection { message: String },
 
+    /// The server negotiated a compressor whose implementation is unavailable.
+    #[error("Optional compressor {name} is unavailable")]
+    #[non_exhaustive]
+    MissingCompressor { name: &'static str },
+
     /// The Client does not support sessions.
     #[error("Attempted to start a session on a deployment that does not support sessions")]
     SessionsNotSupported,
@@ -805,6 +811,7 @@ impl ErrorKind {
             ErrorKind::ConnectionPoolCleared { .. } => "ConnectionPoolCleared",
             ErrorKind::InvalidResponse { .. } => "InvalidResponse",
             ErrorKind::ServerSelection { .. } => "ServerSelection",
+            ErrorKind::MissingCompressor { .. } => "MissingCompressor",
             ErrorKind::SessionsNotSupported => "SessionsNotSupported",
             ErrorKind::InvalidTlsConfig { .. } => "InvalidTlsConfig",
             ErrorKind::Write(..) => "Write",

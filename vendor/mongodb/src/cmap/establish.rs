@@ -41,6 +41,7 @@ pub(crate) struct ConnectionEstablisher {
     tls_config: Option<TlsConfig>,
 
     connect_timeout: Duration,
+    socket_timeout: Option<Duration>,
 
     proxy: Option<Socks5Proxy>,
 
@@ -52,6 +53,7 @@ pub(crate) struct EstablisherOptions {
     handshake_options: HandshakerOptions,
     tls_options: Option<TlsOptions>,
     connect_timeout: Duration,
+    socket_timeout: Option<Duration>,
     #[allow(unused)]
     proxy: Option<Socks5Proxy>,
     #[cfg(test)]
@@ -64,6 +66,7 @@ impl From<&TopologySpec> for EstablisherOptions {
             handshake_options: HandshakerOptions::from(spec),
             tls_options: spec.options.tls_options(),
             connect_timeout: spec.options.connect_timeout(),
+            socket_timeout: spec.options.socket_timeout.filter(|duration| !duration.is_zero()),
             #[cfg(test)]
             test_patch_reply: None,
             #[cfg(feature = "socks5-proxy")]
@@ -96,6 +99,7 @@ impl ConnectionEstablisher {
             handshaker,
             tls_config,
             connect_timeout: options.connect_timeout,
+            socket_timeout: options.socket_timeout,
             #[cfg(test)]
             test_patch_reply: options.test_patch_reply,
             #[cfg(feature = "socks5-proxy")]
@@ -175,6 +179,7 @@ impl ConnectionEstablisher {
             }
         })?;
 
+        connection.set_socket_timeout(self.socket_timeout);
         Ok(connection)
     }
 

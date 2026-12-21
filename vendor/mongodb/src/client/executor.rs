@@ -551,7 +551,8 @@ impl Client {
                         }
                     }
 
-                    self.inner
+                    let topology_changed = self
+                        .inner
                         .topology
                         .updater()
                         .handle_application_error(
@@ -560,6 +561,10 @@ impl Client {
                             HandshakePhase::after_completion(&connection),
                         )
                         .await;
+
+                    if topology_changed && error.is_shutting_down() {
+                        error.add_label("ResetPool");
+                    }
 
                     drop(connection);
                     let server_address = server.address.clone();

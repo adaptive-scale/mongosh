@@ -531,6 +531,11 @@ pub struct ClientOptions {
     /// The default value is 10 seconds.
     pub connect_timeout: Option<Duration>,
 
+    /// Maximum inactivity during reads and writes on an established application socket.
+    /// A zero duration disables the timer.
+    #[serde(skip)]
+    pub socket_timeout: Option<Duration>,
+
     /// The credential to use for authenticating connections made by this client.
     pub credential: Option<Credential>,
 
@@ -1060,10 +1065,6 @@ pub struct ConnectionString {
     /// Amount of time spent attempting to send or receive on a socket before timing out; note that
     /// this only applies to application operations, not server discovery and monitoring.
     #[serde(serialize_with = "serde_util::serialize_duration_option_as_int_millis")]
-    #[deprecated(
-        since = "3.5.0",
-        note = "the Rust driver does not support socketTimeoutMS"
-    )]
     pub socket_timeout: Option<Duration>,
 
     /// Default read preference for the client.
@@ -2512,14 +2513,14 @@ impl ConnectionString {
                 feature = "snappy-compression"
             ))]
             "compressors" => {
-                let mut compressors: Option<Vec<Compressor>> = None;
-                for compressor in value.split(',') {
-                    let compressor = Compressor::from_str(compressor)?;
-                    compressors
-                        .get_or_insert_with(Default::default)
-                        .push(compressor);
+                let mut compressors: Vec<Compressor> = Vec::new();
+                for name in value.split(',').filter(|name| *name != "none") {
+                    let compressor = Compressor::from_str(name)?;
+                    if !compressors.iter().any(|entry| entry.name() == compressor.name()) {
+                        compressors.push(compressor);
+                    }
                 }
-                self.compressors = compressors;
+                self.compressors = Some(compressors);
             }
             k @ "connecttimeoutms" => {
                 self.connect_timeout = Some(Duration::from_millis(get_duration!(value, k)));

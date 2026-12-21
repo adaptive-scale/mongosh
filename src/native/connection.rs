@@ -56,6 +56,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             conv.document_to_js(&document)
         })
         .transpose()?;
+    let uses_compression = options.compressors.as_ref().is_some_and(|compressors| !compressors.is_empty());
     let client = {
         let _guard = runtime().enter();
         Client::with_options(options)
@@ -67,7 +68,14 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     // Authenticate before publishing a handle. A failed constructor or login
     // must not change the shell's current connection or retain an unused pool.
     let admin = client.database("admin");
-    if let Err(error) = drive(ctx, &conv, async { admin.run_command(bson::doc! { "ping": 1 }).await }) {
+    // A hello command is never compressed. Authenticate before publishing
+    // the client, while deferring optional-codec errors to the first operation.
+    let probe = if uses_compression {
+        bson::doc! { "hello": 1 }
+    } else {
+        bson::doc! { "ping": 1 }
+    };
+    if let Err(error) = drive(ctx, &conv, async { admin.run_command(probe).await }) {
         shutdown_client(client);
         return Err(error);
     }
@@ -121,7 +129,7 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriO
     let (mut uri, tls_options) = crate::tls::take_uri_options(uri)
         .map_err(|message| crate::errors::raise(ctx, "MongoInvalidArgumentError", (message,)))?;
     if let Ok(mut conn) = crate::connection_string::ConnString::parse(&uri) {
-        for key in ["appName", "writeConcern"] {
+        for key in ["appName", "writeConcern", "compressors"] {
             if conn.get(key) == Some("") {
                 let message = format!("URI option \"{key}\" cannot be specified with no value");
                 return Err(crate::errors::raise(ctx, "MongoAPIError", (message,)));
@@ -156,7 +164,10 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
     let conn = crate::connection_string::ConnString::parse(uri).ok();
     let option = |name| conn.as_ref().and_then(|conn| conn.get(name)).map(crate::connection_string::percent_decode);
     let mut class = "MongoParseError";
-    let text = if let Some(address) =
+    let text = if message.contains(" is not a valid compression mechanism. Must be one of: ") {
+        class = "MongoInvalidArgumentError";
+        message.clone()
+    } else if let Some(address) =
         message.strip_prefix("invalid server address ").and_then(|message| message.split_once(": the port"))
     {
         class = "MongoRuntimeError";

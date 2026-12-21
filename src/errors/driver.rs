@@ -56,11 +56,18 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
                 authentication_error(ctx, authentication_message(&kind.to_string()))?
             }
         }
-        ErrorKind::ServerSelection { .. } => match describe_selection_failure(&kind.to_string()) {
-            SelectionFailure::Authentication(reason) => authentication_error(ctx, reason)?,
-            SelectionFailure::Network(reason) => construct(ctx, "MongoNetworkError", (reason,))?,
-            SelectionFailure::Other(reason) => construct(ctx, "MongoServerSelectionError", (reason,))?,
-        },
+        ErrorKind::ServerSelection { .. } => selection_error(ctx, error)?,
+        ErrorKind::MissingCompressor { name, .. } => {
+            let module = if *name == "zstd" { "@mongodb-js/zstd" } else { name };
+            let message =
+                format!("Optional module `{module}` not found. Please install it to enable {name} compression");
+            let object = construct(ctx, "MongoMissingDependencyError", (message,))?;
+            object.set("dependencyName", *name)?;
+            object
+        }
+        ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+            construct(ctx, "MongoNetworkTimeoutError", (error.to_string(),))?
+        }
         ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => {
             construct(ctx, "MongoNetworkError", (clean_driver_text(&kind.to_string()),))?
         }
@@ -81,6 +88,22 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
         add_error_label(This(translated.clone()), label)?;
     }
     Ok(translated)
+}
+
+fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js>> {
+    let source = error.source().and_then(|source| {
+        source.downcast_ref::<MongoError>().or_else(|| source.downcast_ref::<Box<MongoError>>().map(Box::as_ref))
+    });
+    if let Some(ErrorKind::Command(command)) = source.map(|source| source.kind.as_ref()) {
+        let translated = construct(ctx, "MongoServerSelectionError", (command.message.as_str(),))?;
+        translated.set("code", command.code)?;
+        return Ok(translated);
+    }
+    match describe_selection_failure(&error.kind.to_string()) {
+        SelectionFailure::Authentication(reason) => authentication_error(ctx, reason),
+        SelectionFailure::Network(reason) => construct(ctx, "MongoNetworkError", (reason,)),
+        SelectionFailure::Other(reason) => construct(ctx, "MongoServerSelectionError", (reason,)),
+    }
 }
 
 fn server_response(error: &MongoError) -> Option<Document> {

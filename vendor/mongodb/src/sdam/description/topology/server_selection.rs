@@ -107,6 +107,16 @@ impl TopologyDescription {
         }
     }
 
+    pub(crate) fn shutdown_selection_error(&self) -> Option<crate::error::Error> {
+        let mut servers = self.servers.values();
+        let server = servers.next()?;
+        if servers.next().is_some() {
+            return None;
+        }
+        let error = server.reply.as_ref().err()?;
+        error.is_shutting_down().then(|| error.clone())
+    }
+
     pub(crate) fn has_available_servers(&self) -> bool {
         self.servers.values().any(|server| server.is_available())
     }

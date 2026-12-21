@@ -1,5 +1,12 @@
 zlib true 4096
-snappy MongoMissingDependencyError
-zstd MongoMissingDependencyError
-stored ids [ 1 ]
+snappy operation MongoMissingDependencyError snappy
+zstd operation MongoMissingDependencyError zstd
+zlib,snappy true 4096
+snappy,zlib operation MongoMissingDependencyError snappy
+none true 4096
+none,zlib true 4096
+ZLIB constructor MongoInvalidArgumentError null
+bogus constructor MongoInvalidArgumentError null
+(empty) constructor MongoAPIError null
+stored ids [ 1, 4, 6, 7 ]
 [exit 0]
