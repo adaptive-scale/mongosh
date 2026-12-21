@@ -104,10 +104,7 @@ fn write_concern<'js>(
     if let Ok(detail) = result.get_document("writeConcernError") {
         response.extend(detail.clone());
     }
-    let translated =
-        construct(ctx, "MongoWriteConcernError", (concern.message.as_str(), conv.document_to_js(&response)?))?;
-    translated.set("result", conv.document_to_js(&result)?)?;
-    Ok(translated)
+    super::write_concern(ctx, concern.message.as_str(), conv.document_to_js(&response)?, conv.document_to_js(&result)?)
 }
 
 pub(crate) fn tls_setup_error(ctx: &Ctx<'_>, message: &str) -> rquickjs::Error {

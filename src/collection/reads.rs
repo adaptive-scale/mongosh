@@ -92,20 +92,47 @@ fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'j
     crate::cursor::finish_aggregation(cursor, explain)
 }
 
-pub(super) fn count_command<'js>(
+pub(super) enum QueryCommand<'js> {
+    Count,
+    Distinct(Value<'js>),
+}
+
+/// Explainable forwards its own option set without the normal read helper's
+/// validation and preliminary filter walk.
+pub(super) fn query_command<'js>(
     collection: &Object<'js>,
+    kind: QueryCommand<'js>,
     query: Value<'js>,
     options: Value<'js>,
+    mode: super::CommandMode,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    crate::convert::prepare_query(&query)?;
-    assign(
-        ctx,
-        (
+    if mode == super::CommandMode::Execute {
+        crate::convert::prepare_query(&query)?;
+    }
+    let (command, fields): (_, &[_]) = match kind {
+        QueryCommand::Count => (
             object!(ctx; "count" => name(collection)?, "query" => or_object(ctx, query)?),
-            read_options(ctx, options, &["limit", "skip", "hint", "maxTimeMS", "collation", "readConcern", "comment"])?,
+            match mode {
+                super::CommandMode::Execute => {
+                    &["limit", "skip", "hint", "maxTimeMS", "collation", "readConcern", "comment"]
+                }
+                super::CommandMode::Explain => &["limit", "skip", "hint", "maxTimeMS", "collation"],
+            },
         ),
-    )
+        QueryCommand::Distinct(field) => (
+            object!(ctx; "distinct" => name(collection)?, "key" => field, "query" => or_object(ctx, query)?),
+            match mode {
+                super::CommandMode::Execute => &["collation", "maxTimeMS", "comment", "readConcern", "hint"],
+                super::CommandMode::Explain => &["collation", "maxTimeMS"],
+            },
+        ),
+    };
+    let options = match mode {
+        super::CommandMode::Execute => read_options(ctx, options, fields)?,
+        super::CommandMode::Explain => pick(ctx, options, fields)?,
+    };
+    assign(ctx, (command, options))
 }
 
 fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
@@ -115,7 +142,12 @@ fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: V
         ("Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",),
     )?;
     reject_operation_session(&options)?;
-    run::<Object>(&collection, count_command(&collection, query, options)?, true)?.get("n")
+    run::<Object>(
+        &collection,
+        query_command(&collection, QueryCommand::Count, query, options, CommandMode::Execute)?,
+        true,
+    )?
+    .get("n")
 }
 
 fn count_documents<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<f64> {
@@ -163,23 +195,6 @@ fn estimated_count<'js>(This(collection): This<Object<'js>>, options: Value<'js>
     run::<Object>(&collection, command, true)?.get("n")
 }
 
-pub(super) fn distinct_command<'js>(
-    collection: &Object<'js>,
-    field: Value<'js>,
-    query: Value<'js>,
-    options: Value<'js>,
-) -> Result<Object<'js>> {
-    let ctx = collection.ctx();
-    crate::convert::prepare_query(&query)?;
-    assign(
-        ctx,
-        (
-            object!(ctx; "distinct" => name(collection)?, "key" => field, "query" => or_object(ctx, query)?),
-            read_options(ctx, options, &["collation", "maxTimeMS", "comment", "readConcern", "hint"])?,
-        ),
-    )
-}
-
 fn distinct<'js>(
     This(collection): This<Object<'js>>,
     field: Value<'js>,
@@ -189,7 +204,7 @@ fn distinct<'js>(
     let ctx = collection.ctx();
     reject_operation_session(&options)?;
     let explain: Value = get(&options, "explain")?;
-    let command = distinct_command(&collection, field, query, options)?;
+    let command = query_command(&collection, QueryCommand::Distinct(field), query, options, CommandMode::Execute)?;
     if !crate::js::nullish(&explain) {
         let verbosity = command_explain_verbosity(explain)?;
         return run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), true);

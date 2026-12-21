@@ -45,9 +45,7 @@ fn single_write_error(reply: &Object<'_>) -> Result<()> {
     let concern: Value = reply.get("writeConcernError")?;
     if truthy(&concern)? {
         let details = assign(ctx, (Object::new(ctx.clone())?, reply.clone(), concern.clone()))?;
-        let error =
-            crate::errors::construct(ctx, "MongoWriteConcernError", (get::<Value>(&concern, "errmsg")?, details))?;
-        error.set("result", reply.clone())?;
+        let error = crate::errors::write_concern(ctx, get::<Value>(&concern, "errmsg")?, details, reply.clone())?;
         return Err(ctx.throw(error.into_value()));
     }
     Ok(())
@@ -292,6 +290,33 @@ pub(super) fn delete_statement<'js>(filter: Value<'js>, options: Value<'js>, lim
     assign(&ctx, (statement, options))
 }
 
+fn delete_command<'js>(
+    collection: &Object<'js>,
+    filter: Value<'js>,
+    options: Value<'js>,
+    limit: Value<'js>,
+    mode: CommandMode,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    if mode == CommandMode::Execute {
+        crate::convert::prepare_query(&filter)?;
+    }
+    let statement = delete_statement(filter, options.clone(), limit)?;
+    let name = name(collection)?;
+    let deletes = array(ctx, [statement])?;
+    let ordered = match mode {
+        CommandMode::Execute => true,
+        CommandMode::Explain => get::<Value>(&options, "ordered")?.as_bool() != Some(false),
+    };
+    assign(
+        ctx,
+        (
+            object!(ctx; "delete" => name, "deletes" => deletes, "ordered" => ordered),
+            pick(ctx, options, &["let", "comment", "maxTimeMS"])?,
+        ),
+    )
+}
+
 fn delete<'js>(
     This(collection): This<Object<'js>>,
     filter: Value<'js>,
@@ -299,15 +324,7 @@ fn delete<'js>(
     limit: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    crate::convert::prepare_query(&filter)?;
-    let statement = delete_statement(filter, options.clone(), limit)?;
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "delete" => name(&collection)?, "deletes" => array(ctx, [statement])?, "ordered" => true),
-            pick(ctx, options.clone(), &["let", "comment", "maxTimeMS"])?,
-        ),
-    )?;
+    let command = delete_command(&collection, filter, options.clone(), limit, CommandMode::Execute)?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     single_write_error(&reply)?;
     construct(
@@ -327,14 +344,7 @@ fn explain_delete<'js>(
     let explain: Value = get(&options, "explain")?;
     let show_plan = truthy(&explain)?;
     let verbosity = command_explain_verbosity(explain)?;
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "delete" => name(&collection)?, "deletes" => array(ctx, [delete_statement(filter, options.clone(), limit)?])?,
-            "ordered" => get::<Value>(&options, "ordered")?.as_bool() != Some(false)),
-            pick(ctx, options, &["let", "comment", "maxTimeMS"])?,
-        ),
-    )?;
+    let command = delete_command(&collection, filter, options, limit, CommandMode::Explain)?;
     let plan: Object = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
     if show_plan {
         Ok(plan)
@@ -404,11 +414,11 @@ fn modify_command<'js>(
     query: Value<'js>,
     body: Object<'js>,
     options: Value<'js>,
-    explained: bool,
+    mode: CommandMode,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     crate::convert::prepare_query(&query)?;
-    let fields: &[&str] = if explained {
+    let fields: &[&str] = if mode == CommandMode::Explain {
         &["sort", "upsert", "arrayFilters", "collation", "hint", "let"]
     } else {
         &[
@@ -423,29 +433,21 @@ fn modify_command<'js>(
             "comment",
         ]
     };
-    let options = pick(ctx, options, fields)?;
-    omit_empty_hint(&options)?;
-    if !crate::cursor::read_command_option("collation", &options.get("collation")?) {
-        options.remove("collation")?;
+    let wire_options = pick(ctx, options.clone(), fields)?;
+    omit_empty_hint(&wire_options)?;
+    if !crate::cursor::read_command_option("collation", &wire_options.get("collation")?) {
+        wire_options.remove("collation")?;
     }
-    assign(ctx, (object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?), body, options))
-}
-
-fn modify<'js>(
-    This(collection): This<Object<'js>>,
-    query: Value<'js>,
-    body: Value<'js>,
-    options: Value<'js>,
-) -> Result<Value<'js>> {
-    let ctx = collection.ctx();
-    let command = modify_command(&collection, query, body.get()?, options.clone(), false)?;
-    for key in ["remove", "upsert", "new"] {
-        if command.get::<_, Value>(key)?.is_undefined() {
-            command.set(key, false)?;
-        }
+    let command = assign(
+        ctx,
+        (object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?), body, wire_options),
+    )?;
+    // Explain historically appends the flags after fields and sort.
+    if mode == CommandMode::Execute {
+        set_modify_flags(&command)?;
     }
     let mut fields: Value = get(&options, "projection")?;
-    if fields.is_undefined() {
+    if fields.is_undefined() && mode == CommandMode::Execute {
         fields = get(&options, "fields")?;
     }
     if !fields.is_undefined() {
@@ -455,6 +457,29 @@ fn modify<'js>(
     if !sort.is_undefined() {
         command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
     }
+    if mode == CommandMode::Explain {
+        set_modify_flags(&command)?;
+    }
+    Ok(command)
+}
+
+fn set_modify_flags(command: &Object<'_>) -> Result<()> {
+    for key in ["remove", "upsert", "new"] {
+        if command.get::<_, Value>(key)?.is_undefined() {
+            command.set(key, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn modify<'js>(
+    This(collection): This<Object<'js>>,
+    query: Value<'js>,
+    body: Value<'js>,
+    options: Value<'js>,
+) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    let command = modify_command(&collection, query, body.get()?, options.clone(), CommandMode::Execute)?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options))?)?;
     single_write_error(&reply)?;
     let value: Value = reply.get("value")?;
@@ -471,20 +496,7 @@ fn explain_modify<'js>(
     let explain: Value = get(&options, "explain")?;
     let show_plan = truthy(&explain)?;
     let verbosity = command_explain_verbosity(explain)?;
-    let command = modify_command(&collection, query, body.get()?, options.clone(), true)?;
-    let fields: Value = get(&options, "projection")?;
-    if !fields.is_undefined() {
-        command.set("fields", fields)?;
-    }
-    let sort: Value = command.get("sort")?;
-    if !sort.is_undefined() {
-        command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
-    }
-    for key in ["remove", "upsert", "new"] {
-        if command.get::<_, Value>(key)?.is_undefined() {
-            command.set(key, false)?;
-        }
-    }
+    let command = modify_command(&collection, query, body.get()?, options, CommandMode::Explain)?;
     let plan = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
     if show_plan {
         Ok(plan)

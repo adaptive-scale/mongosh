@@ -59,14 +59,8 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
 }
 
 fn count<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
-    let ctx = explain.ctx();
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "count" => name(&owner(&explain)?)?, "query" => or_object(ctx, query)?),
-            pick(ctx, options, &["limit", "skip", "hint", "maxTimeMS", "collation"])?,
-        ),
-    )?;
+    let command =
+        reads::query_command(&owner(&explain)?, reads::QueryCommand::Count, query, options, CommandMode::Explain)?;
     call(&explain, "_explain", (command,))
 }
 
@@ -76,13 +70,12 @@ fn distinct<'js>(
     query: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
-    let ctx = explain.ctx();
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "distinct" => name(&owner(&explain)?)?, "key" => key, "query" => or_object(ctx, query)?),
-            pick(ctx, options, &["collation", "maxTimeMS"])?,
-        ),
+    let command = reads::query_command(
+        &owner(&explain)?,
+        reads::QueryCommand::Distinct(key),
+        query,
+        options,
+        CommandMode::Explain,
     )?;
     call(&explain, "_explain", (command,))
 }

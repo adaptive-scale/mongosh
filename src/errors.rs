@@ -114,6 +114,24 @@ fn add_error_label<'js>(This(error): This<Object<'js>>, label: Value<'js>) -> Re
     labels.get::<_, Function>("add")?.call((This(labels), label))
 }
 
+pub(crate) fn write_concern<'js>(
+    ctx: &Ctx<'js>,
+    message: impl rquickjs::IntoJs<'js>,
+    response: impl rquickjs::IntoJs<'js>,
+    result: impl rquickjs::IntoJs<'js>,
+) -> Result<Object<'js>> {
+    let error = construct(ctx, "MongoWriteConcernError", (message, response))?;
+    error.set("result", result)?;
+    Ok(error)
+}
+
+/// Test a server code name on a caught JavaScript value. Other thrown values
+/// have no server code and must follow the caller's ordinary error path.
+pub(crate) fn has_code_name(value: &Value<'_>, expected: &str) -> Result<bool> {
+    let Some(error) = value.as_object() else { return Ok(false) };
+    Ok(error.get::<_, Option<String>>("codeName")?.as_deref() == Some(expected))
+}
+
 pub fn construct<'js>(ctx: &Ctx<'js>, name: &str, args: impl rquickjs::function::IntoArgs<'js>) -> Result<Object<'js>> {
     let errors: Object = msh(ctx).get("errors")?;
     errors.get::<_, Constructor>(name)?.construct(args)

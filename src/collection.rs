@@ -24,6 +24,12 @@ macro_rules! positional {
     };
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommandMode {
+    Execute,
+    Explain,
+}
+
 mod admin;
 mod bulk;
 mod explain;

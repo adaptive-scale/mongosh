@@ -40,12 +40,9 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     match aggregate() {
         Err(Error::Exception) => {
             let error = ctx.catch();
-            if let Some(object) = error.as_object() {
-                let code: Option<String> = object.get("codeName")?;
-                if code.as_deref() == Some("FailedToParse") {
-                    current.remove("truncateOps")?;
-                    return aggregate();
-                }
+            if crate::errors::has_code_name(&error, "FailedToParse")? {
+                current.remove("truncateOps")?;
+                return aggregate();
             }
             Err(ctx.throw(error))
         }
