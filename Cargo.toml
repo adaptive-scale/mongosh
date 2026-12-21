@@ -54,6 +54,7 @@ fips = ["rustls/fips"]
 # See vendor/mongodb/MONGO_SH_PATCHES.md.
 [patch.crates-io]
 mongodb = { path = "vendor/mongodb" }
+rustyline = { path = "vendor/rustyline" }
 
 [profile.release]
 opt-level = 3

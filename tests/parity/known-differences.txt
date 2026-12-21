@@ -87,13 +87,11 @@ trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
 trial_more_cli:1  --locale is unimplemented
 trial_more_cli:2  --verbose is unimplemented
-terminal:2  tab completion does not complete JavaScript members
 terminal:4  password prompt suppresses echo without displaying asterisks
 terminal:9  result-display error headlines emit a raw NUL byte
 terminal:10  --quiet=false suppresses the startup banner
 terminal:13  dash script errors display the relative filename
 terminal:14  resizing the terminal does not redraw the prompt
-terminal:15  Ctrl-C cannot dismiss a paged database completion list
 
 # Waves 2 and 3
 mongos_wave:1  a rejected split without an error code loses the server diagnostic

@@ -103,7 +103,9 @@ def bracketed_paste(terminal):
 
 def complete(terminal):
     terminal.send(b"Object.construc\t")
-    return terminal.read(rb"Object\.constructor", seconds=2)[1]
+    terminal.expect(rb"Object\.constructor", seconds=2)
+    terminal.send(b" === Function\n")
+    return terminal.read(rb"[\r\n]true[\r\n]")[1]
 
 
 def interrupt(terminal):
@@ -190,6 +192,7 @@ def history_recall(terminal):
 
 
 def completion_pager(terminal):
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 80, 0, 0))
     terminal.send(b"db.")
     terminal.expect(rb"db\.")
     terminal.send(b"\t")
@@ -199,9 +202,9 @@ def completion_pager(terminal):
         terminal.send(b"\t")
         _, paged = terminal.read(rb"--More--", seconds=2)
     if not paged:
-        return True
+        raise RuntimeError("completion list did not open a pager")
     terminal.send(b"\x03")
-    _, prompt = terminal.read(rb"(?:^|[\r\n])[^\r\n]*> $", seconds=2)
+    _, prompt = terminal.read(rb"(?:^|[\r\n])[^\r\n]*> \r?$", seconds=2)
     if not prompt:
         return False
     terminal.send(b"print(43)\n")

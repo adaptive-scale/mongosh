@@ -291,15 +291,17 @@ fn property_names(mut object: Object<'_>) -> Result<BTreeSet<String>> {
     let ctx = object.ctx().clone();
     let global = ctx.globals();
     let object_proto: Object = global.get::<_, Object>("Object")?.get("prototype")?;
-    let fn_proto: Object = global.get::<_, Object>("Function")?.get("prototype")?;
     let object_class: Object = global.get("Object")?;
     let mut names = BTreeSet::new();
-    while object != object_proto && object != fn_proto {
+    loop {
         for key in object.own_keys::<String>(Filter::new().string()) {
             let key = key?;
-            if key != "constructor" && !key.starts_with('_') && identifier(&key) {
+            if !key.starts_with('_') && identifier(&key) {
                 names.insert(key);
             }
+        }
+        if object == object_proto {
+            break;
         }
         let Some(parent) = call::<Option<Object>>(&object_class, "getPrototypeOf", (object,))? else { break };
         object = parent;
