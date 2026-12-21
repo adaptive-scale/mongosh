@@ -78,7 +78,6 @@ wave4_async:1  cursor.map leaves async transform results unresolved
 wave4_async:2  cursor.forEach returns a Promise before async callbacks finish
 wave4_async:3  an unhandled rejection at the end of eval exits successfully
 wave4_async:6  AbortController and AbortSignal are absent
-wave4_bulk:1  unordered collection bulk writes update before processing later inserts
 wave4_bulk:2  unordered collection bulk writes report original instead of batch-local upsert indices
 wave4_bulk:3  insertOne sends unknown write concern fields to the server
 wave4_conversion:1  an enumerable query getter is read only once

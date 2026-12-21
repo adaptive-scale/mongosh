@@ -70,9 +70,19 @@ struct Batch<'a, 'js> {
     bytes: f64,
 }
 
+impl Batch<'_, '_> {
+    fn new(kind: Kind) -> Self {
+        Self { kind, ops: Vec::new(), bytes: 0.0 }
+    }
+
+    fn can_fit(&self, kind: Kind, bytes: f64) -> bool {
+        self.kind == kind && self.ops.len() < MAX_WRITE_BATCH_SIZE && self.bytes + bytes <= MAX_BATCH_BYTES
+    }
+}
+
 fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -> Result<Vec<Batch<'a, 'js>>> {
     let mut batches: Vec<Batch<'a, 'js>> = Vec::new();
-    let mut open = [None; 3];
+    let mut open: [Option<Batch<'a, 'js>>; 3] = Default::default();
     for op in ops {
         let ctx = op.payload.ctx();
         let size = if ops.len() <= 1 {
@@ -85,25 +95,24 @@ fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -> Result<Ve
             };
             crate::native::bson_size(ctx, &payload)?
         };
-        let index = if ordered { batches.len().checked_sub(1) } else { open[op.kind.index()] };
-        let index = match index {
-            Some(i)
-                if batches[i].kind == op.kind
-                    && batches[i].ops.len() < MAX_WRITE_BATCH_SIZE
-                    && batches[i].bytes + size <= MAX_BATCH_BYTES =>
-            {
-                i
+        let batch = if ordered {
+            if !batches.last().is_some_and(|batch| batch.can_fit(op.kind, size)) {
+                batches.push(Batch::new(op.kind));
             }
-            _ => {
-                let index = batches.len();
-                batches.push(Batch { kind: op.kind, ops: Vec::new(), bytes: 0.0 });
-                open[op.kind.index()] = Some(index);
-                index
+            batches.last_mut().expect("a batch was selected")
+        } else {
+            let slot = &mut open[op.kind.index()];
+            if slot.as_ref().is_some_and(|batch| !batch.can_fit(op.kind, size)) {
+                batches.extend(slot.take());
             }
+            slot.get_or_insert_with(|| Batch::new(op.kind))
         };
-        batches[index].ops.push(op);
-        batches[index].bytes += size;
+        batch.ops.push(op);
+        batch.bytes += size;
     }
+    // Full batches have already been queued. Flush the remaining unordered
+    // batches in insert, update, delete order.
+    batches.extend(open.into_iter().flatten());
     Ok(batches)
 }
 
