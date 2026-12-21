@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{FuncArg, IntoJsFunc, Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, callback_value, object, truthy};
@@ -15,6 +15,7 @@ mod change_stream;
 mod find;
 mod iterator;
 mod lifecycle;
+mod request;
 
 use batch::new as open_batch;
 use lifecycle::Lifecycle;
@@ -35,6 +36,38 @@ fn error_code(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
 fn set_defined<'js>(object: &Object<'js>, key: &str, value: Value<'js>) -> Result<()> {
     if !value.is_undefined() {
         object.set(key, value)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) -> Result<Value<'js>> {
+    if truthy(&explain)? {
+        return call(&cursor, "explain", (explain,));
+    }
+    if call::<bool>(&cursor, "_hasWriteStage", ())? {
+        call::<Value>(&cursor, "hasNext", ())?;
+    }
+    msh(cursor.ctx()).set("currentCursor", cursor.clone())?;
+    Ok(cursor.into_value())
+}
+
+pub(crate) fn watch_arguments<'js>(
+    ctx: &Ctx<'js>,
+    pipeline: Value<'js>,
+    options: Value<'js>,
+) -> Result<(Array<'js>, Value<'js>)> {
+    if let Some(array) = pipeline.as_array() {
+        Ok((array.clone(), options))
+    } else {
+        Ok((Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline }))
+    }
+}
+
+pub(crate) fn start_change_stream(cursor: &Object<'_>, publish: bool) -> Result<()> {
+    let batch: Object = call(cursor, "_cursor", ())?;
+    call::<()>(&batch, "start", ())?;
+    if publish {
+        msh(cursor.ctx()).set("currentCursor", cursor.clone())?;
     }
     Ok(())
 }
@@ -274,8 +307,7 @@ fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn format_nested(This(cursor): This<Object<'_>>) -> Result<String> {
-    let symbols: Object = msh(cursor.ctx()).get("symbols")?;
-    let kind = cursor.get::<_, Coerced<String>>(symbols.get::<_, Symbol>("shellApiType")?)?.0;
+    let kind = cursor.get::<_, Coerced<String>>(crate::js::ShellSymbol::ApiType.get(cursor.ctx())?)?.0;
     Ok(format!("[{kind}]"))
 }
 
@@ -445,12 +477,12 @@ fn remaining(This(cursor): This<Object<'_>>) -> Result<usize> {
 
 fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
-    let symbols: Object = internals.get("symbols")?;
+
     let proto = Object::new(ctx.clone())?;
     let display = Function::new(ctx.clone(), |This(cursor): This<Object<'js>>| call::<Value>(&cursor, "_it", ()))?;
-    proto.prop(symbols.get::<_, Symbol>("asPrintable")?, Property::from(display).writable().configurable())?;
+    proto.prop(crate::js::ShellSymbol::Printable.get(ctx)?, Property::from(display).writable().configurable())?;
     proto.prop(
-        symbols.get::<_, Symbol>("inspectCustom")?,
+        crate::js::ShellSymbol::Inspect.get(ctx)?,
         Property::from(Function::new(ctx.clone(), format_nested)?).writable().configurable(),
     )?;
 

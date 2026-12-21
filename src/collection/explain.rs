@@ -147,7 +147,7 @@ fn explained<'js>(This(cursor): This<Object<'js>>) -> Result<Value<'js>> {
 }
 
 fn as_printable<'js>(ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
-    msh(ctx).get::<_, Object>("symbols")?.get("asPrintable")
+    crate::js::ShellSymbol::Printable.get(ctx)
 }
 
 fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {

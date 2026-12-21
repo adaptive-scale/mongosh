@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, strict_equal, typeof_name};
@@ -363,9 +363,9 @@ fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;

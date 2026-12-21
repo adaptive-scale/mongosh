@@ -33,11 +33,29 @@ pub(crate) fn parameters(query: &str) -> impl Iterator<Item = Parameter<'_>> {
     })
 }
 
-pub(crate) fn decoded_query_values(uri: &str, name: &str) -> Vec<String> {
-    parameters(split_query(uri).1.unwrap_or(""))
-        .filter(|pair| pair.name.eq_ignore_ascii_case(name))
-        .map(|pair| percent_decode(&pair.value.replace('+', " ")))
-        .collect()
+#[derive(Default)]
+pub(crate) struct ReadOptions {
+    pub preference: Vec<String>,
+    pub tags: Vec<String>,
+    pub max_staleness: Vec<String>,
+    pub concern: Vec<String>,
+}
+
+impl ReadOptions {
+    pub(crate) fn from_uri(uri: &str) -> Self {
+        let mut options = Self::default();
+        for pair in parameters(split_query(uri).1.unwrap_or("")) {
+            let values = match pair.name.to_ascii_lowercase().as_str() {
+                "readpreference" => &mut options.preference,
+                "readpreferencetags" => &mut options.tags,
+                "maxstalenessseconds" => &mut options.max_staleness,
+                "readconcernlevel" => &mut options.concern,
+                _ => continue,
+            };
+            values.push(percent_decode(&pair.value.replace('+', " ")));
+        }
+        options
+    }
 }
 
 pub(crate) fn percent_encode(input: &str) -> String {

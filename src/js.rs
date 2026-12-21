@@ -3,8 +3,56 @@
 use rquickjs::{
     function::{Flat, IntoArgs, IntoJsFunc, This},
     object::Property,
-    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Value,
+    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
 };
+
+#[derive(Clone, Copy)]
+pub(crate) enum ShellSymbol {
+    Printable,
+    ApiType,
+    Inspect,
+}
+
+impl ShellSymbol {
+    pub(crate) fn get<'js>(self, ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
+        let name = match self {
+            Self::Printable => "asPrintable",
+            Self::ApiType => "shellApiType",
+            Self::Inspect => "inspectCustom",
+        };
+        crate::engine::msh(ctx).get::<_, Object>("symbols")?.get(name)
+    }
+}
+
+/// Captured engine intrinsics for operations that must survive replacement of
+/// globals by user scripts.
+pub(crate) struct Intrinsics<'js>(Object<'js>);
+
+impl<'js> Intrinsics<'js> {
+    pub(crate) fn get(ctx: &Ctx<'js>) -> Result<Self> {
+        crate::engine::msh(ctx).get("intrinsics").map(Self)
+    }
+
+    pub(crate) fn date(&self) -> Result<Constructor<'js>> {
+        self.0.get("Date")
+    }
+
+    pub(crate) fn regexp(&self) -> Result<Constructor<'js>> {
+        self.0.get("RegExp")
+    }
+
+    pub(crate) fn server_regexp<T: FromJs<'js>>(&self) -> Result<T> {
+        self.0.get("serverRegExp")
+    }
+
+    pub(crate) fn map<T: FromJs<'js>>(&self) -> Result<T> {
+        self.0.get("Map")
+    }
+
+    pub(crate) fn map_entries(&self) -> Result<Function<'js>> {
+        self.0.get("mapEntries")
+    }
+}
 
 /// Build an object in property insertion order.
 macro_rules! object {

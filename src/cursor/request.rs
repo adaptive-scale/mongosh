@@ -1,0 +1,98 @@
+//! A lazy cursor command. JavaScript options are decoded at the cursor boundary.
+
+use std::time::Duration;
+
+use mongodb::options::CursorType;
+use rquickjs::{
+    class::{JsClass, Readable, Trace, Tracer},
+    Constructor, Ctx, JsLifetime, Object, Result, Value,
+};
+
+use crate::{
+    command::{self, Operation},
+    js::{call, nullish},
+    native,
+};
+
+#[derive(Clone)]
+pub(super) enum Source<'js> {
+    Find(Value<'js>),
+    Aggregate { write_stage: bool, read_preference: Option<Value<'js>> },
+    Command(Value<'js>),
+    ChangeStream(Value<'js>),
+}
+
+#[derive(Clone)]
+pub(super) struct CursorCommand<'js> {
+    owner: Object<'js>,
+    database: Object<'js>,
+    source: Source<'js>,
+    session_id: Option<native::SessionId>,
+}
+
+// The stored JS values belong to the batch's context and are all traced.
+unsafe impl<'js> JsLifetime<'js> for CursorCommand<'js> {
+    type Changed<'to> = CursorCommand<'to>;
+}
+
+impl<'js> Trace<'js> for CursorCommand<'js> {
+    fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
+        self.owner.trace(tracer);
+        self.database.trace(tracer);
+        match &self.source {
+            Source::Find(value) | Source::Command(value) | Source::ChangeStream(value) => value.trace(tracer),
+            Source::Aggregate { read_preference, .. } => read_preference.trace(tracer),
+        }
+    }
+}
+
+impl<'js> JsClass<'js> for CursorCommand<'js> {
+    const NAME: &'static str = "CursorCommand";
+    type Mutable = Readable;
+
+    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
+        Ok(None)
+    }
+}
+
+impl<'js> CursorCommand<'js> {
+    pub(super) fn new(owner: &Object<'js>, database: Object<'js>, source: Source<'js>) -> Result<Self> {
+        let session_id = call(&database, "_sessionHandle", ())?;
+        Ok(Self { owner: owner.clone(), database, source, session_id })
+    }
+
+    pub(super) fn prepare(self, mongo: &Object<'js>, name: Value<'js>) -> Result<command::Request<'js>> {
+        let session = command::Session {
+            id: self.session_id,
+            in_transaction: matches!(self.source, Source::Find(_) | Source::Aggregate { .. })
+                && call(&self.database, "_inTransaction", ())?,
+        };
+        let (operation, document, read_preference) = match self.source {
+            Source::Find(preference) => (Operation::CursorRead, call(&self.owner, "_command", ())?, Some(preference)),
+            Source::Aggregate { write_stage, read_preference } => {
+                let operation = if write_stage { Operation::WriteAggregation } else { Operation::CursorRead };
+                (operation, call(&self.owner, "_command", ())?, read_preference)
+            }
+            Source::Command(document) => (Operation::Raw, document, None),
+            Source::ChangeStream(document) => (Operation::ChangeStream, document, None),
+        };
+        command::prepare(mongo, name, document, command::Options { operation, session, read_preference })
+    }
+}
+
+pub(super) fn driver_options<'js>(options: &Object<'js>) -> Result<native::CursorOptions<'js>> {
+    let tailable = options.get::<_, Value>("tailable")?.as_bool() == Some(true);
+    let await_data = options.get::<_, Value>("awaitData")?.as_bool() == Some(true);
+    let cursor_type = tailable.then_some(if await_data { CursorType::TailableAwait } else { CursorType::Tailable });
+    let batch_size = options.get::<_, Value>("batchSize")?.as_number().filter(|n| *n > 0.0).map(|n| n as u32);
+    let max_time =
+        options.get::<_, Value>("maxTimeMS")?.as_number().filter(|n| *n > 0.0).map(|n| Duration::from_millis(n as u64));
+    let comment: Value = options.get("comment")?;
+    Ok(native::CursorOptions {
+        cursor_type,
+        batch_size,
+        max_time,
+        comment: (!nullish(&comment)).then_some(comment),
+        signal: Some(options.get("signal")?),
+    })
+}

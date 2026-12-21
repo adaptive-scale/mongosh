@@ -117,8 +117,7 @@ const COUNTS: [(&str, &str); 5] = [
 ];
 
 fn new_map<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    let intrinsics: Object = crate::engine::msh(ctx).get("intrinsics")?;
-    intrinsics.get::<_, Constructor>("Map")?.construct(())
+    crate::js::Intrinsics::get(ctx)?.map::<Constructor>()?.construct(())
 }
 
 // Unlike document sequences, arrays are part of the BSON command body. Leave

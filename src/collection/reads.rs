@@ -89,14 +89,7 @@ fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'j
     reject_operation_session(options.as_value())?;
     let explain: Value = options.get("explain")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(options, &["explain"])?)?;
-    if truthy(&explain)? {
-        return call(&cursor, "explain", (explain,));
-    }
-    if call(&cursor, "_hasWriteStage", ())? {
-        call::<Value>(&cursor, "hasNext", ())?;
-    }
-    msh(ctx).set("currentCursor", cursor.clone())?;
-    Ok(cursor.into_value())
+    crate::cursor::finish_aggregation(cursor, explain)
 }
 
 pub(super) fn count_command<'js>(

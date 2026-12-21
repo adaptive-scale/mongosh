@@ -131,8 +131,8 @@ where
 {
     let ctx = prototype.ctx();
     prototype.prop("_bsontype", Accessor::from(move || kind).configurable())?;
-    let symbols: Object = msh(ctx).get("symbols")?;
-    let custom: Symbol = symbols.get("inspectCustom")?;
+
+    let custom: Symbol = crate::js::ShellSymbol::Inspect.get(ctx)?;
     let func = Function::new(ctx.clone(), inspect)?.with_length(2)?;
     prototype.prop(custom, Property::from(func.clone()).writable().configurable())?;
     prototype.prop("inspect", Property::from(func).writable().configurable())

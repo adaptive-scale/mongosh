@@ -15,7 +15,7 @@ use rquickjs::{
 
 use crate::{
     bson_bindings::{binary, constructor, long, object_id_from_bytes, timestamp},
-    engine::msh,
+    js::Intrinsics,
 };
 
 mod encode;
@@ -34,14 +34,14 @@ pub struct Conv<'js> {
 
 impl<'js> Conv<'js> {
     pub fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
-        let intrinsics: Object = msh(ctx).get("intrinsics")?;
+        let intrinsics = Intrinsics::get(ctx)?;
         Ok(Conv {
             ctx: ctx.clone(),
-            date_ctor: intrinsics.get("Date")?,
-            regexp_ctor: intrinsics.get("RegExp")?,
-            server_regexp_ctor: intrinsics.get("serverRegExp")?,
-            map_ctor: intrinsics.get("Map")?,
-            map_entries: intrinsics.get("mapEntries")?,
+            date_ctor: intrinsics.date()?,
+            regexp_ctor: intrinsics.regexp()?,
+            server_regexp_ctor: intrinsics.server_regexp()?,
+            map_ctor: intrinsics.map()?,
+            map_entries: intrinsics.map_entries()?,
         })
     }
 

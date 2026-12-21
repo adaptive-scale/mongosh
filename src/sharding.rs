@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Opt, Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, object};
@@ -387,9 +387,9 @@ pub fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<S
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;

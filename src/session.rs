@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, callback_value, pick};
@@ -299,9 +299,9 @@ fn with_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Valu
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), |This(session): This<Object<'js>>| session.get::<_, Value>("id"))?)
             .writable()
             .configurable(),

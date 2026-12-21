@@ -142,8 +142,8 @@ fn serialize_value<'js>(
         return serialize_date(object, opts);
     }
     let regexp: Object = ctx.globals().get("RegExp")?;
-    let intrinsics: Object = msh(ctx).get("intrinsics")?;
-    if instance_of(object, &regexp)? || instance_of(object, &intrinsics.get("serverRegExp")?)? {
+    let intrinsics = crate::js::Intrinsics::get(ctx)?;
+    if instance_of(object, &regexp)? || instance_of(object, &intrinsics.server_regexp()?)? {
         let flags: String = object.get("flags")?;
         let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, flags))?;
         return call(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", (opts.clone(),));
@@ -170,8 +170,8 @@ fn serialize_value<'js>(
     check_cycle(ctx, &value, seen, &key)?;
     let out = Object::new(ctx.clone())?;
     seen.push((value.clone(), key));
-    if instance_of(object, &intrinsics.get("Map")?)? {
-        let entries: Array = intrinsics.get::<_, Function>("mapEntries")?.call((object.clone(),))?;
+    if instance_of(object, &intrinsics.map()?)? {
+        let entries: Array = intrinsics.map_entries()?.call((object.clone(),))?;
         for pair in entries.iter::<Array>() {
             let pair = pair?;
             let key: Value = pair.get(0)?;

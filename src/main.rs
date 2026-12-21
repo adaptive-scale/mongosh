@@ -33,7 +33,7 @@ mod write_batch;
 
 use std::io::{IsTerminal, Write};
 
-use rquickjs::{CatchResultExt, Ctx, Object, Value};
+use rquickjs::Object;
 
 use engine::Engine;
 
@@ -76,52 +76,6 @@ fn build_info() -> String {
         std::env::consts::OS,
         std::env::consts::ARCH,
     )
-}
-
-/// How a script (--eval, file) reports an error it did not catch.
-pub fn describe_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    errors::format::uncaught(ctx.clone(), thrown)
-        .catch(ctx)
-        .unwrap_or_else(|_| "Error: failed to format an error".to_string())
-}
-
-/// How the interactive shell reports an error thrown by a line.
-pub fn describe_error_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    errors::format::interactive(ctx.clone(), thrown)
-        .catch(ctx)
-        .unwrap_or_else(|_| "Uncaught Error: failed to format an error".to_string())
-}
-
-/// Print the result of an evaluation; returns false when there was nothing
-/// to print (the value was `undefined`).
-pub fn print_result_or_nothing<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<bool, Value<'js>> {
-    let formatted = shell::output::format_result(ctx, value).map_err(|error| engine::thrown_value(ctx, error))?;
-    match formatted {
-        Some(text) => {
-            let mut out = std::io::stdout().lock();
-            if writeln!(out, "{text}").is_err() || out.flush().is_err() {
-                std::process::exit(0);
-            }
-            Ok(true)
-        }
-        None => Ok(false),
-    }
-}
-
-/// Print the result of an evaluation; `undefined` prints nothing.
-pub fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<(), Value<'js>> {
-    print_result_or_nothing(ctx, value).map(|_| ())
-}
-
-fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
-    if json {
-        // --json reports errors as Extended JSON on stdout.
-        let text = errors::format::json(ctx.clone(), thrown).catch(ctx).unwrap_or_default();
-        println!("{text}");
-    } else {
-        eprintln!("{}", describe_error(ctx, thrown));
-    }
-    1
 }
 
 fn run(cli: cli::Cli) -> i32 {
@@ -225,11 +179,11 @@ fn run(cli: cli::Cli) -> i32 {
             config.set("serverApi", api).map_err(|_| 1)?;
         }
         if let Err(error) = shell::config::setup(&ctx, config) {
-            return Err(fail(&ctx, engine::thrown_value(&ctx, error), false));
+            return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
         }
         if let Some(conn) = &conn {
             if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
-                return Err(fail(&ctx, engine::thrown_value(&ctx, error), json.is_some()));
+                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), json.is_some()));
             }
         }
         Ok(())
@@ -249,42 +203,7 @@ fn run(cli: cli::Cli) -> i32 {
         });
     }
     if !cli.evals.is_empty() || !cli.files.is_empty() {
-        code = engine.context().with(|ctx| {
-            if let Err(error) = scheduler::begin_script(&ctx) {
-                return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
-            }
-            // Only the result of the last --eval is printed.
-            let mut last: Option<Value> = None;
-            for script in &cli.evals {
-                match engine::evaluate(&ctx, engine::Input::Eval(script)) {
-                    Ok(value) => last = Some(value),
-                    Err(thrown) => return fail(&ctx, thrown, json.is_some()),
-                }
-                crate::scheduler::drain_jobs(&ctx);
-            }
-            if let Some(value) = last {
-                if let Err(thrown) = print_result(&ctx, value) {
-                    return fail(&ctx, thrown, json.is_some());
-                }
-            }
-            for file in &cli.files {
-                if let Err(error) = shell::load_file(&ctx, file) {
-                    return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
-                }
-            }
-            if let Err(error) = scheduler::finish_script(&ctx) {
-                if json.is_some() {
-                    return fail(&ctx, error.thrown, true);
-                }
-                let diagnostic =
-                    errors::format::script_task_error(&ctx, error.thrown.clone(), error.unhandled_rejection)
-                        .catch(&ctx)
-                        .unwrap_or_else(|_| describe_error(&ctx, error.thrown));
-                eprintln!("{diagnostic}");
-                return 1;
-            }
-            0
-        });
+        code = engine.context().with(|ctx| shell::script::run(&ctx, &cli.evals, &cli.files, json.is_some()));
     }
 
     if code == 0 && interactive {

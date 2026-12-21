@@ -22,9 +22,8 @@ use rustyline::{
 };
 
 use crate::{
-    describe_error, describe_error_interactive,
     engine::{self, Engine},
-    lexer, native, print_result_or_nothing, shell,
+    lexer, native, shell,
 };
 
 /// Prompt shown while a statement continues on the next line.
@@ -234,7 +233,7 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
     let printed = engine.context().with(|ctx| {
         let outcome = engine::evaluate(&ctx, engine::Input::Repl(input)).and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
-            let printed = print_result_or_nothing(&ctx, value)?;
+            let printed = shell::output::print_result(&ctx, value)?;
             crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| engine::thrown_value(&ctx, error))?;
             Ok(printed)
         });
@@ -250,7 +249,7 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
                         .map(Object::into_value)
                         .unwrap_or(thrown);
                     let _ = update_repl_slot(&ctx, "replError", thrown.clone()).catch(&ctx);
-                    println!("{}", describe_error_interactive(&ctx, thrown));
+                    println!("{}", crate::errors::format::describe_interactive(&ctx, thrown));
                 }
                 true
             }
@@ -304,7 +303,7 @@ fn startup(engine: &Engine, options: &Options) {
                 let path = rc.to_string_lossy().into_owned();
                 if let Err(error) = shell::load_file(&ctx, &path) {
                     println!("Error while running ~/.mongoshrc.js:");
-                    println!("{}", describe_error(&ctx, engine::thrown_value(&ctx, error)));
+                    println!("{}", crate::errors::format::describe(&ctx, engine::thrown_value(&ctx, error)));
                 }
             }
         }

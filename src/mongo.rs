@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Promise, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Promise, Result, Value,
 };
 
 use crate::js::{argument, assign, call, object, truthy};
@@ -229,18 +229,12 @@ fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
 
 fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
     let ctx = mongo.ctx();
-    use crate::connection_string::decoded_query_values;
-
-    let modes = decoded_query_values(uri, "readPreference");
-    if let [mode] = modes.as_slice() {
-        if mode == "primary" {
-            return apply_uri_read_concern(mongo, uri);
-        }
+    let options = crate::connection_string::ReadOptions::from_uri(uri);
+    if let Some(mode) = options.preference.first().filter(|mode| options.preference.len() == 1 && *mode != "primary") {
         let preference = object!(ctx; "mode" => mode.as_str());
-        let tags = decoded_query_values(uri, "readPreferenceTags");
-        if !tags.is_empty() {
+        if !options.tags.is_empty() {
             let sets = Array::new(ctx.clone())?;
-            for (index, tag) in tags.iter().enumerate() {
+            for (index, tag) in options.tags.iter().enumerate() {
                 let set = Object::new(ctx.clone())?;
                 for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
                     let mut parts = pair.split(':');
@@ -254,19 +248,13 @@ fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
             }
             preference.set("tagSet", sets)?;
         }
-        let stale = decoded_query_values(uri, "maxStalenessSeconds");
-        if !stale.is_empty() {
+        if !options.max_staleness.is_empty() {
             let number: Function = ctx.globals().get("Number")?;
-            preference.set("maxStalenessSeconds", number.call::<_, Value>((stale.join(","),))?)?;
+            preference.set("maxStalenessSeconds", number.call::<_, Value>((options.max_staleness.join(","),))?)?;
         }
         mongo.set("_readPref", preference)?;
     }
-    apply_uri_read_concern(mongo, uri)
-}
-
-fn apply_uri_read_concern(mongo: &Object<'_>, uri: &str) -> Result<()> {
-    let ctx = mongo.ctx();
-    let levels = crate::connection_string::decoded_query_values(uri, "readConcernLevel");
+    let levels = options.concern;
     match levels.as_slice() {
         [] => {}
         [level] if level.is_empty() => {}
@@ -477,14 +465,7 @@ fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
 
 fn watch<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
-    let first = argument(ctx, &args, 0);
-    let (pipeline, options) = if first.is_undefined() {
-        (Array::new(ctx.clone())?, argument(ctx, &args, 1))
-    } else if let Some(array) = first.as_array() {
-        (array.clone(), argument(ctx, &args, 1))
-    } else {
-        (Array::new(ctx.clone())?, first)
-    };
+    let (pipeline, options) = crate::cursor::watch_arguments(ctx, argument(ctx, &args, 0), argument(ctx, &args, 1))?;
     let database: Object = call(&mongo, "getDB", ("admin",))?;
     let opt = assign(ctx, (object!(ctx; "allChangesForCluster" => true), options))?;
     let ctor: Constructor = msh(ctx).get("ChangeStreamCursor")?;
@@ -496,7 +477,7 @@ fn watch<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
         opt,
         mongo.get::<_, Value>("_redactedUri")?,
     ))?;
-    call::<Value>(&call(&cursor, "_cursor", ())?, "start", ())?;
+    crate::cursor::start_change_stream(&cursor, false)?;
     Ok(cursor)
 }
 
@@ -599,9 +580,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     internals.prop("WriteConcern", Property::from(concern))?;
     internals.set("normalizeReadPreference", Function::new(ctx.clone(), normalize_read_preference)?.with_length(3)?)?;
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), |This(mongo): This<Object<'js>>| {
             mongo.get::<_, Value>("_redactedUri")
         })?)

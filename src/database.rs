@@ -4,7 +4,7 @@ use rquickjs::{
     function::{Rest, This},
     object::{Accessor, Property},
     proxy::{ProxyHandler, ProxyProperty, ProxyReceiver, ProxyTarget},
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Proxy, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Proxy, Result, Value,
 };
 
 use crate::js::{argument, assign, call, object, pick, truthy, without};
@@ -53,16 +53,16 @@ fn cmd_constructor<'js>(ctx: Ctx<'js>, kind: Value<'js>, value: Value<'js>) -> R
 
 fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
-    let symbols: Object = internals.get("symbols")?;
+
     let proto = Object::new(ctx.clone())?;
     let flags = |value| Property::from(value).writable().configurable();
-    proto.prop(symbols.get::<_, Symbol>("asPrintable")?, flags(Function::new(ctx.clone(), command_value)?))?;
+    proto.prop(crate::js::ShellSymbol::Printable.get(ctx)?, flags(Function::new(ctx.clone(), command_value)?))?;
     proto.prop(
-        symbols.get::<_, Symbol>("shellApiType")?,
+        crate::js::ShellSymbol::ApiType.get(ctx)?,
         Accessor::from(|This(result): This<Object<'js>>| result.get::<_, Value>("type")).configurable(),
     )?;
     proto.prop(
-        symbols.get::<_, Symbol>("inspectCustom")?,
+        crate::js::ShellSymbol::Inspect.get(ctx)?,
         flags(
             Function::new(
                 ctx.clone(),
@@ -354,14 +354,7 @@ fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
     let cursor: Object =
         ctor.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, Value::new_null(ctx.clone()), pipeline, rest))?;
-    if truthy(&explain)? {
-        return call(&cursor, "explain", (explain,));
-    }
-    if call::<bool>(&cursor, "_hasWriteStage", ())? {
-        call::<Value>(&cursor, "hasNext", ())?;
-    }
-    msh(ctx).set("currentCursor", cursor.clone())?;
-    Ok(cursor.into_value())
+    crate::cursor::finish_aggregation(cursor, explain)
 }
 
 fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -420,14 +413,7 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
 
 fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    let first = argument(ctx, &args, 0);
-    let (pipeline, options) = if first.is_undefined() {
-        (Array::new(ctx.clone())?, argument(ctx, &args, 1))
-    } else if let Some(pipeline) = first.as_array() {
-        (pipeline.clone(), argument(ctx, &args, 1))
-    } else {
-        (Array::new(ctx.clone())?, first)
-    };
+    let (pipeline, options) = crate::cursor::watch_arguments(ctx, argument(ctx, &args, 0), argument(ctx, &args, 1))?;
     let ctor: Constructor = msh(ctx).get("ChangeStreamCursor")?;
     let cursor: Object = ctor.construct((
         mongo(&db)?,
@@ -437,9 +423,7 @@ fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
         object_default(ctx, options)?,
         db.get::<_, Value>("_name")?,
     ))?;
-    let batch: Object = call(&cursor, "_cursor", ())?;
-    call::<Value>(&batch, "start", ())?;
-    msh(ctx).set("currentCursor", cursor.clone())?;
+    crate::cursor::start_change_stream(&cursor, true)?;
     Ok(cursor)
 }
 
@@ -518,9 +502,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     internals.set("isValidCollectionName", Function::new(ctx.clone(), |name: String| valid_collection_name(&name))?)?;
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), |This(db): This<Object<'js>>| db.get::<_, Value>("_name"))?)
             .writable()
             .configurable(),

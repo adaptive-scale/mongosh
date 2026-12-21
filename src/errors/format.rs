@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt::Write};
 use rquickjs::{
     function::This,
     object::{Filter, Property},
-    Atom, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
+    Atom, CatchResultExt, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::engine::msh;
@@ -288,6 +288,18 @@ fn display_message(error: &Object<'_>, name: &str) -> Result<String> {
         }
     }
     Ok(message)
+}
+
+/// How a script (--eval, file) reports an error it did not catch.
+pub(crate) fn describe<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
+    uncaught(ctx.clone(), thrown).catch(ctx).unwrap_or_else(|_| "Error: failed to format an error".to_string())
+}
+
+/// How the interactive shell reports an error thrown by a line.
+pub(crate) fn describe_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
+    interactive(ctx.clone(), thrown)
+        .catch(ctx)
+        .unwrap_or_else(|_| "Uncaught Error: failed to format an error".to_string())
 }
 
 pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {

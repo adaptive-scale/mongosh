@@ -286,7 +286,7 @@ pub(in crate::collection) fn register<'js>(collection: &Object<'js>) -> Result<(
     let ctx = collection.ctx();
     write_error(ctx)?;
     result(ctx)?;
-    let symbol: Symbol = msh(ctx).get::<_, Object>("symbols")?.get("asPrintable")?;
+    let symbol = crate::js::ShellSymbol::Printable.get(ctx)?;
     finder_class(ctx, symbol.clone())?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(

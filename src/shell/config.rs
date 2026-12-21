@@ -5,7 +5,7 @@ use std::{io, path::Path};
 use rquickjs::{
     function::Rest,
     object::{Accessor, Property},
-    Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
+    Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
 use super::{argument, call, shell_error};
@@ -245,9 +245,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let defaults: Object = call(&object, "assign", (Object::new_proto(ctx.clone(), None)?, user(ctx)?))?;
     internals.prop("defaultUserConfig", Property::from(defaults))?;
     let prototype = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     prototype.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), as_map)?).writable().configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;

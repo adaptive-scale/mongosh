@@ -2,7 +2,7 @@ use super::*;
 
 fn index_name(key: Value<'_>) -> Result<String> {
     let ctx = key.ctx();
-    let map: Object = msh(ctx).get::<_, Object>("intrinsics")?.get("Map")?;
+    let map: Object = crate::js::Intrinsics::get(ctx)?.map()?;
     let entries: Array = if key.as_object().is_some_and(|key| key.is_instance_of(&map)) {
         let entries: Value = call(key.as_object().unwrap(), "entries", ())?;
         call(&ctx.globals().get("Array")?, "from", (entries,))?
@@ -241,9 +241,9 @@ fn plan_list<'js>(This(plan): This<Object<'js>>, pipeline: Value<'js>) -> Result
 
 fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = msh(ctx).get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), |This(plan): This<Object<'js>>| {
             Ok::<_, Error>(format!("PlanCache for collection {}.", text(name(&plan_collection(&plan)?)?)?))
         })?)

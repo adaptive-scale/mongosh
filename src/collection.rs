@@ -237,9 +237,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         })?,
     )?;
     let proto = Object::new(ctx.clone())?;
-    let symbols: Object = internals.get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), |This(collection): This<Object>| full_name(&collection))?)
             .writable()
             .configurable(),

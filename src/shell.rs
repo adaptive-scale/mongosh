@@ -15,6 +15,7 @@ use crate::{
 pub mod config;
 pub mod interactive;
 pub mod output;
+pub(crate) mod script;
 pub(crate) mod show;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];

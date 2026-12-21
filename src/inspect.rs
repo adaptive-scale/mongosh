@@ -228,8 +228,7 @@ impl<'js> Inspector<'js> {
         };
         let internals = msh(&self.ctx);
         if self.settings.custom_inspect {
-            let symbols: Object = internals.get("symbols")?;
-            let symbol: Symbol = symbols.get("inspectCustom")?;
+            let symbol = crate::js::ShellSymbol::Inspect.get(&self.ctx)?;
             let custom = quiet(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
             if let Some(custom) = custom {
                 let constructor: Value = object.get("constructor")?;
@@ -442,7 +441,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     structure::capture_intrinsics(ctx, &internals)?;
     let weak_set: Constructor = ctx.globals().get("WeakSet")?;
     internals.set("serverValues", weak_set.construct::<_, Object>(())?)?;
-    let symbols: Object = internals.get("symbols")?;
+
     let defaults = default_options(ctx)?;
     internals.prop("inspectDefaults", Property::from(defaults.clone()))?;
     internals.prop(
@@ -457,7 +456,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         Property::from(Function::new(ctx.clone(), |value: Value<'js>| value)?.with_name("stylizeNoColor")?),
     )?;
     let inspect = Function::new(ctx.clone(), inspect)?.with_name("inspect")?.with_length(2)?;
-    inspect.set("custom", symbols.get::<_, Symbol>("inspectCustom")?)?;
+    inspect.set("custom", crate::js::ShellSymbol::Inspect.get(ctx)?)?;
     inspect.set("defaultOptions", defaults)?;
     internals.set("inspect", inspect)?;
     internals.set("strEscape", Function::new(ctx.clone(), text::quote)?.with_name("strEscape")?)?;

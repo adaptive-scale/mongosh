@@ -3,17 +3,12 @@
 use rquickjs::{
     function::{FuncArg, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
 use crate::engine::msh;
 
 const NAME_COLUMN: usize = 47;
-
-fn symbol<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Symbol<'js>> {
-    let symbols: Object = msh(ctx).get("symbols")?;
-    symbols.get(name)
-}
 
 fn help_value<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Object<'js>> {
     let value = Object::new(ctx.clone())?;
@@ -97,15 +92,15 @@ pub(crate) fn help_function(spec: Object<'_>) -> Result<Function<'_>> {
     for function in [&help, &printable, &inspect] {
         set.call::<_, ()>((This(specs.clone()), function.clone(), spec.clone()))?;
     }
-    help.prop(symbol(ctx, "asPrintable")?, Property::from(printable))?;
-    help.prop(symbol(ctx, "shellApiType")?, Property::from("Help"))?;
-    help.prop(symbol(ctx, "inspectCustom")?, Property::from(inspect))?;
+    help.prop(crate::js::ShellSymbol::Printable.get(ctx)?, Property::from(printable))?;
+    help.prop(crate::js::ShellSymbol::ApiType.get(ctx)?, Property::from("Help"))?;
+    help.prop(crate::js::ShellSymbol::Inspect.get(ctx)?, Property::from(inspect))?;
     Ok(help)
 }
 
 pub(crate) fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = value.as_object() {
-        let method: Value = object.get(symbol(value.ctx(), "asPrintable")?)?;
+        let method: Value = object.get(crate::js::ShellSymbol::Printable.get(value.ctx())?)?;
         if let Some(method) = method.into_function() {
             return method.call((This(value),));
         }
@@ -115,7 +110,7 @@ pub(crate) fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
 
 pub(crate) fn shell_type<'js>(value: &Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = value.as_object() {
-        let name: Value = object.get(symbol(value.ctx(), "shellApiType")?)?;
+        let name: Value = object.get(crate::js::ShellSymbol::ApiType.get(value.ctx())?)?;
         if name.is_string() {
             return Ok(name);
         }
@@ -133,7 +128,7 @@ fn default_printable<'js>(ctx: Ctx<'js>, This(value): This<Object<'js>>) -> Resu
 }
 
 fn inspect_printable<'js>(This(value): This<Object<'js>>) -> Result<Value<'js>> {
-    let method: Function = value.get(symbol(value.ctx(), "asPrintable")?)?;
+    let method: Function = value.get(crate::js::ShellSymbol::Printable.get(value.ctx())?)?;
     method.call((This(value),))
 }
 
@@ -154,7 +149,7 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
     } else {
         kind.get::<Coerced<String>>()?
     };
-    proto.prop(symbol(&ctx, "shellApiType")?, Property::from(kind).configurable())?;
+    proto.prop(crate::js::ShellSymbol::ApiType.get(&ctx)?, Property::from(kind).configurable())?;
     let attr = Array::new(ctx.clone())?;
     if let Some(methods) = description.get::<_, Option<Object>>("methods")? {
         let object: Object = ctx.globals().get("Object")?;
@@ -181,14 +176,14 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
     }
     let help = spec(&ctx, description.get("help")?, docs, attr)?;
     proto.prop("help", Property::from(help_function(help)?).writable().configurable())?;
-    let as_printable = symbol(&ctx, "asPrintable")?;
+    let as_printable = crate::js::ShellSymbol::Printable.get(&ctx)?;
     if !proto.contains_key(as_printable.clone())? {
         proto.prop(
             as_printable,
             Property::from(Function::new(ctx.clone(), default_printable)?).writable().configurable(),
         )?;
     }
-    let inspect_custom = symbol(&ctx, "inspectCustom")?;
+    let inspect_custom = crate::js::ShellSymbol::Inspect.get(&ctx)?;
     if !description.get::<_, Coerced<bool>>("plain")?.0 && !proto.contains_key(inspect_custom.clone())? {
         proto.prop(inspect_custom, Property::from(Function::new(ctx, inspect_printable)?).writable().configurable())?;
     }
@@ -202,7 +197,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     internals.prop("helpSpecs", Property::from(weak_map.construct::<_, Object>(())?))?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(
-        symbol(ctx, "asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), |This(value): This<Value<'js>>| value)?).writable().configurable(),
     )?;
     proto.prop(
@@ -211,7 +206,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .writable()
             .configurable(),
     )?;
-    proto.prop(symbol(ctx, "shellApiType")?, Property::from("Help"))?;
+    proto.prop(crate::js::ShellSymbol::ApiType.get(ctx)?, Property::from("Help"))?;
     let ctor = Constructor::new_prototype(ctx, proto, help_value)?.into_inner().with_name("Help")?;
     internals.set("Help", ctor)?;
 

@@ -7,8 +7,8 @@ use rquickjs::{
 };
 
 use super::{call, invalid_input};
+use crate::convert::Conv;
 use crate::js::object;
-use crate::{convert::Conv, engine::msh};
 
 fn document<'js>(ctx: &Ctx<'js>, doc: Document) -> Result<Value<'js>> {
     Conv::new(ctx)?.document_to_js(&doc)
@@ -267,8 +267,8 @@ fn chunk_details<'js>(
     }
     let cursor = sort(find(chunks, (filter,))?, doc! { "min": 1 })?;
     let rows: Array = call(&cursor, "toArray", ())?;
-    let symbols: Object = msh(ctx).get("symbols")?;
-    let custom: Symbol = symbols.get("inspectCustom")?;
+
+    let custom: Symbol = crate::js::ShellSymbol::Inspect.get(ctx)?;
     let inspect = Function::new(ctx.clone(), inspect_chunk)?;
     for (index, row) in rows.iter::<Object>().enumerate() {
         let row = row?;

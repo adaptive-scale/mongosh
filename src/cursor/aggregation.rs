@@ -110,7 +110,7 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     }
     set_defined(&options, "comment", opts.get("comment")?)?;
     set_defined(&options, "signal", opts.get("signal")?)?;
-    open_batch(&cursor, database, options, super::batch::Source::Aggregate { write_stage, read_preference })
+    open_batch(&cursor, database, options, super::request::Source::Aggregate { write_stage, read_preference })
 }
 
 fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
@@ -121,7 +121,7 @@ fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     for key in ["batchSize", "maxTimeMS", "comment"] {
         set_defined(&options, key, opts.get(key)?)?;
     }
-    open_batch(&cursor, database, options, super::batch::Source::Command(cursor.get("_commandDoc")?))
+    open_batch(&cursor, database, options, super::request::Source::Command(cursor.get("_commandDoc")?))
 }
 
 fn add_stage<'js>(This(cursor): This<Object<'js>>, stage: Object<'js>) -> Result<Object<'js>> {

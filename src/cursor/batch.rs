@@ -1,74 +1,17 @@
 //! Buffer one driver batch at a time for shell cursor iteration.
 
-use std::time::Duration;
-
-use mongodb::options::CursorType;
 use rquickjs::{
-    class::{JsClass, Readable, Trace, Tracer},
     function::{Rest, This},
-    Array, CatchResultExt, Class, Constructor, Ctx, JsLifetime, Object, Result, Value,
+    Array, CatchResultExt, Class, Constructor, Ctx, Object, Result, Value,
 };
 
-use super::{argument, call, truthy, Lifecycle};
-use crate::command::{self, Operation};
-use crate::js::{nullish, object};
+use super::{
+    argument, call,
+    request::{driver_options, CursorCommand, Source},
+    truthy, Lifecycle,
+};
+use crate::js::object;
 use crate::{bson_bindings, engine::msh, native};
-
-#[derive(Clone)]
-pub(super) enum Source<'js> {
-    Find(Value<'js>),
-    Aggregate { write_stage: bool, read_preference: Option<Value<'js>> },
-    Command(Value<'js>),
-    ChangeStream(Value<'js>),
-}
-
-#[derive(Clone)]
-struct CursorCommand<'js> {
-    owner: Object<'js>,
-    database: Object<'js>,
-    source: Source<'js>,
-}
-
-// The stored JS values belong to the batch's context and are all traced.
-unsafe impl<'js> JsLifetime<'js> for CursorCommand<'js> {
-    type Changed<'to> = CursorCommand<'to>;
-}
-
-impl<'js> Trace<'js> for CursorCommand<'js> {
-    fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
-        self.owner.trace(tracer);
-        self.database.trace(tracer);
-        match &self.source {
-            Source::Find(value) | Source::Command(value) | Source::ChangeStream(value) => value.trace(tracer),
-            Source::Aggregate { read_preference, .. } => read_preference.trace(tracer),
-        }
-    }
-}
-
-impl<'js> JsClass<'js> for CursorCommand<'js> {
-    const NAME: &'static str = "CursorCommand";
-    type Mutable = Readable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
-    }
-}
-
-impl<'js> CursorCommand<'js> {
-    fn prepare(self, mongo: &Object<'js>, name: Value<'js>) -> Result<command::Request<'js>> {
-        let session = crate::database::command_session(&self.database)?;
-        let (operation, document, read_preference) = match self.source {
-            Source::Find(preference) => (Operation::CursorRead, call(&self.owner, "_command", ())?, Some(preference)),
-            Source::Aggregate { write_stage, read_preference } => {
-                let operation = if write_stage { Operation::WriteAggregation } else { Operation::CursorRead };
-                (operation, call(&self.owner, "_command", ())?, read_preference)
-            }
-            Source::Command(document) => (Operation::Raw, document, None),
-            Source::ChangeStream(document) => (Operation::ChangeStream, document, None),
-        };
-        command::prepare(mongo, name, document, command::Options { operation, session, read_preference })
-    }
-}
 
 pub(super) fn new<'js>(
     owner: &Object<'js>,
@@ -79,7 +22,7 @@ pub(super) fn new<'js>(
     let ctx = owner.ctx();
     let ctor: Constructor = msh(ctx).get("BatchCursor")?;
     let name: Value = database.get("_name")?;
-    let request = Class::instance(ctx.clone(), CursorCommand { owner: owner.clone(), database, source })?;
+    let request = Class::instance(ctx.clone(), CursorCommand::new(owner, database, source)?)?;
     ctor.construct((owner.get::<_, Value>("_mongo")?, name, request, options))
 }
 
@@ -222,23 +165,6 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
             Err(error)
         }
     }
-}
-
-fn driver_options<'js>(options: &Object<'js>) -> Result<native::CursorOptions<'js>> {
-    let tailable = options.get::<_, Value>("tailable")?.as_bool() == Some(true);
-    let await_data = options.get::<_, Value>("awaitData")?.as_bool() == Some(true);
-    let cursor_type = tailable.then_some(if await_data { CursorType::TailableAwait } else { CursorType::Tailable });
-    let batch_size = options.get::<_, Value>("batchSize")?.as_number().filter(|n| *n > 0.0).map(|n| n as u32);
-    let max_time =
-        options.get::<_, Value>("maxTimeMS")?.as_number().filter(|n| *n > 0.0).map(|n| Duration::from_millis(n as u64));
-    let comment: Value = options.get("comment")?;
-    Ok(native::CursorOptions {
-        cursor_type,
-        batch_size,
-        max_time,
-        comment: (!nullish(&comment)).then_some(comment),
-        signal: Some(options.get("signal")?),
-    })
 }
 
 fn check_signal(batch: &Object<'_>) -> Result<()> {

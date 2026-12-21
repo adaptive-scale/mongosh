@@ -369,11 +369,7 @@ fn map_reduce<'js>(
 
 fn watch<'js>(This(collection): This<Object<'js>>, pipeline: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let (pipeline, options) = if let Some(pipeline) = pipeline.as_array() {
-        (pipeline.clone(), options)
-    } else {
-        (Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline })
-    };
+    let (pipeline, options) = crate::cursor::watch_arguments(ctx, pipeline, options)?;
     let cursor: Object = construct(
         ctx,
         "ChangeStreamCursor",
@@ -386,8 +382,7 @@ fn watch<'js>(This(collection): This<Object<'js>>, pipeline: Value<'js>, options
             name(&collection)?,
         ),
     )?;
-    call::<Value>(&call(&cursor, "_cursor", ())?, "start", ())?;
-    msh(ctx).set("currentCursor", cursor.clone())?;
+    crate::cursor::start_change_stream(&cursor, true)?;
     Ok(cursor)
 }
 

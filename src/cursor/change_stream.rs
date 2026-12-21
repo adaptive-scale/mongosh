@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
 use super::{
@@ -61,7 +61,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     options.set("tailable", true)?;
     options.set("awaitData", true)?;
     options.set("trackResumeToken", true)?;
-    open_batch(&cursor, database, options, super::batch::Source::ChangeStream(command.into_value()))
+    open_batch(&cursor, database, options, super::request::Source::ChangeStream(command.into_value()))
 }
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
@@ -168,9 +168,9 @@ fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let (parent, proto) = subclass(ctx)?;
-    let symbols: Object = msh(ctx).get("symbols")?;
+
     proto.prop(
-        symbols.get::<_, Symbol>("asPrintable")?,
+        crate::js::ShellSymbol::Printable.get(ctx)?,
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
 
