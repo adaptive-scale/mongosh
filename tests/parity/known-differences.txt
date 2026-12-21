@@ -17,7 +17,6 @@ cli:33       the usage text printed after a bad option lists mongo-sh's own opti
 
 # December 2026 compatibility trial on MongoDB 8.0.32.
 trial_bson:3   packed Binary vectors print the zero padding argument
-trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of serializing its invalid timestamp
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
 trial_sharding:6  listShards and reconfigForPSASet advertise different arities
