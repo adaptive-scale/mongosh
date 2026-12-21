@@ -162,9 +162,8 @@ fn start_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Val
 fn finish_transaction(session: Object<'_>, operation: native::TransactionAction) -> Result<()> {
     let ctx = session.ctx();
     call::<()>(&session, "_assertActive", ())?;
-    if !session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
-        return Err(thrown(ctx, "MongoTransactionError", "No transaction started"));
-    }
+    // The driver retains the committed or aborted state after the transaction
+    // stops being active, including when a commit returns a write concern error.
     let result = txn_action(&session, operation, Value::new_null(ctx.clone()));
     let exception = matches!(result, Err(Error::Exception)).then(|| ctx.catch());
     session.set("_inTransaction", false)?;
@@ -243,7 +242,6 @@ impl<'js> Transaction<'js> {
                     let error = ctx.catch();
                     if Instant::now() < self.deadline {
                         if has_label(&error, "UnknownTransactionCommitResult")? {
-                            self.session.set("_inTransaction", true)?;
                             continue;
                         }
                         if has_label(&error, "TransientTransactionError")? {

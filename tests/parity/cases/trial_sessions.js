@@ -48,17 +48,30 @@ checkCommit();
 ###
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 1});
-const session = db.getMongo().startSession();
+const mongo = db.getMongo();
+const session = mongo.startSession();
+const idle = mongo.startSession();
 const c = session.getDatabase("__DB__").c;
 print("before", c.findOne()._id);
-db.getMongo().setReadPref("primary");
-print("ended", session.hasEnded());
+session.startTransaction();
+c.insertOne({_id: 2});
+try {
+  mongo.setReadPref("invalid");
+} catch (error) {
+  print("invalid preference", error.name, session.hasEnded(), idle.hasEnded());
+}
+mongo.setReadPref("primary");
+print("ended", session.hasEnded(), idle.hasEnded());
 try {
   print("after", c.findOne()._id);
 } catch (error) {
   print("after", error.name);
 }
+const replacement = mongo.startSession();
+print("stored in new session", replacement.getDatabase("__DB__").c.find().sort({_id: 1}).toArray().map(doc => doc._id));
+replacement.endSession();
 session.endSession();
+idle.endSession();
 ###
 const session = db.getMongo().startSession({defaultTransactionOptions: {
   readConcern: {level: "snapshot"},
@@ -81,29 +94,53 @@ for (const method of ["advanceOperationTime", "advanceClusterTime"]) {
 }
 session.endSession();
 ###
-const session = db.getMongo().startSession();
-session.startTransaction();
-session.commitTransaction();
-for (const method of ["commitTransaction", "abortTransaction"]) {
+const d = db.getSiblingDB("__DB__");
+const session = d.getMongo().startSession();
+const c = session.getDatabase("__DB__").c;
+function callTransaction(label, method) {
   try {
     session[method]();
-    print(method, "accepted");
+    print(label, "accepted");
   } catch (error) {
-    print(method, error.name, String(error.code));
+    print(label, error.name, error.message);
   }
 }
+callTransaction("before start", "commitTransaction");
+session.startTransaction();
+session.commitTransaction();
+callTransaction("repeat empty commit", "commitTransaction");
+callTransaction("abort after empty commit", "abortTransaction");
+session.startTransaction();
+c.insertOne({_id: 1});
+session.commitTransaction();
+callTransaction("repeat commit", "commitTransaction");
+callTransaction("abort after commit", "abortTransaction");
+print("stored", c.countDocuments());
+callTransaction("commit after session read", "commitTransaction");
+session.startTransaction();
+session.abortTransaction();
+callTransaction("repeat abort", "abortTransaction");
+callTransaction("commit after abort", "commitTransaction");
 session.endSession();
 ###
 const session = db.getMongo().startSession();
-session.startTransaction({writeConcern: {w: 2, wtimeoutMS: 500}});
+session.startTransaction({writeConcern: {w: 50, wtimeoutMS: 500}});
 session.getDatabase("__DB__").c.insertOne({_id: 1});
 try {
   session.commitTransaction();
   print("commit accepted");
 } catch (error) {
-  print(error.name, String(error.code), String(error.codeName));
+  print(error.name, error.code, error.codeName, error.message);
+  print("server reply", error.result?.ok, error.result?.writeConcernError?.code, error.errorResponse?.code);
+  print("requested concern", error.errInfo?.writeConcern?.w, error.errInfo?.writeConcern?.wtimeout);
 }
 print("count after commit", db.getSiblingDB("__DB__").c.countDocuments());
+try {
+  session.abortTransaction();
+} catch (error) {
+  print("abort after write concern error", error.name, error.message);
+}
+print("commit retry", String(session.commitTransaction()));
 session.endSession();
 ###
 const c = db.getSiblingDB("__DB__").c;

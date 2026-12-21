@@ -1,3 +1,7 @@
-MongoWriteConcernError 100 UnsatisfiableWriteConcern
+MongoWriteConcernError 100 UnsatisfiableWriteConcern Not enough data-bearing nodes
+server reply 1 100 100
+requested concern 50 500
 count after commit 1
+abort after write concern error MongoTransactionError Cannot call abortTransaction after calling commitTransaction
+commit retry undefined
 [exit 0]

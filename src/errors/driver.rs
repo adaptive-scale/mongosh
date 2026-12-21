@@ -1,8 +1,8 @@
 //! Translation from driver failures to mongosh's public error shapes.
 
 use mongodb::{
-    bson::Document,
-    error::{Error as MongoError, ErrorKind},
+    bson::{doc, Document},
+    error::{Error as MongoError, ErrorKind, WriteConcernError, WriteFailure},
 };
 use rquickjs::{function::This, Constructor, Ctx, Object, Result};
 
@@ -13,8 +13,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
     let kind = error.kind.as_ref();
     let translated = match kind {
         ErrorKind::Command(command) => {
-            let response = error.server_response().and_then(|raw| Document::try_from(raw.as_ref()).ok());
-            let response = if let Some(response) = response {
+            let response = if let Some(response) = server_response(error) {
                 conv.document_to_js(&response)?
             } else {
                 let response = crate::js::object!(ctx;
@@ -24,6 +23,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             };
             construct(ctx, "MongoServerError", (command.message.as_str(), response))?
         }
+        ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, conv, error, concern)?,
         ErrorKind::Authentication { .. } => authentication_error(ctx, authentication_message(&kind.to_string()))?,
         ErrorKind::ServerSelection { .. } => match describe_selection_failure(&kind.to_string()) {
             SelectionFailure::Authentication(reason) => authentication_error(ctx, reason)?,
@@ -35,13 +35,47 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
         }
         ErrorKind::DnsResolve { .. } => construct(ctx, "MongoNetworkError", (kind.to_string(),))?,
         ErrorKind::InvalidArgument { message, .. } => construct(ctx, "MongoInvalidArgumentError", (message.as_str(),))?,
-        ErrorKind::Transaction { .. } => construct(ctx, "MongoTransactionError", (kind.to_string(),))?,
+        ErrorKind::Transaction { message, .. } => {
+            let message = match message.as_str() {
+                "no transaction started" => "No transaction started",
+                "cannot call abortTransaction twice" => "Cannot call abortTransaction twice",
+                other => other,
+            };
+            construct(ctx, "MongoTransactionError", (message,))?
+        }
         _ => construct(ctx, "MongoRuntimeError", (kind.to_string(),))?,
     };
     for label in error.labels() {
         let label = rquickjs::String::from_str(ctx.clone(), label)?.into_value();
         add_error_label(This(translated.clone()), label)?;
     }
+    Ok(translated)
+}
+
+fn server_response(error: &MongoError) -> Option<Document> {
+    error.server_response().and_then(|raw| Document::try_from(raw.as_ref()).ok())
+}
+
+fn write_concern<'js>(
+    ctx: &Ctx<'js>,
+    conv: &Conv<'js>,
+    error: &MongoError,
+    concern: &WriteConcernError,
+) -> Result<Object<'js>> {
+    let result = server_response(error).unwrap_or_else(|| {
+        let mut detail = doc! { "code": concern.code, "codeName": &concern.code_name, "errmsg": &concern.message };
+        if let Some(info) = &concern.details {
+            detail.insert("errInfo", info.clone());
+        }
+        doc! { "ok": 1, "writeConcernError": detail }
+    });
+    let mut response = result.clone();
+    if let Ok(detail) = result.get_document("writeConcernError") {
+        response.extend(detail.clone());
+    }
+    let translated =
+        construct(ctx, "MongoWriteConcernError", (concern.message.as_str(), conv.document_to_js(&response)?))?;
+    translated.set("result", conv.document_to_js(&result)?)?;
     Ok(translated)
 }
 

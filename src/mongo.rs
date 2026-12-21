@@ -611,7 +611,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             required(ctx, &args, "setReadPref")?;
-            mongo.set("_readPref", normalize_read_preference(ctx.clone(), Rest(args))?)
+            let preference = normalize_read_preference(ctx.clone(), Rest(args))?;
+            end_sessions(&mongo)?;
+            mongo.set("_readPref", preference)
         }, "Sets the read preference used for reads on this connection.";
         "getReadConcern"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readConcern", "level", Value::new_undefined(mongo.ctx().clone())), "Returns the read concern level of the connection.";
         "setReadConcern"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
