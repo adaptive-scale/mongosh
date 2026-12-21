@@ -430,6 +430,66 @@ pub fn duplicate_top_level_binding(src: &str) -> Option<(String, usize)> {
         .map(|(name, offset)| (name.to_owned(), offset))
 }
 
+pub fn strict_syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
+    if !src.contains("use strict") {
+        return None;
+    }
+    let allocator = Allocator::default();
+    let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
+    let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
+    let mut errors = parsed.errors;
+    if !parsed.panicked {
+        errors.extend(SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program).errors);
+    }
+    errors
+        .into_iter()
+        .filter_map(|error| {
+            let label = error.labels.as_ref()?.first()?;
+            let mut offset = label.offset();
+            let labeled = src.get(offset..offset + label.len())?;
+            let text = match error.message.as_ref() {
+                "'0'-prefixed octal literals and octal escape sequences are deprecated" | "Invalid escape sequence"
+                    if labeled.starts_with(['"', '\'']) =>
+                {
+                    let mut chars = labeled.bytes().enumerate();
+                    let escape = loop {
+                        let (_, byte) = chars.next()?;
+                        if byte == b'\\' {
+                            let (index, next) = chars.next()?;
+                            if next.is_ascii_digit() {
+                                break index;
+                            }
+                        }
+                    };
+                    offset += escape;
+                    r"The only valid numeric escape in strict mode is '\0'.".to_owned()
+                }
+                "'0'-prefixed octal literals and octal escape sequences are deprecated"
+                | "Decimals with leading zeros are not allowed in strict mode" => {
+                    "Legacy octal literals are not allowed in strict mode.".into()
+                }
+                "'with' statements are not allowed" => "'with' in strict mode.".into(),
+                "Delete of an unqualified identifier in strict mode." => {
+                    offset = src[..offset].rfind("delete")?;
+                    "Deleting local variable in strict mode.".into()
+                }
+                message if message.ends_with("' is reserved") && message.starts_with("The keyword '") => {
+                    format!("Unexpected reserved word '{labeled}'.")
+                }
+                _ => return None,
+            };
+            Some((offset, text))
+        })
+        .min_by_key(|(offset, _)| *offset)
+        .map(|(offset, text)| {
+            if repl {
+                crate::errors::format::syntax_frame(&format!("{src}\n"), &text, offset)
+            } else {
+                crate::errors::format::syntax_frame(src, &text, offset)
+            }
+        })
+}
+
 /// Rewrite top-level lexical declarations to `var` bindings.
 pub fn rewrite_toplevel(src: &str) -> String {
     let edits = scan(src).edits;

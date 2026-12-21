@@ -81,8 +81,10 @@ pub fn msh<'js>(ctx: &Ctx<'js>) -> Object<'js> {
 /// and any pending timers are driven until the script settles. `Err` carries
 /// the thrown value.
 pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
-    if let Some((name, offset)) = lexer::duplicate_top_level_binding(source) {
-        let message = errors::format::duplicate_binding_message(source, &name, offset);
+    let diagnostic = lexer::duplicate_top_level_binding(source)
+        .map(|(name, offset)| errors::format::duplicate_binding_message(source, &name, offset))
+        .or_else(|| lexer::strict_syntax_diagnostic(source, filename == "REPL"));
+    if let Some(message) = diagnostic {
         Exception::throw_syntax(ctx, "");
         let error = ctx.catch();
         if let Some(obj) = error.as_object() {
@@ -145,4 +147,24 @@ pub fn eval_input<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<V
         return Ok(value);
     }
     eval_user(ctx, source, filename)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{eval_input, eval_user, Engine};
+
+    #[test]
+    fn strict_scripts_keep_strict_runtime_semantics() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let source = r#""use strict";
+                let caught = false;
+                try { strictUndeclared = 1; } catch (error) { caught = error.name === "ReferenceError"; }
+                caught && (function () { return this; })() === undefined
+            "#;
+            assert_eq!(eval_input(&ctx, source, "@(shell eval)").unwrap().as_bool(), Some(true));
+            assert_eq!(eval_input(&ctx, source, "REPL").unwrap().as_bool(), Some(true));
+            assert_eq!(eval_user(&ctx, source, "strict.js").unwrap().as_bool(), Some(true));
+        });
+    }
 }

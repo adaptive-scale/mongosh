@@ -1,0 +1,17 @@
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Legacy octal literals are not allowed in strict mode. (1:20)
+
+> 1 | "use strict"; print(010)
+    |                     ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: 'with' in strict mode. (1:14)
+
+> 1 | "use strict"; with ({}) {}
+    |               ^
+  2 |
+
+rs0 [direct: primary] test> recovered
+
+rs0 [direct: primary] test> [exit 0]

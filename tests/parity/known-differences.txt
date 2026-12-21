@@ -76,10 +76,9 @@ wave_bson:6  an unsupported Timestamp method omits its name in the TypeError
 wave_bson:9  an ArrayBuffer is stored as binary
 wave_bson:12  EJSON rejects an invalid Date
 wave_bson:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Object
-wave_cli:2  eval enforces the strict directive at runtime
-wave_cli:3  the strict octal syntax diagnostic differs
+wave_cli:2  eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 wave_cli:4  accessing rs without a database throws during an equality comparison
-wave_repl_strict:1  REPL strict directives and strict syntax diagnostics differ
+wave_repl_strict:1  the REPL preserves JavaScript strict runtime semantics, including undeclared assignment errors
 wave_server:1  an oversized BSON document reaches the server instead of failing local encoding
 wave_server:2  deprecated methods expose fewer own error properties
 wave_server:3  DBQuery.Option exposes legacy bit flags

@@ -1,0 +1,9 @@
+--nodb --quiet --eval '"use strict"; print(08)'
+###
+--nodb --quiet --eval '"use strict"; print("\123")'
+###
+--nodb --quiet --eval '"use strict"; delete abc'
+###
+--nodb --quiet --eval '"use strict"; let public = 1'
+###
+--nodb --quiet --file "__FIX__/strict_syntax.js"

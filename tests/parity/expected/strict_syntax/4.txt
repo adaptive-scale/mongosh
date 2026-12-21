@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Unexpected reserved word 'public'. (1:18)
+
+> 1 | "use strict"; let public = 1
+    |                   ^
+[exit 1]
