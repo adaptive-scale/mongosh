@@ -81,6 +81,7 @@ impl Database {
             command: RawDocumentBuf::try_from(&command),
             options: None,
             session: ImplicitSession,
+            shell_retryable_read: false,
         }
     }
 
@@ -96,6 +97,7 @@ impl Database {
             command: Ok(command),
             options: None,
             session: ImplicitSession,
+            shell_retryable_read: false,
         }
     }
 }
@@ -233,11 +235,20 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
     command: RawResult<RawDocumentBuf>,
     options: Option<RunCursorCommandOptions>,
     session: Session,
+    shell_retryable_read: bool,
 }
 
 #[option_setters(crate::db::options::RunCursorCommandOptions)]
 #[export_doc(run_cursor_command, extra = [session, batch])]
-impl<Session> RunCursorCommand<'_, Session> {}
+impl<Session> RunCursorCommand<'_, Session> {
+    /// Opt a shell-generated find or read-only aggregation into the driver retry loop.
+    /// mongo-sh patch.
+    #[doc(hidden)]
+    pub fn shell_retryable_read(mut self, enabled: bool) -> Self {
+        self.shell_retryable_read = enabled;
+        self
+    }
+}
 
 impl<'a> RunCursorCommand<'a, ImplicitSession> {
     /// Run the command using the provided [`ClientSession`].
@@ -250,6 +261,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
             command: self.command,
             options: self.options,
             session: ExplicitSession(value.into()),
+            shell_retryable_read: self.shell_retryable_read,
         }
     }
 }
@@ -269,8 +281,8 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
             .options
             .as_ref()
             .and_then(|options| options.selection_criteria.clone());
-        let rcc =
-            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None);
+        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
+            .with_retryable_read(self.shell_retryable_read);
         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
         let client = self.db.client();
         client.execute_cursor_operation(&mut rc_command, None).await
@@ -297,8 +309,8 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
             .options
             .as_ref()
             .and_then(|options| options.selection_criteria.clone());
-        let rcc =
-            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None);
+        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
+            .with_retryable_read(self.shell_retryable_read);
         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
         let client = self.db.client();
         client

@@ -51,7 +51,9 @@ pub(crate) fn cursor_open<'js>(
     let mut batch_size = None;
     let mut max_time = None;
     let mut comment = None;
+    let mut retryable_read = false;
     if let Some(obj) = opt_object(options) {
+        retryable_read = obj.get::<_, Value>("retryableRead")?.as_bool() == Some(true);
         let tailable: Value = obj.get("tailable")?;
         let await_data: Value = obj.get("awaitData")?;
         if tailable.as_bool() == Some(true) {
@@ -68,7 +70,7 @@ pub(crate) fn cursor_open<'js>(
 
     macro_rules! configure {
         ($action:expr) => {{
-            let mut action = $action;
+            let mut action = $action.shell_retryable_read(retryable_read);
             if let Some(criteria) = opts.criteria.clone() {
                 action = action.selection_criteria(criteria);
             }

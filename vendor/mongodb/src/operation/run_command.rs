@@ -21,6 +21,7 @@ pub(crate) struct RunCommand<'conn> {
     selection_criteria: Option<SelectionCriteria>,
     pinned_connection: Option<&'conn PinnedConnectionHandle>,
     retryable_write: bool,
+    retryable_read: bool,
 }
 
 impl<'conn> RunCommand<'conn> {
@@ -36,11 +37,17 @@ impl<'conn> RunCommand<'conn> {
             selection_criteria,
             pinned_connection,
             retryable_write: false,
+            retryable_read: false,
         }
     }
 
     pub(crate) fn with_retryable_write(mut self, enabled: bool) -> Self {
         self.retryable_write = enabled;
+        self
+    }
+
+    pub(crate) fn with_retryable_read(mut self, enabled: bool) -> Self {
+        self.retryable_read = enabled;
         self
     }
 
@@ -107,9 +114,11 @@ impl BaseOperation for RunCommand<'_> {
             .unwrap_or(false)
     }
 
-    fn retryability(&self, _options: &ClientOptions) -> Retryability {
+    fn retryability(&self, options: &ClientOptions) -> Retryability {
         if self.retryable_write {
             Retryability::Write
+        } else if self.retryable_read && options.retry_reads != Some(false) {
+            Retryability::Read
         } else {
             Retryability::None
         }
@@ -127,7 +136,11 @@ impl BaseOperation for RunCommand<'_> {
     }
 
     fn is_backpressure_retryable(&self, options: &ClientOptions) -> bool {
-        options.retry_reads != Some(false) && options.retry_writes != Some(false)
+        if self.retryable_read {
+            options.retry_reads != Some(false)
+        } else {
+            options.retry_reads != Some(false) && options.retry_writes != Some(false)
+        }
     }
 
     fn pinned_connection(&self) -> Option<&PinnedConnectionHandle> {

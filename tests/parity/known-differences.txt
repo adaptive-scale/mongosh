@@ -88,4 +88,3 @@ wave4_files:9  script-mode syntax errors for an interactive use command have dif
 wave4_wire:1  size helpers fetch storage stats and sum them client-side
 wave4_wire:2  findAndModify omits explicit false defaults and a retryable write transaction number
 wave4_wire:4  client metadata omits OS name and version and lowercases the OS type
-failpoint/wave4_retry:1  find, aggregate and countDocuments do not retry an injected retryable read error

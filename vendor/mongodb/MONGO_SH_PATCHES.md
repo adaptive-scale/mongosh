@@ -26,6 +26,10 @@ number assignment. Plain `runCommand()` keeps the driver's default behavior.
 For eligible shell writes, the operation also adds the Node driver's
 `RetryableWriteError` label for retryable command error codes.
 
+`RunCursorCommand::shell_retryable_read` lets the shell opt find and
+read-only aggregation into the driver's retry loop. It uses `retryReads`
+independently of `retryWrites`.
+
 ## Upgrading the driver
 
 Replace this directory with the new release's source (from

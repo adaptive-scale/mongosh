@@ -95,6 +95,7 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let options = Object::new(ctx.clone())?;
     set_defined(&options, "session", call(&database, "_sessionHandle", ())?)?;
     if !call::<bool>(&cursor, "_hasWriteStage", ())? {
+        options.set("retryableRead", true)?;
         let pref: Value = opts.get("readPreference")?;
         let pref = if truthy(&pref)? {
             msh(ctx).get::<_, Function>("normalizeReadPreference")?.call((pref,))?

@@ -149,6 +149,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     }
     let opts: Object = cursor.get("_options")?;
     let options = Object::new(ctx.clone())?;
+    options.set("retryableRead", true)?;
     set_defined(&options, "session", call(&database, "_sessionHandle", ())?)?;
     set_defined(&options, "readPreference", read_pref)?;
     let size: Value = opts.get("batchSize")?;
