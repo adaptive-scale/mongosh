@@ -1,4 +1,10 @@
-fromInt8Array RangeError
-fromFloat32Array RangeError
-fromPackedBits RangeError
+fromInt8Array array RangeError ERR_OUT_OF_RANGE
+fromInt8Array empty array RangeError ERR_OUT_OF_RANGE
+fromInt8Array object RangeError ERR_OUT_OF_RANGE
+fromFloat32Array array RangeError ERR_OUT_OF_RANGE
+fromFloat32Array empty array RangeError ERR_OUT_OF_RANGE
+fromFloat32Array object RangeError ERR_OUT_OF_RANGE
+fromPackedBits array RangeError ERR_OUT_OF_RANGE
+fromPackedBits empty array RangeError ERR_OUT_OF_RANGE
+fromPackedBits object RangeError ERR_OUT_OF_RANGE
 [exit 0]

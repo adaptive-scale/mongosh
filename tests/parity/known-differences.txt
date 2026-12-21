@@ -17,7 +17,6 @@ cli:5        the "stack" of an error reported with --json is the engine's own st
 cli:33       the usage text printed after a bad option lists mongo-sh's own options
 
 # December 2026 compatibility trial on MongoDB 8.0.32.
-trial_bson:1   Binary vector factories accept plain arrays as empty vectors instead of throwing RangeError
 trial_bson:3   packed Binary vectors print the zero padding argument
 trial_bson:4   Long lacks fromBytesLE, fromBytesBE and fromStringStrict
 trial_bson:5   Decimal128.fromStringWithRounding rejects an inexact value instead of rounding it

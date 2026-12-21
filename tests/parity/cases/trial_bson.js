@@ -4,19 +4,21 @@ for (const [factory, values] of [
   ["fromFloat32Array", [1.5]],
   ["fromPackedBits", [1, 0]],
 ]) {
-  try {
-    print(factory, Binary[factory](values).length());
-  } catch (error) {
-    print(factory, error.name);
+  for (const [label, input] of [["array", values], ["empty array", []], ["object", {}]]) {
+    try {
+      print(factory, label, Binary[factory](input).length());
+    } catch (error) {
+      print(factory, label, error.name, error.code);
+    }
   }
 }
 ###
-// Typed arrays retain their contents through EJSON and a server round-trip.
+// Typed array slices retain their contents through EJSON and a server round-trip.
 const c = db.getSiblingDB("__DB__").vectors;
 const vectors = {
-  signed: Binary.fromInt8Array(new Int8Array([-128, -2, 127])),
-  floats: Binary.fromFloat32Array(new Float32Array([1.5, -2, 0.5])),
-  packed: Binary.fromPackedBits(new Uint8Array([0xb0]), 4),
+  signed: Binary.fromInt8Array(new Int8Array([0, -128, -2, 127]).subarray(1)),
+  floats: Binary.fromFloat32Array(new Float32Array([0, 1.5, -2, 0.5]).subarray(1)),
+  packed: Binary.fromPackedBits(new Uint8Array([0, 0xb0]).subarray(1), 4),
 };
 function printVectors(doc) {
   print(Array.from(doc.signed.toInt8Array()).join(","));
@@ -26,6 +28,10 @@ function printVectors(doc) {
 printVectors(EJSON.parse(EJSON.stringify(vectors)));
 c.insertOne({_id: 1, ...vectors});
 printVectors(c.findOne({_id: 1}));
+print("empty typed arrays",
+  Binary.fromInt8Array(new Int8Array()).length(),
+  Binary.fromFloat32Array(new Float32Array()).length(),
+  Binary.fromPackedBits(new Uint8Array()).length());
 ###
 print(Binary.fromPackedBits(new Uint8Array([255])));
 print(Binary.fromPackedBits(new Uint8Array([255]), 1));

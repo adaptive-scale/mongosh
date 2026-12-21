@@ -22,11 +22,18 @@ const PACKED: u8 = 0x10;
 
 fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedArray<'js, u8>> {
     let ctor: Constructor = ctx.globals().get("Uint8Array")?;
-    ctor.construct((
-        input.get::<_, Value>("buffer")?,
-        input.get::<_, Value>("byteOffset")?,
-        input.get::<_, Value>("byteLength")?,
-    ))
+    let buffer: Value = input.get("buffer")?;
+    let offset: Value = input.get("byteOffset")?;
+    let length: Value = input.get("byteLength")?;
+    // Uint8Array would turn a missing buffer and length into an empty view.
+    if length.is_undefined() {
+        let error: Object = ctx.globals().get::<_, Constructor>("RangeError")?.construct((
+            "The value of \"size\" is out of range. It must be >= 0 && <= 9007199254740991. Received NaN",
+        ))?;
+        error.set("code", "ERR_OUT_OF_RANGE")?;
+        return Err(ctx.throw(error.into_value()));
+    }
+    ctor.construct((buffer, offset, length))
 }
 
 fn to_buffer<'js>(ctx: &Ctx<'js>, input: Value<'js>) -> Result<TypedArray<'js, u8>> {
