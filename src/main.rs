@@ -240,6 +240,9 @@ fn run(cli: cli::Cli) -> i32 {
     }
     if !cli.evals.is_empty() || !cli.files.is_empty() {
         code = engine.context().with(|ctx| {
+            if let Err(error) = engine::begin_script(&ctx) {
+                return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
+            }
             // Only the result of the last --eval is printed.
             let mut last: Option<Value> = None;
             for script in &cli.evals {
@@ -247,6 +250,7 @@ fn run(cli: cli::Cli) -> i32 {
                     Ok(value) => last = Some(value),
                     Err(thrown) => return fail(&ctx, thrown, json.is_some()),
                 }
+                while ctx.execute_pending_job() {}
             }
             if let Some(value) = last {
                 if let Err(thrown) = print_result(&ctx, value) {
@@ -257,6 +261,17 @@ fn run(cli: cli::Cli) -> i32 {
                 if let Err(error) = shell::load_file(&ctx, file) {
                     return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
                 }
+            }
+            if let Err(error) = engine::finish_script(&ctx) {
+                if json.is_some() {
+                    return fail(&ctx, error.thrown, true);
+                }
+                let diagnostic =
+                    errors::format::script_task_error(&ctx, error.thrown.clone(), error.unhandled_rejection)
+                        .catch(&ctx)
+                        .unwrap_or_else(|_| describe_error(&ctx, error.thrown));
+                eprintln!("{diagnostic}");
+                return 1;
             }
             0
         });

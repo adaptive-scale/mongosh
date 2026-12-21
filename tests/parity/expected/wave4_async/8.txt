@@ -1,0 +1,6 @@
+before timer
+after scheduling
+inside timer
+[stderr]
+Error: uncaught timer callback
+[exit 1]

@@ -55,6 +55,15 @@ fn queue<'js>(ctx: &Ctx<'js>) -> Result<Class<'js, Timers<'js>>> {
     crate::engine::msh(ctx).get("timers")
 }
 
+pub(crate) fn has_referenced(ctx: &Ctx<'_>) -> Result<bool> {
+    for timer in queue(ctx)?.try_borrow()?.pending.values() {
+        if timer.receiver.get::<_, bool>("_timerReferenced")? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat: bool) -> Result<Object<'js>> {
     let mut args = args.0.into_iter();
     let Some(callback) = args.next().and_then(Value::into_function) else {

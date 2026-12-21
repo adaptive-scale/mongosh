@@ -300,6 +300,25 @@ pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     Ok(result)
 }
 
+pub fn script_task_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, rejection: bool) -> Result<String> {
+    if rejection && !is_error_like(ctx, &thrown)? {
+        let reason: Coerced<String> = thrown.get()?;
+        return Ok(format!(
+            "UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"{}\".\n  code: 'ERR_UNHANDLED_REJECTION'",
+            reason.0,
+        ));
+    }
+    let error = normalize(ctx, thrown)?;
+    let mut diagnostic = uncaught(ctx.clone(), error.clone().into_value())?;
+    if let Some(stack) = error.get::<_, Option<String>>("stack")? {
+        for frame in stack.lines().filter(|line| line.trim_start().starts_with("at ")) {
+            diagnostic.push('\n');
+            diagnostic.push_str(frame);
+        }
+    }
+    Ok(diagnostic)
+}
+
 fn headline(text: &str, escape: bool) -> Cow<'_, str> {
     let control = |ch: char| matches!(ch, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}') && !matches!(ch, '\t' | '\n');
     if !escape || !text.chars().any(control) {

@@ -1,0 +1,4 @@
+before handling
+handled rejection
+after handling
+[exit 0]

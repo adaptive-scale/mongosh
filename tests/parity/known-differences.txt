@@ -75,7 +75,6 @@ wave_connections:7  unauthorized write errors expose a different command field o
 
 # Wave 4 (mongosh 2.14.4, MongoDB 8.0.32)
 wave4_async:2  cursor.forEach returns a Promise before async callbacks finish
-wave4_async:3  an unhandled rejection at the end of eval exits successfully
 wave4_async:6  AbortController and AbortSignal are absent
 wave4_bulk:2  unordered collection bulk writes report original instead of batch-local upsert indices
 wave4_bulk:3  insertOne sends unknown write concern fields to the server

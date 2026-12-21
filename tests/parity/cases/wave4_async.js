@@ -38,6 +38,7 @@ print("after rejection");
 (async () => {
     const c = db.getSiblingDB("__DB__").c;
     c.insertMany([{_id: 1}, {_id: 2}, {_id: 3}]);
+// parity: async error diagnostic
     const cursor = c.find().sort({_id: 1}).batchSize(1);
     const results = await Promise.all([cursor.next(), cursor.next()]);
     print(results.map(doc => doc._id), cursor.next()._id, cursor.next());
@@ -53,3 +54,31 @@ print("after rejection");
 })()
 ###
 print(typeof AbortController, typeof AbortSignal, typeof AbortSignal === "undefined" ? "undefined" : typeof AbortSignal.timeout);
+###
+const rejected = Promise.reject(new Error("handled rejection"));
+queueMicrotask(() => { void rejected.catch(error => print(error.message)); });
+print("before handling");
+"after handling";
+###
+// parity: async error diagnostic
+print("before timer");
+void setTimeout(() => {
+    print("inside timer");
+    throw new Error("uncaught timer callback");
+}, 5);
+"after scheduling";
+###
+// parity: async error diagnostic
+void Promise.reject("primitive rejection");
+###
+(async () => {
+    await new Promise(resolve => setTimeout(() => {
+        try {
+            throw new Error("caught timer callback");
+        } catch (error) {
+            print(error.message);
+            resolve();
+        }
+    }, 5));
+    print("continued");
+})()

@@ -159,7 +159,15 @@ run_one() {
     fi
     {
         cat "$out.stdout"
-        if [ -s "$out.stderr" ]; then echo "[stderr]"; cat "$out.stderr"; fi
+        if [ -s "$out.stderr" ]; then
+            echo "[stderr]"
+            if [ "$(head -n 1 "$tmp/$name/$i.js")" = '// parity: async error diagnostic' ]; then
+                # The engines generate different stack frames for the same exception.
+                sed -nE '/^([[:alnum:]]*Error|UnhandledPromiseRejection): /p; /^[[:space:]]+code: .*ERR_UNHANDLED_REJECTION/p' "$out.stderr"
+            else
+                cat "$out.stderr"
+            fi
+        fi
         echo "[exit $status]"
     } | normalize > "$out"
     rm -f "$out.stdout" "$out.stderr"
