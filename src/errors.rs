@@ -114,14 +114,36 @@ fn add_error_label<'js>(This(error): This<Object<'js>>, label: Value<'js>) -> Re
     labels.get::<_, Function>("add")?.call((This(labels), label))
 }
 
-pub(crate) fn write_concern<'js>(
+pub(crate) fn check_single_write(reply: &Object<'_>) -> Result<()> {
+    use crate::js::{assign, truthy};
+    let ctx = reply.ctx();
+    let errors: Value = reply.get("writeErrors")?;
+    if let Some(errors) = errors.as_array().filter(|errors| !errors.is_empty()) {
+        let first: Object = errors.get(0)?;
+        let error = construct(ctx, "MongoServerError", (first.get::<_, Value>("errmsg")?, first))?;
+        return Err(ctx.throw(error.into_value()));
+    }
+    let concern: Value = reply.get("writeConcernError")?;
+    if truthy(&concern)? {
+        let details = assign(ctx, (Object::new(ctx.clone())?, reply.clone(), concern.clone()))?;
+        let message: Value = match concern.as_object() {
+            Some(concern) => concern.get("errmsg")?,
+            None => Value::new_undefined(ctx.clone()),
+        };
+        let error = write_concern(ctx, message, details, || Ok(reply.clone()))?;
+        return Err(ctx.throw(error.into_value()));
+    }
+    Ok(())
+}
+
+pub(crate) fn write_concern<'js, T: rquickjs::IntoJs<'js>>(
     ctx: &Ctx<'js>,
     message: impl rquickjs::IntoJs<'js>,
     response: impl rquickjs::IntoJs<'js>,
-    result: impl rquickjs::IntoJs<'js>,
+    result: impl FnOnce() -> Result<T>,
 ) -> Result<Object<'js>> {
     let error = construct(ctx, "MongoWriteConcernError", (message, response))?;
-    error.set("result", result)?;
+    error.set("result", result()?)?;
     Ok(error)
 }
 

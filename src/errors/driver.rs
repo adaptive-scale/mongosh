@@ -104,7 +104,9 @@ fn write_concern<'js>(
     if let Ok(detail) = result.get_document("writeConcernError") {
         response.extend(detail.clone());
     }
-    super::write_concern(ctx, concern.message.as_str(), conv.document_to_js(&response)?, conv.document_to_js(&result)?)
+    super::write_concern(ctx, concern.message.as_str(), conv.document_to_js(&response)?, || {
+        conv.document_to_js(&result)
+    })
 }
 
 pub(crate) fn tls_setup_error(ctx: &Ctx<'_>, message: &str) -> rquickjs::Error {

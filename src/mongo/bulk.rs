@@ -25,28 +25,6 @@ fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
     ctx.globals().get::<_, Function>("Object")?.call((value,))
 }
 
-fn atomic_document(doc: &Value<'_>) -> Result<bool> {
-    let ctx = doc.ctx();
-    if nullish(doc) {
-        return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
-    }
-    let keys: Array = call(&ctx.globals().get("Object")?, "keys", (doc.clone(),))?;
-    Ok(keys.get::<Option<String>>(0)?.is_some_and(|key| key.starts_with('$')))
-}
-
-fn has_atomic_operators(doc: &Value<'_>) -> Result<bool> {
-    if let Some(pipeline) = doc.as_array() {
-        for stage in pipeline.iter::<Value>() {
-            if atomic_document(&stage?)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    } else {
-        atomic_document(doc)
-    }
-}
-
 fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
     let ctx = model.ctx();
     let name = model.get::<_, Value>("name")?.as_string().map(|name| name.to_string()).transpose()?;
@@ -67,7 +45,7 @@ fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
         "updateOne" | "updateMany" | "replaceOne" => {
             let replace = name == "replaceOne";
             let update: Value = model.get(if replace { "replacement" } else { "update" })?;
-            if has_atomic_operators(&update)? == replace {
+            if write_batch::has_atomic_operators(&update, write_batch::UpdateInput::ClientBulk)? == replace {
                 let message = if replace {
                     "Client bulk write replace models must not contain atomic modifiers (start with $) and must not be empty."
                 } else {

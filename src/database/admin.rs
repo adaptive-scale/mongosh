@@ -97,9 +97,7 @@ fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     match call(&db, "_run", (object!(ctx; "hello" => 1),)) {
         Err(Error::Exception) => {
             let error = ctx.catch();
-            if error.as_object().is_some_and(|error| {
-                error.get::<_, Option<String>>("codeName").is_ok_and(|code| code.as_deref() == Some("CommandNotFound"))
-            }) {
+            if crate::errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
                 let reply: Object = call(&db, "isMaster", ())?;
                 reply.remove("ismaster")?;
                 Ok(reply.into_value())

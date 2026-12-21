@@ -35,41 +35,8 @@ fn acknowledged<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -
     concern_acknowledged(&call(&collection, "_writeConcern", (options,))?)
 }
 
-fn single_write_error(reply: &Object<'_>) -> Result<()> {
-    let ctx = reply.ctx();
-    let errors: Value = reply.get("writeErrors")?;
-    if let Some(errors) = errors.as_array().filter(|errors| !errors.is_empty()) {
-        let first: Object = errors.get(0)?;
-        return Err(throw(ctx, "MongoServerError", (first.get::<_, Value>("errmsg")?, first)));
-    }
-    let concern: Value = reply.get("writeConcernError")?;
-    if truthy(&concern)? {
-        let details = assign(ctx, (Object::new(ctx.clone())?, reply.clone(), concern.clone()))?;
-        let error = crate::errors::write_concern(ctx, get::<Value>(&concern, "errmsg")?, details, reply.clone())?;
-        return Err(ctx.throw(error.into_value()));
-    }
-    Ok(())
-}
-
-pub(super) fn atomic(update: &Value<'_>) -> Result<bool> {
-    if let Some(pipeline) = update.as_array() {
-        for stage in pipeline.iter::<Value>() {
-            let stage = stage?;
-            if crate::js::nullish(&stage) {
-                return Err(Exception::throw_type(update.ctx(), "Cannot convert undefined or null to object"));
-            }
-            if atomic_document(&stage)? {
-                return Ok(true);
-            }
-        }
-        return Ok(false);
-    }
-    atomic_document(update)
-}
-
-fn atomic_document(update: &Value<'_>) -> Result<bool> {
-    let Some(update) = update.as_object().filter(|_| !update.is_function()) else { return Ok(false) };
-    Ok(update.keys::<String>().next().transpose()?.is_some_and(|key| key.starts_with('$')))
+fn atomic(update: &Value<'_>) -> Result<bool> {
+    crate::write_batch::has_atomic_operators(update, crate::write_batch::UpdateInput::Collection)
 }
 
 pub(super) fn check_update(update: &Value<'_>, replacement: bool) -> Result<()> {
@@ -121,7 +88,10 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
             pick(ctx, options.clone(), &["bypassDocumentValidation", "comment"])?,
         ),
     )?;
-    single_write_error(&run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?)?;
+    crate::errors::check_single_write(&run_write(
+        &collection,
+        call(&collection, "_withWriteConcern", (command, options.clone()))?,
+    )?)?;
     construct(
         ctx,
         "InsertOneResult",
@@ -201,7 +171,7 @@ fn update<'js>(
         );
     }
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
-    single_write_error(&reply)?;
+    crate::errors::check_single_write(&reply)?;
     let upserted: Value = reply.get("upserted")?;
     let count = upserted.as_array().map_or(0, Array::len);
     let id = match upserted.as_array().filter(|array| !array.is_empty()) {
@@ -326,7 +296,7 @@ fn delete<'js>(
     let ctx = collection.ctx();
     let command = delete_command(&collection, filter, options.clone(), limit, CommandMode::Execute)?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
-    single_write_error(&reply)?;
+    crate::errors::check_single_write(&reply)?;
     construct(
         ctx,
         "DeleteResult",
@@ -481,7 +451,7 @@ fn modify<'js>(
     let ctx = collection.ctx();
     let command = modify_command(&collection, query, body.get()?, options.clone(), CommandMode::Execute)?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options))?)?;
-    single_write_error(&reply)?;
+    crate::errors::check_single_write(&reply)?;
     let value: Value = reply.get("value")?;
     Ok(if value.is_undefined() { Value::new_null(ctx.clone()) } else { value })
 }
