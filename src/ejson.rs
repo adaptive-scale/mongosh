@@ -156,10 +156,25 @@ fn serialize_value<'js>(
     check_cycle(ctx, &value, seen)?;
     let out = Object::new(ctx.clone())?;
     seen.push(value.clone());
-    for key in object.keys::<Atom>() {
-        let key = key?;
-        let value = serialize_value(ctx, object.get(key.clone())?, opts, seen)?;
-        out.prop(key, Property::from(value).writable().enumerable().configurable())?;
+    let intrinsics: Object = msh(ctx).get("intrinsics")?;
+    if instance_of(object, &intrinsics.get("Map")?)? {
+        let entries: Array = intrinsics.get::<_, Function>("mapEntries")?.call((object.clone(),))?;
+        for pair in entries.iter::<Array>() {
+            let pair = pair?;
+            let key: Value = pair.get(0)?;
+            if !key.is_string() {
+                return Err(bson_error(ctx, "Can only serialize maps with string keys"));
+            }
+            let key = Atom::from_value(ctx.clone(), &key)?;
+            let value = serialize_value(ctx, pair.get(1)?, opts, seen)?;
+            out.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        }
+    } else {
+        for key in object.keys::<Atom>() {
+            let key = key?;
+            let value = serialize_value(ctx, object.get(key.clone())?, opts, seen)?;
+            out.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        }
     }
     seen.pop();
     Ok(out.into_value())

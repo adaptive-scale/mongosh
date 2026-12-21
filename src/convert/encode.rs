@@ -158,11 +158,21 @@ impl<'a, 'js> Encoder<'a, 'js> {
             let entries: Array = self.conv.map_entries.call((obj.clone(),))?;
             for i in 0..entries.len() {
                 let pair: Array = entries.get(i)?;
-                let key: rquickjs::Coerced<String> = pair.get(0)?;
+                let key: Value = pair.get(0)?;
+                let Some(key_string) = key.as_string() else {
+                    if key.is_null() || key.is_undefined() {
+                        let name = if key.is_null() { "null" } else { "undefined" };
+                        return self.type_error(&format!("Cannot read properties of {name} (reading 'length')"));
+                    }
+                    return self.type_error("argument must be a string");
+                };
+                let key = key_string.to_string()?;
+                if key.contains('\0') {
+                    return self.bson_error(&format!("key {key} must not contain null bytes"));
+                }
                 let value: Value = pair.get(1)?;
                 if let Some(bson) = self.value(&value, depth + 1)? {
-                    self.check_key(&key.0)?;
-                    doc.insert(key.0, bson);
+                    doc.insert(key, bson);
                 }
             }
             return Ok(Bson::Document(doc));

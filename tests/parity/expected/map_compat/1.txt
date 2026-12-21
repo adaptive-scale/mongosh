@@ -1,0 +1,10 @@
+insert TypeError argument must be a string
+filter TypeError argument must be a string
+root filter TypeError argument must be a string
+filter upsert TypeError argument must be a string
+update upsert TypeError argument must be a string
+string-key filter [ 1 ]
+stored [ { _id: 1, value: { '1': 'legitimate' } } ]
+numeric BSONError Can only serialize maps with string keys
+string {"map":{"1":"legitimate"}}
+[exit 0]
