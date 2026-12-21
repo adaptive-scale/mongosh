@@ -35,13 +35,27 @@ print("stored", d.c.find().sort({_id: 1}).toArray().map(doc => doc._id));
 ###
 // Field names with an unpaired surrogate must remain readable after storage.
 const c = db.getSiblingDB("__DB__").c;
-print("insert", c.insertOne({_id: 1, ["\ud800x"]: 7}).acknowledged);
+const high = "\ud800x";
+const low = "\udc00y";
+const paired = "\ud83d\ude80";
+print("insert", c.insertOne({
+    _id: 1,
+    [high]: 7,
+    nested: [{[low]: 8, [paired]: 9}],
+    map: new Map([[low, 10]]),
+}).acknowledged);
+const doc = c.findOne({[high]: 7});
+print("read", Object.keys(doc), doc["\ufffdx"]);
+print("nested", Object.keys(doc.nested[0]), doc.nested[0]["\ufffdy"], doc.nested[0][paired]);
+print("map", Object.keys(doc.map), doc.map["\ufffdy"]);
+print("update", c.updateOne({_id: 1}, {$set: {["nested.0." + low]: 11}}).modifiedCount);
+print("updated", c.findOne({_id: 1}).nested[0]["\ufffdy"]);
 try {
-    const doc = c.findOne({_id: 1});
-    print("read", Object.keys(doc), doc["\ufffdx"]);
+    c.insertOne({_id: 2, ["\ud800\0x"]: 12});
 } catch (error) {
-    print("read", error.name);
+    print("null byte", error.name);
 }
+print("stored", c.countDocuments());
 ###
 // Boolean and string explain options return a plan document and execution stats.
 const c = db.getSiblingDB("__DB__").c;
@@ -294,3 +308,10 @@ for (const plan of [before, indexed, after]) {
     print(usesIndex(winning.queryPlan ?? winning), plan.executionStats.nReturned);
 }
 print("cache key restored", before.queryPlanner.planCacheKey === after.queryPlanner.planCacheKey);
+###
+// Two distinct JS field names can encode to the same BSON field name.
+const c = db.getSiblingDB("__DB__").c;
+const replacement = "\ufffdx";
+print("insert", c.insertOne({_id: 1, ["\ud800x"]: 7, [replacement]: 8}).acknowledged);
+print("read", c.findOne({_id: 1})[replacement]);
+print("matching", c.countDocuments({[replacement]: 7}), c.countDocuments({[replacement]: 8}));

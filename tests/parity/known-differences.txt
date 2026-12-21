@@ -88,7 +88,6 @@ wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
 wave56_surface:3  config argument validation and snippet availability differ
 wave56_surface:4  help is a named function with apply and has no nested title
-wave56_server:2  an unpaired surrogate in a BSON field name makes the stored document unreadable
 wave56_server:3  find ignores the explain option and returns a cursor
 wave56_server:4  explained legacy writes omit ordered from the command
 wave56_server:5  mixed bulk errors report different insertedIds for failed inserts
@@ -102,6 +101,7 @@ wave56_server:17 cursor map rejects an invalid callback before iteration starts
 wave56_server:19 empty commands and invalid withTransaction callbacks use different error classes
 wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
+wave56_server:23 field names that normalize to the same BSON key collapse to one field
 wave56_cli:1    the driver rejects socketTimeoutMS in connection strings
 terminal:17     Enter keeps paging after completion navigation, and Escape then Ctrl-C cannot restore the prompt
 

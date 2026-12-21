@@ -6,7 +6,10 @@ use mongodb::bson::{
     oid::ObjectId, spec::BinarySubtype, Binary, Bson, DateTime, Decimal128, Document, JavaScriptCodeWithScope, Regex,
     Timestamp,
 };
-use rquickjs::{function::This, Array, Error, Exception, Function, Object, Result as JsResult, Type, Value};
+use rquickjs::{
+    function::This, Array, Atom, Error, Exception, Function, Object, Result as JsResult, String as JsString, Type,
+    Value,
+};
 
 use super::Conv;
 use crate::{bson_bindings::bson_error, js::instance_of};
@@ -83,15 +86,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
             Type::Bool => Bson::Boolean(value.as_bool().unwrap_or(false)),
             Type::Int => Bson::Int32(value.as_int().unwrap_or(0)),
             Type::Float => number_to_bson(value.as_float().unwrap_or(f64::NAN)),
-            Type::String => {
-                let text = value.as_string().expect("type checked");
-                let text = match text.to_string() {
-                    Ok(text) => text,
-                    Err(Error::Utf8(_)) => String::from_utf16_lossy(&crate::shell_core::code_units(text.clone())?),
-                    Err(error) => return Err(error),
-                };
-                Bson::String(text)
-            }
+            Type::String => Bson::String(bson_string(value.as_string().expect("type checked"))?),
             Type::BigInt => {
                 let big = value.as_big_int().cloned().expect("type checked");
                 match big.to_i64() {
@@ -188,7 +183,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
                     }
                     return self.type_error("argument must be a string");
                 };
-                let key = key_string.to_string()?;
+                let key = bson_string(key_string)?;
                 if key.contains('\0') {
                     return self.bson_error(&format!("key {key} must not contain null bytes"));
                 }
@@ -199,10 +194,12 @@ impl<'a, 'js> Encoder<'a, 'js> {
             }
             return Ok(Bson::Document(doc));
         }
-        for key in obj.keys::<String>() {
+        for key in obj.keys::<Atom>() {
             let key = key?;
-            let value: Value = obj.get(key.as_str())?;
+            // Read the original property before normalizing its name for BSON.
+            let value: Value = obj.get(key.clone())?;
             if let Some(bson) = self.value(&value, depth + 1)? {
+                let key = bson_string(&key.to_js_string()?)?;
                 self.check_key(&key)?;
                 doc.insert(key, bson);
             }
@@ -301,6 +298,13 @@ impl<'a, 'js> Encoder<'a, 'js> {
             }
             _ => return Ok(None),
         }))
+    }
+}
+
+fn bson_string(text: &JsString<'_>) -> JsResult<String> {
+    match text.to_string() {
+        Err(Error::Utf8(_)) => Ok(String::from_utf16_lossy(&crate::shell_core::code_units(text.clone())?)),
+        result => result,
     }
 }
 

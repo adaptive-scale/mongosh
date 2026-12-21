@@ -1,3 +1,9 @@
 insert true
-read [ '_id', '�x' ] 7
+read [ '_id', '�x', 'nested', 'map' ] 7
+nested [ '�y', '🚀' ] 8 9
+map [ '�y' ] 10
+update 1
+updated 11
+null byte BSONError
+stored 1
 [exit 0]
