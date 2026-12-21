@@ -1,3 +1,4 @@
+// parity: serial
 if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 1});
