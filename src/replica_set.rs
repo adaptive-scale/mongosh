@@ -70,8 +70,7 @@ fn printable(This(receiver): This<Object<'_>>) -> Result<String> {
 }
 
 fn admin<'js>(This(receiver): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<'js>> {
-    let opts = Object::new(receiver.ctx().clone())?;
-    call(&mongo(&receiver)?, "_run", ("admin", cmd, opts))
+    crate::command::run_named(&mongo(&receiver)?, "admin", cmd, Default::default())
 }
 
 fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {

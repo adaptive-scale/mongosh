@@ -130,6 +130,10 @@ pub(crate) fn execute<'js, T: rquickjs::FromJs<'js>>(
     crate::command::run(&mongo(db)?, target.name(db)?, command, options)?.get()
 }
 
+fn run_raw<'js, T: rquickjs::FromJs<'js>>(db: &Object<'js>, command: Object<'js>, target: CommandTarget) -> Result<T> {
+    execute(db, command.into_value(), Default::default(), target)
+}
+
 fn run<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = argument(ctx, &args, 0);
@@ -159,7 +163,7 @@ fn with_write_concern<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
 
 fn write<'js>(db: &Object<'js>, command: Object<'js>, concern: Value<'js>) -> Result<Value<'js>> {
     let command: Object = call(db, "_withWriteConcern", (command, concern))?;
-    call(db, "_run", (command,))
+    run_raw(db, command, CommandTarget::Database)
 }
 
 fn new_command_cursor<'js>(
@@ -315,7 +319,7 @@ fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'j
         }
     }
     let command = assign(ctx, (object!(ctx; "create" => name), opts))?;
-    call::<Value>(&db, "_run", (command,))?;
+    run_raw::<Value>(&db, command, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => 1))
 }
 
@@ -336,7 +340,7 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
             cmd.set("collation", collation)?;
         }
     }
-    call::<Value>(&db, "_run", (cmd,))?;
+    run_raw::<Value>(&db, cmd, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => 1))
 }
 

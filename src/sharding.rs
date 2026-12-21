@@ -53,7 +53,7 @@ fn printable(This(shard): This<Object<'_>>) -> Result<String> {
 }
 
 fn admin<'js>(This(shard): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<'js>> {
-    call(&mongo(&shard)?, "_run", ("admin", cmd, Object::new(shard.ctx().clone())?))
+    crate::command::run_named(&mongo(&shard)?, "admin", cmd, Default::default())
 }
 
 pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {

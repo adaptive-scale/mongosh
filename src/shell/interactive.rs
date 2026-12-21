@@ -99,7 +99,7 @@ pub fn prompt(ctx: &Ctx<'_>) -> Result<String> {
 fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Object<'js>) -> Result<String> {
     let command = Object::new(ctx.clone())?;
     command.set("buildInfo", 1)?;
-    let info: Object = call(mongo, "_run", ("admin", command, Object::new(ctx.clone())?))?;
+    let info: Object = crate::command::run_named(mongo, "admin", command, Default::default())?;
     msh(ctx).set("serverBuildInfo", info.clone())?;
     let version = info.get::<_, Coerced<String>>("version")?.0;
     let hello: Object = call(mongo, "_hello", ())?;

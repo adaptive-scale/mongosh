@@ -74,8 +74,11 @@ pub fn for_mongo<'js>(ctx: &Ctx<'js>, mongo: Object<'js>, command: Value<'js>, a
     match topic.as_deref() {
         Some("databases" | "dbs") => {
             let command = object!(ctx; "listDatabases" => 1);
-            let options = object!(ctx; "readPreference" => object!(ctx; "mode" => "primaryPreferred"));
-            let reply: Object = call(&mongo, "_run", ("admin", command, options))?;
+            let options = crate::command::Options {
+                read_preference: Some(object!(ctx; "mode" => "primaryPreferred").into_value()),
+                ..Default::default()
+            };
+            let reply: Object = crate::command::run_named(&mongo, "admin", command, options)?;
             result(ctx, "ShowDatabasesResult", reply.get::<_, Value>("databases")?)
         }
         Some("collections" | "tables") => {

@@ -187,6 +187,10 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     }
     let options: Object = batch.get("options")?;
     let signal = options.get("signal")?;
+    // Resolving the signal can call back into the cursor.
+    if !matches!(Lifecycle::get(&batch)?, Lifecycle::Live(current) if current == handle) {
+        return Ok(false);
+    }
     Lifecycle::Fetching(handle).set(&batch)?;
     let result = native::cursor_more(ctx, handle, signal);
     if !matches!(Lifecycle::get(&batch)?, Lifecycle::Fetching(_)) {
@@ -299,6 +303,27 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn closing_during_signal_lookup_keeps_the_cursor_killed() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let batch: rquickjs::Object = ctx
+                .eval(
+                    r#"(() => {
+                        const options = {};
+                        const batch = new __msh.BatchCursor(null, 'test', null, options);
+                        Object.defineProperty(options, 'signal', { get() { batch.close(); } });
+                        return batch;
+                    })()"#,
+                )
+                .unwrap();
+            let handle = rquickjs::Value::new_int(ctx.clone(), 1).get().unwrap();
+            super::Lifecycle::Live(handle).set(&batch).unwrap();
+            assert!(!super::fetch(rquickjs::function::This(batch.clone())).unwrap());
+            assert!(super::Lifecycle::get(&batch).unwrap().killed());
+        });
+    }
 
     #[test]
     fn change_stream_tokens_advance_with_consumed_events() {

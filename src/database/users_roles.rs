@@ -7,6 +7,7 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, invalid, mongo, required, thrown, truthy, without, write};
+use super::{run_raw, CommandTarget};
 use crate::js::object;
 use crate::{js::strict_equal, native};
 
@@ -77,7 +78,7 @@ fn change_password<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>
 
 fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = db.ctx();
-    let status: Object = call(&db, "_run", (object!(ctx; "connectionStatus" => 1),))?;
+    let status: Object = run_raw(&db, object!(ctx; "connectionStatus" => 1), CommandTarget::Database)?;
     let auth_info: Object = status.get("authInfo")?;
     let users: rquickjs::Array = auth_info.get("authenticatedUsers")?;
     let name: String = db.get("_name")?;
@@ -91,7 +92,7 @@ fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
             return Ok(object!(ctx; "ok" => 1));
         }
     }
-    call(&db, "_run", (object!(ctx; "logout" => 1),))
+    run_raw(&db, object!(ctx; "logout" => 1), CommandTarget::Database)
 }
 
 fn prompt(ctx: &Ctx<'_>) -> Result<String> {
@@ -170,7 +171,7 @@ fn get_principal<'js>(
     let name = argument(ctx, &args, 0);
     let selector = object!(ctx; kind => name.clone(), "db" => db.get::<_, Value>("_name")?);
     let cmd = assign(ctx, (object!(ctx; command => selector), argument(ctx, &args, 1)))?;
-    let reply: Object = call(&db, "_run", (cmd,))?;
+    let reply: Object = run_raw(&db, cmd, CommandTarget::Database)?;
     if let Some(entries) = reply.get::<_, Value>(field)?.as_array() {
         for entry in entries.iter::<Object>() {
             let entry = entry?;
@@ -185,7 +186,7 @@ fn get_principal<'js>(
 fn get_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = assign(ctx, (object!(ctx; command => 1), argument(ctx, &args, 0)))?;
-    call(&db, "_run", (cmd,))
+    run_raw(&db, cmd, CommandTarget::Database)
 }
 
 macro_rules! bind {

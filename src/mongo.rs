@@ -67,14 +67,15 @@ fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
     if !cache.is_null() && now - at <= max_age {
         return Ok(cache);
     }
-    let reply: Value = match call(&mongo, "_run", ("admin", object!(ctx; "hello" => 1), Object::new(ctx.clone())?)) {
+    let reply: Value = match crate::command::run_named(&mongo, "admin", object!(ctx; "hello" => 1), Default::default())
+    {
         Ok(reply) => reply,
         Err(Error::Exception) => {
             let error = ctx.catch();
             if !errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
                 return Err(ctx.throw(error));
             }
-            call(&mongo, "_run", ("admin", object!(ctx; "isMaster" => 1), Object::new(ctx.clone())?))?
+            crate::command::run_named(&mongo, "admin", object!(ctx; "isMaster" => 1), Default::default())?
         }
         Err(error) => return Err(error),
     };
@@ -122,7 +123,12 @@ fn use_database<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>
 fn get_dbs<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
     let command = assign(ctx, (object!(ctx; "listDatabases" => 1), argument(ctx, &args, 0)))?;
-    call(&mongo, "_run", ("admin", command, object!(ctx; "read" => true)))
+    crate::command::run_named(
+        &mongo,
+        "admin",
+        command,
+        crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() },
+    )
 }
 
 fn get_db_names<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {

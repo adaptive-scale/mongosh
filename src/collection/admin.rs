@@ -57,8 +57,12 @@ fn rename<'js>(
     let db = text(database(&collection)?.get("_name")?)?;
     let command = object!(ctx; "renameCollection" => full_name(&collection)?,
         "to" => format!("{db}.{}", text(new_name)?), "dropTarget" => truthy(&drop_target)?);
-    let options = object!(ctx; "session" => call::<Value>(&database(&collection)?, "_sessionHandle", ())?);
-    match call::<Value>(&mongo(&collection)?, "_run", ("admin", command, options)) {
+    let id: Option<crate::native::SessionId> = call(&database(&collection)?, "_sessionHandle", ())?;
+    let options = crate::command::Options {
+        session: crate::command::Session { id, in_transaction: id.is_some() },
+        ..Default::default()
+    };
+    match crate::command::run_named::<Value>(&mongo(&collection)?, "admin", command, options) {
         Ok(_) => Ok(object!(ctx; "ok" => 1)),
         Err(Error::Exception) => {
             let error = ctx.catch();
@@ -104,7 +108,12 @@ fn run_command<'js>(
         }
         command
     };
-    call(&collection, "_run", (command,))
+    crate::database::execute(
+        &database(&collection)?,
+        command,
+        Default::default(),
+        crate::database::CommandTarget::Database,
+    )
 }
 
 fn validate<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {

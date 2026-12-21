@@ -111,14 +111,11 @@ pub(in crate::collection) fn aggregated_stats<'js>(
     }
 
     let ns = full_name_method(&collection)?;
-    let sharded = call::<Object>(
+    let sharded = crate::command::run_named::<Object>(
         &mongo(&collection)?,
-        "_run",
-        (
-            "config",
-            object!(ctx; "count" => "collections", "query" => active_namespace(ctx, &ns)?),
-            Object::new(ctx.clone())?,
-        ),
+        "config",
+        object!(ctx; "count" => "collections", "query" => active_namespace(ctx, &ns)?),
+        Default::default(),
     );
     let sharded = match sharded {
         Ok(reply) => reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0,

@@ -16,7 +16,7 @@ fn config_collection<'js>(config: &Object<'js>, name: &str) -> Result<Object<'js
 }
 
 pub(super) fn admin_run<'js>(collection: &Object<'js>, command: Object<'js>) -> Result<Value<'js>> {
-    call(&mongo(collection)?, "_run", ("admin", command, Object::new(collection.ctx().clone())?))
+    crate::command::run_named(&mongo(collection)?, "admin", command, Default::default())
 }
 
 fn configured_sharded_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<Option<Object<'js>>> {

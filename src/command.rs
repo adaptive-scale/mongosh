@@ -175,6 +175,16 @@ pub(crate) fn run<'js>(
     execute(request)
 }
 
+pub(crate) fn run_named<'js, T: rquickjs::FromJs<'js>>(
+    mongo: &Object<'js>,
+    database: &str,
+    document: Object<'js>,
+    options: Options<'js>,
+) -> Result<T> {
+    let name = rquickjs::String::from_str(mongo.ctx().clone(), database)?;
+    run(mongo, name.into_value(), document.into_value(), options)?.get()
+}
+
 pub(crate) fn execute(request: Request<'_>) -> Result<Value<'_>> {
     crate::inspect::mark_server(native::run_command(request)?, true)
 }

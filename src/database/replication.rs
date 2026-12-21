@@ -6,6 +6,7 @@ use rquickjs::{
 };
 
 use super::{argument, assign, call, command_result, mongo, thrown, truthy};
+use super::{run_raw, CommandTarget};
 use crate::js::object;
 use crate::{engine::msh, sharding};
 
@@ -100,7 +101,7 @@ fn print_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
         Ok(info) => info,
         Err(Error::Exception) => {
             let error = ctx.catch();
-            let hello: Object = call(&db, "_run", (object!(ctx; "isMaster" => 1),))?;
+            let hello: Object = run_raw(&db, object!(ctx; "isMaster" => 1), CommandTarget::Database)?;
             if hello.get::<_, Coerced<bool>>("arbiterOnly")?.0 {
                 return command_result(
                     ctx,
@@ -142,7 +143,7 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
             "SHAPI-10002",
         ));
     }
-    let status: Object = call(&db, "_adminRun", (object!(ctx; "replSetGetStatus" => 1),))?;
+    let status: Object = run_raw(&db, object!(ctx; "replSetGetStatus" => 1), CommandTarget::Admin)?;
     let members: Array = status.get("members")?;
     let mut reference = Value::new_null(ctx.clone());
     for member in members.iter::<Object>() {
