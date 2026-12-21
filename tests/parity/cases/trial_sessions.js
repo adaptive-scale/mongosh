@@ -226,10 +226,12 @@ print("after", event.fullDocument);
 print("updated", event.updateDescription.updatedFields, "removed", event.updateDescription.removedFields);
 stream.close();
 ###
-const c = db.getSiblingDB("__DB__").c;
+const d = db.getSiblingDB("__DB__");
+const c = d.c;
 c.insertOne({_id: 1});
-const stream = c.watch();
-for (const [method, args] of [["maxTimeMS", [100]], ["batchSize", [2]], ["toArray", []]]) {
+d.setProfilingLevel(2);
+const stream = c.watch([], {batchSize: 1, maxAwaitTimeMS: 100, comment: "change stream batch"});
+function check(method, args) {
   try {
     stream[method](...args);
     print(method, "accepted");
@@ -237,4 +239,21 @@ for (const [method, args] of [["maxTimeMS", [100]], ["batchSize", [2]], ["toArra
     print(method, error.name, error.code, error.message);
   }
 }
-stream.close();
+for (const [method, args] of [
+  ["maxTimeMS", [100]], ["maxTimeMS", ["invalid"]], ["batchSize", [2]],
+  ["batchSize", []], ["batchSize", ["invalid"]], ["toArray", []], ["isExhausted", []],
+]) check(method, args);
+print("find-only modifiers", typeof stream.sort, typeof stream.limit, typeof stream.hint);
+try {
+  print("initial event", stream.tryNext());
+  check("batchSize", [2]);
+  c.insertMany([{_id: 2}, {_id: 3}]);
+  print("events", stream.tryNext().documentKey._id, stream.tryNext().documentKey._id);
+  const gets = d.system.profile.find({op: "getmore", "originatingCommand.comment": "change stream batch"})
+    .sort({$natural: 1}).toArray();
+  print("batch sizes", gets[0].originatingCommand.cursor.batchSize,
+    gets.filter(entry => entry.nreturned > 0).map(entry => entry.command.batchSize));
+} finally {
+  stream.close();
+  void d.setProfilingLevel(0);
+}

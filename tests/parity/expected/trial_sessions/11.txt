@@ -1,4 +1,13 @@
 maxTimeMS MongoshUnimplementedError  Cannot call maxTimeMS on a change stream cursor
+maxTimeMS MongoshUnimplementedError  Cannot call maxTimeMS on a change stream cursor
+batchSize MongoshUnimplementedError  Cannot call batchSize on a change stream cursor
+batchSize MongoshUnimplementedError  Cannot call batchSize on a change stream cursor
 batchSize MongoshUnimplementedError  Cannot call batchSize on a change stream cursor
 toArray MongoshUnimplementedError  Cannot call toArray on a change stream cursor
+isExhausted MongoshInvalidInputError  isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext.
+find-only modifiers undefined undefined undefined
+initial event null
+batchSize MongoshUnimplementedError  Cannot call batchSize on a change stream cursor
+events 2 3
+batch sizes 1 [ 1, 1 ]
 [exit 0]

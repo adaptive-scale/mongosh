@@ -102,10 +102,6 @@ fn printable(This(cursor): This<Object<'_>>) -> Result<String> {
     Ok(format!("ChangeStreamCursor on {}", description.0))
 }
 
-fn set_batch_size<'js>(This(cursor): This<Object<'js>>, size: Value<'js>) -> Result<()> {
-    cursor.get::<_, Object>("_options")?.set("batchSize", size)
-}
-
 fn maybe_warn(cursor: &Object<'_>, what: &str) -> Result<()> {
     if !cursor.get::<_, Coerced<bool>>("_blockWarningsDisabled")?.0 {
         block_warning(cursor.ctx(), &format!("If there are no documents in the batch, {what} will block."))?;
@@ -187,9 +183,11 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_tailable"(0) => || true;
         "_it"(0) => page;
         "_assertOpen"(1) => assert_open;
-        "_setBatchSize"(1) => set_batch_size;
-        "_setMaxTimeMS"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshInvalidInputError", "Cannot call maxTimeMS on a change stream cursor"))
+        "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
+            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor", ""))
+        };
+        "maxTimeMS"(1) => |ctx: Ctx<'js>| -> Result<()> {
+            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call maxTimeMS on a change stream cursor", ""))
         };
         "hasNext"(0) => has_next;
         "close"(0) => close;
@@ -200,7 +198,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             Err(error_code(&ctx, "MongoshInvalidInputError", "isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext.", ""))
         };
         "toArray"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(error_code(&ctx, "MongoshInvalidInputError", "Cannot call toArray on a change stream cursor; iterate it with tryNext() instead", ""))
+            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call toArray on a change stream cursor", ""))
         };
         "getResumeToken"(0) => resume_token;
     }
