@@ -17,6 +17,14 @@ print("chunks after split", config.chunks.countDocuments({uuid}));
 if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 1});
+const {primary} = db.getSiblingDB("config").databases.findOne({_id: d.getName()});
+const location = d.c.getShardLocation();
+print("unsharded location", location.sharded, location.shards.length, location.shards[0] === primary);
+try {
+    print(d.missing.getShardLocation());
+} catch (error) {
+    print(error.name, error.code, error.message);
+}
 try {
     const distribution = d.c.getShardDistribution();
     print("distribution returned", typeof distribution);

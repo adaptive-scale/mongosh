@@ -35,7 +35,6 @@ trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
 trial_sharding:1  mongos warning repeats for each command on a replica set
 trial_sharding:2  metadata consistency database and collection overloads send a malformed command
-trial_sharding:3  getShardLocation can report the database primary for a missing namespace
 trial_sharding:4  getShardedDataDistribution defers the server error until cursor iteration
 trial_sharding:5  sharding errors lack the mongos suffix and zone-alias errors are rewrapped
 trial_sharding:6  listShards and reconfigForPSASet advertise different arities
@@ -69,7 +68,6 @@ trial_inspect:4  console.time returns an object instead of undefined
 trial_inspect:5  timer handles are numbers without ref and unref methods
 mongos_trial:2  metadata consistency database and collection overloads fail on mongos
 mongos_trial:3  sh.status omits automerge and sharded data distribution
-mongos_trial:4  getShardDistribution returns a plain object instead of a printable CommandResult
 
 # Supplementary compatibility trials on MongoDB 8.0.32.
 trial_surface:1   timer and base64 functions report zero arity
@@ -118,7 +116,6 @@ trial_repl_eof_template:1  EOF in an unfinished template literal emits a syntax 
 
 # Waves 2 and 3
 mongos_wave:1  a rejected split without an error code loses the server diagnostic
-mongos_wave:2  getShardDistribution returns statistics for an unsharded collection
 mongos_wave:3  legacy moveRange argument order reaches the server instead of failing client validation
 wave_inspect:1  Proxy enumeration and inspection disagree with the reference when the descriptor trap omits values
 wave_inspect:2  inspection propagates a throwing Proxy ownKeys trap

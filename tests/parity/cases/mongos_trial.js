@@ -40,13 +40,33 @@ d.c.insertMany([
 ]);
 sh.disableBalancing("__DB__.c");
 sh.splitAt("__DB__.c", {_id: 0});
+const rowFor = (distribution, shard) => Object.entries(distribution.value)
+  .find(([heading]) => heading.startsWith("Shard " + shard + " at "))[1];
+const before = rowFor(d.c.getShardDistribution(), source);
+print("before move", before.docs, before.chunks, before.data);
 db.adminCommand({moveChunk: "__DB__.c", find: {_id: 1}, to: destination, _waitForDelete: true});
 print("all ids", d.c.find().sort({_id: 1}).toArray().map(doc => doc._id));
+const location = d.c.getShardLocation();
+print("sharded location", location.sharded, [source, destination].every(shard => location.shards.includes(shard)));
 const distribution = d.c.getShardDistribution();
-print("result type", distribution.constructor.name);
-const entries = Object.entries(distribution.value ?? distribution);
-for (const shard of [source, destination]) {
-  const match = entries.find(([key]) => key.startsWith("Shard " + shard + " at"));
-  const value = match?.[1];
-  print(shard === source ? "source" : "destination", String(value?.docs), String(value?.chunks), String(value?.data));
-}
+print("result type", distribution.constructor.name, distribution.type);
+// Normalize topology-specific names while exercising the shell's result formatter.
+const totals = distribution.value.Totals;
+distribution.value = {
+  "Shard source": rowFor(distribution, source),
+  "Shard destination": rowFor(distribution, destination),
+  Totals: {
+    data: totals.data, docs: totals.docs, chunks: totals.chunks,
+    "Shard source": totals["Shard " + source],
+    "Shard destination": totals["Shard " + destination],
+  },
+};
+print(distribution);
+###
+if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
+const d = db.getSiblingDB("__DB__");
+d.createCollection("ts", {timeseries: {timeField: "at", metaField: "sensor"}});
+sh.shardCollection(d.ts.getFullName(), {sensor: 1});
+d.ts.insertOne({at: ISODate("2000-01-01T00:00:00Z"), sensor: 1, value: 8});
+const distribution = d.ts.getShardDistribution();
+print("time series distribution", distribution.type, distribution.value.Totals.chunks, distribution.value.Totals.docs);

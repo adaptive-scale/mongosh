@@ -1,5 +1,39 @@
+before move 3 2 91B
 all ids [ -2, -1, 1 ]
-result type CommandResult
-source 2 1 60B
-destination 1 1 31B
+sharded location true true
+result type CommandResult StatsResult
+Shard source
+{
+  data: '60B',
+  docs: 2,
+  chunks: 1,
+  'estimated data per chunk': '60B',
+  'estimated docs per chunk': 2
+}
+---
+Shard destination
+{
+  data: '31B',
+  docs: 1,
+  chunks: 1,
+  'estimated data per chunk': '31B',
+  'estimated docs per chunk': 1
+}
+---
+Totals
+{
+  data: '91B',
+  docs: 3,
+  chunks: 2,
+  'Shard source': [
+    '65.93 % data',
+    '66.66 % docs in cluster',
+    '30B avg obj size on shard'
+  ],
+  'Shard destination': [
+    '34.06 % data',
+    '33.33 % docs in cluster',
+    '31B avg obj size on shard'
+  ]
+}
 [exit 0]

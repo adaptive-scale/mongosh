@@ -391,30 +391,64 @@ fn admin_run<'js>(collection: &Object<'js>, command: Object<'js>) -> Result<Valu
     call(&mongo(collection)?, "_run", ("admin", command, Object::new(collection.ctx().clone())?))
 }
 
-fn configured_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<Value<'js>> {
+fn configured_sharded_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<Option<Object<'js>>> {
+    let ctx = config.ctx();
     let coll = config_collection(config, "collections")?;
-    call(&coll, "findOne", (active_namespace(config.ctx(), ns)?,))
+    let query = active_namespace(ctx, ns)?;
+    query.set("unsplittable", object!(ctx; "$ne" => true))?;
+    call(&coll, "findOne", (query,))
 }
 
 fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let ns = full_name_method(&collection)?;
-    let config: Object = call(&mongo(&collection)?, "getDB", ("config",))?;
-    let entry = configured_namespace(&config, &ns)?;
-    if truthy(&entry)? && !truthy(&get(&entry, "unsplittable")?)? {
-        let uuid: Value = get(&entry, "uuid")?;
-        let filter = if uuid.is_undefined() { object!(ctx; "ns" => ns) } else { object!(ctx; "uuid" => uuid) };
-        let shards: Value = call(&config_collection(&config, "chunks")?, "distinct", ("shard", filter))?;
-        return Ok(object!(ctx; "shards" => shards, "sharded" => true));
-    }
-    let database: Value = call(
-        &config_collection(&config, "databases")?,
-        "findOne",
-        (object!(ctx; "_id" => database(&collection)?.get::<_, Value>("_name")?),),
+    let pipeline = array(
+        ctx,
+        [
+            object!(ctx; "$listClusterCatalog" => object!(ctx; "shards" => true)),
+            object!(ctx; "$match" => object!(ctx; "ns" => ns.as_str())),
+            object!(ctx; "$project" => object!(ctx; "_id" => 0, "shards" => 1, "sharded" => 1)),
+        ],
     )?;
-    let primary: Value = get(&database, "primary")?;
-    let shards = if truthy(&primary)? { array(ctx, [primary])? } else { Array::new(ctx.clone())? };
-    Ok(object!(ctx; "shards" => shards, "sharded" => false))
+    let cursor: Object = call(&database(&collection)?, "aggregate", (pipeline,))?;
+    let locations: Array = call(&cursor, "toArray", ())?;
+    if let Some(location) = locations.get::<Option<Object>>(0)? {
+        return Ok(object!(ctx; "shards" => location.get::<_, Value>("shards")?,
+            "sharded" => location.get::<_, Value>("sharded")?));
+    }
+    Err(throw(ctx, "MongoshRuntimeError", (format!("Error finding location information for {ns}"), "COMMON-10004")))
+}
+
+fn sharded_collection_info<'js>(
+    collection: &Object<'js>,
+    config: &Object<'js>,
+    stats: &Array<'js>,
+) -> Result<Object<'js>> {
+    if let Some(entry) = configured_sharded_namespace(config, &full_name_method(collection)?)? {
+        return Ok(entry);
+    }
+
+    let ctx = collection.ctx();
+    for stat in stats.iter::<Object>() {
+        let storage: Value = stat?.get("storageStats")?;
+        let timeseries: Value = get(&storage, "timeseries")?;
+        let buckets: Value = get(&timeseries, "bucketsNs")?;
+        if let Some(buckets) = buckets.as_string() {
+            let buckets = buckets.to_string()?;
+            return configured_sharded_namespace(config, &buckets)?.ok_or_else(|| {
+                throw(
+                    ctx,
+                    "MongoshRuntimeError",
+                    (format!("Error finding collection information for {buckets}"), "COMMON-10004"),
+                )
+            });
+        }
+    }
+    Err(throw(
+        ctx,
+        "MongoshInvalidInputError",
+        (format!("Collection {} is not sharded", text(name(collection)?)?), "SHAPI-10001"),
+    ))
 }
 
 struct ShardRow {
@@ -438,10 +472,17 @@ fn percentage(value: f64, total: f64) -> f64 {
 
 fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let ns = full_name_method(&collection)?;
     let config: Object = call(&mongo(&collection)?, "getDB", ("config",))?;
     let stats = storage_stats(&collection, Object::new(ctx.clone())?)?;
-    let uuid: Value = get(&configured_namespace(&config, &ns)?, "uuid")?;
+    let entry = sharded_collection_info(&collection, &config, &stats)?;
+    let object: Object = ctx.globals().get("Object")?;
+    let chunk_namespace = if call::<bool>(&object, "hasOwn", (entry.clone(), "timestamp"))? {
+        object!(ctx; "uuid" => entry.get::<_, Value>("uuid")?)
+    } else {
+        object!(ctx; "ns" => entry.get::<_, Value>("_id")?)
+    };
+    let config_chunks = config_collection(&config, "chunks")?;
+    let config_shards = config_collection(&config, "shards")?;
     let result = Object::new(ctx.clone())?;
     let (mut total_chunks, mut total_size, mut total_count) = (0.0, 0.0, 0.0);
     let mut rows = Vec::new();
@@ -452,18 +493,16 @@ fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object
             continue;
         }
         let storage: Value = stat.get("storageStats")?;
-        let chunk_query = if uuid.is_undefined() {
-            object!(ctx; "ns" => ns.as_str(), "shard" => name.clone())
-        } else {
-            object!(ctx; "uuid" => uuid.clone(), "shard" => name.clone())
-        };
-        let chunks: f64 = call(&config_collection(&config, "chunks")?, "countDocuments", (chunk_query,))?;
-        let size = to_number(get(&storage, "size")?)?;
-        let count = to_number(get(&storage, "count")?)?;
+        let chunk_query = assign(ctx, (object!(ctx; "shard" => name.clone()), chunk_namespace.clone()))?;
+        let chunks: f64 = call(&config_chunks, "countDocuments", (chunk_query,))?;
+        let count: Value = get(&storage, "count")?;
+        let count = if crate::js::nullish(&count) { f64::NAN } else { to_number(count)? };
         let average = to_number(get(&storage, "avgObjSize")?)?;
-        let host: Value =
-            call(&config_collection(&config, "shards")?, "findOne", (object!(ctx; "_id" => name.clone()),))?;
-        let host = text(get(&host, "host")?)?;
+        let orphans = to_number(get(&storage, "numOrphanDocs")?)?;
+        // Storage statistics still include documents awaiting range deletion.
+        let size = to_number(get(&storage, "size")?)? - orphans * average;
+        let shard_info: Option<Object> = call(&config_shards, "findOne", (object!(ctx; "_id" => name.clone()),))?;
+        let host = if let Some(shard_info) = shard_info { text(shard_info.get("host")?)? } else { "null".to_owned() };
         let shard = text(name)?;
         result.set(
             format!("Shard {shard} at {host}"),
@@ -476,13 +515,6 @@ fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object
         total_size += size;
         total_count += count;
         rows.push(ShardRow { shard, size, count, average });
-    }
-    if uuid.is_undefined() && rows.is_empty() {
-        return Err(throw(
-            ctx,
-            "MongoshInvalidInputError",
-            (format!("Collection {} is not sharded", text(name(&collection)?)?), "SHAPI-10001"),
-        ));
     }
     let totals = object!(ctx; "data" => data_format(ctx, total_size)?, "docs" => total_count, "chunks" => total_chunks);
     for row in rows {
@@ -499,7 +531,7 @@ fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object
         )?;
     }
     result.set("Totals", totals)?;
-    Ok(result)
+    construct(ctx, "CommandResult", ("StatsResult", result))
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {

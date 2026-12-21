@@ -1,0 +1,2 @@
+time series distribution StatsResult 1 NaN
+[exit 0]
