@@ -101,6 +101,10 @@ fn settings<'js>(db: &Object<'js>, report: &Object<'js>, version: &Object<'js>) 
         None => true,
     };
     report.set("autosplit", object!(ctx; "Currently enabled" => option_yes(autosplit)))?;
+    if let Some(doc) = call::<Option<Object>>(&settings, "findOne", (object!(ctx; "_id" => "automerge"),))? {
+        let enabled = doc.get::<_, Coerced<bool>>("enabled")?.0;
+        report.set("automerge", object!(ctx; "Currently enabled" => option_yes(enabled)))?;
+    }
 
     let balancer: Option<Object> = call(&settings, "findOne", (object!(ctx; "_id" => "balancer"),))?;
     let enabled = match balancer {
@@ -349,6 +353,17 @@ pub fn printable_status(config: Object<'_>, verbose: bool) -> Result<Object<'_>>
     let result = object!(ctx; "shardingVersion" => version.clone(), "shards" => find_status(&config, "shards", "_id")?);
     mongos(&result, &config, verbose)?;
     settings(&config, &result, &version)?;
+    let admin: Object = call(&config, "getSiblingDB", ("admin",))?;
+    let distribution = aggregate(&admin, vec![doc! { "$shardedDataDistribution": {} }]);
+    let distribution = match distribution {
+        Ok(rows) => rows.into_value(),
+        Err(Error::Exception) => {
+            ctx.catch();
+            Value::new_undefined(ctx.clone())
+        }
+        Err(error) => return Err(error),
+    };
+    result.set("shardedDataDistribution", distribution)?;
 
     let databases = Array::new(ctx.clone())?;
     for (index, (name, database)) in new_database_list(&config)?.into_iter().enumerate() {

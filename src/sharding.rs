@@ -7,7 +7,7 @@ use rquickjs::{
 };
 
 use crate::js::{argument, call, object};
-use crate::{engine::msh, errors, help, native};
+use crate::{engine::msh, errors, help};
 
 mod status;
 
@@ -63,10 +63,9 @@ pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
         Err(_) => false,
     };
     if !is_mongos {
-        native::write_text(
-            "Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.\n",
-            false,
-        );
+        msh(mongo.ctx()).get::<_, Function>("warnOnce")?.call::<_, ()>((
+            "Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.",
+        ))?;
     }
     Ok(())
 }
@@ -131,7 +130,9 @@ enum Constant {
 fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     require(ctx, &args.0, spec.required, spec.method)?;
-    call::<Object>(&shard, "_config", ())?;
+    if spec.command != "enableSharding" {
+        call::<Object>(&shard, "_config", ())?;
+    }
     let primary = if spec.required == 0 { Value::new_int(ctx.clone(), 1) } else { argument(ctx, &args.0, 0) };
     let cmd = object!(ctx; spec.command => primary);
     for (index, key) in spec.fields.iter().enumerate() {
@@ -146,7 +147,12 @@ fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand
             Constant::Null => cmd.set(*key, Value::new_null(ctx.clone()))?,
         }
     }
-    call(&shard, "_admin", (cmd,))
+    let result = call(&shard, "_admin", (cmd,));
+    if spec.command == "enableSharding" {
+        command_not_found(ctx, result, ". Are you connected to mongos?")
+    } else {
+        result
+    }
 }
 
 fn list_shards<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>> {
@@ -165,20 +171,18 @@ fn zone_alias<'js>(
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     require(ctx, &args, count, alias)?;
-    match call(&shard, method, (Rest(args),)) {
+    let suffix = format!(". This method aliases to {command} which exists only for server versions > 3.4.");
+    command_not_found(ctx, call(&shard, method, (Rest(args),)), &suffix)
+}
+
+fn command_not_found<'js>(ctx: &Ctx<'js>, result: Result<Value<'js>>, suffix: &str) -> Result<Value<'js>> {
+    match result {
         Err(Error::Exception) => {
             let error = ctx.catch();
             if let Some(object) = error.as_object() {
                 if object.get::<_, Option<String>>("codeName")?.as_deref() == Some("CommandNotFound") {
                     let message: Coerced<String> = object.get("message")?;
-                    return Err(invalid_input(
-                        ctx,
-                        format!(
-                            "{}. This method aliases to {command} which exists only for server versions > 3.4.",
-                            message.0
-                        ),
-                        "SHAPI-10006",
-                    ));
+                    object.set("message", format!("{}{suffix}", message.0))?;
                 }
             }
             Err(ctx.throw(error))
@@ -199,7 +203,6 @@ fn collection_args<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> (Value<'js>, Val
 fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     require(ctx, &args, 2, method)?;
-    call::<Object>(&shard, "_config", ())?;
     let (unique, options) = collection_args(ctx, &args);
     let command = object!(ctx; method => argument(ctx, &args, 0), "key" => argument(ctx, &args, 1));
     if !unique.is_undefined() {
@@ -207,7 +210,7 @@ fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, metho
     }
     let object: Object = ctx.globals().get("Object")?;
     let command: Object = call(&object, "assign", (command, options))?;
-    call(&shard, "_admin", (command,))
+    command_not_found(ctx, call(&shard, "_admin", (command,)), ". Are you connected to mongos?")
 }
 
 fn shard_and_distribute<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -269,13 +272,26 @@ fn set_balancer_state<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Valu
 
 fn data_distribution<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    call::<Object>(&shard, "_config", ())?;
     let db: Object = call(&database(&shard)?, "getSiblingDB", ("admin",))?;
     let options = argument(ctx, &args, 0);
-    let options = if options.get::<Coerced<bool>>()?.0 { options } else { Object::new(ctx.clone())?.into_value() };
+    let options = if options.is_undefined() { Object::new(ctx.clone())?.into_value() } else { options };
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, object!(ctx; "$shardedDataDistribution" => options))?;
-    call(&db, "aggregate", (pipeline,))
+    let cursor: Object = call(&db, "aggregate", (pipeline,))?;
+    match call::<bool>(&cursor, "hasNext", ()) {
+        Err(Error::Exception) => {
+            let error = ctx.catch();
+            if let Some(object) = error.as_object() {
+                if object.get::<_, Value>("code")?.as_int() == Some(40324) {
+                    let message: Coerced<String> = object.get("message")?;
+                    object.set("message", format!("sh.getShardedDataDistribution only works on mongos and MongoDB server versions greater than 6.0.3 [Original Error: {}]", message.0))?;
+                }
+            }
+            Err(ctx.throw(error))
+        }
+        Err(error) => Err(error),
+        Ok(_) => Ok(cursor.into_value()),
+    }
 }
 
 fn auto_merger_enabled<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>> {

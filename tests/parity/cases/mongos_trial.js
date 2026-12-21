@@ -78,3 +78,20 @@ sh.shardCollection(d.ts.getFullName(), {sensor: 1});
 d.ts.insertOne({at: ISODate("2000-01-01T00:00:00Z"), sensor: 1, value: 8});
 const distribution = d.ts.getShardDistribution();
 print("time series distribution", distribution.type, distribution.value.Totals.chunks, distribution.value.Totals.docs);
+###
+const d = db.getSiblingDB("__DB__");
+sh.shardCollection(d.c.getFullName(), {_id: 1});
+d.c.insertOne({_id: 1});
+const first = sh.getShardedDataDistribution().toArray().find(row => row.ns === d.c.getFullName());
+const status = sh.status().value;
+const second = status.shardedDataDistribution.find(row => row.ns === d.c.getFullName());
+print("distribution", first.shards[0].numOwnedDocuments, second.shards[0].numOwnedDocuments);
+print("automerge setting", ["yes", "no"].includes(status.automerge["Currently enabled"]));
+for (const opts of [null, {unexpected: true}]) {
+  try {
+    sh.getShardedDataDistribution(opts);
+    print("returned cursor");
+  } catch (error) {
+    print("failed before returning", error.name, error.code);
+  }
+}
