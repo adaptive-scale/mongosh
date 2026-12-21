@@ -8,6 +8,7 @@
 #   MONGOSH         shell to test (default: target/release/mongo-sh, built first)
 #   TLS_PORT_BASE   first of six local ports to use (default: 27810)
 #   MONGO_IMAGE     server image (default: mongo:8.0)
+#   TLS_BIND_ADDRESS  host address for Docker port publishing (default: 127.0.0.1)
 #
 # Needs Docker. Generates a throwaway CA and certificates (tests/tls/gen-pki.sh)
 # in a temporary directory, and removes the containers and files when done.
@@ -17,7 +18,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 BASE="${TLS_PORT_BASE:-27810}"
 IMAGE="${MONGO_IMAGE:-mongo:8.0}"
-PREFIX="mongo-sh-tls-test"
+PREFIX="mongo-sh-tls-test-$$"
+BIND_ADDRESS="${TLS_BIND_ADDRESS:-127.0.0.1}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -30,7 +32,7 @@ if [ -z "${MONGOSH:-}" ]; then
     MONGOSH="${PROJECT_DIR}/target/release/mongo-sh"
 fi
 
-PKI="$(mktemp -d "${TMPDIR:-/tmp}/mongo-sh-tls.XXXXXX")"
+PKI="$(mktemp -d "${TMPDIR:-/tmp}/mongo-sh-tls.XXXXXX")" || exit 1
 containers=()
 cleanup() {
     for c in "${containers[@]}"; do docker rm -f "$c" > /dev/null 2>&1; done
@@ -56,8 +58,7 @@ chmod 644 "${SERVER_PKI}/"*.pem || exit 1
 start() {
     local port=$((BASE + $1)) name="${PREFIX}-$2"
     shift 2
-    docker rm -f "${name}" > /dev/null 2>&1
-    docker run -d --name "${name}" -p "127.0.0.1:${port}:27017" -v "${SERVER_PKI}:/pki:ro" "${IMAGE}" \
+    docker run -d --name "${name}" -p "${BIND_ADDRESS}:${port}:27017" -v "${SERVER_PKI}:/pki:ro" "${IMAGE}" \
         mongod --bind_ip_all --tlsMode requireTLS --tlsCAFile /pki/ca.pem "$@" > /dev/null || exit 1
     containers+=("${name}")
 }
@@ -212,7 +213,9 @@ fails "certificate for another host is rejected" \
 ok "--tlsAllowInvalidHostnames" "${WRONGNAME}" "${CA[@]}" --tlsAllowInvalidHostnames
 ok "tlsAllowInvalidHostnames in the connection string" "${WRONGNAME}?tlsAllowInvalidHostnames=true" "${CA[@]}"
 fails "tlsAllowInvalidHostnames still checks the CA" "unable to get local issuer certificate" "${WRONGNAME}" --tls --tlsAllowInvalidHostnames
-fails "tlsInsecure with tlsAllowInvalidHostnames" "cannot set both" "${WRONGNAME}?tlsInsecure=true&tlsAllowInvalidHostnames=true" --tls
+fails "tlsInsecure with tlsAllowInvalidHostnames" \
+    "MongoAPIError: The 'tlsInsecure' option cannot be used with the 'tlsAllowInvalidHostnames' option" \
+    "${WRONGNAME}?tlsInsecure=true&tlsAllowInvalidHostnames=true" --tls
 
 echo ""
 echo "Client certificates"
