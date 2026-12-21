@@ -1,6 +1,6 @@
 //! Terminal and operating-system operations exposed to shell commands.
 
-use std::{io::Write, time::Duration};
+use std::{fmt, io::Write, time::Duration};
 
 use rquickjs::{Ctx, Exception, Result as JsResult};
 
@@ -13,10 +13,14 @@ pub fn write_text(text: &str, to_stderr: bool) {
         let _ = err.write_all(text.as_bytes());
         let _ = err.flush();
     } else {
-        let mut out = std::io::stdout().lock();
-        if out.write_all(text.as_bytes()).is_err() || out.flush().is_err() {
-            std::process::exit(0);
-        }
+        write_stdout(format_args!("{text}"));
+    }
+}
+
+pub(crate) fn write_stdout(text: fmt::Arguments<'_>) {
+    let mut out = std::io::stdout().lock();
+    if out.write_fmt(text).is_err() || out.flush().is_err() {
+        std::process::exit(0);
     }
 }
 

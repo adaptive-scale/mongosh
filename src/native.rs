@@ -30,7 +30,7 @@ use cursors::CursorEntry;
 pub(crate) use cursors::{cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 pub(crate) use process::*;
-use runtime::{block_on, WasInterrupted};
+pub(crate) use runtime::{block_on, WasInterrupted};
 pub(crate) use runtime::{clear_interrupt, interrupt_requested, request_interrupt, runtime};
 pub(crate) use sessions::{
     session_advance, session_end, session_start, session_state, session_transaction, SessionTime, TransactionAction,
@@ -123,7 +123,7 @@ fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) ->
     }
 }
 
-fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
+pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
     match crate::errors::interrupted(ctx.clone()) {
         Ok(value) => ctx.throw(value.into_value()),
         Err(e) => e,

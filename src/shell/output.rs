@@ -324,7 +324,7 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
 pub(crate) fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> std::result::Result<bool, Value<'js>> {
     let formatted = format_result(ctx, value).map_err(|error| crate::engine::thrown_value(ctx, error))?;
     if let Some(text) = formatted {
-        native::write_text(&format!("{text}\n"), false);
+        native::write_stdout(format_args!("{text}\n"));
         Ok(true)
     } else {
         Ok(false)

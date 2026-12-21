@@ -1,6 +1,9 @@
 //! QuickJS jobs, timers and rejection handling for the shell's execution modes.
 
-use std::time::{Duration, Instant};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
@@ -21,6 +24,48 @@ pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
         drain_jobs(ctx);
         if !crate::runtime_globals::run_next_ticks(ctx)? {
             return Ok(());
+        }
+    }
+}
+
+pub(crate) fn abort_reason<'js>(signal: &Object<'js>) -> JsResult<Option<Value<'js>>> {
+    if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
+        Ok(Some(signal.get("reason")?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Keep QuickJS work moving during a cancellable driver wait. The future
+/// stays pinned across wake-ups so timers cannot restart the operation.
+pub(crate) fn wait_with_signal<'js, T>(
+    ctx: &Ctx<'js>,
+    signal: &Object<'js>,
+    future: impl Future<Output = T>,
+) -> JsResult<T> {
+    let mut future = std::pin::pin!(future);
+    loop {
+        drain_jobs(ctx);
+        if let Some(reason) = abort_reason(signal)? {
+            return Err(ctx.throw(reason));
+        }
+        let delay = timers::tick(ctx)?;
+        if let Some(reason) = abort_reason(signal)? {
+            return Err(ctx.throw(reason));
+        }
+        let result = native::block_on(async {
+            match delay {
+                Some(delay) => tokio::select! {
+                    biased;
+                    result = &mut future => Some(result),
+                    _ = tokio::time::sleep(delay) => None,
+                },
+                None => Some(future.as_mut().await),
+            }
+        })
+        .map_err(|_| native::throw_interrupted(ctx))?;
+        if let Some(result) = result {
+            return Ok(result);
         }
     }
 }

@@ -225,11 +225,26 @@ fn snapshot_history(engine: &Engine, history: &DefaultHistory) {
     });
 }
 
+struct Evaluating;
+
+impl Evaluating {
+    fn start() -> Self {
+        native::clear_interrupt();
+        EVALUATING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Evaluating {
+    fn drop(&mut self) {
+        EVALUATING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Evaluate one complete input and print its result or error. Returns false
 /// when nothing was printed.
 fn eval_and_print(engine: &Engine, input: &str) -> bool {
-    native::clear_interrupt();
-    EVALUATING.store(true, Ordering::SeqCst);
+    let evaluating = Evaluating::start();
     let printed = engine.context().with(|ctx| {
         let outcome = engine::evaluate(&ctx, engine::Input::Repl(input)).and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
@@ -237,7 +252,7 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
             crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| engine::thrown_value(&ctx, error))?;
             Ok(printed)
         });
-        EVALUATING.store(false, Ordering::SeqCst);
+        drop(evaluating);
         let printed = match outcome {
             Ok(printed) => printed,
             Err(thrown) => {
@@ -258,7 +273,6 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
         crate::scheduler::drain_jobs(&ctx);
         printed
     });
-    EVALUATING.store(false, Ordering::SeqCst);
     native::clear_interrupt();
     let _ = std::io::stdout().flush();
     printed

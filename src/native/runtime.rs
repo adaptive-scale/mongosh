@@ -38,10 +38,10 @@ pub fn interrupt_requested() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
 }
 
-pub(super) struct WasInterrupted;
+pub(crate) struct WasInterrupted;
 
 /// Block the JS thread on a driver future, giving up early on Ctrl-C.
-pub(super) fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
+pub(crate) fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
     runtime().block_on(async {
         let interrupted = INTERRUPT_NOTIFY.notified();
         tokio::pin!(interrupted);

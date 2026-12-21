@@ -11,7 +11,7 @@ use mongodb::{
 };
 use rquickjs::{Ctx, Exception, Result as JsResult, Value};
 
-use super::{block_on, client_for, drive, runtime, selection_criteria, with_session, CursorId, SessionId, STATE};
+use super::{client_for, drive, runtime, selection_criteria, with_session, CursorId, SessionId, STATE};
 use crate::{command::Request, convert::Conv};
 
 pub(super) enum CursorEntry {
@@ -31,8 +31,6 @@ fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch) -> JsRes
     }
 }
 
-/// Keep the shell's jobs and timers moving while a read with a cancellation
-/// signal is pending. The driver future stays pinned between timer wakes.
 fn drive_with_signal<'js, T>(
     ctx: &Ctx<'js>,
     conv: &Conv<'js>,
@@ -40,36 +38,10 @@ fn drive_with_signal<'js, T>(
     future: impl Future<Output = Result<T, MongoError>>,
 ) -> JsResult<T> {
     let Some(signal) = signal.as_object() else { return drive(ctx, conv, future) };
-    // If cancellation drops a cursor-producing future, its resources still
-    // need the driver runtime during drop.
+    // A cancelled cursor-producing future needs the driver runtime during drop.
     let _runtime = runtime().enter();
-    let mut future = std::pin::pin!(future);
-    loop {
-        crate::scheduler::drain_jobs(ctx);
-        if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
-            return Err(ctx.throw(signal.get("reason")?));
-        }
-        let delay = crate::timers::tick(ctx)?;
-        if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
-            return Err(ctx.throw(signal.get("reason")?));
-        }
-        let result = block_on(async {
-            match delay {
-                Some(delay) => tokio::select! {
-                    biased;
-                    result = &mut future => Some(result),
-                    _ = tokio::time::sleep(delay) => None,
-                },
-                None => Some(future.as_mut().await),
-            }
-        });
-        match result {
-            Ok(Some(Ok(value))) => return Ok(value),
-            Ok(Some(Err(error))) => return Err(super::throw_driver_error(ctx, conv, error)),
-            Ok(None) => {}
-            Err(_) => return Err(super::throw_interrupted(ctx)),
-        }
-    }
+    crate::scheduler::wait_with_signal(ctx, signal, future)?
+        .map_err(|error| super::throw_driver_error(ctx, conv, error))
 }
 
 #[derive(Default)]

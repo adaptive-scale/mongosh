@@ -171,8 +171,7 @@ fn check_signal(batch: &Object<'_>) -> Result<()> {
     let options: Object = batch.get("options")?;
     let signal: Value = options.get("signal")?;
     if let Some(signal) = signal.as_object() {
-        if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
-            let reason: Value = signal.get("reason")?;
+        if let Some(reason) = crate::scheduler::abort_reason(signal)? {
             let _ = close(This(batch.clone())).catch(batch.ctx());
             return Err(batch.ctx().throw(reason));
         }
