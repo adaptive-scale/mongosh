@@ -8,7 +8,7 @@ use rquickjs::{
 
 use super::{
     argument, assert_number, call, describe_cursor, find, format_sort, new_abstract, open_batch, set_defined, subclass,
-    truthy,
+    thrown, truthy,
 };
 use crate::engine::msh;
 use crate::js::object;
@@ -55,7 +55,14 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let name: Value = cursor.get("_collectionName")?;
     let name = if name.is_null() { Value::new_int(ctx.clone(), 1) } else { name };
     let opts: Object = cursor.get("_options")?;
-    let batch = Object::new(ctx.clone())?;
+    let nested: Value = opts.get("cursor")?;
+    let batch = if crate::js::nullish(&nested) {
+        Object::new(ctx.clone())?
+    } else {
+        nested
+            .into_object()
+            .ok_or_else(|| thrown(ctx, "MongoInvalidArgumentError", "Cursor options must be an object"))?
+    };
     let size: Value = opts.get("batchSize")?;
     if size.is_number() && !call::<bool>(&cursor, "_hasWriteStage", ())? {
         batch.set("batchSize", size)?;

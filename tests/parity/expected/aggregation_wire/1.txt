@@ -1,0 +1,29 @@
+c nested [ 1, 2, 3, 4, 5 ] buffered after each next [ 1, 0, 2, 1, 0 ] exhausted true
+initial { batchSize: 2 } 2
+getMore [ [ 'undefined', 3 ] ]
+input batch size 2
+c top level [ 1, 2, 3, 4, 5 ] buffered after each next [ 1, 0, 1, 0, 0 ] exhausted true
+initial { batchSize: 2 } 2
+getMore [ [ '2', 2 ], [ '2', 1 ] ]
+c override [ 1, 2, 3, 4, 5 ] buffered after each next [ 0, 0, 0, 0, 0 ] exhausted true
+initial { batchSize: 1 } 1
+getMore [ [ '1', 1 ], [ '1', 1 ], [ '1', 1 ], [ '1', 1 ], [ '1', 0 ] ]
+input batch size 1
+c zero [ 1, 2, 3, 4, 5 ] buffered after each next [ 4, 3, 2, 1, 0 ] exhausted true
+initial { batchSize: 0 } 0
+getMore [ [ 'undefined', 5 ] ]
+input batch size 0
+invalid cursor MongoInvalidArgumentError Cursor options must be an object
+1 nested [ 1, 2, 3, 4, 5 ] buffered after each next [ 1, 0, 2, 1, 0 ] exhausted true
+initial { batchSize: 2 } 2
+input batch size 2
+1 top level [ 1, 2, 3, 4, 5 ] buffered after each next [ 1, 0, 1, 0, 0 ] exhausted true
+initial { batchSize: 2 } 2
+1 override [ 1, 2, 3, 4, 5 ] buffered after each next [ 0, 0, 0, 0, 0 ] exhausted true
+initial { batchSize: 1 } 1
+input batch size 1
+1 zero [ 1, 2, 3, 4, 5 ] buffered after each next [ 4, 3, 2, 1, 0 ] exhausted true
+initial { batchSize: 0 } 0
+input batch size 0
+invalid cursor MongoInvalidArgumentError Cursor options must be an object
+[exit 0]
