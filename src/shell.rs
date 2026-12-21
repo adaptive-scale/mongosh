@@ -366,13 +366,16 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ctx.eval::<(), _>(
         r#"
         (() => {
-            const sources = new WeakMap();
-            const get = sources.get.bind(sources);
-            const set = sources.set.bind(sources);
+            const errors = new WeakMap();
+            const getError = errors.get.bind(errors);
+            const setError = errors.set.bind(errors);
+            const files = new Map();
             Object.defineProperties(__msh, {
-                errorSource: { value: get },
-                rememberErrorSource: { value(error, source) {
-                    if (get(error) === undefined) set(error, source);
+                fileSource: { value: files.get.bind(files) },
+                rememberFileSource: { value: files.set.bind(files) },
+                errorSource: { value: getError },
+                rememberErrorSource: { value(error, filename, source) {
+                    if (getError(error) === undefined) setError(error, { filename, source });
                 } }
             });
         })();
@@ -430,7 +433,10 @@ mod tests {
             let error = crate::engine::evaluate(&ctx, crate::engine::Input::Eval(&parent)).unwrap_err();
             let internals = crate::engine::msh(&ctx);
             assert_eq!(internals.get::<_, String>("lastSource").unwrap(), parent);
-            let source: String = internals.get::<_, rquickjs::Function>("errorSource").unwrap().call((error,)).unwrap();
+            let frame: rquickjs::Object =
+                internals.get::<_, rquickjs::Function>("errorSource").unwrap().call((error,)).unwrap();
+            let source: String = frame.get("source").unwrap();
+            assert_eq!(frame.get::<_, String>("filename").unwrap(), filename);
             assert!(source.contains("throw new Error('script failure')"));
         });
     }

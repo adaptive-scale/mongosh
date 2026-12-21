@@ -390,6 +390,27 @@ pub fn is_incomplete(src: &str) -> bool {
     scan(src).incomplete
 }
 
+/// Translate a zero-based generated UTF-16 column within one source line.
+pub(crate) fn original_column(src: &str, line: std::ops::Range<usize>, column: usize) -> usize {
+    let mut original_end = 0;
+    let mut generated_end = 0;
+    for edit in scan(src).edits.into_iter().filter(|edit| line.contains(&edit.start) || edit.start == line.end) {
+        let start = src[line.start..edit.start].encode_utf16().count();
+        let original_width = src[edit.start..edit.end].encode_utf16().count();
+        let generated_width = edit.text.encode_utf16().count();
+        let generated_start = generated_end + (start - original_end);
+        if column < generated_start {
+            break;
+        }
+        original_end = start + original_width;
+        generated_end = generated_start + generated_width;
+        if column < generated_end {
+            return start + (column - generated_start).min(original_width);
+        }
+    }
+    original_end + (column - generated_end)
+}
+
 /// Rewrite top-level lexical declarations to `var` bindings.
 pub(super) fn rewrite_toplevel(src: &str) -> std::borrow::Cow<'_, str> {
     let edits = scan(src).edits;

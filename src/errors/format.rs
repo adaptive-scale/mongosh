@@ -46,31 +46,59 @@ fn error_name(error: &Object<'_>) -> Result<String> {
 
 fn source_and_stack(error: &Object<'_>) -> Result<(String, String)> {
     let internals = msh(error.ctx());
-    let source: Value = internals.get::<_, Function>("errorSource")?.call((error.clone(),))?;
-    let source = if source.is_undefined() { internals.get("lastSource")? } else { source };
+    let provenance: Option<Object> = internals.get::<_, Function>("errorSource")?.call((error.clone(),))?;
+    let (filename, source): (Option<String>, Value) = match provenance {
+        Some(frame) => (Some(frame.get("filename")?), frame.get("source")?),
+        None => (None, internals.get("lastSource")?),
+    };
     let stack: Value = error.get("stack")?;
-    Ok((
-        if source.get::<Coerced<bool>>()?.0 { source.get::<Coerced<String>>()?.0 } else { String::new() },
-        if stack.get::<Coerced<bool>>()?.0 { stack.get::<Coerced<String>>()?.0 } else { String::new() },
-    ))
+    let stack = if stack.get::<Coerced<bool>>()?.0 { stack.get::<Coerced<String>>()?.0 } else { String::new() };
+    let frame = stack.lines().next().unwrap_or_default();
+    if let Some(position) = regex!(r"(?:\(|\bat )(.+):[0-9]+:[0-9]+\)?\s*$").captures(frame) {
+        let location = &position[1];
+        // An at-frame with a function name includes the filename in parentheses.
+        let location = location.split_once(" (").map_or(location, |(_, location)| location);
+        if filename.as_deref() != Some(location) {
+            let file: Value = internals.get::<_, Function>("fileSource")?.call((location,))?;
+            if let Some(file) = file.as_string() {
+                return Ok((file.to_string()?, stack));
+            }
+        }
+    }
+    let source = if source.get::<Coerced<bool>>()?.0 { source.get::<Coerced<String>>()?.0 } else { String::new() };
+    Ok((source, stack))
+}
+
+fn source_line(source: &str, index: usize) -> Option<std::ops::Range<usize>> {
+    let mut newlines = regex!(r"\r\n|[\n\r\x{2028}\x{2029}]").find_iter(source);
+    let start = if index == 0 { 0 } else { newlines.nth(index - 1)?.end() };
+    Some(start..newlines.next().map_or(source.len(), |newline| newline.start()))
+}
+
+fn source_position(source: &str, capture: &regex::Captures<'_>) -> Option<(std::ops::Range<usize>, usize)> {
+    let line = capture[1].parse::<usize>().ok()?.checked_sub(1)?;
+    let generated = capture[2].parse::<usize>().ok()?.saturating_sub(1);
+    let range = source_line(source, line)?;
+    let column = crate::lexer::original_column(source, range.clone(), generated);
+    Some((range, column))
 }
 
 fn syntax_location(error: &Object<'_>) -> Result<String> {
     let (source, stack) = source_and_stack(error)?;
     let Some(position) = regex!(r":([0-9]+):([0-9]+)").captures(&stack) else { return Ok(String::new()) };
-    let line = position[1].parse::<usize>().unwrap_or_default();
-    let column = position[2].parse::<usize>().unwrap_or_default().saturating_sub(1);
-    let mut result = format!(" ({}:{column})", &position[1]);
-    if let Some(text) =
-        line.checked_sub(1).and_then(|index| source.split('\n').nth(index)).filter(|_| !source.is_empty())
-    {
-        let gutter = line.to_string().len();
+    let fallback = position[2].parse::<usize>().unwrap_or_default().saturating_sub(1);
+    let mapped = (!source.is_empty()).then(|| source_position(&source, &position)).flatten();
+    let column = mapped.as_ref().map_or(fallback, |(_, column)| *column);
+    let line = &position[1];
+    let mut result = format!(" ({line}:{column})");
+    if let Some((range, _)) = mapped {
+        let gutter = line.len();
+        let text = &source[range];
         result.push_str(&format!("\n\n> {line} | {text}\n  {} | {}^", " ".repeat(gutter), " ".repeat(column)));
     }
     Ok(result)
 }
 
-/// Format the declaration diagnostic with the same source frame as mongosh.
 pub(crate) fn duplicate_binding_message(source: &str, name: &str, offset: usize) -> String {
     syntax_frame(source, &format!("Identifier '{name}' has already been declared."), offset)
 }
@@ -220,15 +248,11 @@ fn callee_at(error: &Object<'_>) -> Result<Option<(String, bool)>> {
     else {
         return Ok(None);
     };
-    let line = where_[1].parse::<usize>().unwrap_or_default();
-    let column = where_[2].parse::<isize>().unwrap_or_default();
-    let lines: Vec<_> = source.split('\n').collect();
-    if line == 0 || line > lines.len() || source.is_empty() {
-        return Ok(None);
-    }
-    let offset = lines[..line - 1].iter().map(|line| line.encode_utf16().count() + 1).sum::<usize>() as isize;
+    let Some((range, column)) = source_position(&source, &where_) else { return Ok(None) };
+    let offset = source[..range.start].encode_utf16().count() as isize;
     let source: Vec<_> = source.encode_utf16().collect();
-    for column in [column - 1, column, column - 2] {
+    let column = column as isize;
+    for column in [column, column + 1, column - 1] {
         let mut from = offset.saturating_add(column);
         if unit(&source, from) == Some('.') {
             from += 1;

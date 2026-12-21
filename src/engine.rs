@@ -119,13 +119,20 @@ pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'j
         Input::Repl(source) => (source, "REPL", true, true),
         Input::File { source, filename } => (source, filename, false, false),
     };
-    msh(ctx).set("lastSource", source).map_err(|error| thrown_value(ctx, error))?;
+    let internals = msh(ctx);
+    internals.set("lastSource", source).map_err(|error| thrown_value(ctx, error))?;
+    if matches!(input, Input::File { .. }) {
+        internals
+            .get::<_, rquickjs::Function>("rememberFileSource")
+            .and_then(|remember| remember.call::<_, ()>((filename, source)))
+            .map_err(|error| thrown_value(ctx, error))?;
+    }
     let result = evaluate_source(ctx, source, filename, direct_commands, repl);
     if let Err(thrown) = &result {
         if let Some(error) = thrown.as_object() {
             if let Err(rquickjs::Error::Exception) = msh(ctx)
                 .get::<_, rquickjs::Function>("rememberErrorSource")
-                .and_then(|remember| remember.call::<_, ()>((error.clone(), source)))
+                .and_then(|remember| remember.call::<_, ()>((error.clone(), filename, source)))
             {
                 let _ = ctx.catch();
             }

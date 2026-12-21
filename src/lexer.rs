@@ -8,6 +8,7 @@ use oxc_span::SourceType;
 mod scan;
 
 pub(crate) use scan::is_incomplete;
+pub(crate) use scan::original_column;
 use scan::{is_ident_part, rewrite_toplevel};
 use std::borrow::Cow;
 
@@ -147,6 +148,15 @@ fn strict_syntax_diagnostic<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_generated_columns_after_a_rewrite() {
+        let source = "const emoji = '🦊'; value.missing()";
+        let generated = rewrite_toplevel(source);
+        let column = generated[..generated.find("missing").unwrap()].encode_utf16().count();
+        let original = source[..source.find("missing").unwrap()].encode_utf16().count();
+        assert_eq!(original_column(source, 0..source.len(), column), original);
+    }
 
     #[test]
     fn rewrites_top_level_declarations() {
