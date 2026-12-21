@@ -6,11 +6,21 @@ pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: V
         return Ok(Value::new_undefined(ctx.clone()));
     }
     let explicit: Value = get(&options, "writeConcern")?;
-    if !explicit.is_undefined() {
-        return Ok(explicit);
+    let concern = if explicit.is_undefined() { mongo(&collection)?.get("_writeConcern")? } else { explicit };
+    let Some(concern) = concern.as_object().filter(|_| !concern.is_function()) else {
+        return Ok(Value::new_undefined(ctx.clone()));
+    };
+    let out = Object::new(ctx.clone())?;
+    for (wire, alias) in [("w", "w"), ("wtimeout", "wtimeoutMS"), ("j", "journal"), ("fsync", "fsync")] {
+        let mut value: Value = concern.get(alias)?;
+        if crate::js::nullish(&value) && wire != alias {
+            value = concern.get(wire)?;
+        }
+        if !crate::js::nullish(&value) {
+            out.set(wire, value)?;
+        }
     }
-    let default: Value = mongo(&collection)?.get("_writeConcern")?;
-    Ok(if truthy(&default)? { default } else { Value::new_undefined(ctx.clone()) })
+    Ok(if out.is_empty() { Value::new_undefined(ctx.clone()) } else { out.into_value() })
 }
 
 fn with_concern<'js>(
@@ -175,6 +185,7 @@ fn update<'js>(
     multi: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    crate::convert::prepare_query(&filter)?;
     let statement: Object = call(&collection, "_updateStatement", (filter, update, options.clone(), multi))?;
     let command_options = pick(ctx, options.clone(), &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?;
     if !command_options.get::<_, Value>("maxTimeMS")?.is_number() {
@@ -185,7 +196,6 @@ fn update<'js>(
         (
             object!(ctx; "update" => name(&collection)?, "updates" => array(ctx, [statement])?, "ordered" => true),
             command_options,
-    crate::convert::prepare_query(&filter)?;
         ),
     )?;
     let explain: Value = get(&options, "explain")?;
@@ -299,6 +309,7 @@ fn delete<'js>(
     limit: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    crate::convert::prepare_query(&filter)?;
     let statement = delete_statement(filter, options.clone(), limit)?;
     let command = assign(
         ctx,
@@ -309,7 +320,6 @@ fn delete<'js>(
     )?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     single_write_error(&reply)?;
-    crate::convert::prepare_query(&filter)?;
     construct(
         ctx,
         "DeleteResult",
@@ -406,6 +416,7 @@ fn modify_command<'js>(
     explained: bool,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    crate::convert::prepare_query(&query)?;
     let fields: &[&str] = if explained {
         &["sort", "upsert", "arrayFilters", "collation", "hint", "let"]
     } else {
@@ -416,7 +427,6 @@ fn modify_command<'js>(
             "collation",
             "hint",
             "maxTimeMS",
-    crate::convert::prepare_query(&query)?;
             "bypassDocumentValidation",
             "let",
             "comment",

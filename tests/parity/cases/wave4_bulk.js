@@ -34,12 +34,22 @@ for (const ordered of [false, true]) {
 }
 ###
 // An unknown write-concern field is ignored by the reference insert helper.
-const c = db.getSiblingDB("__DB__").c;
-for (const [id, writeConcern] of [[1, {error: 1}], [2, {w: -1}], [3, {w: 1}]]) {
-    try {
-        print(id, c.insertOne({_id: id}, {writeConcern}).acknowledged);
-    } catch (error) {
-        print(id, error.name, error.code, error.message);
+const d = db.getSiblingDB("__DB__");
+const c = d.c;
+d.setProfilingLevel(2);
+try {
+    for (const [id, writeConcern] of [[1, {error: 1}], [2, {w: -1}], [3, {w: 1, error: 1}], [4, {wtimeoutMS: 500, j: false}]]) {
+        try {
+            print(id, c.insertOne({_id: id}, {writeConcern, comment: "concern-" + id}).acknowledged);
+        } catch (error) {
+            print(id, error.name, error.code, error.message);
+        }
     }
 }
-print(c.find().sort({_id: 1}).toArray());
+    for (const id of [1, 3, 4]) {
+        const {command} = d.system.profile.findOne({"command.insert": "c", "command.comment": "concern-" + id});
+        print("wire", id, command.writeConcern ?? null);
+    }
+    print(c.find().sort({_id: 1}).toArray());
+} finally {
+    void d.setProfilingLevel(0);
