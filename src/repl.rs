@@ -67,6 +67,19 @@ fn history_path() -> Option<PathBuf> {
     Some(crate::state_dir()?.join("repl_history"))
 }
 
+fn warn_history() {
+    println!("\nError: Could not open history file.\nREPL session history will not be persisted.");
+}
+
+fn usable_history_path() -> Option<PathBuf> {
+    let path = history_path()?;
+    if path.is_dir() {
+        warn_history();
+        return None;
+    }
+    Some(path)
+}
+
 /// Like mongosh, keep commands that carry credentials out of the history.
 fn is_sensitive(input: &str) -> bool {
     const WORDS: &[&str] =
@@ -217,7 +230,13 @@ fn startup(engine: &Engine, options: &Options) {
             }
         }
         if !options.norc {
-            if let Some(rc) = crate::home_dir().map(|home| home.join(".mongoshrc.js")).filter(|p| p.is_file()) {
+            if let Some(rc) = crate::home_dir().map(|home| home.join(".mongoshrc.js")).filter(|p| p.exists()) {
+                if rc.is_dir() {
+                    println!(
+                        "Error while running ~/.mongoshrc.js:\n\rError: EISDIR: illegal operation on a directory, read"
+                    );
+                    return;
+                }
                 let path = rc.to_string_lossy().into_owned();
                 if let Err(error) = shell::load_file(&ctx, &path) {
                     println!("Error while running ~/.mongoshrc.js:");
@@ -263,9 +282,16 @@ fn run_terminal(engine: &Engine) -> i32 {
         }
     };
     editor.set_helper(Some(ShellHelper { context: engine.context().clone() }));
-    let history = history_path();
+    let mut history = usable_history_path();
     if let Some(path) = &history {
-        let _ = editor.load_history(path);
+        match editor.load_history(path) {
+            Ok(()) => {}
+            Err(ReadlineError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                warn_history();
+                history = None;
+            }
+        }
     }
 
     let mut interrupted_once = false;
@@ -315,8 +341,9 @@ fn run_terminal(engine: &Engine) -> i32 {
             let max_len = limit.max(editor.history().len());
             let _ = editor.history_mut().set_max_len(max_len);
             let _ = editor.add_history_entry(input.as_str());
-            if let Some(path) = &history {
-                let _ = editor.save_history(path);
+            if history.as_ref().is_some_and(|path| editor.save_history(path).is_err()) {
+                warn_history();
+                history = None;
             }
         }
         if matches!(input.trim().trim_end_matches(';'), ".exit" | ".quit") {
@@ -333,6 +360,7 @@ fn run_terminal(engine: &Engine) -> i32 {
 /// result, with a bare newline where a statement has no value -- the same
 /// shape mongosh produces.
 fn run_piped(engine: &Engine) -> i32 {
+    usable_history_path();
     let stdin = std::io::stdin();
     let mut pending = String::new();
     let mut continuation_lines = 0;

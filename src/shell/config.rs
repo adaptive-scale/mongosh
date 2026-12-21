@@ -1,5 +1,7 @@
 //! Shell settings and their per-user persistence.
 
+use std::{io, path::Path};
+
 use rquickjs::{
     function::Rest,
     object::{Accessor, Property},
@@ -51,7 +53,7 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     }
     let user = user(&ctx)?;
     let key = Atom::from_value(ctx.clone(), &input)?;
-    if !user.contains_key(key.clone())? {
+    if !defaults(&ctx)?.contains_key(key.clone())? {
         let key = input.get::<Coerced<String>>()?.0;
         return Ok(format!("Option \"{key}\" is not available in this environment"));
     }
@@ -100,24 +102,34 @@ fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
 }
 
 fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
-    let Some(path) = crate::state_dir().map(|dir| dir.join("config.json")) else { return Ok(()) };
+    let Some(dir) = crate::state_dir() else { return Ok(()) };
+    if !prepare_directory(ctx, &dir)? {
+        return Ok(());
+    }
+    let path = dir.join("config.json");
     let user = user(ctx)?;
     let defaults = defaults(ctx)?;
     let delta = Object::new(ctx.clone())?;
     for (key, value) in user.props::<Atom, Value>().collect::<Result<Vec<_>>>()? {
         let default: Value = defaults.get(key.clone())?;
         if !strict_equal(&value, &default) {
-            delta.set(key, value)?;
+            delta.prop(key, Property::from(value).enumerable())?;
         }
     }
     let json: Object = ctx.globals().get("JSON")?;
     let text: String = call(&json, "stringify", (delta,))?;
-    let _ = std::fs::write(path, text);
+    if let Err(error) = std::fs::write(&path, text) {
+        warn_access(ctx, &path, "open", &error, true)?;
+    }
     Ok(())
 }
 
 fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
-    let Some(path) = crate::state_dir().map(|dir| dir.join("config.json")) else { return Ok(()) };
+    let Some(dir) = crate::state_dir() else { return Ok(()) };
+    if !prepare_directory(ctx, &dir)? {
+        return Ok(());
+    }
+    let path = dir.join("config.json");
     let Ok(contents) = std::fs::read_to_string(path) else { return Ok(()) };
     let json: Object = ctx.globals().get("JSON")?;
     let saved: Value = match call(&json, "parse", (contents,)) {
@@ -130,14 +142,35 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     };
     let Some(saved) = saved.as_object() else { return Ok(()) };
     let user = user(ctx)?;
-    let defaults = defaults(ctx)?;
     for entry in saved.props::<Atom, Value>() {
         let (key, value) = entry?;
-        if defaults.contains_key(key.clone())? {
-            user.set(key, value)?;
-        }
+        user.prop(key, Property::from(value).writable().enumerable().configurable())?;
     }
     Ok(())
+}
+
+fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        let failed = dir.ancestors().take_while(|path| !path.exists()).last().unwrap_or(dir);
+        warn_access(ctx, failed, "mkdir", &error, false)?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, file: bool) -> Result<()> {
+    let reason = match error.kind() {
+        io::ErrorKind::PermissionDenied => "EACCES: permission denied".to_owned(),
+        io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory".to_owned(),
+        io::ErrorKind::NotADirectory => "ENOTDIR: not a directory".to_owned(),
+        io::ErrorKind::AlreadyExists => "EEXIST: file already exists".to_owned(),
+        _ => error.to_string(),
+    };
+    let path = path.display();
+    let prefix = if file { format!("fileat {path}") } else { "file".to_owned() };
+    msh(ctx)
+        .get::<_, Function>("warnOnce")?
+        .call((format!("Warning: Could not access {prefix}: {reason}, {operation} '{path}'"),))
 }
 
 pub fn setup<'js>(ctx: &Ctx<'js>, options: Object<'js>) -> Result<()> {
@@ -185,7 +218,7 @@ fn display_batch_size(ctx: Ctx<'_>) -> Result<Value<'_>> {
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     let object: Object = ctx.globals().get("Object")?;
-    let defaults: Object = call(&object, "assign", (Object::new(ctx.clone())?, user(ctx)?))?;
+    let defaults: Object = call(&object, "assign", (Object::new_proto(ctx.clone(), None)?, user(ctx)?))?;
     internals.prop("defaultUserConfig", Property::from(defaults))?;
     let prototype = Object::new(ctx.clone())?;
     let symbols: Object = internals.get("symbols")?;

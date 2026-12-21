@@ -55,9 +55,7 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 
 /// Where the shell keeps its history and settings: ~/.mongodb/mongo-sh.
 pub fn state_dir() -> Option<std::path::PathBuf> {
-    let dir = home_dir()?.join(".mongodb").join("mongo-sh");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
+    Some(home_dir()?.join(".mongodb").join("mongo-sh"))
 }
 
 fn build_info() -> String {

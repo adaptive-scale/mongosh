@@ -7,6 +7,7 @@ Usage: python3 tests/parity/terminal_wave4.py [path/to/shell] [--strict]
 import argparse
 from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -23,12 +24,10 @@ from terminal import DIRECTORY, PROMPT, Terminal, environment
 
 
 CONFIG_PATHS = (".mongodb/mongosh/config", ".mongodb/mongo-sh/config.json")
+HISTORY_PATHS = (".mongodb/mongosh/mongosh_repl_history", ".mongodb/mongo-sh/repl_history")
 KNOWN_DIFFERENCES = {
     "Ctrl-D during continuation": "Ctrl-D terminates an unfinished input buffer",
     "syntax highlighting while typing": "typed JavaScript tokens are echoed without syntax highlighting",
-    "rc directory diagnostic": "a directory at the rc path is silently skipped",
-    "config write warning": "a blocked config write produces no warning",
-    "unknown config keys": "config.get ignores keys outside the supported settings",
     "exit from startup script": "the process global is unavailable in the startup script",
 }
 
@@ -129,27 +128,91 @@ def config_write_failure(binary, home):
     # Block writes at either shell's config location without relying on file permissions.
     for path in CONFIG_PATHS:
         (Path(home) / path).mkdir(parents=True)
+    return blocked_config(binary, home, 6)
+
+
+def eval_config(binary, home, code):
+    return subprocess.run(
+        [binary, "--nodb", "--quiet", "--eval", code], env=environment(home), capture_output=True, timeout=25,
+    )
+
+
+def blocked_config(binary, home, saved_depth):
+    result = eval_config(binary, home, 'config.set("inspectDepth", 2); print("depth", config.get("inspectDepth"))')
+    relaunched = eval_config(binary, home, 'print("depth", config.get("inspectDepth"))')
+    return (result.returncode == relaunched.returncode == 0
+            and b"depth 2" in result.stdout.splitlines()
+            and b"Warning: Could not access file" in result.stdout + result.stderr
+            and f"depth {saved_depth}".encode() in relaunched.stdout.splitlines())
+
+
+def readonly_home(binary, home):
+    base = Path(home)
+    if os.geteuid() == 0:
+        # A file blocks directory creation even when the runner can bypass mode bits.
+        (base / ".mongodb").touch()
+    else:
+        base.chmod(0o555)
+    try:
+        return blocked_config(binary, home, 6)
+    finally:
+        base.chmod(0o755)
+
+
+def readonly_config(binary, home):
+    if os.geteuid() == 0:
+        return config_write_failure(binary, home)
+    contents = '{"enableTelemetry": false, "inspectDepth": 1}'
+    for path in CONFIG_PATHS:
+        config = Path(home) / path
+        config.parent.mkdir(parents=True)
+        config.write_text(contents, encoding="utf-8")
+        config.chmod(0o444)
+    return blocked_config(binary, home, 1) and all((Path(home) / path).read_text() == contents for path in CONFIG_PATHS)
+
+
+def history_directory(binary, home):
+    for path in HISTORY_PATHS:
+        (Path(home) / path).mkdir(parents=True)
     result = subprocess.run(
-        [binary, "--nodb", "--quiet", "--eval",
-         'config.set("inspectDepth", 2); print("depth", config.get("inspectDepth"))'],
-        env=environment(home), capture_output=True, timeout=25,
+        [binary, "--nodb", "--quiet"], env=environment(home), input=b"print(42)\n",
+        capture_output=True, timeout=25,
     )
-    return result.returncode == 0 and b"depth 2" in result.stdout and (
-        b"Warning: Could not access file" in result.stdout + result.stderr
-    )
+    if (result.returncode or b"Error: Could not open history file." not in result.stdout + result.stderr
+            or b"history will not be persisted" not in result.stdout + result.stderr or b"42" not in result.stdout):
+        return False
+    with startup_terminal(binary, home) as terminal:
+        terminal.send(b"print(42)\r")
+        terminal.expect(rb"[\r\n]42[\r\n]+[ ]*> ")
+        terminal.send(b"print(history().includes('print(42)'))\r")
+        terminal.expect(rb"[\r\n]true[\r\n]+[ ]*> ")
+    with startup_terminal(binary, home) as terminal:
+        terminal.send(b"print(history().includes('print(42)'))\r")
+        return terminal.read(rb"[\r\n]false[\r\n]+[ ]*> ")[1]
 
 
 def config_unknown_key(binary, home):
     for path in CONFIG_PATHS:
         config = Path(home) / path
         config.parent.mkdir(parents=True)
-        config.write_text('{"enableTelemetry": false, "wave4Unknown": 7}', encoding="utf-8")
-    result = subprocess.run(
-        [binary, "--nodb", "--quiet", "--eval",
-         'print(config.get("wave4Unknown")); config.set("inspectDepth", 2)'],
-        env=environment(home), capture_output=True, timeout=25,
+        config.write_text(
+            '{"enableTelemetry": false, "wave4Unknown": {"value": 7}, "__proto__": {"custom": true}}', encoding="utf-8",
+        )
+    result = eval_config(
+        binary, home,
+        'print(config.get("wave4Unknown").value); print(config.set("wave4Unknown", 8)); config.set("inspectDepth", 2)',
     )
-    return result.returncode == 0 and b"7" in result.stdout.splitlines()
+    relaunched = eval_config(
+        binary, home,
+        'print(config.get("wave4Unknown").value, config.get("inspectDepth"), config.get("__proto__").custom)',
+    )
+    configs = [json.loads((Path(home) / path).read_text(encoding="utf-8")) for path in CONFIG_PATHS]
+    return (result.returncode == relaunched.returncode == 0
+            and b"7" in result.stdout.splitlines()
+            and b'Option "wave4Unknown" is not available in this environment' in result.stdout
+            and b"7 2 true" in relaunched.stdout.splitlines()
+            and any(config.get("inspectDepth") == 2 and config.get("wave4Unknown") == {"value": 7}
+                    and config.get("__proto__") == {"custom": True} for config in configs))
 
 
 def rc_process_exit(binary, home):
@@ -190,6 +253,9 @@ def wave4_terminal_outcomes(binary):
         ("custom prompt", custom_prompt),
         ("rc directory diagnostic", rc_directory),
         ("config write warning", config_write_failure),
+        ("read-only config", readonly_config),
+        ("unwritable HOME", readonly_home),
+        ("history directory diagnostic", history_directory),
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),
