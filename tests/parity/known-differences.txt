@@ -81,7 +81,6 @@ wave_repl_strict:1  the REPL preserves JavaScript strict runtime semantics, incl
 wave_server:1  an oversized BSON document reaches the server instead of failing local encoding
 wave_server:2  deprecated methods expose fewer own error properties
 wave_server:3  DBQuery.Option exposes legacy bit flags
-wave_server:4  runCommand forwards an explicit $db alongside the driver's $db
 wave_server:7  findOne includes singleBatch on the wire
 wave_server:8  inserts omit txnNumber for retryable writes
 wave_collections:1  convertToCapped with no size fails shell validation before the server sees it

@@ -487,7 +487,9 @@ pub(crate) fn run_command<'js>(
 ) -> JsResult<Value<'js>> {
     let conv = Conv::new(ctx)?;
     let db = client_for(ctx, client)?.database(database);
-    let command = conv.to_document(command)?;
+    let mut command = conv.to_document(command)?;
+    // The driver adds the destination database to the wire command.
+    command.remove("$db");
     let options = parse_command_opts(ctx, &conv, options.as_value())?;
     let mut action = db.run_command(command);
     if let Some(criteria) = options.criteria {
