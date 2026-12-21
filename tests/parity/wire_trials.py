@@ -11,6 +11,7 @@ implements the BSON types and commands needed by the scenarios below.
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -21,6 +22,7 @@ import tempfile
 import threading
 import traceback
 
+from results import write_results
 from terminal import DIRECTORY, environment
 
 
@@ -298,20 +300,27 @@ def main():
     expected = {} if args.show else json.loads((DIRECTORY / "wire_trials_expected.json").read_text())
     actual = {}
     failures = 0
+    results = []
     for variant in cases:
         actual[variant] = result = run(binary, variant)
         if args.show:
             continue
         reference, *known = expected[variant]
         if result == reference:
+            outcome = "matched"
             print(f"PASS {variant}")
         elif not args.strict and known and result == known[0]:
+            outcome = "known"
             print(f"KNOWN {variant}: {result!r}")
         else:
             print(f"FAIL {variant}: expected {reference!r}, got {result!r}")
+            outcome = "unexpected"
             failures += 1
+        results.append({"id": variant, "outcome": outcome, "topology": "wire-fixture"})
     if args.show:
         print(json.dumps(actual, indent=2))
+    else:
+        write_results(os.environ.get("PARITY_RESULTS"), "wire", results)
     return bool(failures)
 
 

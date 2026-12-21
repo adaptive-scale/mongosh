@@ -31,6 +31,8 @@
 #   PARITY_CONTAINER   container with real mongosh  (default: mongo-sh-parity; --record only)
 #   PARITY_JOBS        snippets run in parallel     (default: 8)
 #   PARITY_SHOW_KNOWN  print full diffs for known differences when set to 1
+#   PARITY_LANE        case group (default: replica and offline)
+#   PARITY_RESULTS     optional path for versioned JSON results
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -41,30 +43,66 @@ PASSWORD="${PARITY_PASS:-password}"
 CONTAINER="${PARITY_CONTAINER:-mongo-sh-parity}"
 JOBS="${PARITY_JOBS:-8}"
 
+# Optional structured output for callers that need per-case results.
+RESULTS="${PARITY_RESULTS:-}"
+LANE="${PARITY_LANE:-default}"
+
+case_topology() {
+    case "$1" in
+        strict_syntax|trial_declarations|wave4_files|wave4_locale) echo offline ;;
+        failpoint/*) echo failpoint ;;
+        mongos_*) echo sharded ;;
+        secondary_*) echo secondary ;;
+        standalone_*) echo standalone ;;
+        *) echo replica ;;
+    esac
+}
+
 mode=compare
 show=""
 cases=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --record) mode=record ;;
-        --show) mode=show; show="$2"; shift ;;
+        --show)
+            if [[ ! "${2:-}" =~ :[1-9][0-9]*$ ]]; then
+                echo "Usage: parity.sh --show case:number" >&2
+                exit 2
+            fi
+            mode=show; show="$2"; shift ;;
         *) cases+=("$1") ;;
     esac
     shift
 done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
-    for f in "${DIR}"/cases/*.js; do
-        case "$f" in
-            */mongos_*|*/secondary_*|*/standalone_*) ;;
-            *) cases+=("$(basename "$f" .js)") ;;
-        esac
-    done
-    for f in "${DIR}"/cases/*.repl; do [ -e "$f" ] && cases+=("$(basename "$f" .repl)"); done
-    for f in "${DIR}"/cases/*.cli; do [ -e "$f" ] && cases+=("$(basename "$f" .cli)"); done
+    case "$LANE" in
+        offline) cases=(strict_syntax trial_declarations wave4_files wave4_locale) ;;
+        default|replica|failpoint|sharded|secondary|standalone)
+            for f in "${DIR}"/cases/*.{js,repl,cli} "${DIR}"/cases/failpoint/*.js; do
+                [ -f "$f" ] || continue
+                case_name="${f#"${DIR}/cases/"}"
+                case_name="${case_name%.*}"
+                topology="$(case_topology "$case_name")"
+                if [ "$LANE" = "$topology" ] || { [ "$LANE" = default ] && [[ "$topology" = replica || "$topology" = offline ]]; }; then
+                    cases+=("$case_name")
+                fi
+            done ;;
+        *) echo "Unknown parity lane: $LANE" >&2; exit 2 ;;
+    esac
 fi
+if [ ${#cases[@]} -eq 0 ]; then echo "No cases selected" >&2; exit 2; fi
+needs_server=0
+for name in "${cases[@]}"; do
+    if [[ ! "$name" =~ ^([[:alnum:]_-]+/)?[[:alnum:]_-][[:alnum:]_.-]*$ ]] ||
+        ! { [ -f "$DIR/cases/$name.js" ] || [ -f "$DIR/cases/$name.repl" ] || [ -f "$DIR/cases/$name.cli" ]; }; then
+        echo "Unknown parity case: $name" >&2
+        exit 2
+    fi
+    if [ "$(case_topology "$name")" != offline ]; then needs_server=1; fi
+done
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || exit 2
 mkdir -p "$tmp/home"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -170,7 +208,7 @@ run_one() {
             fi
         fi
         echo "[exit $status]"
-    } | normalize > "$out"
+    } | normalize > "$out" || return 2
     rm -f "$out.stdout" "$out.stderr"
 }
 
@@ -179,10 +217,11 @@ run_one() {
 run_case() {
     local runner="$1" name="$2" count="$3" outdir="$4" i=0 jobs="$JOBS"
     if [ -f "${DIR}/cases/$name.js" ] && head -1 "${DIR}/cases/$name.js" | grep -q 'parity: serial'; then jobs=1; fi
-    mkdir -p "$outdir"
+    mkdir -p "$outdir" || return 2
+    local pids=() pid failed=0
     while [ "$i" -lt "$count" ]; do
         i=$((i + 1))
-        run_one "$runner" "$name" "$i" "$outdir/$i.txt" &
+        run_one "$runner" "$name" "$i" "$outdir/$i.txt" || exit 2 &
         if [ $((i % jobs)) -eq 0 ]; then wait; fi
     done
     wait
@@ -202,14 +241,14 @@ drop_scratch_databases() {
 if [ "$mode" = record ]; then
     docker exec "$CONTAINER" rm -rf "$REFERENCE_FIXTURES"
     docker cp "${DIR}/fixtures" "$CONTAINER:$REFERENCE_FIXTURES" > /dev/null
-    drop_scratch_databases reference
+    if [ "$needs_server" = 1 ]; then drop_scratch_databases reference; fi
     for name in "${cases[@]}"; do
-        count="$(split_case "$name")"
+        count="$(split_case "$name")" || exit 2
         rm -rf "${DIR}/expected/$name"
-        run_case reference "$name" "$count" "${DIR}/expected/$name"
+        run_case reference "$name" "$count" "${DIR}/expected/$name" || exit 2
         echo "recorded $name ($count snippets)"
     done
-    drop_scratch_databases reference
+    if [ "$needs_server" = 1 ]; then drop_scratch_databases reference; fi
     exit 0
 fi
 
@@ -220,36 +259,73 @@ fi
 
 if [ "$mode" = show ]; then
     name="${show%%:*}"; i="${show##*:}"
-    split_case "$name" > /dev/null
+    split_case "$name" > /dev/null || exit 2
+    if [ ! -f "$tmp/$name/$i.js" ] || [ ! -f "${DIR}/expected/$name/$i.txt" ]; then
+        echo "Missing snippet or expected transcript: $show" >&2
+        exit 2
+    fi
     echo "--- snippet"; cat "$tmp/$name/$i.js"
     echo "--- expected (mongosh)"; cat "${DIR}/expected/$name/$i.txt"
-    run_one candidate "$name" "$i" "$tmp/actual.txt"
+    run_one candidate "$name" "$i" "$tmp/actual.txt" || exit 2
     echo "--- actual (mongo-sh)"; cat "$tmp/actual.txt"
     exit 0
 fi
 
-drop_scratch_databases candidate
+if [ "$needs_server" = 1 ]; then drop_scratch_databases candidate; fi
 # Snippets listed in known-differences.txt differ from mongosh for a stated
 # reason; they are reported but do not fail the run.
-known_reason() {
-    [ -f "${DIR}/known-differences.txt" ] || return 1
-    grep -E "^$1[[:space:]]" "${DIR}/known-differences.txt" | head -1 | sed -E 's/^[^[:space:]]+[[:space:]]+//'
+declare -A known_cases=()
+if [ -f "${DIR}/known-differences.txt" ]; then
+    while read -r id reason || [ -n "$id" ]; do
+        if [[ "$id" == *:[0-9]* && -n "$reason" ]]; then known_cases["$id"]="$reason"; fi
+    done < "${DIR}/known-differences.txt"
+fi
+
+file_hash() {
+    if [ ! -f "$1" ]; then return; fi
+    if command -v sha256sum >/dev/null; then sha256sum < "$1" | cut -d ' ' -f1
+    else shasum -a 256 < "$1" | cut -d ' ' -f1
+    fi
 }
 
-total=0; failed=0; known=0; failures=(); stale=()
+result_row() {
+    if [ -n "$RESULTS" ]; then
+        printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$1" "$topology" "$(file_hash "$expected")" "$(file_hash "$actual")" >> "$tmp/rows"
+    fi
+}
+
+: > "$tmp/rows"
+total=0; failed=0; known=0; infrastructure=0; failures=(); stale=()
 for name in "${cases[@]}"; do
-    count="$(split_case "$name")"
-    run_case candidate "$name" "$count" "$tmp/actual/$name"
-    case_failed=0; case_known=0
+    count="$(split_case "$name")" || exit 2
+    topology="$(case_topology "$name")"
+    if [ "$count" -eq 0 ]; then echo "Empty parity case: $name" >&2; exit 2; fi
+    run_case candidate "$name" "$count" "$tmp/actual/$name" || exit 2
+    case_failed=0; case_known=0; case_missing=0
     i=0
     while [ "$i" -lt "$count" ]; do
         i=$((i + 1))
         total=$((total + 1))
-        reason="$(known_reason "$name:$i")"
-        if diff -q "${DIR}/expected/$name/$i.txt" "$tmp/actual/$name/$i.txt" > /dev/null 2>&1; then
-            if [ -n "$reason" ]; then stale+=("$name:$i"); fi
+        id="$name:$i"
+        expected="${DIR}/expected/$name/$i.txt"
+        actual="$tmp/actual/$name/$i.txt"
+        reason="${known_cases[$id]:-}"
+        if [ ! -f "$expected" ] || [ ! -f "$actual" ]; then
+            echo "Missing transcript for $id" >&2
+            infrastructure=$((infrastructure + 1)); case_missing=$((case_missing + 1))
+            result_row infrastructure
+            continue
+        fi
+        if cmp -s "$expected" "$actual"; then
+            if [ -n "$reason" ]; then stale+=("$id"); fi
+            result_row matched
         else
+            if [[ "$reason" =~ ^sha256=([[:xdigit:]]{64})([[:space:]]|$) ]] &&
+                [ "${BASH_REMATCH[1],,}" != "$(file_hash "$actual")" ]; then
+                reason=""
+            fi
             if [ -n "$reason" ]; then
+                result_row known
                 known=$((known + 1)); case_known=$((case_known + 1))
                 if [ "${PARITY_SHOW_KNOWN:-}" = 1 ]; then
                     echo "KNOWN $name:$i  $(head -1 "$tmp/$name/$i.js" | cut -c1-110)"
@@ -257,6 +333,7 @@ for name in "${cases[@]}"; do
                 fi
                 continue
             fi
+            result_row unexpected
             failed=$((failed + 1)); case_failed=$((case_failed + 1))
             failures+=("$name:$i")
             if [ -z "${PARITY_SUMMARY:-}" ]; then
@@ -265,11 +342,18 @@ for name in "${cases[@]}"; do
             fi
         fi
     done
-    echo "$name: $((count - case_failed - case_known))/$count match$([ "$case_known" -gt 0 ] && echo " ($case_known known differences)")"
+    echo "$name: $((count - case_failed - case_known - case_missing))/$count match$([ "$case_known" -gt 0 ] && echo " ($case_known known differences)")"
 done
-drop_scratch_databases candidate
+if [ "$needs_server" = 1 ]; then drop_scratch_databases candidate; fi
 
 echo ""
+if [ -n "$RESULTS" ]; then
+    python3 "${DIR}/results.py" "$RESULTS" "$tmp/rows" || exit 2
+fi
+if [ "$infrastructure" -gt 0 ]; then
+    echo "parity: $infrastructure missing transcripts" >&2
+    exit 2
+fi
 echo "parity: $((total - failed - known))/$total snippets match the reference mongosh, $known known differences, $failed unexpected"
 if [ ${#stale[@]} -gt 0 ]; then
     echo "stale entries in known-differences.txt (these match now): ${stale[*]}"

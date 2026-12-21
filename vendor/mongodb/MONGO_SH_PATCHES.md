@@ -39,11 +39,22 @@ release, and type, with the shell's platform and architecture spellings.
 The 512-byte limit applies to the client metadata subdocument, including
 when the handshake carries speculative authentication.
 
+## Compatibility checks by patch
+
+| Contract | Driver code to review | Shell verification |
+| --- | --- | --- |
+| Supply the shell's library-backed TLS configuration | `src/client/options.rs`, `src/runtime/tls_rustls.rs` | `tests/tls/run.sh` plus the TLS unit tests |
+| Retry eligible collection writes and attach the server error label | `src/action/run_command.rs`, `src/operation/run_command.rs` | `failpoint/wave4_retry` and `failpoint/wave_audit` transcripts |
+| Retry eligible cursor reads using the driver's read policy | `src/action/run_command.rs`, `src/operation/run_command.rs` | `failpoint/retry_reads` on a disposable replica set with test commands enabled |
+| Await explicit cursor close on the original server and session | `src/cursor/raw_batch.rs` | `aggregation_wire`, `wave4_wire`, and the cursor cases in `tests/parity/wire_trials.py` |
+| Preserve shell OS metadata and the handshake size limit | `src/cmap/establish/handshake.rs` | Inspect `hello.client.os` in a local wire capture and exercise authenticated topology setup with `tests/parity/replica_trials.py` |
+
 ## Upgrading the driver
 
-Replace this directory with the new release's source (from
-`~/.cargo/registry/src/*/mongodb-<version>` after `cargo fetch`, or the
-published `.crate` file), keep this file, re-apply the changes above
-(search for "mongo-sh patch"), update the version in the top-level
-`Cargo.toml` and run `cargo update -p mongodb`, `cargo test` and
-`bash tests/tls/run.sh`.
+Diff this vendor tree against the published 3.9.1 crate before changing the version.
+Review the delta against the contracts in the table. Replace the upstream sources
+from the new .crate archive and carry forward each compatibility change that
+still has a failing verification case on the upstream release. Update the version
+in the manifest and lockfile, then run the checks for each affected contract
+along with the Rust unit suite. Review the reconstructed delta against the new
+published crate as part of the upgrade.

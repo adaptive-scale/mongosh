@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 
+from results import write_results
 from terminal import DIRECTORY, environment
 
 
@@ -206,6 +207,7 @@ print('DONE');
     ]
 
     failures = 0
+    results = []
     for label, probe, expected, known in cases:
         with tempfile.TemporaryDirectory() as home:
             try:
@@ -213,17 +215,24 @@ print('DONE');
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 print(f"FAIL {label}: {error}")
                 failures += 1
+                results.append({"id": label, "outcome": "unexpected", "topology": "offline"})
                 continue
         if isinstance(expected, list) and actual in expected:
+            status = "matched"
             print(f"PASS {label}: {actual!r} (timer timing varies in mongosh)")
         elif actual == expected:
+            status = "matched"
             suffix = " (known difference resolved)" if known and not args.strict else ""
             print(f"PASS {label}{suffix}")
         elif actual == known and not args.strict:
+            status = "known"
             print(f"KNOWN {label}: {actual!r}")
         else:
             failures += 1
+            status = "unexpected"
             print(f"FAIL {label}: expected {expected!r}, got {actual!r}")
+        results.append({"id": label, "outcome": status, "topology": "offline"})
+    write_results(os.environ.get("PARITY_RESULTS"), "process", results)
     return int(bool(failures))
 
 

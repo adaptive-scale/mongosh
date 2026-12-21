@@ -30,6 +30,24 @@ started with `enableTestCommands=true`. The sharded and secondary cases have
 their own deployment requirements. The live replica script creates and removes
 its own Docker container.
 
+### Parity lanes and result files
+
+Set `PARITY_LANE=offline` to replay the explicit server-free CLI fixtures.
+The `replica`, `failpoint`, `sharded`, `secondary` and `standalone` lanes
+select fixtures for those environments. Explicit case arguments continue to
+work, and the default runs the replica and offline lanes.
+
+Set `PARITY_RESULTS` to a report path to write schema version 1 JSON alongside
+the human-readable summary. Each transcript records its case ID, topology,
+outcome, and expected and actual SHA-256 fingerprints of the normalized
+output. A missing transcript is an infrastructure failure with exit status 2.
+Unexpected differences use exit status 1.
+
+A known-difference entry can start its reason with `sha256=<actual fingerprint>`
+to accept only that normalized candidate outcome. Existing reason-only entries
+retain their original behavior. A resolved difference is reported as stale in
+either form.
+
 The API and BSON cases replay reported outcome families with representative
 inputs. The complete generated fuzz matrices and performance runs are research
 artifacts. Timings, randomized values and server-ordering flakes were omitted

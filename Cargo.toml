@@ -55,8 +55,8 @@ rustls-cng = { version = "0.8", default-features = false }
 # CMake, Go and a C compiler; builds without it reject --tlsFIPSMode.
 fips = ["rustls/fips"]
 
-# The driver is vendored with one patch: TlsOptions::rustls_client_config.
-# See vendor/mongodb/MONGO_SH_PATCHES.md.
+# The driver and line editor carry shell compatibility patches.
+# See the MONGO_SH_PATCHES.md inventory in each vendor directory.
 [patch.crates-io]
 mongodb = { path = "vendor/mongodb" }
 rustyline = { path = "vendor/rustyline" }
