@@ -1,0 +1,6 @@
+1 acknowledged true
+2 MongoServerError 10107 [ 'RetryableWriteError' ]
+3 MongoServerError 10003 []
+4 acknowledged true
+[ { _id: 1 }, { _id: 4 } ]
+[exit 0]

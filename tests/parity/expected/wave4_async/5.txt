@@ -1,0 +1,2 @@
+sync,microtask,timer
+[exit 0]

@@ -1,0 +1,1 @@
+--nodb --quiet --eval 'print((1234567.891).toLocaleString("de-DE")); print((1234567.891).toLocaleString("fr-FR"));'

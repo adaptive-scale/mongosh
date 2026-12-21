@@ -1,0 +1,2 @@
+shebang
+[exit 0]

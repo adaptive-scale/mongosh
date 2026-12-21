@@ -1,0 +1,4 @@
+16777216 true
+16777217 10334 object to insert too large. size in bytes: 16777217, max size: 16777216
+[ { _id: 1 } ]
+[exit 0]

@@ -1,0 +1,49 @@
+// A cursor transform must resolve asynchronous results before returning them.
+(async () => {
+    const c = db.getSiblingDB("__DB__").c;
+    c.insertMany([{_id: 1}, {_id: 2}, {_id: 3}]);
+    print("sync", c.find().sort({_id: 1}).map(doc => doc._id * 2).toArray());
+    const values = c.find().sort({_id: 1}).map(async doc => {
+        await new Promise(resolve => setTimeout(resolve, 1));
+        return doc._id * 2;
+    }).toArray();
+    print("async", JSON.stringify(await values));
+})()
+###
+(async () => {
+    const d = db.getSiblingDB("__DB__");
+    d.c.insertMany([{_id: 1}, {_id: 2}]);
+    const events = [];
+    const result = d.c.find().sort({_id: 1}).forEach(async doc => {
+        events.push("start " + doc._id);
+        await new Promise(resolve => setTimeout(resolve, 1));
+        d.side.insertOne({_id: doc._id});
+        events.push("end " + doc._id);
+    });
+    print("at return", typeof result, events.join(","));
+    await result;
+    print("after await", events.join(","), d.side.countDocuments());
+})()
+###
+print("before rejection");
+void Promise.reject(new Error("unhandled parity rejection"));
+print("after rejection");
+###
+(async () => {
+    const c = db.getSiblingDB("__DB__").c;
+    c.insertMany([{_id: 1}, {_id: 2}, {_id: 3}]);
+    const cursor = c.find().sort({_id: 1}).batchSize(1);
+    const results = await Promise.all([cursor.next(), cursor.next()]);
+    print(results.map(doc => doc._id), cursor.next()._id, cursor.next());
+})()
+###
+(async () => {
+    const events = [];
+    setTimeout(() => events.push("timer"), 0);
+    queueMicrotask(() => events.push("microtask"));
+    events.push("sync");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    print(events.join(","));
+})()
+###
+print(typeof AbortController, typeof AbortSignal, typeof AbortSignal === "undefined" ? "undefined" : typeof AbortSignal.timeout);

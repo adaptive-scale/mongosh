@@ -1,0 +1,20 @@
+before rejection
+after rejection
+[stderr]
+@(shell eval):228
+        _cr = void ("\uFEFFPromise.reject ... ion\"))\uFEFF", _ex = Promise.reject(("\uFEFFnew Error(\"unh ... tion\")\uFEFF", _ex = new Error("unhandled parity rejection"), _isp(_ex) ? await _ex : _ex)), _isp(_ex) ? await _ex : _ex);
+                                                                                                                                     ^
+
+Error: unhandled parity rejection
+    at @(shell eval):228:134
+    at async ShellEvaluator.innerEval (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:876960)
+    at async ShellEvaluator.customEval (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:877148)
+    at async MongoshNodeRepl.eval (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:959104)
+    at async MongoshNodeRepl.loadExternalCode (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:960546)
+    at async CliRepl.loadCommandLineFilesAndEval (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:913579)
+    at async CliRepl._start (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:910982)
+    at async CliRepl.start (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:906271)
+    at async w (eval at <anonymous> (node:lib-boxednode/mongosh:103:20), <anonymous>:140:975548)
+
+Node.js v24.24.0
+[exit 1]

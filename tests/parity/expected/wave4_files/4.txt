@@ -1,0 +1,3 @@
+BOM
+loaded
+[exit 0]

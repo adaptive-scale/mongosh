@@ -1,0 +1,5 @@
+caught getter getter failure
+after getter 0
+caught proxy proxy failure
+after proxy 0
+[exit 0]

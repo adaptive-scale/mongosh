@@ -1,0 +1,4 @@
+"\ud800x\udc00" "\ud800x\udc00"
+acknowledged true
+[ 65533, 120, 65533 ]
+[exit 0]

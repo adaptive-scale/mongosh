@@ -1,0 +1,9 @@
+[stderr]
+SyntaxError: Missing semicolon. (2:3)
+
+  1 | print("before use");
+> 2 | use parity_wave4_file
+    |    ^
+  3 | print("after use");
+  4 |
+[exit 1]

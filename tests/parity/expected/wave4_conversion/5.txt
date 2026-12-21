@@ -1,0 +1,2 @@
+false {"$regularExpression":{"pattern":"sample","options":"im"}}
+[exit 0]

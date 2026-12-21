@@ -1,0 +1,17 @@
+--nodb --quiet --file __FIX__/wave4_nul.js
+###
+--nodb --quiet --eval 'try { load("__FIX__/wave4_nul.js"); print("loaded"); } catch (error) { print(error.name, error.message); }'
+###
+--nodb --quiet --file __FIX__/wave4_bom.js
+###
+--nodb --quiet --eval 'load("__FIX__/wave4_bom.js"); print("loaded");'
+###
+--nodb --quiet --file __FIX__/wave4_shebang.js
+###
+--nodb --quiet --eval 'load("__FIX__/wave4_shebang.js"); print("loaded");'
+###
+--nodb --quiet --eval 'try { load("__FIX__"); } catch (error) { print(error.name, error.message); }'
+###
+--nodb --quiet --eval 'new Symbol("value")'
+###
+--nodb --quiet --file __FIX__/wave4_repl_command.js
