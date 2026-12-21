@@ -1,5 +1,18 @@
 use super::*;
 
+fn read_options<'js>(ctx: &Ctx<'js>, options: Value<'js>, fields: &[&str]) -> Result<Object<'js>> {
+    let options = pick(ctx, options, fields)?;
+    for key in ["maxTimeMS", "collation"] {
+        if !crate::cursor::read_command_option(key, &options.get(key)?) {
+            options.remove(key)?;
+        }
+    }
+    if options.get::<_, Value>("hint")?.is_null() {
+        options.remove("hint")?;
+    }
+    Ok(options)
+}
+
 fn make_find<'js>(
     collection: &Object<'js>,
     query: Value<'js>,
@@ -94,7 +107,7 @@ pub(super) fn count_command<'js>(
         ctx,
         (
             object!(ctx; "count" => name(collection)?, "query" => or_object(ctx, query)?),
-            pick(ctx, options, &["limit", "skip", "hint", "maxTimeMS", "collation", "readConcern", "comment"])?,
+            read_options(ctx, options, &["limit", "skip", "hint", "maxTimeMS", "collation", "readConcern", "comment"])?,
         ),
     )
 }
@@ -110,7 +123,8 @@ fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: V
 
 fn count_documents<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<f64> {
     let ctx = collection.ctx();
-    let pipeline = array(ctx, [object!(ctx; "$match" => or_object(ctx, query)?)])?;
+    let query = if query.is_undefined() { Object::new(ctx.clone())?.into_value() } else { query };
+    let pipeline = array(ctx, [object!(ctx; "$match" => query)])?;
     for (field, stage) in [("skip", "$skip"), ("limit", "$limit")] {
         let value: Value = get(&options, field)?;
         if value.is_number() {
@@ -137,7 +151,10 @@ fn estimated_count<'js>(This(collection): This<Object<'js>>, options: Value<'js>
     let ctx = collection.ctx();
     let command = assign(
         ctx,
-        (object!(ctx; "count" => name(&collection)?), pick(ctx, options, &["maxTimeMS", "comment", "readConcern"])?),
+        (
+            object!(ctx; "count" => name(&collection)?),
+            read_options(ctx, options, &["maxTimeMS", "comment", "readConcern", "collation"])?,
+        ),
     )?;
     run::<Object>(&collection, command, true)?.get("n")
 }
@@ -153,7 +170,7 @@ pub(super) fn distinct_command<'js>(
         ctx,
         (
             object!(ctx; "distinct" => name(collection)?, "key" => field, "query" => or_object(ctx, query)?),
-            pick(ctx, options, &["collation", "maxTimeMS", "comment", "readConcern", "hint"])?,
+            read_options(ctx, options, &["collation", "maxTimeMS", "comment", "readConcern", "hint"])?,
         ),
     )
 }

@@ -15,11 +15,16 @@ use crate::js::object;
 
 fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let pipeline: Object = argument(&ctx, &args, 3).get()?;
+    let pipeline: Array = argument(&ctx, &args, 3).get()?;
+    for stage in pipeline.iter::<Value>() {
+        if crate::js::nullish(&stage?) {
+            return Err(rquickjs::Exception::throw_type(&ctx, "Cannot convert undefined or null to object"));
+        }
+    }
     let options = argument(&ctx, &args, 4);
     cursor.set("_database", argument(&ctx, &args, 1))?;
     cursor.set("_collectionName", argument(&ctx, &args, 2))?;
-    cursor.set("_pipeline", call::<Value>(&pipeline, "slice", ())?)?;
+    cursor.set("_pipeline", call::<Value>(pipeline.as_object(), "slice", ())?)?;
     let options: Object = call(&ctx.globals().get("Object")?, "assign", (Object::new(ctx.clone())?, options))?;
     cursor.set("_options", options)?;
     Ok(cursor)
@@ -67,7 +72,10 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         "let",
         "writeConcern",
     ] {
-        set_defined(&cmd, key, opts.get(key)?)?;
+        let value: Value = opts.get(key)?;
+        if super::read_command_option(key, &value) && (key != "hint" || truthy(&value)?) {
+            set_defined(&cmd, key, value)?;
+        }
     }
     Ok(cmd)
 }

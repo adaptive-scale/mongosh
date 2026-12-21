@@ -38,6 +38,13 @@ fn find<'js>(
 fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = explain.ctx();
     let (pipeline, options) = reads::pipeline_options(ctx, args)?;
+    for stage in pipeline.iter::<Value>() {
+        let stage = stage?;
+        if crate::js::nullish(&stage) {
+            let value = if stage.is_null() { "null" } else { "undefined" };
+            return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '$out')")));
+        }
+    }
     let options = match options.as_object() {
         Some(options) => without(options, &["explain"])?,
         None => assign(ctx, (Object::new(ctx.clone())?, options))?,

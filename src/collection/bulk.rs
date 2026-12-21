@@ -289,19 +289,27 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
     let operation = operation.as_object().filter(|_| !operation.is_function()).ok_or_else(error)?;
     let key = operation.keys::<String>().next().transpose()?.filter(|key| !key.is_empty()).ok_or_else(error)?;
     let spec: Value = operation.get(key.as_str())?;
+    if key == "insertOne" {
+        if crate::js::nullish(&spec) {
+            let value = if spec.is_null() { "null" } else { "undefined" };
+            return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading 'document')")));
+        }
+        let document: Value = get(&spec, "document")?;
+        let document = if crate::js::nullish(&document) { spec } else { document };
+        return Ok(Operation { kind: Kind::Insert, payload: bulk_insert_document(document)?, index });
+    }
     let obj = spec.as_object().filter(|_| !spec.is_function()).ok_or_else(error)?;
     let (kind, payload) = match key.as_str() {
-        "insertOne" => {
-            let document: Value = obj.get("document")?;
-            (Kind::Insert, writes::ensure_id(if document.is_undefined() { spec } else { document })?)
-        }
         "updateOne" | "updateMany" | "replaceOne" => {
             let replacement = key == "replaceOne";
             let multi = key == "updateMany";
+            let filter: Value = obj.get("filter")?;
+            require_document(&filter, "Selector must be a valid JavaScript object")?;
             let statement_options = writes::update_statement_options(ctx, spec.clone(), multi)?;
             let update: Value = obj.get(if replacement { "replacement" } else { "update" })?;
+            require_document(&update, "Document must be a valid JavaScript object")?;
             writes::check_update(&update, replacement)?;
-            let statement = object!(ctx; "q" => obj.get::<_, Value>("filter")?, "u" => update);
+            let statement = object!(ctx; "q" => filter, "u" => update);
             if multi {
                 statement.set("multi", true)?;
             }
@@ -319,6 +327,22 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
         }
     };
     Ok(Operation { kind, payload, index })
+}
+
+fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
+    let ctx = document.ctx();
+    if document.is_array() {
+        return Err(argument_error(ctx, "Operation passed in cannot be an Array"));
+    }
+    if document.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading '_id')"));
+    }
+    if !document.is_object() {
+        let kind = crate::js::typeof_name(&document);
+        let text = document.get::<Coerced<String>>()?.0;
+        return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
+    }
+    writes::ensure_id(document)
 }
 
 fn bulk_write<'js>(
@@ -383,12 +407,15 @@ fn push<'js>(bulk: Object<'js>, kind: Kind, payload: Value<'js>) -> Result<Objec
 
 fn bulk_insert<'js>(This(bulk): This<Object<'js>>, document: Value<'js>) -> Result<Object<'js>> {
     helper_required(bulk.ctx(), "Bulk.insert", &document)?;
-    push(bulk, Kind::Insert, writes::ensure_id(document)?)
+    push(bulk, Kind::Insert, bulk_insert_document(document)?)
 }
 
 fn bulk_find<'js>(This(bulk): This<Object<'js>>, query: Value<'js>) -> Result<Object<'js>> {
     let ctx = bulk.ctx().clone();
     helper_required(&ctx, "Bulk.find", &query)?;
+    if query.is_null() {
+        return Err(argument_error(&ctx, "Bulk find operation must specify a selector"));
+    }
     construct(&ctx, "BulkFindOp", (bulk, query))
 }
 
@@ -474,8 +501,10 @@ fn finder_push<'js>(This(finder): This<Object<'js>>, kind: Value<'js>, payload: 
 fn finder_update<'js>(finder: Object<'js>, update: Value<'js>, method: &str) -> Result<Object<'js>> {
     let ctx = finder.ctx();
     helper_required(ctx, &format!("BulkFindOp.{method}"), &update)?;
+    let selector: Value = finder.get("_selector")?;
+    require_document(&selector, "Selector must be a valid JavaScript object")?;
     writes::check_update(&update, method == "replaceOne")?;
-    let payload = object!(ctx; "q" => finder.get::<_, Value>("_selector")?, "u" => update);
+    let payload = object!(ctx; "q" => selector, "u" => update);
     if method == "update" {
         payload.set("multi", true)?;
     }

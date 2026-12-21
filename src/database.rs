@@ -315,7 +315,7 @@ fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         (pipeline.clone(), options)
     } else {
         let pipeline = Array::new(ctx.clone())?;
-        for (index, stage) in args.into_iter().filter(|stage| !stage.is_undefined()).enumerate() {
+        for (index, stage) in args.into_iter().enumerate() {
             pipeline.set(index, stage)?;
         }
         (pipeline, Object::new(ctx.clone())?)

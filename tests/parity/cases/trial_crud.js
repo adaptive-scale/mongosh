@@ -136,6 +136,7 @@ try {
 print("count", c.countDocuments());
 ###
 const c = db.getSiblingDB("__DB__").c;
+c.insertOne({_id: 1, value: 0});
 for (const method of ["find", "findOne", "deleteOne", "updateOne", "countDocuments"]) {
   try {
     const result = c[method]("bad filter", {$set: {value: 1}});
@@ -145,6 +146,32 @@ for (const method of ["find", "findOne", "deleteOne", "updateOne", "countDocumen
     print(method, error.name, String(error.code));
   }
 }
+for (const [label, attempt] of [
+  ["find array", () => c.find([]).toArray()],
+  ["find null", () => c.find(null).toArray()],
+  ["delete null", () => c.deleteOne(null)],
+  ["count null", () => c.countDocuments(null)],
+  ["update null filter", () => c.updateMany(null, {$set: {value: 1}})],
+  ["update null document", () => c.updateOne({}, null)],
+  ["update missing document", () => c.updateOne({})],
+  ["update empty pipeline", () => c.updateOne({}, [])],
+  ["replace bad filter", () => c.replaceOne("bad", {value: 1})],
+  ["replace pipeline", () => c.replaceOne({}, [{$set: {value: 1}}])],
+  ["find and update bad filter", () => c.findOneAndUpdate("bad", {$set: {value: 1}})],
+  ["find and update bad document", () => c.findOneAndUpdate({}, "bad")],
+  ["find and delete null filter", () => c.findOneAndDelete(null)],
+  ["bulk missing filter", () => c.bulkWrite([{updateOne: {update: {$set: {value: 1}}}}])],
+  ["bulk null update", () => c.bulkWrite([{updateOne: {filter: {}, update: null}}])],
+  ["bulk invalid insert", () => c.bulkWrite([{insertOne: {document: "bad"}}])],
+]) {
+  try {
+    attempt();
+    print(label, "accepted");
+  } catch (error) {
+    print(label, error.name, error.message);
+  }
+}
+print("stored", c.find().toArray());
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertMany([{_id: 1, n: 1}, {_id: 2, n: 2}]);

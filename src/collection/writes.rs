@@ -51,9 +51,22 @@ fn single_write_error(reply: &Object<'_>) -> Result<()> {
 }
 
 pub(super) fn atomic(update: &Value<'_>) -> Result<bool> {
-    if update.is_array() {
-        return Ok(true);
+    if let Some(pipeline) = update.as_array() {
+        for stage in pipeline.iter::<Value>() {
+            let stage = stage?;
+            if crate::js::nullish(&stage) {
+                return Err(Exception::throw_type(update.ctx(), "Cannot convert undefined or null to object"));
+            }
+            if atomic_document(&stage)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
     }
+    atomic_document(update)
+}
+
+fn atomic_document(update: &Value<'_>) -> Result<bool> {
     let Some(update) = update.as_object().filter(|_| !update.is_function()) else { return Ok(false) };
     Ok(update.keys::<String>().next().transpose()?.is_some_and(|key| key.starts_with('$')))
 }
@@ -123,7 +136,16 @@ pub(super) fn update_statement_options<'js>(ctx: &Ctx<'js>, options: Value<'js>,
     } else {
         &["upsert", "arrayFilters", "collation", "hint", "sort"]
     };
-    pick(ctx, options, fields)
+    let options = pick(ctx, options, fields)?;
+    omit_empty_hint(&options)?;
+    Ok(options)
+}
+
+fn omit_empty_hint(options: &Object<'_>) -> Result<()> {
+    if !truthy(&options.get("hint")?)? {
+        options.remove("hint")?;
+    }
+    Ok(())
 }
 
 pub(super) fn update_statement<'js>(
@@ -152,11 +174,15 @@ fn update<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let statement: Object = call(&collection, "_updateStatement", (filter, update, options.clone(), multi))?;
+    let command_options = pick(ctx, options.clone(), &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?;
+    if !command_options.get::<_, Value>("maxTimeMS")?.is_number() {
+        command_options.remove("maxTimeMS")?;
+    }
     let command = assign(
         ctx,
         (
             object!(ctx; "update" => name(&collection)?, "updates" => array(ctx, [statement])?, "ordered" => true),
-            pick(ctx, options.clone(), &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?,
+            command_options,
         ),
     )?;
     let explain: Value = get(&options, "explain")?;
@@ -189,14 +215,12 @@ fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'j
     if value.is_undefined() {
         return Ok(Object::new(value.ctx().clone())?.into_value());
     }
-    if !value.is_object() || value.is_function() {
-        let message = if method == "replaceOne" {
-            "Document must be a valid JavaScript object"
-        } else {
-            "Argument \"replacement\" must be an object"
-        };
-        return Err(argument_error(value.ctx(), message));
-    }
+    let message = if method == "replaceOne" {
+        "Document must be a valid JavaScript object"
+    } else {
+        "Argument \"replacement\" must be an object"
+    };
+    require_document(&value, message)?;
     Ok(value)
 }
 
@@ -208,8 +232,16 @@ fn update_method<'js>(
     method: &str,
 ) -> Result<Value<'js>> {
     let replacement = method == "replaceOne";
-    required(collection.ctx(), method, &[filter.clone(), update.clone()], if replacement { 1 } else { 2 })?;
-    let update = if replacement { replacement_document(update, method)? } else { update };
+    required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
+    require_document(&filter, "Selector must be a valid JavaScript object")?;
+    let update = if replacement {
+        replacement_document(update, method)?
+    } else {
+        if !update.is_undefined() {
+            require_document(&update, "Document must be a valid JavaScript object")?;
+        }
+        update
+    };
     check_update(&update, replacement)?;
     call(&collection, "_update", (filter, update, options, method == "updateMany"))
 }
@@ -234,7 +266,14 @@ fn legacy_update<'js>(
 
 pub(super) fn delete_statement<'js>(filter: Value<'js>, options: Value<'js>, limit: Value<'js>) -> Result<Object<'js>> {
     let ctx = filter.ctx().clone();
-    assign(&ctx, (object!(&ctx; "q" => filter, "limit" => limit), pick(&ctx, options, &["collation", "hint"])?))
+    let statement = Object::new(ctx.clone())?;
+    if !crate::js::nullish(&filter) {
+        statement.set("q", filter)?;
+    }
+    statement.set("limit", limit)?;
+    let options = pick(&ctx, options, &["collation", "hint"])?;
+    omit_empty_hint(&options)?;
+    assign(&ctx, (statement, options))
 }
 
 fn delete<'js>(
@@ -351,14 +390,12 @@ fn modify_command<'js>(
             "comment",
         ]
     };
-    assign(
-        ctx,
-        (
-            object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?),
-            body,
-            pick(ctx, options, fields)?,
-        ),
-    )
+    let options = pick(ctx, options, fields)?;
+    omit_empty_hint(&options)?;
+    if !crate::cursor::read_command_option("collation", &options.get("collation")?) {
+        options.remove("collation")?;
+    }
+    assign(ctx, (object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?), body, options))
 }
 
 fn modify<'js>(
@@ -407,9 +444,13 @@ fn modify_method<'js>(
     let ctx = collection.ctx();
     let replacement = method == "findOneAndReplace";
     required(ctx, method, std::slice::from_ref(&filter), 1)?;
+    require_document(&filter, "Argument \"filter\" must be an object")?;
     let update =
         if replacement { update.map(|value| replacement_document(value, method)).transpose()? } else { update };
     if let Some(update) = &update {
+        if !replacement && !update.is_undefined() {
+            require_document(update, "Argument \"update\" must be an object")?;
+        }
         check_update(update, replacement)?;
     }
     let options = assign(ctx, (Object::new(ctx.clone())?, options))?;

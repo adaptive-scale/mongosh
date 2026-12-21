@@ -9,7 +9,8 @@ use mongodb::{
     bson::{self, Bson},
     error::Error as MongoError,
     options::{
-        ClientOptions, ReadPreference, ReadPreferenceOptions, SelectionCriteria, ServerApi, ServerApiVersion, TagSet,
+        ClientOptions, HedgedReadOptions, ReadPreference, ReadPreferenceOptions, SelectionCriteria, ServerApi,
+        ServerApiVersion, TagSet,
     },
     Client, ClientSession,
 };
@@ -157,8 +158,10 @@ fn parse_read_preference<'js>(
         }
     }
     let max_staleness = opt_number(&obj, "maxStalenessSeconds")?.filter(|n| *n > 0.0).map(Duration::from_secs_f64);
-    let options = if tag_sets.is_some() || max_staleness.is_some() {
-        Some(ReadPreferenceOptions::builder().tag_sets(tag_sets).max_staleness(max_staleness).build())
+    let hedge = parse_hedge(ctx, conv, &obj, "MongoServerError")?;
+    #[allow(deprecated)]
+    let options = if tag_sets.is_some() || max_staleness.is_some() || hedge.is_some() {
+        Some(ReadPreferenceOptions::builder().tag_sets(tag_sets).max_staleness(max_staleness).hedge(hedge).build())
     } else {
         None
     };
@@ -171,6 +174,84 @@ fn parse_read_preference<'js>(
         other => return Err(Exception::throw_type(ctx, &format!("Invalid read preference mode \"{other}\""))),
     };
     Ok(Some(SelectionCriteria::ReadPreference(pref)))
+}
+
+pub(crate) fn validate_connection_hedge<'js>(ctx: &Ctx<'js>, preference: &Object<'js>) -> JsResult<()> {
+    parse_hedge(ctx, &Conv::new(ctx)?, preference, "MongoServerSelectionError").map(|_| ())
+}
+
+fn parse_hedge<'js>(
+    ctx: &Ctx<'js>,
+    conv: &Conv<'js>,
+    preference: &Object<'js>,
+    class: &str,
+) -> JsResult<Option<HedgedReadOptions>> {
+    let hedge: Value = preference.get("hedge")?;
+    if !crate::js::truthy(&hedge)? {
+        return Ok(None);
+    }
+    // Keep the reference error class while validating the BSON shape locally.
+    let invalid = |code, message: String| {
+        let response = crate::js::object!(ctx; "code" => code);
+        let error = crate::errors::construct(ctx, class, (message, response))?;
+        error.set("code", code)?;
+        Err(ctx.throw(error.into_value()))
+    };
+    let hedge = conv.to_bson_value(&hedge)?;
+    let Bson::Document(hedge) = hedge else {
+        return invalid(
+            14,
+            format!(
+                "BSON field 'readPreference.hedge' is the wrong type '{}', expected type 'object'",
+                hedge_type(&hedge),
+            ),
+        );
+    };
+    let mut enabled = None;
+    for (field, value) in hedge {
+        match (field.as_str(), value) {
+            ("enabled", Bson::Boolean(value)) => enabled = Some(value),
+            ("enabled", Bson::Null | Bson::Undefined) => {}
+            ("enabled", value) => {
+                return invalid(
+                    14,
+                    format!(
+                        "BSON field 'readPreference.hedge.enabled' is the wrong type '{}', expected type 'bool'",
+                        hedge_type(&value),
+                    ),
+                )
+            }
+            _ => return invalid(40415, format!("BSON field 'readPreference.hedge.{field}' is an unknown field.")),
+        }
+    }
+    Ok(enabled.map(|value| HedgedReadOptions::builder().enabled(value).build()))
+}
+
+fn hedge_type(value: &Bson) -> &'static str {
+    use bson::spec::ElementType;
+    match value.element_type() {
+        ElementType::Double => "double",
+        ElementType::String => "string",
+        ElementType::EmbeddedDocument => "object",
+        ElementType::Array => "array",
+        ElementType::Binary => "binData",
+        ElementType::Undefined => "undefined",
+        ElementType::ObjectId => "objectId",
+        ElementType::Boolean => "bool",
+        ElementType::DateTime => "date",
+        ElementType::Null => "null",
+        ElementType::RegularExpression => "regex",
+        ElementType::DbPointer => "dbPointer",
+        ElementType::JavaScriptCode => "javascript",
+        ElementType::Symbol => "symbol",
+        ElementType::JavaScriptCodeWithScope => "javascriptWithScope",
+        ElementType::Int32 => "int",
+        ElementType::Timestamp => "timestamp",
+        ElementType::Int64 => "long",
+        ElementType::Decimal128 => "decimal",
+        ElementType::MinKey => "minKey",
+        ElementType::MaxKey => "maxKey",
+    }
 }
 
 fn bson_to_plain_string(value: &Bson) -> String {

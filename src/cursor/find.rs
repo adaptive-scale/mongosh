@@ -9,7 +9,7 @@ use super::{
     argument, assert_number, call, describe_cursor, format_sort, new_abstract, open_batch, set_defined, thrown, truthy,
 };
 use crate::engine::msh;
-use crate::js::object;
+use crate::js::{assign, instance_of, object};
 
 const FIND_OPTIONS: &[&str] = &[
     "sort",
@@ -40,8 +40,7 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
     let collection = argument(&ctx, &args, 1);
     let filter = argument(&ctx, &args, 2);
-    let filter =
-        if filter.is_null() || filter.is_undefined() { Object::new(ctx.clone())?.into_value() } else { filter };
+    let filter = if filter.is_undefined() { Object::new(ctx.clone())?.into_value() } else { filter };
     let opts = argument(&ctx, &args, 3);
     let options = Object::new(ctx.clone())?;
     let mut read_pref = Value::new_undefined(ctx.clone());
@@ -69,14 +68,41 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
     Ok(cursor)
 }
 
+fn query_filter(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
+    let ctx = cursor.ctx();
+    let filter: Value = cursor.get("_filter")?;
+    if !filter.is_null() && (!filter.is_object() || filter.is_array() || filter.is_function()) {
+        return Err(thrown(ctx, "MongoInvalidArgumentError", "Query filter must be a plain object or ObjectId"));
+    }
+    if let Some(obj) = filter.as_object() {
+        if instance_of(obj, crate::bson_bindings::constructor(ctx, "ObjectId")?.as_inner())? {
+            return Ok(object!(ctx; "_id" => filter).into_value());
+        }
+    }
+    Ok(filter)
+}
+
+fn find_option<'js>(ctx: &Ctx<'js>, key: &str, value: Value<'js>) -> Result<Value<'js>> {
+    if !super::read_command_option(key, &value) {
+        return Ok(Value::new_undefined(ctx.clone()));
+    }
+    match key {
+        "hint" if !truthy(&value)? => Ok(Value::new_undefined(ctx.clone())),
+        "hint" if value.is_object() && !value.is_function() => {
+            Ok(assign(ctx, (Object::new(ctx.clone())?, value))?.into_value())
+        }
+        _ => Ok(value),
+    }
+}
+
 fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = cursor.ctx();
     let opts: Object = cursor.get("_options")?;
     let collection: Object = cursor.get("_collection")?;
     let command =
-        object!(ctx; "find" => collection.get::<_, Value>("_name")?, "filter" => cursor.get::<_, Value>("_filter")?);
+        object!(ctx; "find" => collection.get::<_, Value>("_name")?, "filter" => query_filter(This(cursor.clone()))?);
     for key in FIND_OPTIONS {
-        let value: Value = opts.get(*key)?;
+        let value = find_option(ctx, key, opts.get(*key)?)?;
         if value.is_undefined() {
             continue;
         }
@@ -198,16 +224,17 @@ fn size(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let collection: Object = cursor.get("_collection")?;
     let opts: Object = cursor.get("_options")?;
     let cmd =
-        object!(ctx; "count" => collection.get::<_, Value>("_name")?, "query" => cursor.get::<_, Value>("_filter")?);
+        object!(ctx; "count" => collection.get::<_, Value>("_name")?, "query" => query_filter(This(cursor.clone()))?);
     for key in ["limit", "skip"] {
         if let Some(number) = opts.get::<_, Value>(key)?.as_number().filter(|n| *n != 0.0) {
             cmd.set(key, if key == "limit" { number.abs() } else { number })?;
         }
     }
     for key in ["hint", "maxTimeMS", "collation"] {
-        set_defined(&cmd, key, opts.get(key)?)?;
+        set_defined(&cmd, key, find_option(ctx, key, opts.get(key)?)?)?;
     }
-    call::<Object>(&collection, "_run", (cmd, object!(ctx; "read" => true)))?.get("n")
+    let options = object!(ctx; "read" => true, "readPreference" => cursor.get::<_, Value>("_readPref")?);
+    call::<Object>(&collection, "_run", (cmd, options))?.get("n")
 }
 
 fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -216,7 +243,8 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let verbosity: Function = msh(ctx).get("explainVerbosity")?;
     let command =
         object!(ctx; "explain" => command, "verbosity" => verbosity.call::<_, Value>((argument(ctx, &args, 0),))?);
-    call(&cursor.get("_collection")?, "_run", (command, object!(ctx; "read" => true)))
+    let options = object!(ctx; "read" => true, "readPreference" => cursor.get::<_, Value>("_readPref")?);
+    call(&cursor.get("_collection")?, "_run", (command, options))
 }
 
 fn integer_option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, operation: &str) -> Result<Object<'js>> {
@@ -238,6 +266,18 @@ fn max_await<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
     call::<()>(&cursor, "_assertNotStarted", ())?;
+    let pref = argument(ctx, &args, 0);
+    if !pref.is_string() {
+        let constructor: Object = msh(ctx).get("ReadPreference")?;
+        let valid = match pref.as_object() {
+            Some(object) => instance_of(object, &constructor)?,
+            None => false,
+        };
+        if !valid {
+            let pref = pref.get::<Coerced<String>>()?.0;
+            return Err(thrown(ctx, "MongoInvalidArgumentError", format!("Invalid read preference: {pref}")));
+        }
+    }
     let normalize: Function = msh(ctx).get("normalizeReadPreference")?;
     let pref: Value = normalize.call((args,))?;
     cursor.set("_readPref", pref)?;

@@ -90,6 +90,25 @@ fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -
         let json = json_string(&ctx, mode)?;
         return Err(thrown(&ctx, "MongoInvalidArgumentError", format!("Invalid read preference mode {json}")));
     }
+    if truthy(&tag)? && !tag.is_array() {
+        return Err(thrown(&ctx, "MongoInvalidArgumentError", "ReadPreference tags must be an array"));
+    }
+    if mode.get::<String>()? == "primary" {
+        if tag.as_array().is_some_and(|tags| !tags.is_empty()) {
+            return Err(thrown(
+                &ctx,
+                "MongoInvalidArgumentError",
+                "Primary read preference cannot be combined with tags",
+            ));
+        }
+        if truthy(&hedge)? {
+            return Err(thrown(
+                &ctx,
+                "MongoInvalidArgumentError",
+                "Primary read preference cannot be combined with hedge",
+            ));
+        }
+    }
     let pref = object!(&ctx; "mode" => mode);
     for (name, value) in [("tagSet", tag), ("maxStalenessSeconds", stale), ("hedge", hedge)] {
         if !value.is_undefined() {
@@ -612,6 +631,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             let ctx = mongo.ctx();
             required(ctx, &args, "setReadPref")?;
             let preference = normalize_read_preference(ctx.clone(), Rest(args))?;
+            native::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
             mongo.set("_readPref", preference)
         }, "Sets the read preference used for reads on this connection.";

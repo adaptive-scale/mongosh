@@ -53,15 +53,19 @@ for (const doc of mapped) {
 }
 print("after mapped break", [mapped.next()._id, ...mapped.toArray().map(doc => doc._id)]);
 ###
-const c = db.getSiblingDB("__DB__").c;
-for (const pipeline of [null, 5]) {
-  const label = JSON.stringify(pipeline);
+const d = db.getSiblingDB("__DB__");
+for (const [label, source, pipeline] of [
+  ["collection null", d.c, null],
+  ["database null", d, null],
+  ["null stage", d.c, [{$match: {}}, null, {$limit: 1}]],
+  ["number stage", d.c, 5],
+]) {
   try {
-    const cursor = c.aggregate(pipeline);
+    const cursor = source.aggregate(pipeline);
     print(label, "constructed");
     print(label, cursor.toArray().length);
   } catch (error) {
-    print(label, error.name, String(error.code));
+    print(label, error.name, String(error.code), error.message);
   }
 }
 ###
@@ -75,17 +79,44 @@ for (const [option, value] of [["maxTimeMS", "x"], ["hint", null], ["collation",
     print(option, error.name, String(error.code));
   }
 }
+const invalidOptions = c.find({}, {}, {maxTimeMS: "x", hint: null, collation: "x"}).explain().command;
+print("ignored options", ["maxTimeMS", "hint", "collation"].map(key => Object.hasOwn(invalidOptions, key)));
+const validOptions = c.find({}, {}, {maxTimeMS: 2000, hint: {_id: 1}, collation: {locale: "simple"}}).explain().command;
+print("forwarded options", validOptions.maxTimeMS, validOptions.hint._id, validOptions.collation.locale);
+const ignored = {maxTimeMS: "x", hint: null, collation: "x"};
+print("other read results", [
+  c.aggregate([], ignored).toArray().length,
+  c.countDocuments({}, ignored),
+  c.estimatedDocumentCount(ignored),
+  c.distinct("_id", {}, ignored),
+]);
+print("update with ignored options", c.updateOne({_id: 1}, {$set: { _id: 1 }}, {maxTimeMS: "x", hint: null}).matchedCount);
 ###
 const c = db.getSiblingDB("__DB__").c;
-for (const args of [
-  ["primary", {enabled: true}],
-  [{mode: "primary", hedge: {enabled: true}}],
+c.insertOne({_id: 1});
+for (const [label, args] of [
+  ["hedge in tag position", ["primary", {enabled: true}]],
+  ["plain object", [{mode: "primary", hedge: {enabled: true}}]],
+  ["primary hedge", ["primary", [], {enabled: true}]],
+  ["nested hedge", ["primaryPreferred", [], {hedge: {enabled: true}}]],
+  ["bad hedge flag", ["primaryPreferred", [], {enabled: 1}]],
+  ["null hedge flag", ["primaryPreferred", [], {enabled: null}]],
+  ["valid hedge", ["primaryPreferred", [], {enabled: false}]],
 ]) {
   try {
-    c.find().readPref(...args);
-    print("accepted");
+    const cursor = c.find().readPref(...args);
+    print(label, "set");
+    print(label, "count", cursor.toArray().length);
   } catch (error) {
-    print(error.name, String(error.code));
+    print(label, error.name, String(error.code), error.message);
+  }
+}
+for (const method of ["explain", "size"]) {
+  try {
+    c.find().readPref("primaryPreferred", [], {enabled: 1})[method]();
+    print(method, "accepted");
+  } catch (error) {
+    print(method, error.name, String(error.code), error.message);
   }
 }
 ###

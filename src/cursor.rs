@@ -416,6 +416,14 @@ fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     Ok(cursor)
 }
 
+pub(crate) fn read_command_option(key: &str, value: &Value<'_>) -> bool {
+    match key {
+        "maxTimeMS" => value.is_number(),
+        "collation" => value.is_object() && !value.is_function(),
+        _ => true,
+    }
+}
+
 fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     call::<()>(&cursor, "_assertNotKilled", ())?;
     call::<()>(&cursor, "_warnIfBlocking", ())?;

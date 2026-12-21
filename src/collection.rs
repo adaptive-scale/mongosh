@@ -38,6 +38,13 @@ fn argument_error(ctx: &Ctx<'_>, message: &str) -> Error {
     throw(ctx, "MongoInvalidArgumentError", (message,))
 }
 
+fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
+    if !value.is_object() || value.is_function() {
+        return Err(argument_error(value.ctx(), message));
+    }
+    Ok(())
+}
+
 fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize) -> Result<()> {
     for index in 0..count {
         if argument(ctx, args, index).is_undefined() {
