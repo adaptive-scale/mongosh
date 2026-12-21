@@ -31,15 +31,12 @@ c.updateOne({_id: 1}, {$set: {value}});
 print(reads, c.findOne({_id: 1}).value);
 ###
 const c = db.getSiblingDB("__DB__").c;
-const value = "\ud800x\udc00";
-print(JSON.stringify(value), EJSON.stringify(value));
-try {
-    print("acknowledged", c.insertOne({_id: 1, value}).acknowledged);
-} catch (error) {
-    print(error.name, error.message);
+for (const [_id, value] of [[1, "\ud800x\udc00"], [2, "\ud800\ud800\udc00\udc00"]]) {
+    print("stringify", _id, JSON.stringify(value), EJSON.stringify(value));
+    print("acknowledged", _id, c.insertOne({_id, value}).acknowledged);
+    const stored = c.findOne({_id});
+    print("stored code points", _id, Array.from(stored.value, char => char.codePointAt(0)));
 }
-const stored = c.findOne({_id: 1});
-print(stored ? Array.from(stored.value, char => char.codePointAt(0)) : null);
 ###
 // Throwing Proxy traps and throwing ordinary getters have distinct error paths.
 const c = db.getSiblingDB("__DB__").c;
