@@ -1,2 +1,16 @@
-{ _id: 1, buffer: {}, typed: Binary.createFromBase64('AAEC', 0) }
+{
+  _id: 1,
+  empty: {},
+  buffer: { extra: 42 },
+  typed: Binary.createFromBase64('AQI=', 0),
+  view: {}
+}
+[
+  {
+    empty: 'object',
+    buffer: 'object',
+    typed: 'binData',
+    view: 'object'
+  }
+]
 [exit 0]

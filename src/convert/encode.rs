@@ -140,13 +140,6 @@ impl<'a, 'js> Encoder<'a, 'js> {
         if let Some(bytes) = uint8_bytes(obj) {
             return Ok(Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
         }
-        if let Some(buf) = obj.as_array_buffer() {
-            // SAFETY: the bytes are copied out before any JS can run and
-            // detach or resize the buffer.
-            let bytes = unsafe { buf.as_bytes() }.map(|b| b.to_vec()).unwrap_or_default();
-            return Ok(Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
-        }
-
         let to_bson: Value = obj.get("toBSON")?;
         if let Some(f) = to_bson.as_function() {
             let replaced: Value = f.call((This(obj.clone()),))?;

@@ -1,5 +1,8 @@
 const c = db.getSiblingDB("__DB__").c;
-c.insertOne({_id: 1, v: EJSON.serialize({v: -0}).v});
+const serialized = EJSON.serialize({v: -0});
+print("sign", Object.is(serialized.v, -0), Object.is(-0, -0));
+print("canonical", EJSON.stringify({v: -0}, {relaxed: false}));
+c.insertOne({_id: 1, v: serialized.v});
 print(c.aggregate([{$project: {_id: 0, type: {$type: "$v"}}}]).toArray());
 print(EJSON.stringify(c.findOne().v, {relaxed: false}));
 ###
@@ -69,8 +72,15 @@ for (const operation of [
 print(c.find().sort({_id: 1}).toArray());
 ###
 const c = db.getSiblingDB("__DB__").c;
-c.insertOne({_id: 1, buffer: new ArrayBuffer(3), typed: new Uint8Array([0, 1, 2])});
+const buffer = new ArrayBuffer(4);
+new Uint8Array(buffer).set([0, 1, 2, 3]);
+const empty = new ArrayBuffer(3);
+buffer.extra = 42;
+c.insertOne({_id: 1, empty, buffer, typed: new Uint8Array(buffer, 1, 2), view: new DataView(buffer)});
 print(c.findOne());
+print(c.aggregate([{$project: {
+    _id: 0, empty: {$type: "$empty"}, buffer: {$type: "$buffer"}, typed: {$type: "$typed"}, view: {$type: "$view"},
+}}]).toArray());
 ###
 const uuid = "00000000-0000-4000-8000-000000000001";
 const values = {
@@ -94,13 +104,16 @@ try {
 ###
 const c = db.getSiblingDB("__DB__").c;
 const invalid = new Date(NaN);
-try {
-    print(EJSON.stringify({invalid}));
-} catch (error) {
-    print(error.name, error.message);
+for (const options of [{}, {relaxed: false}, {legacy: true}]) {
+    try {
+        print(EJSON.stringify({invalid}, options));
+    } catch (error) {
+        print(error.name, error.message);
+    }
 }
 c.insertOne({_id: 1, invalid});
 print(c.findOne().invalid);
+print(c.aggregate([{$project: {_id: 0, type: {$type: "$invalid"}, millis: {$toLong: "$invalid"}}}]).toArray());
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertOne({_id: 1, doc: {a: 1}, array: [1], long: Long("42")});

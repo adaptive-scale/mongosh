@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{FuncArg, IntoArgs, Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::js::{call, instance_of, nullish, truthy};
@@ -64,6 +64,17 @@ fn serialize_date<'js>(date: &Object<'js>, opts: &Object<'js>) -> Result<Value<'
     let time: Value = call(date, "getTime", ())?;
     let ms = time.get::<Coerced<f64>>()?.0;
     let relaxed = opts.get::<_, Coerced<bool>>("relaxed")?.0 && ms > -1.0 && ms < 253_402_318_800_000.0;
+    let legacy = opts.get::<_, Coerced<bool>>("legacy")?.0;
+    if !relaxed && !legacy {
+        let Coerced(text): Coerced<String> = time.get()?;
+        return tagged(ctx, "$date", tagged(ctx, "$numberLong", text)?);
+    }
+    if relaxed && legacy {
+        return tagged(ctx, "$date", time);
+    }
+    if ms.is_nan() {
+        return Err(Exception::throw_range(ctx, "Invalid time value"));
+    }
     let fraction: Value = call(date, "getUTCMilliseconds", ())?;
     let mut iso: String = call(date, "toISOString", ())?;
     if fraction.as_number() == Some(0.0) && iso.len() >= 5 {
@@ -73,15 +84,7 @@ fn serialize_date<'js>(date: &Object<'js>, opts: &Object<'js>) -> Result<Value<'
             iso.push('Z');
         }
     }
-    if opts.get::<_, Coerced<bool>>("legacy")?.0 {
-        return if relaxed { tagged(ctx, "$date", time) } else { tagged(ctx, "$date", iso) };
-    }
-    if relaxed {
-        tagged(ctx, "$date", iso)
-    } else {
-        let Coerced(text): Coerced<String> = time.get()?;
-        tagged(ctx, "$date", tagged(ctx, "$numberLong", text)?)
-    }
+    tagged(ctx, "$date", iso)
 }
 
 fn serialize_value<'js>(
@@ -98,6 +101,9 @@ fn serialize_value<'js>(
             let text =
                 if n == 0.0 && n.is_sign_negative() { "-0.0".to_owned() } else { value.get::<Coerced<String>>()?.0 };
             return tagged(ctx, ejson_number_tag(n), text);
+        }
+        if n == 0.0 && n.is_sign_negative() {
+            return Ok(Value::new_int(ctx.clone(), 0));
         }
     }
     if value.is_big_int() {

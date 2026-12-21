@@ -68,10 +68,7 @@ wave_inspect:10  the EJSON circular-reference error omits the object path
 wave_inspect:12  timer callbacks do not run during blocking sleep
 wave_inspect:13  Date.toString omits the parenthesized time-zone name
 wave_inspect:14  JSON.stringify uses different wording for the BigInt TypeError
-wave_bson:1  EJSON-serialized negative zero is stored as a BSON double
 wave_bson:6  an unsupported Timestamp method omits its name in the TypeError
-wave_bson:9  an ArrayBuffer is stored as binary
-wave_bson:12  EJSON rejects an invalid Date
 wave_bson:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Object
 wave_cli:2  eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 wave_cli:4  accessing rs without a database throws during an equality comparison
