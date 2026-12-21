@@ -30,3 +30,31 @@ macro_rules! handle {
 handle!(ClientId, "client");
 handle!(CursorId, "cursor");
 handle!(SessionId, "session");
+
+// Holds a registered handle until its JavaScript owner has been installed.
+pub(crate) struct Pending<T: Copy> {
+    handle: Option<T>,
+    release: fn(T),
+}
+
+impl<T: Copy> Pending<T> {
+    pub(super) fn new(handle: T, release: fn(T)) -> Self {
+        Self { handle: Some(handle), release }
+    }
+
+    pub(crate) fn id(&self) -> T {
+        self.handle.expect("pending handle")
+    }
+
+    pub(crate) fn publish(mut self) {
+        self.handle = None;
+    }
+}
+
+impl<T: Copy> Drop for Pending<T> {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            (self.release)(handle);
+        }
+    }
+}

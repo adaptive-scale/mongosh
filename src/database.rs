@@ -14,6 +14,29 @@ mod admin;
 mod replication;
 mod users_roles;
 
+pub(crate) enum Owner<'a, 'js> {
+    Connection(&'a Object<'js>),
+    Session(&'a Object<'js>),
+}
+
+pub(crate) fn cached<'js>(owner: Owner<'_, 'js>, name: &str) -> Result<Object<'js>> {
+    let owner_object = match owner {
+        Owner::Connection(object) | Owner::Session(object) => object,
+    };
+    let databases: Object = owner_object.get("_databases")?;
+    if !databases.contains_key(name)? {
+        let constructor: Constructor = msh(owner_object.ctx()).get("Database")?;
+        let database: Object = match owner {
+            Owner::Session(session) => {
+                constructor.construct((session.get::<_, Value>("_mongo")?, name, session.clone()))?
+            }
+            Owner::Connection(mongo) => constructor.construct((mongo.clone(), name))?,
+        };
+        databases.set(name, database)?;
+    }
+    databases.get(name)
+}
+
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize) -> Result<()> {
     for index in 0..count {
         if argument(ctx, args, index).is_undefined() {

@@ -9,7 +9,8 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    client_for, drive, opt_number, opt_object, parse_read_preference, runtime, with_session, ClientId, SessionId, STATE,
+    client_for, drive, handles::Pending, opt_number, opt_object, parse_read_preference, runtime, with_session,
+    ClientId, SessionId, STATE,
 };
 use crate::{
     bson_bindings,
@@ -19,7 +20,7 @@ use crate::{
 };
 
 pub(crate) struct StartedSession<'js> {
-    pub handle: SessionId,
+    pub handle: Pending<SessionId>,
     pub id: Value<'js>,
 }
 
@@ -86,7 +87,7 @@ pub(crate) fn session_start<'js>(
         state.sessions.insert(handle, Some(session));
         handle
     });
-    Ok(StartedSession { handle, id })
+    Ok(StartedSession { handle: Pending::new(handle, session_end), id })
 }
 
 pub(crate) fn session_end(handle: SessionId) {

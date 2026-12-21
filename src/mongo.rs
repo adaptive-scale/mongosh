@@ -212,20 +212,16 @@ fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
     let ctx = mongo.ctx();
     let uri: String = mongo.get("_uri")?;
     let info = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
-    let install = (|| {
-        let default = info.default_database.as_deref().filter(|name| !name.is_empty()).unwrap_or("test");
-        hide(&mongo, "_defaultDatabase", default)?;
-        hide(&mongo, "_hosts", info.hosts)?;
-        if let Some(concern) = info.write_concern {
-            mongo.set("_writeConcern", concern)?;
-        }
-        apply_uri_read_options(&mongo, &uri)?;
-        mongo.set("_clientId", info.id)
-    })();
-    if install.is_err() {
-        native::client_close(info.id);
+    let default = info.default_database.as_deref().filter(|name| !name.is_empty()).unwrap_or("test");
+    hide(&mongo, "_defaultDatabase", default)?;
+    hide(&mongo, "_hosts", info.hosts)?;
+    if let Some(concern) = info.write_concern {
+        mongo.set("_writeConcern", concern)?;
     }
-    install
+    apply_uri_read_options(&mongo, &uri)?;
+    mongo.set("_clientId", info.client.id())?;
+    info.client.publish();
+    Ok(())
 }
 
 fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
@@ -272,19 +268,14 @@ fn reconnect<'js>(This(mongo): This<Object<'js>>, changes: Object<'js>) -> Resul
     let uri: String = rewritten.get("uri")?;
     let redacted: String = rewritten.get("redacted")?;
     let replacement = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
-    let install = (|| {
-        end_sessions(&mongo)?;
-        mongo.set("_uri", uri)?;
-        mongo.set("_redactedUri", redacted)?;
-        mongo.set("_helloCache", Value::new_null(ctx.clone()))?;
-        mongo.set("_clientId", replacement.id)
-    })();
-    if install.is_ok() {
-        native::client_close(previous);
-    } else {
-        native::client_close(replacement.id);
-    }
-    install
+    end_sessions(&mongo)?;
+    mongo.set("_uri", uri)?;
+    mongo.set("_redactedUri", redacted)?;
+    mongo.set("_helloCache", Value::new_null(ctx.clone()))?;
+    mongo.set("_clientId", replacement.client.id())?;
+    replacement.client.publish();
+    native::client_close(previous);
+    Ok(())
 }
 
 fn assert_open(This(mongo): This<Object<'_>>) -> Result<()> {
@@ -326,9 +317,7 @@ fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
         Ok(reply) => reply,
         Err(Error::Exception) => {
             let error = ctx.catch();
-            if !error.as_object().is_some_and(|obj| {
-                obj.get::<_, Option<String>>("codeName").is_ok_and(|name| name.as_deref() == Some("CommandNotFound"))
-            }) {
+            if !errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
                 return Err(ctx.throw(error));
             }
             call(&mongo, "_run", ("admin", object!(ctx; "isMaster" => 1), Object::new(ctx.clone())?))?
@@ -348,13 +337,7 @@ fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     if !valid.call::<_, bool>((db.as_str(),))? {
         return Err(thrown(ctx, "MongoshInvalidInputError", format!("Invalid database name: {db}")));
     }
-    let databases: Object = mongo.get("_databases")?;
-    if !databases.contains_key(db.as_str())? {
-        let database: Constructor = internals.get("Database")?;
-        let created: Object = database.construct((mongo.clone(), db.as_str()))?;
-        databases.set(db.as_str(), created)?;
-    }
-    databases.get(db)
+    crate::database::cached(crate::database::Owner::Connection(&mongo), &db)
 }
 
 fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

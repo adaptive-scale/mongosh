@@ -62,7 +62,6 @@ fn new_session<'js>(
             "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive",
         ));
     }
-    let started = native::session_start(&ctx, mongo.get("_clientId")?, &opts)?;
     let session = Object::new(ctx.clone())?;
     // The constructor records the session on the client, so install the
     // prototype before publishing it through the client's session list.
@@ -71,15 +70,17 @@ fn new_session<'js>(
         .ok_or_else(|| rquickjs::Exception::throw_type(&ctx, "class constructors must be invoked with 'new'"))?
         .get("prototype")?;
     session.set_prototype(Some(&proto))?;
+    let started = native::session_start(&ctx, mongo.get("_clientId")?, &opts)?;
     session.prop("_mongo", Property::from(mongo.clone()).writable().configurable())?;
     session.prop("_options", Property::from(opts).writable().configurable())?;
-    session.prop("_handle", Property::from(started.handle).writable().configurable())?;
+    session.prop("_handle", Property::from(started.handle.id()).writable().configurable())?;
     session.prop("_ended", Property::from(false).writable().configurable())?;
     session.prop("_inTransaction", Property::from(false).writable().configurable())?;
     session.prop("_databases", Property::from(Object::new_proto(ctx.clone(), None)?).writable().configurable())?;
     session.set("id", started.id)?;
     let sessions: Array = mongo.get("_sessions")?;
     sessions.set(sessions.len(), session.clone())?;
+    started.handle.publish();
     Ok(session)
 }
 
@@ -118,14 +119,7 @@ fn get_database<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'j
     if !valid.call::<_, bool>((name.clone(),))? {
         return Err(thrown(ctx, "MongoshInvalidInputError", format!("Invalid database name: {}", name.to_string()?)));
     }
-    let cached: Object = session.get("_databases")?;
-    let name = name.to_string()?;
-    if !cached.contains_key(name.as_str())? {
-        let ctor: Constructor = internals.get("Database")?;
-        let db: Object = ctor.construct((session.get::<_, Value>("_mongo")?, name.as_str(), session))?;
-        cached.set(name.as_str(), db)?;
-    }
-    cached.get(name)
+    crate::database::cached(crate::database::Owner::Session(&session), &name.to_string()?)
 }
 
 fn end_session(This(session): This<Object<'_>>) -> Result<()> {

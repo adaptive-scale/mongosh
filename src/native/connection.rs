@@ -8,11 +8,13 @@ use mongodb::{
 };
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
-use super::{block_on, drive, opt_object, runtime, throw_driver_error, throw_interrupted, ClientId, STATE};
+use super::{
+    block_on, drive, handles::Pending, opt_object, runtime, throw_driver_error, throw_interrupted, ClientId, STATE,
+};
 use crate::{convert::Conv, js::nullish};
 
 pub(crate) struct ConnectionInfo<'js> {
-    pub id: ClientId,
+    pub client: Pending<ClientId>,
     pub hosts: Vec<String>,
     pub default_database: Option<String>,
     pub write_concern: Option<Value<'js>>,
@@ -75,7 +77,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         s.clients.insert(id, client);
         id
     });
-    Ok(ConnectionInfo { id, hosts, default_database, write_concern })
+    Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
 }
 
 fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriOptions)> {
