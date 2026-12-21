@@ -127,7 +127,7 @@ fn total_index_size<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<V
             "\"totalIndexSize\" takes no argument. Use db.collection.stats to get detailed information.",
         ));
     }
-    super::admin::size_stat(&collection, "totalIndexSize")
+    super::admin::stats::size_stat(&collection, "totalIndexSize")
 }
 
 fn search_indexes<'js>(

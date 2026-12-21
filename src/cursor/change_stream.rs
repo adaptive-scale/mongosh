@@ -1,9 +1,9 @@
 //! Change stream cursor behavior.
 
 use rquickjs::{
-    function::{Rest, This},
+    function::{IntoArgs, Rest, This},
     object::Property,
-    Array, Coerced, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
 use super::{
@@ -12,6 +12,38 @@ use super::{
 };
 use crate::engine::msh;
 use crate::js::object;
+
+pub(crate) fn watch_arguments<'js>(
+    ctx: &Ctx<'js>,
+    pipeline: Value<'js>,
+    options: Value<'js>,
+) -> Result<(Array<'js>, Value<'js>)> {
+    if let Some(array) = pipeline.as_array() {
+        Ok((array.clone(), options))
+    } else {
+        Ok((Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline }))
+    }
+}
+
+pub(crate) enum WatchScope {
+    CollectionOrDatabase,
+    Deployment,
+}
+
+pub(crate) fn open_watch<'js, A: IntoArgs<'js>>(
+    ctx: &Ctx<'js>,
+    scope: WatchScope,
+    arguments: impl FnOnce() -> Result<A>,
+) -> Result<Object<'js>> {
+    let constructor: Constructor = msh(ctx).get("ChangeStreamCursor")?;
+    let cursor: Object = constructor.construct(arguments()?)?;
+    let batch: Object = call(&cursor, "_cursor", ())?;
+    call::<()>(&batch, "start", ())?;
+    if matches!(scope, WatchScope::CollectionOrDatabase) {
+        msh(ctx).set("currentCursor", cursor.clone())?;
+    }
+    Ok(cursor)
+}
 
 fn new_change_stream<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;

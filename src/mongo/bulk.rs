@@ -5,7 +5,7 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
 };
 
-use super::{argument, assign, call, truthy};
+use crate::js::{argument, assign, call, truthy};
 use crate::{
     command::{self, Operation, Session, WriteConcern},
     errors,

@@ -3,18 +3,18 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Promise, Result, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, assign, call, object, truthy};
-use crate::{engine::msh, errors, help, native, shell};
+use crate::js::{argument, assign, call, object};
+use crate::{engine::msh, errors, help, shell};
 
 pub(crate) mod bulk;
-pub(crate) mod topology;
+mod lifecycle;
+mod preferences;
 
-fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
-}
+use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
+pub(crate) mod topology;
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
@@ -28,15 +28,7 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
 }
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<Value<'js>> {
-    let value = argument(ctx, args, 0);
-    if value.is_undefined() {
-        return Err(thrown(
-            ctx,
-            "MongoshInvalidInputError",
-            format!("Missing required argument at position 0 (Mongo.{method})"),
-        ));
-    }
-    Ok(value)
+    crate::errors::required_first(ctx, args, "Mongo", method)
 }
 
 fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<String> {
@@ -53,244 +45,6 @@ fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Resu
             ),
         ))
     }
-}
-
-fn hide<'js>(object: &Object<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -> Result<()> {
-    object.prop(name, Property::from(value).writable().configurable())
-}
-
-fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
-    let mut tag = argument(&ctx, &args, 1);
-    let mut hedge = argument(&ctx, &args, 2);
-    let mut stale = Value::new_undefined(ctx.clone());
-    let mode = if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
-        let mode: Value = object.get("mode")?;
-        let mode = if truthy(&mode)? { mode } else { object.get("readPreference")? };
-        tag = object.get("tagSet")?;
-        if !truthy(&tag)? {
-            tag = object.get("tags")?;
-        }
-        if !truthy(&tag)? {
-            tag = object.get("readPreferenceTags")?;
-        }
-        stale = object.get("maxStalenessSeconds")?;
-        hedge = object.get("hedge")?;
-        mode
-    } else {
-        input
-    };
-    let valid = mode.as_string().is_some_and(|mode| {
-        mode.to_string().is_ok_and(|mode| {
-            matches!(mode.as_str(), "primary" | "primaryPreferred" | "secondary" | "secondaryPreferred" | "nearest")
-        })
-    });
-    if !valid {
-        let json = json_string(&ctx, mode)?;
-        return Err(thrown(&ctx, "MongoInvalidArgumentError", format!("Invalid read preference mode {json}")));
-    }
-    if truthy(&tag)? && !tag.is_array() {
-        return Err(thrown(&ctx, "MongoInvalidArgumentError", "ReadPreference tags must be an array"));
-    }
-    if mode.get::<String>()? == "primary" {
-        if tag.as_array().is_some_and(|tags| !tags.is_empty()) {
-            return Err(thrown(
-                &ctx,
-                "MongoInvalidArgumentError",
-                "Primary read preference cannot be combined with tags",
-            ));
-        }
-        if truthy(&hedge)? {
-            return Err(thrown(
-                &ctx,
-                "MongoInvalidArgumentError",
-                "Primary read preference cannot be combined with hedge",
-            ));
-        }
-    }
-    let pref = object!(&ctx; "mode" => mode);
-    for (name, value) in [("tagSet", tag), ("maxStalenessSeconds", stale), ("hedge", hedge)] {
-        if !value.is_undefined() {
-            pref.set(name, value)?;
-        }
-    }
-    Ok(pref)
-}
-
-fn read_preference<'js>(ctx: Ctx<'js>, pref: Object<'js>) -> Result<Object<'js>> {
-    Ok(object!(&ctx; "mode" => pref.get::<_, Value>("mode")?, "tags" => pref.get::<_, Value>("tagSet")?,
-        "hedge" => pref.get::<_, Value>("hedge")?, "maxStalenessSeconds" => pref.get::<_, Value>("maxStalenessSeconds")?))
-}
-
-fn write_concern<'js>(ctx: Ctx<'js>, concern: Object<'js>) -> Result<Object<'js>> {
-    let out = Object::new(ctx)?;
-    for entry in concern.props::<String, Value>() {
-        let (key, value) = entry?;
-        if !matches!(key.as_str(), "wtimeout" | "wtimeoutMS" | "j" | "journal") {
-            out.set(key, value)?;
-        }
-    }
-    for (old, new) in [("wtimeout", "wtimeoutMS"), ("j", "journal")] {
-        let mut value: Value = concern.get(new)?;
-        if value.is_undefined() {
-            value = concern.get(old)?;
-        }
-        if !value.is_undefined() {
-            out.set(old, value.clone())?;
-            out.set(new, value)?;
-        }
-    }
-    Ok(out)
-}
-
-fn constructor_mongo<'js>(
-    ctx: Ctx<'js>,
-    This(receiver): This<Value<'js>>,
-    Rest(args): Rest<Value<'js>>,
-) -> Result<Object<'js>> {
-    let uri = argument(&ctx, &args, 0);
-    let fle = argument(&ctx, &args, 1);
-    let options = argument(&ctx, &args, 2);
-    let normalized =
-        if uri.as_object().is_some_and(|obj| obj.get::<_, Coerced<bool>>("__normalized").is_ok_and(|value| value.0)) {
-            uri.get::<Object>()?
-        } else {
-            let uri = if uri.is_undefined() || uri.is_null() {
-                String::new()
-            } else {
-                ctx.globals().get::<_, Function>("String")?.call((uri,))?
-            };
-            native::normalize_uri(&ctx, uri)?
-        };
-    if truthy(&fle)? {
-        for key in ["keyVaultNamespace", "kmsProviders"] {
-            if fle
-                .as_object()
-                .map(|options| options.get::<_, Value>(key))
-                .transpose()?
-                .is_none_or(|value| value.is_undefined())
-            {
-                return Err(errors::invalid(&ctx, format!("Missing required property: \"{key}\"")));
-            }
-        }
-        return Err(fle_unavailable(&ctx));
-    }
-    let mongo = Object::new(ctx.clone())?;
-    let proto: Object = receiver
-        .as_function()
-        .ok_or_else(|| rquickjs::Exception::throw_type(&ctx, "class constructors must be invoked with 'new'"))?
-        .get("prototype")?;
-    mongo.set_prototype(Some(&proto))?;
-    let internals = msh(&ctx);
-    let config: Object = internals.get("config")?;
-    let server_api = options
-        .as_object()
-        .map(|options| options.get::<_, Value>("api"))
-        .transpose()?
-        .unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-    let mut server_api = if truthy(&server_api)? { server_api } else { config.get("serverApi")? };
-    if !truthy(&server_api)? {
-        server_api = Value::new_undefined(ctx.clone());
-    }
-    hide(&mongo, "_uri", normalized.get::<_, Value>("uri")?)?;
-    hide(&mongo, "_redactedUri", normalized.get::<_, Value>("redacted")?)?;
-    hide(&mongo, "_clientId", Value::new_null(ctx.clone()))?;
-    hide(&mongo, "_databases", Object::new_proto(ctx.clone(), None)?)?;
-    hide(&mongo, "_sessions", Array::new(ctx.clone())?)?;
-    for field in ["_readPref", "_readConcern", "_writeConcern"] {
-        hide(&mongo, field, Value::new_undefined(ctx.clone()))?;
-    }
-    hide(&mongo, "_serverApi", server_api)?;
-    hide(&mongo, "_closed", false)?;
-    hide(&mongo, "_helloCache", Value::new_null(ctx.clone()))?;
-    hide(&mongo, "_helloAt", 0)?;
-    call::<Value>(&mongo, "_connect", ())?;
-    Ok(mongo)
-}
-
-fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
-    let ctx = mongo.ctx();
-    let uri: String = mongo.get("_uri")?;
-    let info = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
-    let default = info.default_database.as_deref().filter(|name| !name.is_empty()).unwrap_or("test");
-    hide(&mongo, "_defaultDatabase", default)?;
-    hide(&mongo, "_hosts", info.hosts)?;
-    if let Some(concern) = info.write_concern {
-        mongo.set("_writeConcern", concern)?;
-    }
-    apply_uri_read_options(&mongo, &uri)?;
-    mongo.set("_clientId", info.client.id())?;
-    info.client.publish();
-    Ok(())
-}
-
-fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
-    let ctx = mongo.ctx();
-    let options = crate::connection_string::ReadOptions::from_uri(uri);
-    if let Some(mode) = options.preference.first().filter(|mode| options.preference.len() == 1 && *mode != "primary") {
-        let preference = object!(ctx; "mode" => mode.as_str());
-        if !options.tags.is_empty() {
-            let sets = Array::new(ctx.clone())?;
-            for (index, tag) in options.tags.iter().enumerate() {
-                let set = Object::new(ctx.clone())?;
-                for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
-                    let mut parts = pair.split(':');
-                    let key = parts.next().unwrap_or_default();
-                    match parts.next() {
-                        Some(value) => set.set(key, value)?,
-                        None => set.set(key, Value::new_undefined(ctx.clone()))?,
-                    }
-                }
-                sets.set(index, set)?;
-            }
-            preference.set("tagSet", sets)?;
-        }
-        if !options.max_staleness.is_empty() {
-            let number: Function = ctx.globals().get("Number")?;
-            preference.set("maxStalenessSeconds", number.call::<_, Value>((options.max_staleness.join(","),))?)?;
-        }
-        mongo.set("_readPref", preference)?;
-    }
-    let levels = options.concern;
-    match levels.as_slice() {
-        [] => {}
-        [level] if level.is_empty() => {}
-        [level] => mongo.set("_readConcern", object!(ctx; "level" => level.as_str()))?,
-        _ => mongo.set("_readConcern", object!(ctx; "level" => levels))?,
-    }
-    Ok(())
-}
-
-fn reconnect<'js>(This(mongo): This<Object<'js>>, changes: Object<'js>) -> Result<()> {
-    let ctx = mongo.ctx();
-    let previous: native::ClientId = mongo.get("_clientId")?;
-    let rewritten = native::with_credentials(ctx, &mongo.get::<_, String>("_uri")?, &changes)?;
-    let uri: String = rewritten.get("uri")?;
-    let redacted: String = rewritten.get("redacted")?;
-    let replacement = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
-    end_sessions(&mongo)?;
-    mongo.set("_uri", uri)?;
-    mongo.set("_redactedUri", redacted)?;
-    mongo.set("_helloCache", Value::new_null(ctx.clone()))?;
-    mongo.set("_clientId", replacement.client.id())?;
-    replacement.client.publish();
-    native::client_close(previous);
-    Ok(())
-}
-
-fn assert_open(This(mongo): This<Object<'_>>) -> Result<()> {
-    if mongo.get::<_, Coerced<bool>>("_closed")?.0 {
-        return Err(thrown(
-            mongo.ctx(),
-            "MongoNotConnectedError",
-            "Client must be connected before running operations",
-        ));
-    }
-    Ok(())
-}
-
-fn read_preference_for_reads<'js>(This(mongo): This<Object<'js>>) -> Result<Value<'js>> {
-    crate::command::connection_read_preference(&mongo)
 }
 
 fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -381,88 +135,21 @@ fn get_db_names<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>
     Ok(names)
 }
 
-fn field<'js>(object: &Object<'js>, field: &str, name: &str, fallback: Value<'js>) -> Result<Value<'js>> {
-    if let Some(object) = object.get::<_, Option<Object>>(field)? {
-        object.get(name)
-    } else {
-        Ok(fallback)
-    }
-}
-
-fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let ctx = mongo.ctx();
-    let value = required(ctx, &args, "setWriteConcern")?;
-    let timeout = argument(ctx, &args, 1);
-    let journal = argument(ctx, &args, 2);
-    let update = if let Some(concern) = value.as_object().filter(|_| !value.is_function()) {
-        if !timeout.is_undefined() || !journal.is_undefined() {
-            return Err(thrown(
-                ctx,
-                "MongoshInvalidInputError",
-                "If concern is given as an object no other arguments must be specified",
-            ));
-        }
-        concern.clone()
-    } else {
-        let concern = object!(ctx; "w" => value);
-        if !timeout.is_undefined() {
-            concern.set("wtimeout", timeout)?;
-        }
-        if !journal.is_undefined() {
-            concern.set("j", journal)?;
-        }
-        concern
-    };
-    let current: Option<Object> = mongo.get("_writeConcern")?;
-    let merged = Object::new(ctx.clone())?;
-    let fsync: Value = update.get("fsync")?;
-    for key in ["w", "wtimeout", "j"] {
-        let value: Value = if key == "j" && !fsync.is_undefined() {
-            Value::new_bool(ctx.clone(), truthy(&fsync)?)
-        } else {
-            update.get(key)?
-        };
-        let value = if value.is_undefined() {
-            current.as_ref().map(|concern| concern.get(key)).transpose()?.unwrap_or(value)
-        } else {
-            value
-        };
-        if !crate::js::nullish(&value) {
-            merged.set(key, value)?;
-        }
-    }
-    mongo.set("_writeConcern", (!merged.is_empty()).then_some(merged))
-}
-
-fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
-    let deprecated: Function = msh(mongo.ctx()).get("deprecated")?;
-    deprecated.call::<_, ()>((".setSecondaryOk() is deprecated. Use .setReadPref(\"primaryPreferred\") instead",))?;
-    let mode: String = call(&mongo, "getReadPrefMode", ())?;
-    if mode == "primary" {
-        native::write_text("Setting read preference from \"primary\" to \"primaryPreferred\"\n", false);
-        call(&mongo, "setReadPref", ("primaryPreferred",))
-    } else {
-        native::write_text(&format!("Leaving read preference unchanged (is already \"{mode}\")\n"), false);
-        Ok(())
-    }
-}
-
 fn watch<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
     let (pipeline, options) = crate::cursor::watch_arguments(ctx, argument(ctx, &args, 0), argument(ctx, &args, 1))?;
     let database: Object = call(&mongo, "getDB", ("admin",))?;
     let opt = assign(ctx, (object!(ctx; "allChangesForCluster" => true), options))?;
-    let ctor: Constructor = msh(ctx).get("ChangeStreamCursor")?;
-    let cursor: Object = ctor.construct((
-        mongo.clone(),
-        database,
-        Value::new_null(ctx.clone()),
-        pipeline,
-        opt,
-        mongo.get::<_, Value>("_redactedUri")?,
-    ))?;
-    crate::cursor::start_change_stream(&cursor, false)?;
-    Ok(cursor)
+    crate::cursor::open_watch(ctx, crate::cursor::WatchScope::Deployment, || {
+        Ok((
+            mongo.clone(),
+            database,
+            Value::new_null(ctx.clone()),
+            pipeline,
+            opt,
+            mongo.get::<_, Value>("_redactedUri")?,
+        ))
+    })
 }
 
 fn hashed<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -509,60 +196,10 @@ fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
     thrown(ctx, "MongoshUnimplementedError", "Client-side field level encryption is not available in mongo-sh")
 }
 
-fn close(This(mongo): This<Object<'_>>) -> Result<Promise<'_>> {
-    let ctx = mongo.ctx();
-    let (promise, resolve, reject) = ctx.promise()?;
-    let prototype = msh(ctx).get::<_, Object>("closePromisePrototype")?;
-    promise.set_prototype(Some(&prototype))?;
-    let result = (|| {
-        if !mongo.get::<_, Coerced<bool>>("_closed")?.0 {
-            end_sessions(&mongo)?;
-            native::client_close(mongo.get("_clientId")?);
-            mongo.set("_closed", true)?;
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => resolve.call::<_, ()>(())?,
-        Err(error) => reject.call::<_, ()>((crate::engine::thrown_value(ctx, error),))?,
-    }
-    Ok(promise)
-}
-
-fn end_sessions(mongo: &Object<'_>) -> Result<()> {
-    let sessions: Array = mongo.get("_sessions")?;
-    // Each endSession removes itself from the connection's list.
-    for session in sessions.iter::<Object>().collect::<Result<Vec<_>>>()? {
-        call::<()>(&session, "endSession", ())?;
-    }
-    Ok(())
-}
-
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
-    // mongosh exposes close()'s host-realm Promise to the script realm.
-    let close_promise_prototype: Object = ctx.eval(
-        r#"(() => {
-            const HostPromise = class Promise extends globalThis.Promise {};
-            const descriptors = Object.getOwnPropertyDescriptors(globalThis.Promise.prototype);
-            delete descriptors.constructor;
-            Object.setPrototypeOf(HostPromise.prototype, Object.prototype);
-            Object.defineProperties(HostPromise.prototype, descriptors);
-            return HostPromise.prototype;
-        })()"#,
-    )?;
-    internals.prop("closePromisePrototype", Property::from(close_promise_prototype))?;
-    let pref = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, read_preference)?
-        .into_inner()
-        .with_name("ReadPreference")?
-        .with_length(1)?;
-    internals.prop("ReadPreference", Property::from(pref))?;
-    let concern = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, write_concern)?
-        .into_inner()
-        .with_name("WriteConcern")?
-        .with_length(1)?;
-    internals.prop("WriteConcern", Property::from(concern))?;
-    internals.set("normalizeReadPreference", Function::new(ctx.clone(), normalize_read_preference)?.with_length(3)?)?;
+    lifecycle::register_close_promise(ctx, &internals)?;
+    preferences::register_types(ctx, &internals)?;
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
@@ -579,7 +216,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_connect"(0) => connect;
         "_reconnect"(1) => reconnect;
         "_assertOpen"(0) => assert_open;
-        "_readPreferenceForReads"(0) => read_preference_for_reads;
+        "_readPreferenceForReads"(0) => preferences::for_reads;
         "_run"(3) => run;
         "_hello"(1) => hello;
         "getDB"(1) => get_db, "Returns a database on this connection.";
@@ -589,41 +226,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "bulkWrite"(1) => bulk::bulk_write, "Runs write operations across several collections in a single call (MongoDB 8.0+).";
         "getDBNames"(1) => get_db_names, "Returns the names of all databases.";
         "close"(0) => close, "Closes the connection and ends its sessions.";
-        "getReadPrefMode"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "mode", rquickjs::String::from_str(mongo.ctx().clone(), "primary")?.into_value()), "Returns the read preference mode of the connection.";
-        "getReadPrefTagSet"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "tagSet", Value::new_undefined(mongo.ctx().clone())), "Returns the read preference tag set of the connection.";
-        "getReadPref"(0) => |This(mongo): This<Object<'js>>| {
-            let ctx = mongo.ctx();
-            let pref = if let Some(pref) = mongo.get::<_, Option<Object>>("_readPref")? { pref } else { object!(ctx; "mode" => "primary") };
-            msh(ctx).get::<_, Constructor>("ReadPreference")?.construct::<_, Object>((pref,))
-        }, "Returns the read preference of the connection.";
-        "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
-            let ctx = mongo.ctx();
-            required(ctx, &args, "setReadPref")?;
-            let preference = normalize_read_preference(ctx.clone(), Rest(args))?;
-            native::validate_connection_hedge(ctx, &preference)?;
-            end_sessions(&mongo)?;
-            mongo.set("_readPref", preference)
-        }, "Sets the read preference used for reads on this connection.";
-        "getReadConcern"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readConcern", "level", Value::new_undefined(mongo.ctx().clone())), "Returns the read concern level of the connection.";
-        "setReadConcern"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
-            let ctx = mongo.ctx();
-            let level = required(ctx, &args, "setReadConcern")?;
-            let concern = if level.is_null() {
-                Value::new_undefined(ctx.clone())
-            } else {
-                object!(ctx; "level" => level).into_value()
-            };
-            mongo.set("_readConcern", concern)
-        }, "Sets the read concern level used for reads on this connection.";
-        "getWriteConcern"(0) => |This(mongo): This<Object<'js>>| {
-            let ctx = mongo.ctx();
-            if let Some(concern) = mongo.get::<_, Option<Object>>("_writeConcern")? {
-                msh(ctx).get::<_, Constructor>("WriteConcern")?.construct::<_, Value>((concern,))
-            } else {
-                Ok(Value::new_undefined(ctx.clone()))
-            }
-        }, "Returns the default write concern of the connection.";
-        "setWriteConcern"(3) => set_write_concern, "Sets the default write concern for writes on this connection.";
+    }
+    preferences::register_methods(&proto, &methods)?;
+    crate::js::methods! { &proto, methods;
         "startSession"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let options = argument(ctx, &args, 0);
@@ -635,7 +240,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "isCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {
             Err(thrown(mongo.ctx(), "MongoshUnimplementedError", "Causal consistency for drivers is set via Mongo.startSession and can be checked via session.getOptions. The default value is true"))
         }, "Not supported; see session.getOptions().";
-        "setSecondaryOk"(0) => set_secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
+        "setSecondaryOk"(0) => preferences::set_secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
         "setSlaveOk"(0) => |This(mongo): This<Object<'js>>| call::<()>(&mongo, "setSecondaryOk", ());
         "watch"(2) => watch, "Opens a change stream on the whole deployment.";
         "convertShardKeyToHashed"(1) => hashed, "Returns the hash a hashed index would store for a value.";

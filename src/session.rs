@@ -23,15 +23,7 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
 }
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
-    let value = argument(ctx, args, 0);
-    if value.is_undefined() {
-        return Err(thrown(
-            ctx,
-            "MongoshInvalidInputError",
-            format!("Missing required argument at position 0 (Session.{name})"),
-        ));
-    }
-    Ok(value)
+    crate::errors::required_first(ctx, args, "Session", name)
 }
 
 fn new_session<'js>(
@@ -65,10 +57,7 @@ fn new_session<'js>(
     let session = Object::new(ctx.clone())?;
     // The constructor records the session on the client, so install the
     // prototype before publishing it through the client's session list.
-    let proto: Object = receiver
-        .as_function()
-        .ok_or_else(|| rquickjs::Exception::throw_type(&ctx, "class constructors must be invoked with 'new'"))?
-        .get("prototype")?;
+    let proto = crate::js::constructor_prototype(&ctx, &receiver)?;
     session.set_prototype(Some(&proto))?;
     let started = native::session_start(&ctx, mongo.get("_clientId")?, &opts)?;
     session.prop("_mongo", Property::from(mongo.clone()).writable().configurable())?;
@@ -95,19 +84,7 @@ fn get_database<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'j
     let ctx = session.ctx();
     let name = required(ctx, &args, "getDatabase")?;
     let Some(name) = name.as_string() else {
-        let kind = if name.is_number() {
-            "number"
-        } else if name.is_function() {
-            "function"
-        } else if name.is_object() || name.is_null() {
-            "object"
-        } else if name.is_bool() {
-            "boolean"
-        } else if name.is_big_int() {
-            "bigint"
-        } else {
-            name.type_name()
-        };
+        let kind = crate::js::typeof_name(&name);
         return Err(thrown(
             ctx,
             "MongoshInvalidInputError",

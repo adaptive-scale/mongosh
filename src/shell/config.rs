@@ -384,16 +384,11 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         Property::from(Function::new(ctx.clone(), as_map)?).writable().configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($name:literal($length:literal) => $func:expr, $description:literal) => {{
-            let method = Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?;
-            prototype.prop($name, Property::from(method).writable().configurable())?;
-            methods.set($name, $description)?;
-        }};
+    crate::js::methods! { &prototype, methods;
+        "get"(1) => get, "Returns the value of a setting.";
+        "set"(2) => set, "Changes a setting for this session.";
+        "reset"(1) => reset, "Restores a setting to its default.";
     }
-    def!("get"(1) => get, "Returns the value of a setting.");
-    def!("set"(2) => set, "Changes a setting for this session.");
-    def!("reset"(1) => reset, "Restores a setting to its default.");
 
     let class = Constructor::new_prototype(ctx, prototype, |ctx: Ctx<'js>| Object::new(ctx))?
         .into_inner()

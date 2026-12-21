@@ -37,16 +37,7 @@ fn invalid_input(ctx: &Ctx<'_>, message: String, code: &str) -> Error {
 }
 
 fn require<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], count: usize, method: &str) -> Result<()> {
-    for index in 0..count {
-        if argument(ctx, args, index).is_undefined() {
-            return Err(invalid_input(
-                ctx,
-                format!("Missing required argument at position {index} (Shard.{method})"),
-                "COMMON-10001",
-            ));
-        }
-    }
-    Ok(())
+    crate::errors::require_arguments(ctx, args, "Shard", method, count)
 }
 
 fn new_shard<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'js>> {

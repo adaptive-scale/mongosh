@@ -33,7 +33,7 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
 
 fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result<()> {
     if value.is_undefined() {
-        return Err(invalid_input(ctx, format!("Missing required argument at position {index} (ReplicaSet.{name})")));
+        return Err(errors::missing_argument(ctx, "ReplicaSet", name, index));
     }
     Ok(())
 }

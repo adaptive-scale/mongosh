@@ -1,0 +1,134 @@
+//! Database and collection identities, proxy lookup, and per-owner caches.
+
+use rquickjs::{
+    function::{Rest, This},
+    proxy::{ProxyHandler, ProxyProperty, ProxyReceiver, ProxyTarget},
+    Constructor, Ctx, Object, Proxy, Result, Value,
+};
+
+use crate::{
+    bson_bindings,
+    engine::msh,
+    js::{argument, call, constructor_prototype, hidden},
+};
+
+use super::{invalid, mongo};
+
+pub(crate) enum Owner<'a, 'js> {
+    Connection(&'a Object<'js>),
+    Session(&'a Object<'js>),
+}
+
+pub(crate) fn cached<'js>(owner: Owner<'_, 'js>, name: &str) -> Result<Object<'js>> {
+    let owner_object = match owner {
+        Owner::Connection(object) | Owner::Session(object) => object,
+    };
+    let databases: Object = owner_object.get("_databases")?;
+    if !databases.contains_key(name)? {
+        let constructor: Constructor = msh(owner_object.ctx()).get("Database")?;
+        let database: Object = match owner {
+            Owner::Session(session) => {
+                constructor.construct((session.get::<_, Value>("_mongo")?, name, session.clone()))?
+            }
+            Owner::Connection(mongo) => constructor.construct((mongo.clone(), name))?,
+        };
+        databases.set(name, database)?;
+    }
+    databases.get(name)
+}
+
+pub(super) fn valid_collection_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['$', '\0'])
+}
+
+pub fn valid_database_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', '.', ' ', '"', '\0'])
+}
+
+#[derive(Clone, Copy)]
+enum Namespace {
+    Database,
+    Collection,
+}
+
+fn lookup_proxy<'js>(
+    target: Object<'js>,
+    prop: Value<'js>,
+    receiver: Value<'js>,
+    namespace: Namespace,
+) -> Result<Value<'js>> {
+    let ctx = target.ctx();
+    if let Some(name) = prop.as_string() {
+        let name = name.to_string()?;
+        if matches!(namespace, Namespace::Database) && name == "splice" {
+            return Ok(Value::new_undefined(ctx.clone()));
+        }
+        if !name.starts_with('_') && valid_collection_name(&name) && !target.contains_key(name.as_str())? {
+            return match namespace {
+                Namespace::Database => call(&target, "getCollection", (name,)),
+                Namespace::Collection => {
+                    let prefix: String = target.get("_name")?;
+                    let database: Object = target.get("_database")?;
+                    call(&database, "getCollection", (format!("{prefix}.{name}"),))
+                }
+            };
+        }
+    }
+    call(&ctx.globals().get("Reflect")?, "get", (target.clone(), prop, receiver))
+}
+
+fn make_proxy<'js>(ctx: &Ctx<'js>, target: Object<'js>, namespace: Namespace) -> Result<Object<'js>> {
+    let handler = ProxyHandler::new(ctx.clone())?.with_getter(
+        move |ProxyTarget(target), ProxyProperty(prop), ProxyReceiver(receiver)| {
+            lookup_proxy(target, prop, receiver, namespace)
+        },
+    )?;
+    Ok(Proxy::new(ctx.clone(), target, handler)?.into_inner())
+}
+
+pub(super) fn new_database<'js>(
+    ctx: Ctx<'js>,
+    This(receiver): This<Value<'js>>,
+    Rest(args): Rest<Value<'js>>,
+) -> Result<Object<'js>> {
+    let proto = constructor_prototype(&ctx, &receiver)?;
+    let target = Object::new_proto(ctx.clone(), Some(&proto))?;
+    for (name, value) in [
+        ("_mongo", argument(&ctx, &args, 0)),
+        ("_name", argument(&ctx, &args, 1)),
+        ("_session", argument(&ctx, &args, 2)),
+        ("_collections", Object::new_proto(ctx.clone(), None)?.into_value()),
+    ] {
+        hidden(&target, name, value)?;
+    }
+    let proxy = make_proxy(&ctx, target.clone(), Namespace::Database)?;
+    hidden(&target, "_proxy", proxy.clone())?;
+    Ok(proxy)
+}
+
+pub(super) fn sibling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let name = argument(db.ctx(), &args, 0);
+    bson_bindings::assert_arg(db.ctx(), &name, &["string"], 0, "Database.getSiblingDB")?;
+    if let Some(session) = db.get::<_, Option<Object>>("_session")? {
+        call(&session, "getDatabase", (name,))
+    } else {
+        call(&mongo(&db)?, "getDB", (name,))
+    }
+}
+
+pub(super) fn collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let ctx = db.ctx();
+    let name = argument(ctx, &args, 0);
+    bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.getColl")?;
+    let name: String = name.get()?;
+    if !valid_collection_name(&name) {
+        return Err(invalid(ctx, format!("Invalid collection name: {name}")));
+    }
+    let cache: Object = db.get("_collections")?;
+    if !cache.contains_key(name.as_str())? {
+        let klass: Constructor = msh(ctx).get("Collection")?;
+        let target: Object = klass.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, name.as_str()))?;
+        cache.set(name.as_str(), make_proxy(ctx, target, Namespace::Collection)?)?;
+    }
+    cache.get(name)
+}

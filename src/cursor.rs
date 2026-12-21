@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, call, callback_value, object, truthy};
+use crate::js::{argument, call, callback_value, object, set_defined, truthy};
 use crate::{engine::msh, errors, help};
 
 mod aggregation;
@@ -34,13 +34,6 @@ fn error_code(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
     errors::raise(ctx, class, (message, code))
 }
 
-fn set_defined<'js>(object: &Object<'js>, key: &str, value: Value<'js>) -> Result<()> {
-    if !value.is_undefined() {
-        object.set(key, value)?;
-    }
-    Ok(())
-}
-
 pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) -> Result<Value<'js>> {
     if truthy(&explain)? {
         return call(&cursor, "explain", (explain,));
@@ -52,26 +45,7 @@ pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) 
     Ok(cursor.into_value())
 }
 
-pub(crate) fn watch_arguments<'js>(
-    ctx: &Ctx<'js>,
-    pipeline: Value<'js>,
-    options: Value<'js>,
-) -> Result<(Array<'js>, Value<'js>)> {
-    if let Some(array) = pipeline.as_array() {
-        Ok((array.clone(), options))
-    } else {
-        Ok((Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline }))
-    }
-}
-
-pub(crate) fn start_change_stream(cursor: &Object<'_>, publish: bool) -> Result<()> {
-    let batch: Object = call(cursor, "_cursor", ())?;
-    call::<()>(&batch, "start", ())?;
-    if publish {
-        msh(cursor.ctx()).set("currentCursor", cursor.clone())?;
-    }
-    Ok(())
-}
+pub(crate) use change_stream::{open_watch, watch_arguments, WatchScope};
 
 fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
     let parent: Object = msh(ctx).get("AbstractCursor")?;

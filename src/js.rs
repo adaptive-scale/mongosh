@@ -3,7 +3,8 @@
 use rquickjs::{
     function::{Flat, IntoArgs, IntoJsFunc, This},
     object::Property,
-    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
+    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol,
+    Value,
 };
 
 pub(crate) mod stack;
@@ -115,6 +116,42 @@ pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -
     args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
 }
 
+/// Read a property from a shell document. Primitive arguments contribute no fields.
+pub(crate) fn property<'js, T: FromJs<'js>>(value: &Value<'js>, key: &str) -> Result<T> {
+    match value.as_object() {
+        Some(object) => object.get(key),
+        None => T::from_js(value.ctx(), Value::new_undefined(value.ctx().clone())),
+    }
+}
+
+/// Define a writable, configurable internal field without exposing it in enumeration.
+pub(crate) fn hidden<'js>(object: &Object<'js>, name: &str, value: impl IntoJs<'js>) -> Result<()> {
+    object.prop(name, Property::from(value).writable().configurable())
+}
+
+pub(crate) fn constructor_prototype<'js>(ctx: &Ctx<'js>, receiver: &Value<'js>) -> Result<Object<'js>> {
+    receiver
+        .as_function()
+        .ok_or_else(|| Exception::throw_type(ctx, "class constructors must be invoked with 'new'"))?
+        .get("prototype")
+}
+
+/// Preserve a truthy argument and use a fresh object for omitted or falsey options.
+pub(crate) fn object_or_empty<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
+    if truthy(&value)? {
+        Ok(value)
+    } else {
+        Ok(Object::new(ctx.clone())?.into_value())
+    }
+}
+
+pub(crate) fn set_defined<'js>(object: &Object<'js>, key: &str, value: Value<'js>) -> Result<()> {
+    if !value.is_undefined() {
+        object.set(key, value)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn truthy(value: &Value<'_>) -> Result<bool> {
     Ok(value.get::<Coerced<bool>>()?.0)
 }
@@ -166,9 +203,7 @@ pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Re
     if let Some(input) = input.as_object().filter(|_| !input.is_function()) {
         for &name in names {
             let value: Value = input.get(name)?;
-            if !value.is_undefined() {
-                output.set(name, value)?;
-            }
+            set_defined(&output, name, value)?;
         }
     }
     Ok(output)

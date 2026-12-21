@@ -3,47 +3,22 @@
 use rquickjs::{
     function::{Rest, This},
     object::{Accessor, Property},
-    proxy::{ProxyHandler, ProxyProperty, ProxyReceiver, ProxyTarget},
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Proxy, Result, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, assign, call, object, pick, truthy, without};
+use crate::js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without};
 use crate::{bson_bindings, engine::msh, errors, help};
 
 mod admin;
+mod namespace;
+
+pub(crate) use namespace::{cached, valid_database_name, Owner};
+use namespace::{collection, new_database, sibling, valid_collection_name};
 mod replication;
 mod users_roles;
 
-pub(crate) enum Owner<'a, 'js> {
-    Connection(&'a Object<'js>),
-    Session(&'a Object<'js>),
-}
-
-pub(crate) fn cached<'js>(owner: Owner<'_, 'js>, name: &str) -> Result<Object<'js>> {
-    let owner_object = match owner {
-        Owner::Connection(object) | Owner::Session(object) => object,
-    };
-    let databases: Object = owner_object.get("_databases")?;
-    if !databases.contains_key(name)? {
-        let constructor: Constructor = msh(owner_object.ctx()).get("Database")?;
-        let database: Object = match owner {
-            Owner::Session(session) => {
-                constructor.construct((session.get::<_, Value>("_mongo")?, name, session.clone()))?
-            }
-            Owner::Connection(mongo) => constructor.construct((mongo.clone(), name))?,
-        };
-        databases.set(name, database)?;
-    }
-    databases.get(name)
-}
-
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize) -> Result<()> {
-    for index in 0..count {
-        if argument(ctx, args, index).is_undefined() {
-            return Err(invalid(ctx, format!("Missing required argument at position {index} (Database.{method})")));
-        }
-    }
-    Ok(())
+    crate::errors::require_arguments(ctx, args, "Database", method, count)
 }
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>, code: &str) -> Error {
@@ -102,65 +77,6 @@ fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
         .with_name("CommandResult")?
         .with_length(2)?;
     internals.set("CommandResult", ctor)
-}
-
-fn valid_collection_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains(['$', '\0'])
-}
-
-pub fn valid_database_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains(['/', '\\', '.', ' ', '"', '\0'])
-}
-
-fn lookup_proxy<'js>(target: Object<'js>, prop: Value<'js>, receiver: Value<'js>, db: bool) -> Result<Value<'js>> {
-    let ctx = target.ctx();
-    if let Some(name) = prop.as_string() {
-        let name = name.to_string()?;
-        if db && name == "splice" {
-            return Ok(Value::new_undefined(ctx.clone()));
-        }
-        if !name.starts_with('_') && valid_collection_name(&name) && !target.contains_key(name.as_str())? {
-            if db {
-                return call(&target, "getCollection", (name,));
-            }
-            let prefix: String = target.get("_name")?;
-            let database: Object = target.get("_database")?;
-            return call(&database, "getCollection", (format!("{prefix}.{name}"),));
-        }
-    }
-    call(&ctx.globals().get("Reflect")?, "get", (target.clone(), prop, receiver))
-}
-
-fn make_proxy<'js>(ctx: &Ctx<'js>, target: Object<'js>, db: bool) -> Result<Object<'js>> {
-    let handler = ProxyHandler::new(ctx.clone())?.with_getter(
-        move |ProxyTarget(target), ProxyProperty(prop), ProxyReceiver(receiver)| {
-            lookup_proxy(target, prop, receiver, db)
-        },
-    )?;
-    Ok(Proxy::new(ctx.clone(), target, handler)?.into_inner())
-}
-
-fn new_database<'js>(
-    ctx: Ctx<'js>,
-    This(receiver): This<Value<'js>>,
-    Rest(args): Rest<Value<'js>>,
-) -> Result<Object<'js>> {
-    let receiver = receiver
-        .as_function()
-        .ok_or_else(|| Exception::throw_type(&ctx, "class constructors must be invoked with 'new'"))?;
-    let proto: Object = receiver.get("prototype")?;
-    let target = Object::new_proto(ctx.clone(), Some(&proto))?;
-    for (name, value) in [
-        ("_mongo", argument(&ctx, &args, 0)),
-        ("_name", argument(&ctx, &args, 1)),
-        ("_session", argument(&ctx, &args, 2)),
-        ("_collections", Object::new_proto(ctx.clone(), None)?.into_value()),
-    ] {
-        target.prop(name, Property::from(value).writable().configurable())?;
-    }
-    let proxy = make_proxy(&ctx, target.clone(), true)?;
-    target.prop("_proxy", Property::from(proxy.clone()).writable().configurable())?;
-    Ok(proxy)
 }
 
 fn session_handle<'js>(This(db): This<Object<'js>>) -> Result<Value<'js>> {
@@ -230,41 +146,6 @@ fn with_write_concern<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
 fn write<'js>(db: &Object<'js>, command: Object<'js>, concern: Value<'js>) -> Result<Value<'js>> {
     let command: Object = call(db, "_withWriteConcern", (command, concern))?;
     call(db, "_run", (command,))
-}
-
-fn sibling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let name = argument(db.ctx(), &args, 0);
-    bson_bindings::assert_arg(db.ctx(), &name, &["string"], 0, "Database.getSiblingDB")?;
-    if let Some(session) = db.get::<_, Option<Object>>("_session")? {
-        call(&session, "getDatabase", (name,))
-    } else {
-        call(&mongo(&db)?, "getDB", (name,))
-    }
-}
-
-fn collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let ctx = db.ctx();
-    let name = argument(ctx, &args, 0);
-    bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.getColl")?;
-    let name: String = name.get()?;
-    if !valid_collection_name(&name) {
-        return Err(invalid(ctx, format!("Invalid collection name: {name}")));
-    }
-    let cache: Object = db.get("_collections")?;
-    if !cache.contains_key(name.as_str())? {
-        let klass: Constructor = msh(ctx).get("Collection")?;
-        let target: Object = klass.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, name.as_str()))?;
-        cache.set(name.as_str(), make_proxy(ctx, target, false)?)?;
-    }
-    cache.get(name)
-}
-
-fn object_default<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
-    if truthy(&value)? {
-        Ok(value)
-    } else {
-        Ok(Object::new(ctx.clone())?.into_value())
-    }
 }
 
 fn new_command_cursor<'js>(db: &Object<'js>, command: Object<'js>) -> Result<Object<'js>> {
@@ -437,17 +318,16 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
 fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let (pipeline, options) = crate::cursor::watch_arguments(ctx, argument(ctx, &args, 0), argument(ctx, &args, 1))?;
-    let ctor: Constructor = msh(ctx).get("ChangeStreamCursor")?;
-    let cursor: Object = ctor.construct((
-        mongo(&db)?,
-        db.get::<_, Value>("_proxy")?,
-        Value::new_null(ctx.clone()),
-        pipeline,
-        object_default(ctx, options)?,
-        db.get::<_, Value>("_name")?,
-    ))?;
-    crate::cursor::start_change_stream(&cursor, true)?;
-    Ok(cursor)
+    crate::cursor::open_watch(ctx, crate::cursor::WatchScope::CollectionOrDatabase, || {
+        Ok((
+            mongo(&db)?,
+            db.get::<_, Value>("_proxy")?,
+            Value::new_null(ctx.clone()),
+            pipeline,
+            object_default(ctx, options)?,
+            db.get::<_, Value>("_name")?,
+        ))
+    })
 }
 
 fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

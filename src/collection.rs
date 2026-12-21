@@ -11,7 +11,10 @@ use crate::{
     engine::msh,
     errors::{invalid, raise as throw},
     help,
-    js::{argument, assign, call, constructor as class, method, object, pick, truthy, without},
+    js::{
+        argument, assign, call, constructor as class, hidden as hide, method, object, object_or_empty as or_object,
+        pick, property as get, truthy, without,
+    },
 };
 
 // JavaScript methods receive undefined for omitted positional arguments.
@@ -53,12 +56,7 @@ fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
 }
 
 fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize) -> Result<()> {
-    for index in 0..count {
-        if argument(ctx, args, index).is_undefined() {
-            return Err(invalid(ctx, format!("Missing required argument at position {index} (Collection.{method})")));
-        }
-    }
-    Ok(())
+    crate::errors::require_arguments(ctx, args, "Collection", method, count)
 }
 
 fn reject_operation_session(options: &Value<'_>) -> Result<()> {
@@ -73,22 +71,6 @@ fn reject_operation_session(options: &Value<'_>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn or_object<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
-    if truthy(&value)? {
-        Ok(value)
-    } else {
-        Ok(Object::new(ctx.clone())?.into_value())
-    }
-}
-
-fn get<'js, T: FromJs<'js>>(value: &Value<'js>, key: &str) -> Result<T> {
-    if let Some(object) = value.as_object() {
-        object.get(key)
-    } else {
-        T::from_js(value.ctx(), Value::new_undefined(value.ctx().clone()))
-    }
 }
 
 fn text<'js>(value: Value<'js>) -> Result<String> {
@@ -167,10 +149,6 @@ fn run_method<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     call(&database(&collection)?, "_run", (command, options))
-}
-
-fn hide<'js>(object: &Object<'js>, name: &str, value: impl IntoJs<'js>) -> Result<()> {
-    object.prop(name, Property::from(value).writable().configurable())
 }
 
 fn describe<'js>(
