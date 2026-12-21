@@ -176,6 +176,14 @@ def history_recall(terminal):
     terminal.expect(rb"(?:Error|not defined)[^\n]*[\r\n]+[ ]*> ")
     terminal.send(b"\x1b[A\n")
     recalled = terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
+    terminal.send(b"print(JSON.stringify(history()))\n")
+    terminal.expect(rb'[\r\n]\["6 \* 7"\][\r\n]+[ ]*> ')
+    terminal.send(b'config.set("historyLength", 0)\n')
+    terminal.expect(rb"has been changed[\r\n]+[ ]*> ")
+    terminal.send(b"91\n")
+    terminal.expect(rb"[\r\n]91[\r\n]+[ ]*> ")
+    terminal.send(b"print(history().includes('91'))\n")
+    terminal.expect(rb"[\r\n]false[\r\n]+[ ]*> ")
     histories = terminal.home.rglob("*history*")
     content = b"\n".join(path.read_bytes() for path in histories if path.is_file())
     return recalled and b"6 * 7" in content and secret not in content

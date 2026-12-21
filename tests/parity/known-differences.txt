@@ -51,7 +51,6 @@ trial_cli:27  --awsSecretAccessKey is unimplemented
 trial_cli:28  --awsSessionToken is unimplemented
 trial_cli:29  --sspiHostnameCanonicalization is unimplemented
 trial_cli:30  --sspiRealmOverride is unimplemented
-trial_repl:1  REPL lacks _, _error and history(), and validates historyLength differently
 trial_config:1  inspectDepth does not preserve zero, NaN or undefined settings
 trial_inspect:1  console.table prints ordinary inspected objects instead of a table
 trial_inspect:2  console.assert omits the colon before the failure message
@@ -129,8 +128,6 @@ wave_bson:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Ob
 wave_cli:2  eval enforces the strict directive at runtime
 wave_cli:3  the strict octal syntax diagnostic differs
 wave_cli:4  accessing rs without a database throws during an equality comparison
-wave_repl_errors:1  piped REPL does not set _error for thrown primitives
-wave_repl_prompts:1  piped REPL suppresses the prompt for a comment-only line
 wave_repl_strict:1  REPL strict directives and strict syntax diagnostics differ
 wave_repl_eof_parenthesis:1  EOF in an unfinished parenthesized expression emits a syntax diagnostic
 wave_server:1  an oversized BSON document reaches the server instead of failing local encoding

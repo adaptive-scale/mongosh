@@ -8,10 +8,15 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use rquickjs::{CatchResultExt, Context};
+use rquickjs::{object::Accessor, Array, CatchResultExt, Context, Ctx, Function, Object, Value};
 use rustyline::{
-    completion::Completer, error::ReadlineError, highlight::Highlighter, hint::Hinter, history::DefaultHistory,
-    validate::Validator, CompletionType, Config, Editor, Helper,
+    completion::Completer,
+    error::ReadlineError,
+    highlight::Highlighter,
+    hint::Hinter,
+    history::{DefaultHistory, History, SearchDirection},
+    validate::Validator,
+    CompletionType, Config, Editor, Helper,
 };
 
 use crate::{
@@ -80,13 +85,91 @@ fn prompt(engine: &Engine) -> String {
     engine.context().with(|ctx| shell::interactive::prompt(&ctx).catch(&ctx).unwrap_or_else(|_| "> ".to_string()))
 }
 
+fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+    let internals = engine::msh(ctx);
+    for (name, state) in [("_", "replResult"), ("_error", "replError")] {
+        let slot = crate::js::object!(ctx; "value" => Value::new_undefined(ctx.clone()), "assigned" => false);
+        internals.set(state, slot)?;
+        ctx.globals().prop(
+            name,
+            Accessor::from(move |ctx: Ctx<'js>| engine::msh(&ctx).get::<_, Object>(state)?.get::<_, Value>("value"))
+                .set(move |ctx: Ctx<'js>, value: Value<'js>| {
+                    let slot: Object = engine::msh(&ctx).get(state)?;
+                    if !slot.get::<_, bool>("assigned")? {
+                        println!("Expression assignment to {name} now disabled.");
+                        slot.set("assigned", true)?;
+                    }
+                    slot.set("value", value)
+                })
+                .enumerable()
+                .configurable(),
+        )?;
+    }
+    internals.set("replHistory", Array::new(ctx.clone())?)?;
+    ctx.globals().set(
+        "history",
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| {
+            let history: Array = engine::msh(&ctx).get("replHistory")?;
+            crate::js::call::<Array>(history.as_object(), "slice", ())
+        })?,
+    )
+}
+
+fn update_repl_slot<'js>(ctx: &Ctx<'js>, name: &str, value: Value<'js>) -> rquickjs::Result<()> {
+    let slot: Object = engine::msh(ctx).get(name)?;
+    if !slot.get::<_, bool>("assigned")? {
+        slot.set("value", value)?;
+    }
+    Ok(())
+}
+
+fn configured_history_length(engine: &Engine) -> usize {
+    engine.context().with(|ctx| {
+        let length = (|| {
+            let config: Object = engine::msh(&ctx).get("config")?;
+            let user: Object = config.get("user")?;
+            user.get::<_, Value>("historyLength")
+        })()
+        .catch(&ctx)
+        .ok()
+        .and_then(|value| value.as_number())
+        .unwrap_or(1000.0);
+        if length.is_nan() {
+            usize::MAX
+        } else {
+            length as usize
+        }
+    })
+}
+
+fn snapshot_history(engine: &Engine, history: &DefaultHistory) {
+    engine.context().with(|ctx| {
+        let result = (|| {
+            let entries = Array::new(ctx.clone())?;
+            // The reference excludes the current input, which is the newest entry.
+            for entry in (0..history.len().saturating_sub(1))
+                .filter_map(|index| history.get(index, SearchDirection::Forward).ok().flatten())
+                .filter(|entry| !is_sensitive(&entry.entry))
+            {
+                let line = entry.entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+                entries.set(entries.len(), line)?;
+            }
+            engine::msh(&ctx).set("replHistory", entries)
+        })();
+        let _ = result.catch(&ctx);
+    });
+}
+
 /// Evaluate one complete input and print its result or error. Returns false
 /// when nothing was printed.
 fn eval_and_print(engine: &Engine, input: &str) -> bool {
     native::clear_interrupt();
     EVALUATING.store(true, Ordering::SeqCst);
     let printed = engine.context().with(|ctx| {
-        let outcome = engine::eval_input(&ctx, input, "REPL").and_then(|value| print_result_or_nothing(&ctx, value));
+        let outcome = engine::eval_input(&ctx, input, "REPL").and_then(|value| {
+            let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
+            print_result_or_nothing(&ctx, value)
+        });
         EVALUATING.store(false, Ordering::SeqCst);
         let printed = match outcome {
             Ok(printed) => printed,
@@ -94,6 +177,11 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
                 if native::interrupt_requested() {
                     println!("Stopping execution...");
                 } else {
+                    let thrown = crate::errors::format::normalize(&ctx, thrown.clone())
+                        .catch(&ctx)
+                        .map(Object::into_value)
+                        .unwrap_or(thrown);
+                    let _ = update_repl_slot(&ctx, "replError", thrown.clone()).catch(&ctx);
                     println!("{}", describe_error_interactive(&ctx, thrown));
                 }
                 true
@@ -142,6 +230,12 @@ fn startup(engine: &Engine, options: &Options) {
 }
 
 pub fn run(engine: &Engine, options: Options) -> i32 {
+    if let Err(error) =
+        engine.context().with(|ctx| install_repl_globals(&ctx).catch(&ctx).map_err(|error| error.to_string()))
+    {
+        eprintln!("mongo-sh: cannot initialize REPL state: {error}");
+        return 1;
+    }
     startup(engine, &options);
     if options.stdin_tty {
         run_terminal(engine)
@@ -156,7 +250,7 @@ fn run_terminal(engine: &Engine) -> i32 {
     let config = match Config::builder()
         .completion_type(CompletionType::List)
         .history_ignore_dups(true)
-        .and_then(|b| b.max_history_size(1000))
+        .and_then(|b| b.max_history_size(configured_history_length(engine)))
     {
         Ok(builder) => builder.auto_add_history(false).build(),
         Err(_) => Config::default(),
@@ -194,6 +288,7 @@ fn run_terminal(engine: &Engine) -> i32 {
         };
         interrupted_once = false;
         if input.trim().is_empty() {
+            eval_and_print(engine, &input);
             continue;
         }
 
@@ -216,7 +311,12 @@ fn run_terminal(engine: &Engine) -> i32 {
             continue;
         }
 
-        if !is_sensitive(&input) {
+        let limit = configured_history_length(engine);
+        if limit > 0 && !is_sensitive(&input) {
+            // A lower limit applies as new entries are added without clearing
+            // commands that are already available for recall in this session.
+            let max_len = limit.max(editor.history().len());
+            let _ = editor.history_mut().set_max_len(max_len);
             let _ = editor.add_history_entry(input.as_str());
             if let Some(path) = &history {
                 let _ = editor.save_history(path);
@@ -225,6 +325,7 @@ fn run_terminal(engine: &Engine) -> i32 {
         if matches!(input.trim().trim_end_matches(';'), ".exit" | ".quit") {
             break;
         }
+        snapshot_history(engine, editor.history());
         eval_and_print(engine, &input);
     }
     0
@@ -249,9 +350,6 @@ fn run_piped(engine: &Engine) -> i32 {
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         if pending.is_empty() {
-            if line.trim().is_empty() {
-                continue;
-            }
             pending = line;
         } else {
             pending.push('\n');

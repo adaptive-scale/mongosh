@@ -17,7 +17,7 @@ fn is_error_like<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<bool> {
             && object.get::<_, Value>("name")?.is_string()))
 }
 
-fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Object<'js>> {
+pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Object<'js>> {
     if is_error_like(ctx, &thrown)? {
         return thrown.get();
     }

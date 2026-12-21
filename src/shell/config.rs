@@ -52,11 +52,12 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     }
     let name = input.as_string().map(|name| name.to_string()).transpose()?;
     match name.as_deref() {
-        Some("displayBatchSize" | "inspectDepth" | "historyLength")
-            if !value.as_number().is_some_and(|number| number > 0.0) =>
-        {
+        Some("displayBatchSize" | "inspectDepth") if !value.as_number().is_some_and(|number| number > 0.0) => {
             let key = name.as_deref().unwrap_or_default();
             return Ok(format!("Cannot set option \"{key}\": {key} must be a positive integer"));
+        }
+        Some("historyLength") if value.as_number().is_none_or(|number| number < 0.0) => {
+            return Ok("Cannot set option \"historyLength\": historyLength must be a positive integer".to_owned());
         }
         Some("inspectCompact") if !value.is_bool() && value.as_number().is_none_or(|number| number < 0.0) => {
             return Ok("Cannot set option \"inspectCompact\": inspectCompact must be a boolean or a positive integer"
