@@ -21,15 +21,19 @@ for (const [label, ordered, insertFirst] of [
 ###
 // An interleaved insert makes the server's upsert index differ from the input index.
 const d = db.getSiblingDB("__DB__");
-for (const ordered of [false, true]) {
-    const c = d.getCollection(ordered ? "ordered" : "unordered");
+for (const [label, ordered, insertFirst] of [
+    ["unordered", false, false], ["ordered", true, false], ["insertFirst", false, true],
+]) {
+    const c = d.getCollection(label);
     c.insertOne({_id: 1, value: 1});
-    const result = c.bulkWrite([
-        {replaceOne: {filter: {_id: 1}, replacement: {_id: 1, value: 2}}},
-        {insertOne: {document: {_id: 2, value: 3}}},
-        {updateOne: {filter: {_id: 3}, update: {$set: {value: 4}}, upsert: true}},
-    ], {ordered});
-    print(ordered, result.insertedCount, result.matchedCount, result.upsertedCount);
+    const replace = {replaceOne: {filter: {_id: 1}, replacement: {_id: 1, value: 2}}};
+    const insert = {insertOne: {document: {_id: 2, value: 3}}};
+    const upsert3 = {updateOne: {filter: {_id: 3}, update: {$set: {value: 4}}, upsert: true}};
+    const remove = {deleteOne: {filter: {_id: 7}}};
+    const upsert4 = {updateOne: {filter: {_id: 4}, update: {$set: {value: 5}}, upsert: true}};
+    const ops = insertFirst ? [insert, replace, upsert3, upsert4, remove] : [replace, insert, upsert3, remove, upsert4];
+    const result = c.bulkWrite(ops, {ordered});
+    print(label, result.insertedCount, result.matchedCount, result.modifiedCount, result.deletedCount, result.upsertedCount);
     print(result.upsertedIds, c.find().sort({_id: 1}).toArray());
 }
 ###
@@ -45,7 +49,6 @@ try {
             print(id, error.name, error.code, error.message);
         }
     }
-}
     for (const id of [1, 3, 4]) {
         const {command} = d.system.profile.findOne({"command.insert": "c", "command.comment": "concern-" + id});
         print("wire", id, command.writeConcern ?? null);
@@ -53,3 +56,4 @@ try {
     print(c.find().sort({_id: 1}).toArray());
 } finally {
     void d.setProfilingLevel(0);
+}

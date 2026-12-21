@@ -149,8 +149,11 @@ impl<'js> Counts<'js> {
                 let count = if let Some(upserted) = upserted.as_array() {
                     for entry in upserted.iter::<Object>() {
                         let entry = entry?;
-                        let op = batch_operation(batch, entry.get("index")?, reply.ctx())?;
-                        self.upserted_ids.set(op.index as u32, entry.get::<_, Value>("_id")?)?;
+                        let index: usize = entry.get("index")?;
+                        batch_operation(batch, index, reply.ctx())?;
+                        // mongosh offsets the batch-local index by the first
+                        // operation's original position.
+                        self.upserted_ids.set((batch.ops[0].index + index) as u32, entry.get::<_, Value>("_id")?)?;
                     }
                     upserted.len()
                 } else {
@@ -181,15 +184,15 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
     if ops.is_empty() {
         return Err(argument_error(ctx, EMPTY_BATCH_ERROR));
     }
-    let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
-    let mut counts = Counts::new(ctx)?;
-    let write_errors = Array::new(ctx.clone())?;
     // Larger bulks already visit the filter while measuring their BSON payloads.
     if let [op] = ops {
         if op.kind != Kind::Insert {
             crate::convert::prepare_query(&get::<Value>(&op.payload, "q")?)?;
         }
     }
+    let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
+    let mut counts = Counts::new(ctx)?;
+    let write_errors = Array::new(ctx.clone())?;
     let mut failed = HashSet::new();
     let mut attempted = HashSet::new();
     let mut concern_error = Value::new_null(ctx.clone());

@@ -75,7 +75,6 @@ wave_connections:7  unauthorized write errors expose a different command field o
 
 # Wave 4 (mongosh 2.14.4, MongoDB 8.0.32)
 wave4_async:6  AbortController and AbortSignal are absent
-wave4_bulk:2  unordered collection bulk writes report original instead of batch-local upsert indices
 wave4_conversion:5  stored regular expressions hydrate as native RegExp objects
 wave4_files:7  load includes the path in its directory-read error
 wave4_files:8  the TypeError for new Symbol omits the constructor name
