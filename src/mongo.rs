@@ -596,13 +596,13 @@ fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
     thrown(ctx, "MongoshUnimplementedError", "Client-side field level encryption is not available in mongo-sh")
 }
 
-fn close(This(mongo): This<Object<'_>>) -> Result<()> {
-    if mongo.get::<_, Coerced<bool>>("_closed")?.0 {
-        return Ok(());
+fn close(This(mongo): This<Object<'_>>) -> Result<Object<'_>> {
+    if !mongo.get::<_, Coerced<bool>>("_closed")?.0 {
+        end_sessions(&mongo)?;
+        native::client_close(mongo.get("_clientId")?);
+        mongo.set("_closed", true)?;
     }
-    end_sessions(&mongo)?;
-    native::client_close(mongo.get("_clientId")?);
-    mongo.set("_closed", true)
+    Object::new(mongo.ctx().clone())
 }
 
 fn end_sessions(mongo: &Object<'_>) -> Result<()> {

@@ -106,8 +106,15 @@ try {
     try {
         print("reconnected", reopened.c.findOne());
     } finally {
-        reopened.getMongo().close();
+        print("reconnected close", JSON.stringify(reopened.getMongo().close()));
     }
+    print("reconnected close again", JSON.stringify(reopened.getMongo().close()));
+    try {
+        reopened.c.findOne();
+    } catch (error) {
+        print("after reconnected close", error.name);
+    }
+    print("original after both", d.c.findOne());
 } finally {
     void d.dropUser("wave");
 }
