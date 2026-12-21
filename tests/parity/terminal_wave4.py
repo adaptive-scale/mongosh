@@ -85,7 +85,13 @@ def delete_version_word(binary, home, uri):
 def delete_character(terminal):
     terminal.send(b"print(4x2)")
     terminal.expect(rb"print\(4x2\)")
-    terminal.send(b"\x1b[D" * 3 + b"\x04\r")
+    for _ in range(3):
+        terminal.send(b"\x1b[D")
+        # Send cursor-motion keys separately from the delete and submit keys.
+        time.sleep(0.07)
+    terminal.send(b"\x04")
+    terminal.expect(rb"print\(42\)")
+    terminal.send(b"\r")
     return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
 
 
