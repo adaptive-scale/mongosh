@@ -1,22 +1,97 @@
 //! Buffer one driver batch at a time for shell cursor iteration.
 
+use std::time::Duration;
+
+use mongodb::options::CursorType;
 use rquickjs::{
+    class::{JsClass, Readable, Trace, Tracer},
     function::{Rest, This},
-    Array, CatchResultExt, Coerced, Constructor, Ctx, Object, Result, Value,
+    Array, CatchResultExt, Class, Constructor, Ctx, JsLifetime, Object, Result, Value,
 };
 
-use super::{argument, call, truthy};
-use crate::js::object;
+use super::{argument, call, truthy, Lifecycle};
+use crate::command::{self, Operation};
+use crate::js::{nullish, object};
 use crate::{bson_bindings, engine::msh, native};
+
+#[derive(Clone)]
+pub(super) enum Source<'js> {
+    Find(Value<'js>),
+    Aggregate { write_stage: bool, read_preference: Option<Value<'js>> },
+    Command(Value<'js>),
+    ChangeStream(Value<'js>),
+}
+
+#[derive(Clone)]
+struct CursorCommand<'js> {
+    owner: Object<'js>,
+    database: Object<'js>,
+    source: Source<'js>,
+}
+
+// The stored JS values belong to the batch's context and are all traced.
+unsafe impl<'js> JsLifetime<'js> for CursorCommand<'js> {
+    type Changed<'to> = CursorCommand<'to>;
+}
+
+impl<'js> Trace<'js> for CursorCommand<'js> {
+    fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
+        self.owner.trace(tracer);
+        self.database.trace(tracer);
+        match &self.source {
+            Source::Find(value) | Source::Command(value) | Source::ChangeStream(value) => value.trace(tracer),
+            Source::Aggregate { read_preference, .. } => read_preference.trace(tracer),
+        }
+    }
+}
+
+impl<'js> JsClass<'js> for CursorCommand<'js> {
+    const NAME: &'static str = "CursorCommand";
+    type Mutable = Readable;
+
+    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
+        Ok(None)
+    }
+}
+
+impl<'js> CursorCommand<'js> {
+    fn prepare(self, mongo: &Object<'js>, name: Value<'js>) -> Result<command::Request<'js>> {
+        let session = crate::database::command_session(&self.database)?;
+        let (operation, document, read_preference) = match self.source {
+            Source::Find(preference) => (Operation::CursorRead, call(&self.owner, "_command", ())?, Some(preference)),
+            Source::Aggregate { write_stage, read_preference } => {
+                let operation = if write_stage { Operation::WriteAggregation } else { Operation::CursorRead };
+                (operation, call(&self.owner, "_command", ())?, read_preference)
+            }
+            Source::Command(document) => (Operation::Raw, document, None),
+            Source::ChangeStream(document) => (Operation::ChangeStream, document, None),
+        };
+        command::prepare(mongo, name, document, command::Options { operation, session, read_preference })
+    }
+}
+
+pub(super) fn new<'js>(
+    owner: &Object<'js>,
+    database: Object<'js>,
+    options: Object<'js>,
+    source: Source<'js>,
+) -> Result<Object<'js>> {
+    let ctx = owner.ctx();
+    let ctor: Constructor = msh(ctx).get("BatchCursor")?;
+    let name: Value = database.get("_name")?;
+    let request = Class::instance(ctx.clone(), CursorCommand { owner: owner.clone(), database, source })?;
+    ctor.construct((owner.get::<_, Value>("_mongo")?, name, request, options))
+}
 
 fn new_batch<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let options = argument(&ctx, &args, 3);
     let options = if truthy(&options)? { options } else { Object::new(ctx.clone())?.into_value() };
-    Ok(object!(&ctx; "mongo" => argument(&ctx, &args, 0), "dbName" => argument(&ctx, &args, 1),
-        "buildCommand" => argument(&ctx, &args, 2), "options" => options, "buffer" => Array::new(ctx.clone())?,
-        "position" => 0, "handle" => Value::new_null(ctx.clone()), "id" => Value::new_null(ctx.clone()),
-        "started" => false, "closed" => false, "killed" => false,
-        "resumeToken" => Value::new_undefined(ctx.clone()), "postBatchResumeToken" => Value::new_undefined(ctx.clone())))
+    let batch = object!(&ctx; "mongo" => argument(&ctx, &args, 0), "dbName" => argument(&ctx, &args, 1),
+        "command" => argument(&ctx, &args, 2), "options" => options, "buffer" => Array::new(ctx.clone())?,
+        "position" => 0, "resumeToken" => Value::new_undefined(ctx.clone()),
+        "postBatchResumeToken" => Value::new_undefined(ctx.clone()));
+    Lifecycle::install(&batch)?;
+    Ok(batch)
 }
 
 fn buffered(This(batch): This<Object<'_>>) -> Result<usize> {
@@ -87,7 +162,6 @@ fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> 
     batch.set("buffer", docs)?;
     batch.set("position", 0)?;
     let id: Value = cursor.get("id")?;
-    batch.set("id", id.clone())?;
     let token: Value = cursor.get("postBatchResumeToken")?;
     if empty && !token.is_undefined() {
         batch.set("resumeToken", token.clone())?;
@@ -100,11 +174,12 @@ fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> 
 }
 
 fn finish(This(batch): This<Object<'_>>) -> Result<()> {
-    let ctx = batch.ctx();
-    batch.set("closed", true)?;
-    if let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? {
+    let state = Lifecycle::get(&batch)?;
+    if !state.killed() {
+        Lifecycle::Exhausted.set(&batch)?;
+    }
+    if let Some(handle) = state.handle() {
         native::cursor_close(handle);
-        batch.set("handle", Value::new_null(ctx.clone()))?;
     }
     Ok(())
 }
@@ -112,21 +187,58 @@ fn finish(This(batch): This<Object<'_>>) -> Result<()> {
 fn start(This(batch): This<Object<'_>>) -> Result<()> {
     let ctx = batch.ctx();
     check_signal(&batch)?;
-    if batch.get::<_, Coerced<bool>>("started")?.0 {
+    if Lifecycle::get(&batch)?.started() {
         return Ok(());
     }
     let mongo: Object = batch.get("mongo")?;
     call::<()>(&mongo, "_assertOpen", ())?;
-    batch.set("started", true)?;
-    let command: Value = call(&batch, "buildCommand", ())?;
-    let database: Value = batch.get("dbName")?;
-    let database = database
-        .as_string()
-        .ok_or_else(|| rquickjs::Exception::throw_type(ctx, "database name must be a string"))?
-        .to_string()?;
-    let opened = native::cursor_open(ctx, mongo.get("_clientId")?, &database, &command, &batch.get("options")?)?;
-    batch.set("handle", opened.handle)?;
-    call(&batch, "accept", (opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone())),))
+    Lifecycle::Opening.set(&batch)?;
+    let opened = (|| {
+        let request: Class<CursorCommand> = batch.get("command")?;
+        let request = request.try_borrow()?.clone();
+        let request = request.prepare(&mongo, batch.get("dbName")?)?;
+        native::cursor_open(request, driver_options(&batch.get("options")?)?)
+    })();
+    let opening = matches!(Lifecycle::get(&batch)?, Lifecycle::Opening);
+    match opened {
+        Ok(opened) if opening => {
+            Lifecycle::Live(opened.handle).set(&batch)?;
+            let result: Result<()> =
+                call(&batch, "accept", (opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone())),));
+            if result.is_err() {
+                finish(This(batch))?;
+            }
+            result
+        }
+        Ok(opened) => {
+            // A timer callback can close the cursor while it is opening.
+            native::cursor_close(opened.handle);
+            Ok(())
+        }
+        Err(error) => {
+            if opening {
+                Lifecycle::Failed.set(&batch)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+fn driver_options<'js>(options: &Object<'js>) -> Result<native::CursorOptions<'js>> {
+    let tailable = options.get::<_, Value>("tailable")?.as_bool() == Some(true);
+    let await_data = options.get::<_, Value>("awaitData")?.as_bool() == Some(true);
+    let cursor_type = tailable.then_some(if await_data { CursorType::TailableAwait } else { CursorType::Tailable });
+    let batch_size = options.get::<_, Value>("batchSize")?.as_number().filter(|n| *n > 0.0).map(|n| n as u32);
+    let max_time =
+        options.get::<_, Value>("maxTimeMS")?.as_number().filter(|n| *n > 0.0).map(|n| Duration::from_millis(n as u64));
+    let comment: Value = options.get("comment")?;
+    Ok(native::CursorOptions {
+        cursor_type,
+        batch_size,
+        max_time,
+        comment: (!nullish(&comment)).then_some(comment),
+        signal: Some(options.get("signal")?),
+    })
 }
 
 fn check_signal(batch: &Object<'_>) -> Result<()> {
@@ -144,18 +256,21 @@ fn check_signal(batch: &Object<'_>) -> Result<()> {
 
 fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     let ctx = batch.ctx();
-    if batch.get::<_, Coerced<bool>>("closed")?.0 {
-        return Ok(false);
-    }
+    let Some(handle) = Lifecycle::get(&batch)?.handle() else { return Ok(false) };
     if buffered(This(batch.clone()))? != 0 {
         return Ok(true);
     }
-    let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? else { return Ok(false) };
     let options: Object = batch.get("options")?;
-    let reply = match native::cursor_more(ctx, handle, options.get("signal")?) {
+    let result = native::cursor_more(ctx, handle, options.get("signal")?);
+    if Lifecycle::get(&batch)?.closed() {
+        // A callback closed the cursor while the driver owned the handle.
+        native::cursor_close(handle);
+        return result.map(|_| false);
+    }
+    let reply = match result {
         Ok(Some(reply)) => reply,
         result => {
-            call::<()>(&batch, "finish", ())?;
+            finish(This(batch))?;
             return result.map(|_| false);
         }
     };
@@ -198,18 +313,21 @@ fn has_next(This(batch): This<Object<'_>>) -> Result<bool> {
 }
 
 fn close(This(batch): This<Object<'_>>) -> Result<()> {
-    batch.set("started", true)?;
-    // A final batch can still contain unread documents even though the
-    // server cursor is gone. Only killing a live cursor blocks those reads.
-    if !batch.get::<_, Coerced<bool>>("closed")?.0 && !zero_id(batch.ctx(), batch.get("id")?)? {
-        batch.set("killed", true)?;
-        batch.set("closed", true)?;
-        if let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? {
-            batch.set("handle", Value::new_null(batch.ctx().clone()))?;
-            native::cursor_kill(batch.ctx(), handle)?;
-        }
+    close_cursor(&batch, false)
+}
+
+pub(super) fn close_cursor(batch: &Object<'_>, discard_buffer: bool) -> Result<()> {
+    let state = Lifecycle::get(batch)?;
+    // Server exhaustion leaves the final batch readable. An explicit stream
+    // close invalidates it, even after the server has released the cursor.
+    let handle = state.handle();
+    let next =
+        if discard_buffer || handle.is_some() || state.killed() { Lifecycle::Killed } else { Lifecycle::Exhausted };
+    next.set(batch)?;
+    if let Some(handle) = handle {
+        native::cursor_kill(batch.ctx(), handle)?;
     }
-    call(&batch, "finish", ())
+    Ok(())
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {

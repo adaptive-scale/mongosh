@@ -14,6 +14,10 @@ mod batch;
 mod change_stream;
 mod find;
 mod iterator;
+mod lifecycle;
+
+use batch::new as open_batch;
+use lifecycle::Lifecycle;
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
@@ -33,37 +37,6 @@ fn set_defined<'js>(object: &Object<'js>, key: &str, value: Value<'js>) -> Resul
         object.set(key, value)?;
     }
     Ok(())
-}
-
-fn build_batch_command(FuncArg(builder): FuncArg<Function<'_>>) -> Result<Value<'_>> {
-    if let Some(command) = builder.get::<_, Option<Object>>("command")? {
-        Ok(command.into_value())
-    } else {
-        let owner: Object = builder.get("owner")?;
-        let command = call::<Object>(&owner, "_command", ())?;
-        let database: Object = builder.get("database")?;
-        let in_transaction = call(&database, "_inTransaction", ())?;
-        if let Some(concern) = crate::mongo::default_read_concern(&owner.get("_mongo")?, &command, in_transaction)? {
-            command.set("readConcern", concern)?;
-        }
-        Ok(command.into_value())
-    }
-}
-
-fn open_batch<'js>(
-    cursor: &Object<'js>,
-    database: Object<'js>,
-    options: Object<'js>,
-    command: Option<Object<'js>>,
-) -> Result<Object<'js>> {
-    let ctx = cursor.ctx();
-    let builder = Function::new(ctx.clone(), build_batch_command)?;
-    builder.prop("owner", Property::from(cursor.clone()))?;
-    let name: Value = database.get("_name")?;
-    builder.prop("database", Property::from(database))?;
-    builder.prop("command", Property::from(command))?;
-    let ctor: Constructor = msh(ctx).get("BatchCursor")?;
-    ctor.construct((cursor.get::<_, Value>("_mongo")?, name, builder, options))
 }
 
 fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
@@ -223,9 +196,9 @@ fn batch_cursor(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(batch)
 }
 
-fn cursor_state(cursor: Object<'_>, name: &str) -> Result<bool> {
+fn cursor_state(cursor: Object<'_>, flag: fn(Lifecycle) -> bool) -> Result<bool> {
     if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        Ok(batch.get::<_, Coerced<bool>>(name)?.0)
+        Ok(flag(Lifecycle::get(&batch)?))
     } else {
         Ok(false)
     }
@@ -266,7 +239,7 @@ fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<
     if let Some(transform) = cursor.get::<_, Option<Function>>("_transform")? {
         let transformed = callback_value(transform.call((This(cursor), doc))?)?;
         if let Some(promise) = transformed.as_promise() {
-            crate::engine::settle(&ctx, promise).map_err(|error| ctx.throw(error))
+            crate::scheduler::settle(&ctx, promise).map_err(|error| ctx.throw(error))
         } else {
             Ok(transformed)
         }
@@ -341,7 +314,7 @@ fn iterate_callback<'js>(cursor: &Object<'js>, callback: &Function<'js>) -> Resu
         }
         let result = callback_value(callback.call((doc,))?)?;
         let result = match result.as_promise() {
-            Some(promise) => crate::engine::settle::<Value>(ctx, promise).map_err(|error| ctx.throw(error))?,
+            Some(promise) => crate::scheduler::settle::<Value>(ctx, promise).map_err(|error| ctx.throw(error))?,
             None => result,
         };
         if result.as_bool() == Some(false) {
@@ -361,7 +334,7 @@ fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
 
 fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
     if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        Ok(batch.get::<_, Coerced<bool>>("closed")?.0 && call::<usize>(&batch, "buffered", ())? == 0)
+        Ok(Lifecycle::get(&batch)?.closed() && call::<usize>(&batch, "buffered", ())? == 0)
     } else {
         Ok(false)
     }
@@ -483,9 +456,9 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
     crate::js::methods! { &proto;
         "_cursor"(0) => batch_cursor;
-        "_started"(0) => |This(cursor)| cursor_state(cursor, "started");
+        "_started"(0) => |This(cursor)| cursor_state(cursor, Lifecycle::started);
         "_assertNotStarted"(0) => assert_not_started;
-        "_killed"(0) => |This(cursor)| cursor_state(cursor, "killed");
+        "_killed"(0) => |This(cursor)| cursor_state(cursor, Lifecycle::killed);
         "_assertNotKilled"(0) => assert_not_killed;
         "_warnIfBlocking"(0) => warn_if_blocking;
         "_apply"(1) => apply;

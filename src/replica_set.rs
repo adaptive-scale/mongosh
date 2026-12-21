@@ -216,7 +216,7 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
             Err(Error::Exception) if attempt < 12 => {
                 let _ = ctx.catch();
                 native::write_text("Reconfig did not succeed yet, starting new attempt...\n", false);
-                native::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
+                crate::scheduler::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
             }
             result => return result,
         }

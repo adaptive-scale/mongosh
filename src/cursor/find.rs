@@ -142,18 +142,11 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 
 fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = cursor.ctx();
-    let mongo: Object = cursor.get("_mongo")?;
     let collection: Object = cursor.get("_collection")?;
-    let database: Object = collection.get("_database")?;
-    let mut read_pref: Value = cursor.get("_readPref")?;
-    if !truthy(&read_pref)? {
-        read_pref = call(&mongo, "_readPreferenceForReads", ())?;
-    }
+    let database = collection.get("_database")?;
+    let read_preference = cursor.get("_readPref")?;
     let opts: Object = cursor.get("_options")?;
     let options = Object::new(ctx.clone())?;
-    options.set("retryableRead", true)?;
-    set_defined(&options, "session", call(&database, "_sessionHandle", ())?)?;
-    set_defined(&options, "readPreference", read_pref)?;
     let size: Value = opts.get("batchSize")?;
     if size.get::<Coerced<f64>>()?.0 > 0.0 {
         options.set("batchSize", size)?;
@@ -171,7 +164,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     if truthy(&await_data)? {
         options.set("awaitData", await_data)?;
     }
-    open_batch(&cursor, database, options, None)
+    open_batch(&cursor, database, options, super::batch::Source::Find(read_preference))
 }
 
 fn set<'js>(This(cursor): This<Object<'js>>, key: String, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -237,8 +230,17 @@ fn size(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     for key in ["hint", "maxTimeMS", "collation"] {
         set_defined(&cmd, key, find_option(ctx, key, opts.get(key)?)?)?;
     }
-    let options = object!(ctx; "read" => true, "readPreference" => cursor.get::<_, Value>("_readPref")?);
-    call::<Object>(&collection, "_run", (cmd, options))?.get("n")
+    run_read(&cursor, cmd)?.get::<Object>()?.get("n")
+}
+
+fn run_read<'js>(cursor: &Object<'js>, command: Object<'js>) -> Result<Value<'js>> {
+    let collection: Object = cursor.get("_collection")?;
+    let options = crate::command::Options {
+        operation: crate::command::Operation::Read,
+        read_preference: Some(cursor.get("_readPref")?),
+        ..Default::default()
+    };
+    crate::database::execute(&collection.get("_database")?, command.into_value(), options, false)
 }
 
 fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -247,8 +249,7 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let verbosity: Function = msh(ctx).get("explainVerbosity")?;
     let command =
         object!(ctx; "explain" => command, "verbosity" => verbosity.call::<_, Value>((argument(ctx, &args, 0),))?);
-    let options = object!(ctx; "read" => true, "readPreference" => cursor.get::<_, Value>("_readPref")?);
-    call(&cursor.get("_collection")?, "_run", (command, options))
+    run_read(&cursor, command)
 }
 
 fn integer_option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, operation: &str) -> Result<Object<'js>> {

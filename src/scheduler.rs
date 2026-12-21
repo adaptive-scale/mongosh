@@ -1,0 +1,159 @@
+//! QuickJS jobs, timers and rejection handling for the shell's execution modes.
+
+use std::time::{Duration, Instant};
+
+use rquickjs::{
+    class::{JsClass, Trace, Tracer, Writable},
+    Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
+};
+
+use crate::{
+    engine::{msh, thrown_value},
+    errors, native, timers,
+};
+
+pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
+    while ctx.execute_pending_job() {}
+}
+
+pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
+    loop {
+        drain_jobs(ctx);
+        if !crate::runtime_globals::run_next_ticks(ctx)? {
+            return Ok(());
+        }
+    }
+}
+
+fn wait(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
+    if !delay.is_zero() {
+        native::sleep_for(ctx, delay)?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct PendingRejections<'js>(Vec<(Value<'js>, Value<'js>)>);
+
+// Each promise and its reason belong to the owning JS context and are traced.
+unsafe impl<'js> JsLifetime<'js> for PendingRejections<'js> {
+    type Changed<'to> = PendingRejections<'to>;
+}
+
+impl<'js> Trace<'js> for PendingRejections<'js> {
+    fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
+        for (promise, reason) in &self.0 {
+            promise.trace(tracer);
+            reason.trace(tracer);
+        }
+    }
+}
+
+impl<'js> JsClass<'js> for PendingRejections<'js> {
+    const NAME: &'static str = "PendingRejections";
+    type Mutable = Writable;
+
+    fn constructor(_: &Ctx<'js>) -> rquickjs::Result<Option<Constructor<'js>>> {
+        Ok(None)
+    }
+}
+
+pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: Value<'js>, handled: bool) {
+    let state = ctx
+        .globals()
+        .get::<_, Object>("__msh")
+        .and_then(|internals| internals.get::<_, Option<Class<'js, PendingRejections<'js>>>>("scriptRejections"));
+    if let Ok(Some(state)) = state {
+        if let Ok(mut state) = state.try_borrow_mut() {
+            if handled {
+                state.0.retain(|(pending, _)| pending != &promise);
+            } else {
+                state.0.push((promise, reason));
+            }
+        }
+    }
+}
+
+pub(crate) struct ScriptTaskError<'js> {
+    pub thrown: Value<'js>,
+    pub unhandled_rejection: bool,
+}
+
+pub(crate) fn begin_script(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+    let state = Class::instance(ctx.clone(), PendingRejections::default())?;
+    msh(ctx).set("scriptRejections", state)
+}
+
+pub(crate) fn finish_script<'js>(ctx: &Ctx<'js>) -> Result<(), ScriptTaskError<'js>> {
+    let finish = || -> rquickjs::Result<Option<Value<'js>>> {
+        let state: Class<'js, PendingRejections<'js>> = msh(ctx).get("scriptRejections")?;
+        loop {
+            drain_jobs(ctx);
+            if let Some((_, reason)) = state.try_borrow()?.0.first() {
+                return Ok(Some(reason.clone()));
+            }
+            if !timers::has_referenced(ctx)? {
+                return Ok(None);
+            }
+            if let Some(delay) = timers::tick(ctx)? {
+                wait(ctx, delay)?;
+            }
+        }
+    };
+    let result = finish().map_err(|error| thrown_value(ctx, error));
+    msh(ctx)
+        .remove("scriptRejections")
+        .map_err(|error| ScriptTaskError { thrown: thrown_value(ctx, error), unhandled_rejection: false })?;
+    match result {
+        Ok(None) => Ok(()),
+        Ok(Some(thrown)) => Err(ScriptTaskError { thrown, unhandled_rejection: true }),
+        Err(thrown) => Err(ScriptTaskError { thrown, unhandled_rejection: false }),
+    }
+}
+
+/// Drive the job queue and pending timers until `promise` settles.
+pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> Result<T, Value<'js>> {
+    loop {
+        if let Some(result) = promise.result::<T>() {
+            return result.map_err(|error| {
+                let thrown = thrown_value(ctx, error);
+                // Reading the result in Rust handles this rejection for the
+                // caller. It never goes through Promise.prototype.then.
+                track_rejection(ctx.clone(), promise.clone().into_value(), thrown.clone(), true);
+                thrown
+            });
+        }
+        if native::interrupt_requested() {
+            let error = errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?;
+            return Err(error.into_value());
+        }
+        if ctx.execute_pending_job() {
+            continue;
+        }
+        let Some(delay) = timers::tick(ctx).map_err(|e| thrown_value(ctx, e))? else {
+            let message = "Promise never settled: no pending timers or operations remain";
+            return Err(match Exception::from_message(ctx.clone(), message) {
+                Ok(exception) => exception.into_object().into_value(),
+                Err(_) => Value::new_undefined(ctx.clone()),
+            });
+        };
+        wait(ctx, delay).map_err(|error| thrown_value(ctx, error))?;
+    }
+}
+
+pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
+    let delay = Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0)
+        .map_err(|_| Exception::throw_range(ctx, "Sleep duration is out of range"))?;
+    let start = Instant::now();
+    loop {
+        drain_jobs(ctx);
+        let next_timer = timers::tick(ctx)?;
+        let remaining = delay.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            drain_jobs(ctx);
+            return Ok(());
+        }
+        let next_wake = next_timer.map_or(remaining, |next| next.min(remaining));
+        native::sleep_for(ctx, next_wake)?;
+    }
+}

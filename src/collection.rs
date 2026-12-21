@@ -7,6 +7,7 @@ use rquickjs::{
 };
 
 use crate::{
+    command::{Operation, Options as CommandOptions},
     engine::msh,
     errors::{invalid, raise as throw},
     help,
@@ -136,22 +137,22 @@ fn full_name(collection: &Object<'_>) -> Result<String> {
 }
 
 fn run<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>, read: bool) -> Result<T> {
-    if read {
-        call(collection, "_run", (command, object!(collection.ctx(); "read" => true)))
-    } else {
-        call(collection, "_run", (command,))
-    }
+    let operation = if read { Operation::Read } else { Operation::Raw };
+    crate::database::execute(
+        &database(collection)?,
+        command.into_value(),
+        CommandOptions { operation, ..CommandOptions::default() },
+        false,
+    )
 }
 
 fn run_write<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>) -> Result<T> {
-    let ctx = collection.ctx();
-    let options = object!(ctx; "collectionWrite" => true);
-    if call::<bool>(&database(collection)?, "_inTransaction", ())? {
-        // The driver otherwise inherits the transaction's read preference for
-        // raw commands, even when the shell is executing a collection write.
-        options.set("readPreference", object!(ctx; "mode" => "primary"))?;
-    }
-    call(collection, "_run", (command, options))
+    crate::database::execute(
+        &database(collection)?,
+        command.into_value(),
+        CommandOptions { operation: Operation::CollectionWrite, ..CommandOptions::default() },
+        false,
+    )
 }
 
 fn run_method<'js>(

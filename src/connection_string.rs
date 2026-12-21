@@ -14,6 +14,32 @@ pub struct ConnString {
     params: Vec<(String, String)>,
 }
 
+/// A query pair with its original spelling and delimiters available for
+/// forwarding to the driver. Empty pairs remain visible to the caller.
+pub(crate) struct Parameter<'a> {
+    pub raw: &'a str,
+    pub name: &'a str,
+    pub value: &'a str,
+}
+
+pub(crate) fn split_query(uri: &str) -> (&str, Option<&str>) {
+    uri.split_once('?').map_or((uri, None), |(base, query)| (base, Some(query)))
+}
+
+pub(crate) fn parameters(query: &str) -> impl Iterator<Item = Parameter<'_>> {
+    query.split('&').map(|raw| {
+        let (name, value) = raw.split_once('=').unwrap_or((raw, ""));
+        Parameter { raw, name, value }
+    })
+}
+
+pub(crate) fn decoded_query_values(uri: &str, name: &str) -> Vec<String> {
+    parameters(split_query(uri).1.unwrap_or(""))
+        .filter(|pair| pair.name.eq_ignore_ascii_case(name))
+        .map(|pair| percent_decode(&pair.value.replace('+', " ")))
+        .collect()
+}
+
 pub(crate) fn percent_encode(input: &str) -> String {
     encode(input, false)
 }
@@ -66,10 +92,7 @@ impl ConnString {
         } else {
             return Err(format!("Invalid connection string \"{}\"", redact_input(uri)));
         };
-        let (rest, query) = match rest.split_once('?') {
-            Some((r, q)) => (r, q),
-            None => (rest, ""),
-        };
+        let (rest, query) = split_query(rest);
         let (authority, database) = match rest.split_once('/') {
             Some((a, d)) => (a, d),
             None => (rest, ""),
@@ -88,13 +111,9 @@ impl ConnString {
             },
             None => (None, None),
         };
-        let params = query
-            .split('&')
-            .filter(|p| !p.is_empty())
-            .map(|p| match p.split_once('=') {
-                Some((k, v)) => (k.to_string(), v.to_string()),
-                None => (p.to_string(), String::new()),
-            })
+        let params = parameters(query.unwrap_or(""))
+            .filter(|pair| !pair.raw.is_empty())
+            .map(|pair| (pair.name.to_owned(), pair.value.to_owned()))
             .collect();
         Ok(ConnString {
             srv,
@@ -233,7 +252,7 @@ fn sensitive_option(name: &str, value: &str) -> bool {
 
 /// Keep secrets out of diagnostics even when parsing fails before a ConnString exists.
 pub(crate) fn redact_input(input: &str) -> String {
-    let (main, query) = input.split_once('?').map_or((input, None), |(main, query)| (main, Some(query)));
+    let (main, query) = split_query(input);
     let (scheme, address) = if let Some(index) = main.find("://") { main.split_at(index + 3) } else { ("", main) };
     let mut result = String::from(scheme);
     if let Some((_, rest)) = address.rsplit_once('@') {
@@ -244,16 +263,15 @@ pub(crate) fn redact_input(input: &str) -> String {
     }
     if let Some(query) = query {
         result.push('?');
-        for (index, param) in query.split('&').enumerate() {
+        for (index, param) in parameters(query).enumerate() {
             if index != 0 {
                 result.push('&');
             }
-            match param.split_once('=') {
-                Some((name, value)) if sensitive_option(name, value) => {
-                    result.push_str(name);
-                    result.push_str("=<credentials>");
-                }
-                _ => result.push_str(param),
+            if param.raw.contains('=') && sensitive_option(param.name, param.value) {
+                result.push_str(param.name);
+                result.push_str("=<credentials>");
+            } else {
+                result.push_str(param.raw);
             }
         }
     }

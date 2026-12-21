@@ -241,26 +241,28 @@ fn uri_bool(key: &str, value: &str) -> Result<bool, String> {
 /// Take tlsAllowInvalidHostnames and tlsCRLFile out of a connection string.
 /// Returns the string for the driver and the options removed from it.
 pub fn take_uri_options(uri: &str) -> Result<(String, UriOptions), String> {
-    let Some((base, query)) = uri.split_once('?') else {
+    let (base, query) = crate::connection_string::split_query(uri);
+    let Some(query) = query else {
         return Ok((uri.to_string(), UriOptions::default()));
     };
     let mut options = UriOptions::default();
     let mut insecure = false;
     let mut hostnames_set = false;
     let mut kept: Vec<&str> = Vec::new();
-    for param in query.split('&') {
-        let (key, value) = param.split_once('=').unwrap_or((param, ""));
-        match key.to_ascii_lowercase().as_str() {
+    for param in crate::connection_string::parameters(query) {
+        match param.name.to_ascii_lowercase().as_str() {
             "tlsallowinvalidhostnames" => {
-                options.allow_invalid_hostnames = uri_bool(key, value)?;
+                options.allow_invalid_hostnames = uri_bool(param.name, param.value)?;
                 hostnames_set = true;
             }
-            "tlscrlfile" => options.crl_file = Some(PathBuf::from(crate::connection_string::percent_decode(value))),
+            "tlscrlfile" => {
+                options.crl_file = Some(PathBuf::from(crate::connection_string::percent_decode(param.value)))
+            }
             "tlsinsecure" => {
                 insecure = true;
-                kept.push(param);
+                kept.push(param.raw);
             }
-            _ => kept.push(param),
+            _ => kept.push(param.raw),
         }
     }
     if insecure && hostnames_set {

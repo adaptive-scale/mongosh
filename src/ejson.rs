@@ -7,7 +7,10 @@ use rquickjs::{
 };
 
 use crate::js::{call, instance_of, nullish, truthy};
-use crate::{bson_bindings::bson_error, engine::msh};
+use crate::{
+    bson_bindings::{self, bson_error, Kind},
+    engine::msh,
+};
 
 const INT64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
 
@@ -20,7 +23,7 @@ fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
 }
 
 fn construct<'js>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<Value<'js>> {
-    bson(ctx, name)?.into_value().get::<Constructor>()?.construct(args)
+    bson_bindings::constructor(ctx, name)?.construct(args)
 }
 
 fn assign_options<'js>(ctx: &Ctx<'js>, input: Value<'js>, parsing: bool, use_strict: bool) -> Result<Object<'js>> {
@@ -150,14 +153,14 @@ fn serialize_value<'js>(
         if let Some(to_extended) = to_extended.into_function() {
             check_cycle(ctx, &value, seen, &key)?;
             seen.push((value.clone(), key));
-            let result = match kind.to_string()?.as_str() {
-                "Code" if object.get::<_, Coerced<bool>>("scope")?.0 => {
+            let result = match Kind::from_tag(&kind.to_string()?) {
+                Some(Kind::Code) if object.get::<_, Coerced<bool>>("scope")?.0 => {
                     let out = Object::new(ctx.clone())?;
                     out.set("$code", object.get::<_, Value>("code")?)?;
                     out.set("$scope", serialize_value(ctx, object.get("scope")?, opts, seen, "scope".into())?)?;
                     Ok(out.into_value())
                 }
-                "DBRef" => serialize_dbref(object, opts, seen),
+                Some(Kind::DBRef) => serialize_dbref(object, opts, seen),
                 _ => to_extended.call((This(object.clone()), opts.clone())),
             };
             seen.pop();
@@ -343,12 +346,7 @@ fn codec<'js>(
             construct(ctx, "BSONRegExp", (get_field(&value, "pattern")?, get_field(&value, "options")?))?
         }
         "$symbol" => construct(ctx, "BSONSymbol", (value,))?,
-        "$timestamp" => {
-            let fields = Object::new(ctx.clone())?;
-            fields.set("t", get_field(&value, "t")?)?;
-            fields.set("i", get_field(&value, "i")?)?;
-            construct(ctx, "Timestamp", (fields,))?
-        }
+        "$timestamp" => bson_bindings::timestamp::from_parts(ctx, get_field(&value, "t")?, get_field(&value, "i")?)?,
         _ => return Ok(None),
     };
     Ok(Some(value))

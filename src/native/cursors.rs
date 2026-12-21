@@ -11,11 +11,8 @@ use mongodb::{
 };
 use rquickjs::{Ctx, Exception, Result as JsResult, Value};
 
-use super::{
-    block_on, client_for, drive, opt_number, opt_object, parse_command_opts, runtime, with_session, ClientId, CursorId,
-    SessionId, STATE,
-};
-use crate::convert::Conv;
+use super::{block_on, client_for, drive, runtime, selection_criteria, with_session, CursorId, SessionId, STATE};
+use crate::{command::Request, convert::Conv};
 
 pub(super) enum CursorEntry {
     Implicit(RawBatchCursor),
@@ -48,7 +45,7 @@ fn drive_with_signal<'js, T>(
     let _runtime = runtime().enter();
     let mut future = std::pin::pin!(future);
     loop {
-        while ctx.execute_pending_job() {}
+        crate::scheduler::drain_jobs(ctx);
         if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
             return Err(ctx.throw(signal.get("reason")?));
         }
@@ -75,47 +72,32 @@ fn drive_with_signal<'js, T>(
     }
 }
 
+#[derive(Default)]
+pub(crate) struct CursorOptions<'js> {
+    pub cursor_type: Option<CursorType>,
+    pub batch_size: Option<u32>,
+    pub max_time: Option<Duration>,
+    pub comment: Option<Value<'js>>,
+    pub signal: Option<Value<'js>>,
+}
+
 /// Open a cursor-producing command and read its first batch. Follow-up
 /// getMores reuse the driver cursor that owns these options.
-pub(crate) fn cursor_open<'js>(
-    ctx: &Ctx<'js>,
-    client: ClientId,
-    database: &str,
-    command: &Value<'js>,
-    options: &Value<'js>,
-) -> JsResult<OpenedCursor<'js>> {
+pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js>) -> JsResult<OpenedCursor<'js>> {
+    let Request { client, database, document, operation, session, selection } = request;
+    let ctx = document.ctx();
     let conv = Conv::new(ctx)?;
-    let db = client_for(ctx, client)?.database(database);
-    let command = conv.to_document(command)?;
-    let opts = parse_command_opts(ctx, &conv, options)?;
-
-    let mut cursor_type = None;
-    let mut batch_size = None;
-    let mut max_time = None;
-    let mut comment = None;
-    let mut retryable_read = false;
-    let mut signal = Value::new_undefined(ctx.clone());
-    if let Some(obj) = opt_object(options) {
-        retryable_read = obj.get::<_, Value>("retryableRead")?.as_bool() == Some(true);
-        signal = obj.get("signal")?;
-        let tailable: Value = obj.get("tailable")?;
-        let await_data: Value = obj.get("awaitData")?;
-        if tailable.as_bool() == Some(true) {
-            cursor_type =
-                Some(if await_data.as_bool() == Some(true) { CursorType::TailableAwait } else { CursorType::Tailable });
-        }
-        batch_size = opt_number(&obj, "batchSize")?.filter(|n| *n > 0.0).map(|n| n as u32);
-        max_time = opt_number(&obj, "maxTimeMS")?.filter(|n| *n > 0.0).map(|n| Duration::from_millis(n as u64));
-        let c: Value = obj.get("comment")?;
-        if !c.is_undefined() && !c.is_null() {
-            comment = Some(conv.to_bson_value(&c)?);
-        }
-    }
+    let db = client_for(ctx, client)?.database(&database);
+    let command = conv.to_document(&document)?;
+    let criteria = selection_criteria(ctx, &conv, selection)?;
+    let CursorOptions { cursor_type, batch_size, max_time, comment, signal } = options;
+    let comment = comment.as_ref().map(|value| conv.to_bson_value(value)).transpose()?;
+    let signal = signal.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
 
     macro_rules! configure {
         ($action:expr) => {{
-            let mut action = $action.shell_retryable_read(retryable_read);
-            if let Some(criteria) = opts.criteria.clone() {
+            let mut action = $action.shell_retryable_read(operation.retries_cursor_read());
+            if let Some(criteria) = criteria.clone() {
                 action = action.selection_criteria(criteria);
             }
             if let Some(t) = cursor_type {
@@ -134,7 +116,7 @@ pub(crate) fn cursor_open<'js>(
         }};
     }
 
-    let (entry, first) = match opts.session {
+    let (entry, first) = match session {
         Some(sid) => {
             let (cursor, first) = with_session(ctx, sid, |session| {
                 drive_with_signal(ctx, &conv, &signal, async {

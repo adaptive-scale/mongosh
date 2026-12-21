@@ -160,6 +160,24 @@ fn session_active(This(db): This<Object<'_>>) -> Result<bool> {
     }
 }
 
+pub(crate) fn command_session(db: &Object<'_>) -> Result<crate::command::Session> {
+    let id: Option<crate::native::SessionId> = call(db, "_sessionHandle", ())?;
+    let in_transaction = id.is_some() && session_active(This(db.clone()))?;
+    Ok(crate::command::Session { id, in_transaction })
+}
+
+pub(crate) fn execute<'js, T: rquickjs::FromJs<'js>>(
+    db: &Object<'js>,
+    command: Value<'js>,
+    mut options: crate::command::Options<'js>,
+    admin: bool,
+) -> Result<T> {
+    options.session = command_session(db)?;
+    let name =
+        if admin { rquickjs::String::from_str(db.ctx().clone(), "admin")?.into_value() } else { db.get("_name")? };
+    crate::command::run(&mongo(db)?, name, command, options)?.get()
+}
+
 fn run<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = argument(ctx, &args, 0);
@@ -303,18 +321,18 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
         }
     }
     if admin {
-        return call(&db, "_adminRun", (command,));
+        return execute(&db, command, crate::command::Options::default(), true);
     }
     let source = argument(ctx, &args, 1);
-    let mut options = Value::new_undefined(ctx.clone());
+    let mut options = crate::command::Options::default();
     if let Some(source) = source.as_object() {
         let pref: Value = source.get("readPreference")?;
         if truthy(&pref)? {
             let normalize: Function = msh(ctx).get("normalizeReadPreference")?;
-            options = object!(ctx; "readPreference" => normalize.call::<_, Value>((pref,))?).into_value();
+            options.read_preference = Some(normalize.call((pref,))?);
         }
     }
-    call(&db, "_run", (command, options))
+    execute(&db, command, options, false)
 }
 
 fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

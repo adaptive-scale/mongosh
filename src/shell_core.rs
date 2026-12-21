@@ -189,23 +189,6 @@ fn add_to_set<'js>(set: &Object<'js>, value: impl rquickjs::IntoJs<'js>) -> Resu
     add.call((This(set.clone()), value))
 }
 
-pub fn thenable_to_promise<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
-    let Some(object) = value.as_object() else { return Ok(value) };
-    match object.get::<_, Value>("then") {
-        Ok(then) if then.is_function() => {
-            let promise: Object = ctx.globals().get("Promise")?;
-            let resolve: Function = promise.get("resolve")?;
-            resolve.call((This(promise), value))
-        }
-        Err(Error::Exception) => {
-            let _ = ctx.catch();
-            Ok(value)
-        }
-        Err(error) => Err(error),
-        Ok(_) => Ok(value),
-    }
-}
-
 // Approximate the name ordering of Node's localeCompare using punctuation,
 // digits and lowercase letters as primary weights.
 fn collation_rank(ch: char) -> u32 {

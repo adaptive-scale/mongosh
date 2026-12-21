@@ -232,17 +232,10 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
     native::clear_interrupt();
     EVALUATING.store(true, Ordering::SeqCst);
     let printed = engine.context().with(|ctx| {
-        let outcome = engine::eval_input(&ctx, input, "REPL").and_then(|value| {
+        let outcome = engine::evaluate(&ctx, engine::Input::Repl(input)).and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
             let printed = print_result_or_nothing(&ctx, value)?;
-            loop {
-                while ctx.execute_pending_job() {}
-                match crate::runtime_globals::run_next_ticks(&ctx) {
-                    Ok(true) => {}
-                    Ok(false) => break,
-                    Err(error) => return Err(engine::thrown_value(&ctx, error)),
-                }
-            }
+            crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| engine::thrown_value(&ctx, error))?;
             Ok(printed)
         });
         EVALUATING.store(false, Ordering::SeqCst);
@@ -263,7 +256,7 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
             }
         };
         // Run anything the evaluation left on the job queue.
-        while ctx.execute_pending_job() {}
+        crate::scheduler::drain_jobs(&ctx);
         printed
     });
     EVALUATING.store(false, Ordering::SeqCst);

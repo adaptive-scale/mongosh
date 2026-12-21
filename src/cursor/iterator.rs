@@ -62,7 +62,7 @@ fn return_<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
             if delegated {
                 let cursor: Object = iterator.get("cursor")?;
                 let batch: Object = call(&cursor, "_cursor", ())?;
-                if !batch.get::<_, Coerced<bool>>("closed")?.0 {
+                if !super::Lifecycle::get(&batch)?.closed() {
                     call::<()>(&batch, "close", ())?;
                 }
             }

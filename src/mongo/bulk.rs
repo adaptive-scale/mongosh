@@ -7,9 +7,10 @@ use rquickjs::{
 
 use super::{argument, assign, call, truthy};
 use crate::{
-    bson_bindings, errors,
+    command::{self, Operation, Session, WriteConcern},
+    errors,
     js::{nullish, object, pick, typeof_name},
-    native,
+    native, write_batch,
 };
 
 fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
@@ -60,9 +61,7 @@ fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
                 let text = if document.is_string() { format!("'{text}'") } else { text };
                 return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} {text}")));
             }
-            if nullish(&doc.get("_id")?) {
-                doc.set("_id", bson_bindings::constructor(ctx, "ObjectId")?.construct::<_, Value>(())?)?;
-            }
+            write_batch::assign_id(&doc, true)?;
             return Ok(object!(ctx; "insert" => 0, "document" => doc));
         }
         "updateOne" | "updateMany" | "replaceOne" => {
@@ -124,9 +123,8 @@ fn new_map<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 
 // Unlike document sequences, arrays are part of the BSON command body. Leave
 // room for the envelope fields the driver adds when it sends the command.
-const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;
+use write_batch::MAX_BSON_BYTES;
 const MAX_COMMAND_BYTES: usize = MAX_BSON_BYTES + 15 * 1024;
-const MAX_BATCH_OPERATIONS: usize = 100_000;
 
 struct BulkBatch<'js> {
     namespaces: Object<'js>,
@@ -159,152 +157,34 @@ impl<'js> BulkBatch<'js> {
     }
 }
 
-struct BulkResult<'js> {
-    result: Object<'js>,
-    write_errors: Object<'js>,
-    write_concern_errors: Array<'js>,
-    verbose: bool,
-}
-
-impl<'js> BulkResult<'js> {
-    fn new(ctx: &Ctx<'js>, acknowledged: bool, verbose: bool) -> Result<Self> {
-        let result = object!(ctx; "acknowledged" => acknowledged);
-        for (field, _) in COUNTS {
-            result.set(field, 0)?;
-        }
-        for field in ["insertResults", "updateResults", "deleteResults"] {
-            let value = if verbose { new_map(ctx)?.into_value() } else { Value::new_undefined(ctx.clone()) };
-            result.set(field, value)?;
-        }
-        Ok(Self { result, verbose, write_errors: new_map(ctx)?, write_concern_errors: Array::new(ctx.clone())? })
-    }
-
-    fn record_reply(&self, reply: &Object<'js>) -> Result<()> {
-        for (field, source) in COUNTS {
-            if let Some(count) = reply.get::<_, Option<f64>>(source)? {
-                self.result.set(field, count + self.result.get::<_, f64>(field)?)?;
-            }
-        }
-        if let Some(error) = reply.get::<_, Option<Object>>("writeConcernError")? {
-            self.write_concern_errors.set(self.write_concern_errors.len(), write_error(&error)?)?;
-        }
-        Ok(())
-    }
-
-    fn record_batch(&self, reply: &Object<'js>, ops: &Array<'js>, offset: usize) -> Result<()> {
-        let cursor: Object = reply.get("cursor")?;
-        let batch = match cursor.get::<_, Option<Array>>("firstBatch")? {
-            Some(batch) => batch,
-            None => cursor.get("nextBatch")?,
-        };
-        let ctx = reply.ctx();
-        for row in batch.iter::<Object>() {
-            let row = row?;
-            let index: usize = row.get("idx")?;
-            if row.get::<_, f64>("ok")? == 0.0 {
-                call::<Value>(&self.write_errors, "set", (offset + index, write_error(&row)?))?;
-            } else if self.verbose {
-                let op: Object = ops.get(index)?;
-                let (field, value) = if op.contains_key("insert")? {
-                    let doc: Object = op.get("document")?;
-                    ("insertResults", object!(ctx; "insertedId" => doc.get::<_, Value>("_id")?))
-                } else if op.contains_key("delete")? {
-                    ("deleteResults", object!(ctx; "deletedCount" => row.get::<_, Value>("n")?))
-                } else {
-                    let upsert: Option<Object> = row.get("upserted")?;
-                    let update = object!(ctx; "matchedCount" => row.get::<_, Value>("n")?,
-                        "modifiedCount" => row.get::<_, Option<f64>>("nModified")?.unwrap_or(0.0),
-                        "didUpsert" => upsert.is_some());
-                    if let Some(upsert) = upsert {
-                        update.set("upsertedId", upsert.get::<_, Value>("_id")?)?;
-                    }
-                    ("updateResults", update)
-                };
-                call::<Value>(&self.result.get(field)?, "set", (offset + index, value))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn error(&self, message: &str, cause: Option<Value<'js>>) -> Result<Error> {
-        let ctx = self.result.ctx();
-        let error = errors::construct(ctx, "MongoClientBulkWriteError", (message, Object::new(ctx.clone())?))?;
-        error.set("writeConcernErrors", self.write_concern_errors.clone())?;
-        error.set("writeErrors", self.write_errors.clone())?;
-        if let Some(cause) = cause {
-            let labels: Option<Array> = cause.as_object().map(|error| error.get("errorLabels")).transpose()?.flatten();
-            if let Some(labels) = labels {
-                for label in labels.iter::<Value>() {
-                    call::<()>(&error, "addErrorLabel", (label?,))?;
-                }
-            }
-            error.set("cause", cause)?;
-        }
-        let partial = Object::new(ctx.clone())?;
-        for field in [
-            "acknowledged",
-            "insertedCount",
-            "upsertedCount",
-            "matchedCount",
-            "modifiedCount",
-            "deletedCount",
-            "insertResults",
-            "updateResults",
-            "deleteResults",
-        ] {
-            partial.set(field, self.result.get::<_, Value>(field)?)?;
-        }
-        error.set("partialResult", partial)?;
-        Ok(ctx.throw(error.into_value()))
-    }
-
-    fn has_write_errors(&self) -> Result<bool> {
-        Ok(self.write_errors.get::<_, usize>("size")? != 0)
-    }
-}
-
-fn write_error<'js>(error: &Object<'js>) -> Result<Object<'js>> {
-    Ok(object!(error.ctx(); "code" => error.get::<_, Value>("code")?, "message" => error.get::<_, Value>("errmsg")?))
-}
-
-fn command_error(result: &BulkResult<'_>, error: Error) -> Error {
-    if !error.is_exception() {
-        return error;
-    }
-    let ctx = result.result.ctx();
-    let cause = ctx.catch();
-    if cause
-        .as_object()
-        .is_some_and(|object| object.get::<_, String>("name").ok().as_deref() == Some("MongoServerError"))
-    {
-        return result
-            .error("Mongo client bulk write encountered an error during execution", Some(cause))
-            .unwrap_or_else(|error| error);
-    }
-    ctx.throw(cause)
-}
+mod reply;
+use reply::{command_error, BulkResult};
 
 fn execute_batch<'js>(
     mongo: &Object<'js>,
     command: &Object<'js>,
     batch: &BulkBatch<'js>,
     offset: usize,
-    options: &Object<'js>,
+    session: Session,
     acknowledged: bool,
     result: &BulkResult<'js>,
 ) -> Result<()> {
     let ctx = mongo.ctx();
-    let client = mongo.get("_clientId")?;
     command.set("ops", batch.ops.clone())?;
     command.set("nsInfo", batch.nsinfo.clone())?;
+    let request = command::prepare(
+        mongo,
+        rquickjs::String::from_str(ctx.clone(), "admin")?.into_value(),
+        command.clone().into_value(),
+        command::Options { operation: Operation::ClientBulkWrite, session, read_preference: None },
+    )?;
     if !acknowledged {
-        native::run_command(ctx, client, "admin", command.as_value(), options)
-            .map_err(|error| command_error(result, error))?;
+        native::run_command(request).map_err(|error| command_error(result, error))?;
         return Ok(());
     }
 
-    let opened = native::cursor_open(ctx, client, "admin", command.as_value(), options.as_value())
-        .map_err(|error| command_error(result, error))?;
+    let opened =
+        native::cursor_open(request, native::CursorOptions::default()).map_err(|error| command_error(result, error))?;
     let outcome = (|| {
         if let Some(first) = opened.first_batch {
             let first = first.get()?;
@@ -380,30 +260,19 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
         return Ok(result.result);
     }
     call::<()>(mongo, "_assertOpen", ())?;
-    let exec_options = Object::new(ctx.clone())?;
-    let in_transaction = if let Some(session) = session {
+    let session = if let Some(session) = session {
         call::<()>(session, "_assertActive", ())?;
-        exec_options.set("session", session.get::<_, Value>("_handle")?)?;
-        exec_options.set("readPreference", object!(ctx; "mode" => "primary"))?;
-        session.get::<_, bool>("_inTransaction")?
+        Session { id: Some(session.get("_handle")?), in_transaction: session.get("_inTransaction")? }
     } else {
-        false
+        Session::default()
     };
     let command = object!(ctx; "bulkWrite" => 1, "errorsOnly" => !verbose, "ordered" => ordered.clone());
     let command =
         assign(ctx, (command, pick(ctx, opts.into_value(), &["bypassDocumentValidation", "comment", "let"])?))?;
-    if let Some(concern) = concern.filter(|_| !in_transaction) {
-        let wire_concern = pick(ctx, concern.clone().into_value(), &["w"])?;
-        for (old, new) in [("wtimeout", "wtimeoutMS"), ("j", "journal")] {
-            let value: Value = concern.get(new)?;
-            let value: Value = if nullish(&value) { concern.get(old)? } else { value };
-            if !nullish(&value) {
-                wire_concern.set(old, value)?;
-            }
-        }
-        command.set("writeConcern", wire_concern)?;
+    if let Some(concern) = concern.filter(|_| !session.in_transaction) {
+        command.set("writeConcern", WriteConcern::ClientBulk.normalize(&concern)?)?;
     }
-    let base_size = native::bson_size(ctx, command.as_value())? as usize + 32;
+    let base_size = crate::convert::encoded_size(command.as_value())? + 32;
     let mut batch = BulkBatch::new(ctx, base_size)?;
     let mut offset = 0;
     let ordered = truthy(&ordered)?;
@@ -415,7 +284,7 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
             entry.set("ns", namespace.clone())?;
         }
         let op = operation(&model)?;
-        let op_size = native::bson_size(ctx, op.as_value())? as usize;
+        let op_size = crate::convert::encoded_size(op.as_value())?;
         if op_size > MAX_BSON_BYTES {
             let name: Coerced<String> = model.get("name")?;
             return Err(errors::raise(ctx, "MongoInvalidArgumentError", (format!(
@@ -423,9 +292,9 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
             ),)));
         }
         // Account for both array keys and the namespace, even if it is reused.
-        let size = op_size + native::bson_size(ctx, entry.as_value())? as usize + 16;
-        if !batch.ops.is_empty() && (batch.ops.len() == MAX_BATCH_OPERATIONS || batch.size + size > MAX_COMMAND_BYTES) {
-            execute_batch(mongo, &command, &batch, offset, &exec_options, acknowledged, &result)?;
+        let size = op_size + crate::convert::encoded_size(entry.as_value())? + 16;
+        if !batch.ops.is_empty() && !write_batch::fits(batch.ops.len(), batch.size, size, MAX_COMMAND_BYTES) {
+            execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
             if ordered && result.has_write_errors()? {
                 return Err(result.error("Mongo client ordered bulk write encountered a write error.", None)?);
             }
@@ -434,11 +303,11 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
         }
         batch.push(namespace, entry, op, size)?;
     }
-    execute_batch(mongo, &command, &batch, offset, &exec_options, acknowledged, &result)?;
+    execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
     if ordered && result.has_write_errors()? {
         return Err(result.error("Mongo client ordered bulk write encountered a write error.", None)?);
     }
-    if result.has_write_errors()? || !result.write_concern_errors.is_empty() {
+    if result.has_errors()? {
         return Err(result.error("Mongo client bulk write encountered errors during execution.", None)?);
     }
     Ok(result.result)

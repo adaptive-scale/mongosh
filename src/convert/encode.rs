@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use mongodb::bson::{
     oid::ObjectId, spec::BinarySubtype, Binary, Bson, DateTime, Decimal128, Document, JavaScriptCodeWithScope, Regex,
-    Timestamp,
 };
 use rquickjs::{
     function::This, Array, Atom, Error, Exception, Function, Object, Result as JsResult, String as JsString, Type,
@@ -12,7 +11,10 @@ use rquickjs::{
 };
 
 use super::Conv;
-use crate::{bson_bindings::bson_error, js::instance_of};
+use crate::{
+    bson_bindings::{binary, binary::uint8_bytes, bson_error, long, timestamp, Kind},
+    js::instance_of,
+};
 
 /// Bound the native stack even for paths without a repeated object.
 const MAX_DEPTH: usize = 200;
@@ -215,58 +217,42 @@ impl<'a, 'js> Encoder<'a, 'js> {
     }
 
     fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str, depth: usize) -> JsResult<Option<Bson>> {
-        Ok(Some(match tag {
-            "ObjectId" | "ObjectID" => {
+        let Some(kind) = Kind::from_tag(tag) else { return Ok(None) };
+        Ok(Some(match kind {
+            Kind::ObjectId => {
                 let buffer: Object = obj.get("buffer")?;
                 match uint8_bytes(&buffer).and_then(|b| <[u8; 12]>::try_from(b).ok()) {
                     Some(raw) => Bson::ObjectId(ObjectId::from_bytes(raw)),
                     None => return self.bson_error("invalid ObjectId"),
                 }
             }
-            "Long" => {
-                let low: i32 = obj.get("low")?;
-                let high: i32 = obj.get("high")?;
-                Bson::Int64(((high as i64) << 32) | (low as u32 as i64))
-            }
-            "Timestamp" => {
-                let low: i32 = obj.get("low")?;
-                let high: i32 = obj.get("high")?;
-                Bson::Timestamp(Timestamp { time: high as u32, increment: low as u32 })
-            }
-            "Int32" => {
+            Kind::Long => Bson::Int64(long::to_bson(obj)?),
+            Kind::Timestamp => Bson::Timestamp(timestamp::to_bson(obj)?),
+            Kind::Int32 => {
                 let v: f64 = obj.get("value")?;
                 Bson::Int32(v as i32)
             }
-            "Double" => {
+            Kind::Double => {
                 let v: f64 = obj.get("value")?;
                 Bson::Double(v)
             }
-            "Decimal128" => {
+            Kind::Decimal128 => {
                 let bytes: Object = obj.get("bytes")?;
                 match uint8_bytes(&bytes).and_then(|b| <[u8; 16]>::try_from(b).ok()) {
                     Some(raw) => Bson::Decimal128(Decimal128::from_bytes(raw)),
                     None => return self.bson_error("invalid Decimal128"),
                 }
             }
-            "Binary" | "UUID" => {
-                let buffer: Object = obj.get("buffer")?;
-                let subtype: i32 = obj.get("sub_type")?;
-                let position: Value = obj.get("position")?;
-                let mut bytes = uint8_bytes(&buffer).unwrap_or_default();
-                if let Some(pos) = position.as_number() {
-                    bytes.truncate(pos.max(0.0) as usize);
-                }
-                Bson::Binary(Binary { subtype: BinarySubtype::from(subtype as u8), bytes })
-            }
-            "MinKey" => Bson::MinKey,
-            "MaxKey" => Bson::MaxKey,
-            "BSONRegExp" => {
+            Kind::Binary | Kind::UUID => Bson::Binary(binary::to_bson(obj)?),
+            Kind::MinKey => Bson::MinKey,
+            Kind::MaxKey => Bson::MaxKey,
+            Kind::BSONRegExp => {
                 let pattern: String = obj.get("pattern")?;
                 let options: String = obj.get("options")?;
                 Bson::RegularExpression(Regex { pattern, options })
             }
-            "BSONSymbol" => Bson::Symbol(obj.get("value")?),
-            "Code" => {
+            Kind::BSONSymbol => Bson::Symbol(obj.get("value")?),
+            Kind::Code => {
                 let code: rquickjs::Coerced<String> = obj.get("code")?;
                 let scope: Value = obj.get("scope")?;
                 if scope.is_object() {
@@ -278,7 +264,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
                     Bson::JavaScriptCode(code.0)
                 }
             }
-            "DBRef" => {
+            Kind::DBRef => {
                 let mut doc = Document::new();
                 let collection: String = obj.get("collection")?;
                 doc.insert("$ref", collection);
@@ -296,7 +282,6 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 }
                 Bson::Document(doc)
             }
-            _ => return Ok(None),
         }))
     }
 }
@@ -315,12 +300,4 @@ fn number_to_bson(v: f64) -> Bson {
     } else {
         Bson::Double(v)
     }
-}
-
-/// The bytes of a `Uint8Array`, or `None` when the object is something else.
-fn uint8_bytes(obj: &Object<'_>) -> Option<Vec<u8>> {
-    let arr = obj.as_typed_array::<u8>()?;
-    // SAFETY: the bytes are copied out before any JS can run and detach or
-    // resize the underlying buffer.
-    Some(unsafe { arr.as_bytes() }.map(|b| b.to_vec()).unwrap_or_default())
 }

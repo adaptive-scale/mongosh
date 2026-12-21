@@ -1,414 +1,56 @@
-//! A small JavaScript scanner used for the two things the shell needs to know
-//! about input before handing it to the engine:
-//!
-//! * whether it is incomplete (so the REPL keeps reading lines), and
-//! * where its top-level `let` / `const` / `class` declarations are, so they
-//!   can be turned into `var` bindings. Like mongosh, that lets a name be
-//!   declared again on a later line instead of failing with a redeclaration
-//!   error, and makes a function or class declaration the value of its line.
-//!
-//! It skips literals and comments when looking for declarations and tracks
-//! delimiters for continuation prompts.
+//! Source preparation for QuickJS evaluation.
 
 use oxc_allocator::Allocator;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Prev {
-    /// Start of input.
-    None,
-    /// Identifier, number, string, template, regex, `)` or `]`: a value just
-    /// ended, so a following `/` is a division.
-    Value,
-    /// Keyword after which an expression starts (`return`, `typeof`, ...).
-    Keyword,
-    /// `}` ending a statement block.
-    CloseBrace,
-    /// `;`
-    Semicolon,
-    /// Any other punctuator or operator.
-    Operator,
-}
+mod scan;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Open<'src> {
-    Paren,
-    Bracket,
-    Block,
-    Object,
-    /// `{` opening the body of a top-level class or function declaration.
-    /// Closing it ends the statement and re-states the declared name, so the
-    /// declaration is also the value of the line (as it is in mongosh).
-    DeclBody(&'src str),
-    /// `${` inside a template literal.
-    TemplateExpr,
-}
+pub(crate) use scan::is_incomplete;
+use scan::{is_ident_part, rewrite_toplevel};
+use std::borrow::Cow;
 
-const EXPRESSION_KEYWORDS: &[&str] = &[
-    "return",
-    "typeof",
-    "instanceof",
-    "in",
-    "of",
-    "new",
-    "delete",
-    "void",
-    "throw",
-    "case",
-    "do",
-    "else",
-    "yield",
-    "await",
-];
-
-/// An edit to apply to the source: replace `range` with `text`.
-struct Edit {
-    start: usize,
-    end: usize,
-    text: String,
-}
-
-struct Scan {
-    edits: Vec<Edit>,
-    incomplete: bool,
-}
-
-fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() || c == '_' || c == '$'
-}
-
-fn is_ident_part(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '$'
-}
-
-fn is_line_terminator(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
-}
-
-#[derive(Default)]
-struct Trivia {
-    line_break: bool,
-    unterminated: bool,
-}
-
-fn skip_trivia(at: impl Fn(usize) -> char, end: usize, i: &mut usize) -> Trivia {
-    let mut trivia = Trivia::default();
-    while *i < end {
-        let c = at(*i);
-        if is_line_terminator(c) || c.is_whitespace() || c == '\u{feff}' {
-            trivia.line_break |= is_line_terminator(c);
-            *i += 1;
-        } else if c == '/' && at(*i + 1) == '/' {
-            while *i < end && !is_line_terminator(at(*i)) {
-                *i += 1;
-            }
-        } else if c == '/' && at(*i + 1) == '*' {
-            *i += 2;
-            while *i < end && !(at(*i) == '*' && at(*i + 1) == '/') {
-                trivia.line_break |= is_line_terminator(at(*i));
-                *i += 1;
-            }
-            if *i == end {
-                trivia.unterminated = true;
-            } else {
-                *i += 2;
-            }
-        } else {
-            break;
-        }
+pub(crate) fn prepare(src: &str, repl: bool) -> Result<Cow<'_, str>, String> {
+    if let Some(message) = lexical_diagnostic(src, repl).or_else(|| shell_command_syntax_diagnostic(src)) {
+        return Err(message);
     }
-    trivia
+    Ok(rewrite_toplevel(src))
 }
 
-fn scan(src: &str) -> Scan {
-    let chars: Vec<(usize, char)> = src.char_indices().collect();
-    let n = chars.len();
-    let at = |i: usize| -> char {
-        if i < n {
-            chars[i].1
-        } else {
-            '\0'
-        }
-    };
-    let pos = |i: usize| -> usize {
-        if i < n {
-            chars[i].0
-        } else {
-            src.len()
-        }
-    };
-
-    let mut edits = Vec::new();
-    let mut stack: Vec<Open> = Vec::new();
-    let mut prev = Prev::None;
-    let mut last_punctuation = None;
-    // Name of a top-level class/function declaration whose body is next.
-    let mut pending_decl = None;
-    let mut incomplete_header = false;
-    let mut after_async = false;
-    let mut unterminated = false;
-    let mut i = 0;
-
-    // Skip a shebang line.
-    if src.starts_with("#!") {
-        while i < n && !is_line_terminator(at(i)) {
-            i += 1;
-        }
-    }
-
-    while i < n {
-        let trivia = skip_trivia(at, n, &mut i);
-        unterminated |= trivia.unterminated;
-        if i == n {
-            break;
-        }
-        let c = at(i);
-
-        // A statement can start here when the previous token ended one.
-        let statement_start = stack.is_empty()
-            && match prev {
-                Prev::None | Prev::Semicolon | Prev::CloseBrace => true,
-                Prev::Value => trivia.line_break,
-                Prev::Keyword | Prev::Operator => false,
-            };
-
-        if c == '\'' || c == '"' {
-            i += 1;
-            while i < n && at(i) != c && !is_line_terminator(at(i)) {
-                if at(i) == '\\' {
-                    i += 1;
-                }
-                i += 1;
-            }
-            i += 1;
-            prev = Prev::Value;
-            continue;
-        }
-
-        if c == '`' {
-            i += 1;
-            i = scan_template(&at, n, i, &mut stack, &mut unterminated);
-            prev = Prev::Value;
-            continue;
-        }
-
-        if c == '/' {
-            let regex_allowed = matches!(prev, Prev::None | Prev::Operator | Prev::Keyword | Prev::Semicolon)
-                || (prev == Prev::CloseBrace && stack.is_empty());
-            if regex_allowed {
-                i += 1;
-                let mut in_class = false;
-                while i < n && !is_line_terminator(at(i)) {
-                    match at(i) {
-                        '\\' => i += 1,
-                        '[' => in_class = true,
-                        ']' => in_class = false,
-                        '/' if !in_class => break,
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                i += 1;
-                while i < n && is_ident_part(at(i)) {
-                    i += 1;
-                }
-                prev = Prev::Value;
-                continue;
-            }
-        }
-
-        if is_ident_start(c) {
-            let start = i;
-            while i < n && is_ident_part(at(i)) {
-                i += 1;
-            }
-            let word = &src[pos(start)..pos(i)];
-            let after_dot = prev == Prev::Operator && last_punctuation == Some('.');
-
-            let declares = (statement_start || after_async) && !after_dot;
-            after_async = false;
-            if declares && matches!(word, "const" | "let" | "class" | "async" | "function") {
-                let mut j = i;
-                let lookahead = skip_trivia(at, n, &mut j);
-                let next = at(j);
-                let name_at = |mut k: usize| {
-                    let from = k;
-                    while k < n && is_ident_part(at(k)) {
-                        k += 1;
-                    }
-                    &src[pos(from)..pos(k)]
-                };
-                match word {
-                    "const" => {
-                        edits.push(Edit { start: pos(start), end: pos(i), text: "var".into() });
-                    }
-                    "let" if is_ident_start(next) || next == '[' || next == '{' => {
-                        edits.push(Edit { start: pos(start), end: pos(i), text: "var".into() });
-                    }
-                    "class" if is_ident_start(next) => {
-                        let name = name_at(j);
-                        if name != "extends" {
-                            edits.push(Edit { start: pos(start), end: pos(start), text: format!("var {name} = ") });
-                            pending_decl = Some(name);
-                        }
-                    }
-                    "async" if !lookahead.line_break && name_at(j) == "function" => {
-                        after_async = true;
-                    }
-                    "function" => {
-                        // function name() {}, function* name() {}
-                        let mut k = j;
-                        if at(k) == '*' {
-                            k += 1;
-                            skip_trivia(at, n, &mut k);
-                        }
-                        if is_ident_start(at(k)) {
-                            let name = name_at(k);
-                            pending_decl = Some(name);
-                            k += name.chars().count();
-                            skip_trivia(at, n, &mut k);
-                        }
-                        incomplete_header = k == n;
-                    }
-                    _ => {}
-                }
-            }
-
-            prev = if !after_dot && EXPRESSION_KEYWORDS.contains(&word) { Prev::Keyword } else { Prev::Value };
-            continue;
-        }
-
-        if c.is_ascii_digit() || (c == '.' && at(i + 1).is_ascii_digit()) {
-            let is_hex = c == '0' && matches!(at(i + 1), 'x' | 'X');
-            i += 1;
-            while i < n && (is_ident_part(at(i)) || at(i) == '.') {
-                // Exponent signs belong to the number: 1e-5
-                if !is_hex && matches!(at(i), 'e' | 'E') && matches!(at(i + 1), '-' | '+') {
-                    i += 1;
-                }
-                i += 1;
-            }
-            prev = Prev::Value;
-            continue;
-        }
-
-        match c {
-            '(' => {
-                stack.push(Open::Paren);
-                prev = Prev::Operator;
-            }
-            '[' => {
-                stack.push(Open::Bracket);
-                prev = Prev::Operator;
-            }
-            '{' => {
-                let declaration = stack.is_empty().then(|| pending_decl.take()).flatten();
-                let opening = match declaration {
-                    Some(name) => Open::DeclBody(name),
-                    None if prev == Prev::Operator
-                        && (matches!(last_punctuation, Some('=' | '(' | '[' | ','))
-                            || (last_punctuation == Some(':') && stack.last() == Some(&Open::Object))) =>
-                    {
-                        Open::Object
-                    }
-                    None => Open::Block,
-                };
-                stack.push(opening);
-                prev = Prev::Operator;
-            }
-            ')' | ']' => {
-                stack.pop();
-                if c == ')' && stack.is_empty() && pending_decl.is_some() {
-                    let mut next = i + 1;
-                    skip_trivia(at, n, &mut next);
-                    incomplete_header = next == n;
-                }
-                prev = Prev::Value;
-            }
-            '}' => match stack.pop() {
-                Some(Open::TemplateExpr) => {
-                    i += 1;
-                    i = scan_template(&at, n, i, &mut stack, &mut unterminated);
-                    prev = Prev::Value;
-                    continue;
-                }
-                Some(Open::DeclBody(name)) => {
-                    // End the statement so the next line cannot be parsed as
-                    // a call on it, then name the declaration as its value.
-                    edits.push(Edit { start: pos(i + 1), end: pos(i + 1), text: format!(";{name};") });
-                    prev = Prev::Semicolon;
-                }
-                Some(Open::Object) => prev = Prev::Value,
-                _ => prev = Prev::CloseBrace,
-            },
-            ';' => prev = Prev::Semicolon,
-            '+' | '-' if at(i + 1) == c => {
-                // `x++` ends a value, `++x` does not; either way the input is
-                // not left waiting for an operand.
-                i += 1;
-                prev = Prev::Value;
-            }
-            _ => prev = Prev::Operator,
-        }
-        last_punctuation = Some(c);
-        i += 1;
-    }
-
-    let dangling_operator = prev == Prev::Operator
-        && stack.is_empty()
-        && matches!(
-            last_punctuation,
-            Some('.' | ',' | '=' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?' | ':' | '!' | '~')
-        );
-    Scan { edits, incomplete: unterminated || incomplete_header || !stack.is_empty() || dangling_operator }
-}
-
-/// Scan the body of a template literal starting just after its opening
-/// backtick (or just after the `}` closing an interpolation). Returns the
-/// index after the closing backtick, or after the `${` that re-enters code.
-fn scan_template(
-    at: &dyn Fn(usize) -> char,
-    n: usize,
-    mut i: usize,
-    stack: &mut Vec<Open<'_>>,
-    unterminated: &mut bool,
-) -> usize {
-    while i < n {
-        match at(i) {
-            '\\' => i += 2,
-            '`' => return i + 1,
-            '$' if at(i + 1) == '{' => {
-                stack.push(Open::TemplateExpr);
-                return i + 2;
-            }
-            _ => i += 1,
-        }
-    }
-    *unterminated = true;
-    i
-}
-
-/// Does this input need more lines before it can be evaluated?
-pub fn is_incomplete(src: &str) -> bool {
-    scan(src).incomplete
-}
-
-/// Find the first lexical conflict in one script before making its bindings
-/// compatible with declarations on later REPL lines or in later files.
-pub fn duplicate_top_level_binding(src: &str) -> Option<(String, usize)> {
-    if !src.contains("let") && !src.contains("const") && !src.contains("class") {
+fn lexical_diagnostic(src: &str, repl: bool) -> Option<String> {
+    let check_bindings = src.contains("let") || src.contains("const") || src.contains("class");
+    let strict = src.contains("use strict");
+    if !check_bindings && !strict {
         return None;
     }
-
     let allocator = Allocator::default();
     let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
     let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
-    if parsed.panicked {
+    let mut errors = parsed.errors;
+    if !parsed.panicked {
+        let analyzed = SemanticBuilder::new().with_check_syntax_error(strict).build(&parsed.program);
+        if check_bindings {
+            if let Some((name, offset)) = duplicate_top_level_binding(&analyzed.semantic) {
+                return Some(crate::errors::format::duplicate_binding_message(src, &name, offset));
+            }
+        }
+        errors.extend(analyzed.errors);
+    }
+    if !strict {
         return None;
     }
-    let semantic = SemanticBuilder::new().build(&parsed.program).semantic;
+    strict_syntax_diagnostic(
+        src,
+        repl,
+        errors.iter().filter_map(|error| {
+            let label = error.labels.as_ref()?.first()?;
+            Some((label.offset(), label.len(), error.message.as_ref()))
+        }),
+    )
+}
+
+fn duplicate_top_level_binding(semantic: &oxc_semantic::Semantic<'_>) -> Option<(String, usize)> {
     let scopes = semantic.scoping();
     scopes
         .get_bindings(scopes.root_scope_id())
@@ -432,7 +74,7 @@ pub fn duplicate_top_level_binding(src: &str) -> Option<(String, usize)> {
 
 /// Script files parse bare use/show statements as JavaScript. Match the
 /// semicolon diagnostic that mongosh emits for these invalid statements.
-pub fn shell_command_syntax_diagnostic(src: &str) -> Option<String> {
+fn shell_command_syntax_diagnostic(src: &str) -> Option<String> {
     if !src.contains("use") && !src.contains("show") {
         return None;
     }
@@ -451,24 +93,15 @@ pub fn shell_command_syntax_diagnostic(src: &str) -> Option<String> {
     })
 }
 
-pub fn strict_syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
-    if !src.contains("use strict") {
-        return None;
-    }
-    let allocator = Allocator::default();
-    let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
-    let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
-    let mut errors = parsed.errors;
-    if !parsed.panicked {
-        errors.extend(SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program).errors);
-    }
+fn strict_syntax_diagnostic<'a>(
+    src: &str,
+    repl: bool,
+    errors: impl Iterator<Item = (usize, usize, &'a str)>,
+) -> Option<String> {
     errors
-        .into_iter()
-        .filter_map(|error| {
-            let label = error.labels.as_ref()?.first()?;
-            let mut offset = label.offset();
-            let labeled = src.get(offset..offset + label.len())?;
-            let text = match error.message.as_ref() {
+        .filter_map(|(mut offset, len, message)| {
+            let labeled = src.get(offset..offset + len)?;
+            let text = match message {
                 "'0'-prefixed octal literals and octal escape sequences are deprecated" | "Invalid escape sequence"
                     if labeled.starts_with(['"', '\'']) =>
                 {
@@ -509,23 +142,6 @@ pub fn strict_syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
                 crate::errors::format::syntax_frame(src, &text, offset)
             }
         })
-}
-
-/// Rewrite top-level lexical declarations to `var` bindings.
-pub fn rewrite_toplevel(src: &str) -> String {
-    let edits = scan(src).edits;
-    if edits.is_empty() {
-        return src.to_string();
-    }
-    let mut out = String::with_capacity(src.len() + 16);
-    let mut cursor = 0;
-    for edit in edits {
-        out.push_str(&src[cursor..edit.start]);
-        out.push_str(&edit.text);
-        cursor = edit.end;
-    }
-    out.push_str(&src[cursor..]);
-    out
 }
 
 #[cfg(test)]

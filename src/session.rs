@@ -9,7 +9,7 @@ use rquickjs::{
 };
 
 use crate::js::{argument, call, callback_value, pick};
-use crate::{engine, engine::msh, errors, help, native};
+use crate::{engine::msh, errors, help, native};
 
 const RETRY_WINDOW: Duration = Duration::from_secs(120);
 
@@ -220,7 +220,7 @@ impl<'js> Transaction<'js> {
                 .and_then(callback_value);
             let result = match result {
                 Ok(result) => match result.as_promise() {
-                    Some(promise) => engine::settle(ctx, promise),
+                    Some(promise) => crate::scheduler::settle(ctx, promise),
                     None => Ok(result),
                 },
                 Err(Error::Exception) => Err(ctx.catch()),

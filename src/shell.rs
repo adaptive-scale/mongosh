@@ -109,7 +109,6 @@ pub fn is_direct_command(source: &str) -> bool {
 
 pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
     let internals = msh(ctx);
-    internals.set("lastSource", source)?;
     let Some((name, args)) = direct_parts(source) else { return Ok(None) };
     let mut values: Vec<&str> = args.split(js_whitespace).filter(|word| !word.is_empty()).collect();
     if args.ends_with(js_whitespace) {
@@ -133,9 +132,9 @@ pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
     };
     global.set("__filename", filename)?;
     global.set("__dirname", dirname)?;
-    let result = msh(ctx)
-        .set("lastSource", source.as_str())
-        .and_then(|()| engine::eval_user(ctx, &source, filename).map_err(|thrown| ctx.throw(thrown)));
+    let previous_source: Value = msh(ctx).get("lastSource")?;
+    let result =
+        engine::evaluate(ctx, engine::Input::File { source: &source, filename }).map_err(|thrown| ctx.throw(thrown));
     // Take the exception off the engine while running cleanup, since a
     // setter invoked during cleanup can throw a different exception.
     let thrown = matches!(result, Err(Error::Exception)).then(|| ctx.catch());
@@ -144,6 +143,7 @@ pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
     if let Some(thrown) = thrown {
         return Err(ctx.throw(thrown));
     }
+    msh(ctx).set("lastSource", previous_source)?;
     result.map(|_| true)
 }
 
@@ -268,7 +268,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
         Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
             let number: Function = ctx.globals().get("Number")?;
             let ms: f64 = number.call((argument(&ctx, &args, 0),))?;
-            native::sleep(&ctx, ms)
+            crate::scheduler::sleep(&ctx, ms)
         })?
         .with_name("sleep")?
         .with_length(1)?,
@@ -404,16 +404,16 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_input, Engine};
+    use crate::engine::{evaluate, Engine, Input};
 
     #[test]
     fn bare_commands_keep_the_shell_binding_after_user_shadowing() {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
-            eval_input(&ctx, "globalThis.use = name => 'custom: ' + name", "<test>").unwrap();
-            let result = eval_input(&ctx, "use('test')", "<test>").unwrap();
+            evaluate(&ctx, Input::Eval("globalThis.use = name => 'custom: ' + name")).unwrap();
+            let result = evaluate(&ctx, Input::Eval("use('test')")).unwrap();
             assert_eq!(result.get::<String>().unwrap(), "custom: test");
-            let error = eval_input(&ctx, "use test;", "<test>").unwrap_err().get::<rquickjs::Object>().unwrap();
+            let error = evaluate(&ctx, Input::Eval("use test;")).unwrap_err().get::<rquickjs::Object>().unwrap();
             assert_eq!(error.get::<_, String>("code").unwrap(), "SHAPI-10004");
         });
     }

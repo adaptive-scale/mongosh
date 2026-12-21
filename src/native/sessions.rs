@@ -83,7 +83,7 @@ pub(crate) fn session_start<'js>(
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let handle = SessionId(state.new_id());
-        state.sessions.insert(handle, session);
+        state.sessions.insert(handle, Some(session));
         handle
     });
     Ok(StartedSession { handle, id })
@@ -118,7 +118,7 @@ pub(crate) fn session_state<'js>(ctx: &Ctx<'js>, handle: SessionId, field: Sessi
     let conv = Conv::new(ctx)?;
     let (cluster_time, operation_time) = STATE.with(|s| {
         let s = s.borrow();
-        match s.sessions.get(&handle) {
+        match s.sessions.get(&handle).and_then(Option::as_ref) {
             Some(session) => {
                 (session.cluster_time().and_then(|ct| bson::to_document(ct).ok()), session.operation_time())
             }

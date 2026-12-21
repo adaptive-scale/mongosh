@@ -54,17 +54,14 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let command = object!(ctx; "aggregate" => name, "pipeline" => pipeline, "cursor" => batch);
     set_defined(&command, "collation", opts.get("collation")?)?;
     set_defined(&command, "comment", opts.get("comment")?)?;
-    let mongo: Object = cursor.get("_mongo")?;
     let database: Object = cursor.get("_database")?;
     let options = Object::new(ctx.clone())?;
-    set_defined(&options, "session", call(&database, "_sessionHandle", ())?)?;
-    set_defined(&options, "readPreference", call(&mongo, "_readPreferenceForReads", ())?)?;
     set_defined(&options, "batchSize", size)?;
     set_defined(&options, "maxTimeMS", opts.get("maxAwaitTimeMS")?)?;
     options.set("tailable", true)?;
     options.set("awaitData", true)?;
     options.set("trackResumeToken", true)?;
-    open_batch(&cursor, database, options, Some(command))
+    open_batch(&cursor, database, options, super::batch::Source::ChangeStream(command.into_value()))
 }
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
@@ -133,7 +130,7 @@ fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
             return Ok(doc);
         }
         let batch: Object = cursor.get("_batch")?;
-        if batch.get::<_, Coerced<bool>>("closed")?.0 {
+        if super::Lifecycle::get(&batch)?.closed() {
             return Ok(doc);
         }
     }
@@ -150,16 +147,15 @@ fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
     let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? else { return Ok(false) };
     // The server can close its cursor in the batch that carries invalidate.
     // Keep that batch readable until the caller consumes its final event.
-    Ok(batch.get::<_, bool>("killed")?
-        || batch.get::<_, bool>("closed")? && call::<usize>(&batch, "buffered", ())? == 0)
+    let state = super::Lifecycle::get(&batch)?;
+    Ok(state.killed() || state.closed() && call::<usize>(&batch, "buffered", ())? == 0)
 }
 
 fn close(This(cursor): This<Object<'_>>) -> Result<()> {
     let batch: Object = call(&cursor, "_cursor", ())?;
     // Explicitly closed change streams cannot be read, even with no live
     // server cursor.
-    batch.set("killed", true)?;
-    call(&batch, "close", ())
+    super::batch::close_cursor(&batch, true)
 }
 
 fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {

@@ -8,13 +8,13 @@
 //! * Int64 comes back as a `Long` object, Int32/Double as plain numbers.
 //! * The shell's BSON wrapper classes expose a `_bsontype` tag.
 
-use mongodb::bson::{oid::ObjectId, spec::BinarySubtype, Bson, Document};
+use mongodb::bson::{oid::ObjectId, Bson, Document};
 use rquickjs::{
     object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, TypedArray, Value,
 };
 
 use crate::{
-    bson_bindings::{constructor, object_id_from_bytes},
+    bson_bindings::{binary, constructor, long, object_id_from_bytes, timestamp},
     engine::msh,
 };
 
@@ -94,27 +94,15 @@ impl<'js> Conv<'js> {
             Bson::Null => Value::new_null(ctx.clone()),
             Bson::Undefined => Value::new_undefined(ctx.clone()),
             Bson::Int32(v) => Value::new_int(ctx.clone(), *v),
-            Bson::Int64(v) => constructor(ctx, "Long")?.construct((*v as i32, (*v >> 32) as i32, false))?,
+            Bson::Int64(v) => long::from_bson(ctx, *v)?,
             Bson::ObjectId(oid) => object_id_from_bytes(ctx, &oid.bytes())?,
             Bson::DateTime(dt) => self.date_ctor.construct((dt.timestamp_millis() as f64,))?,
             Bson::Decimal128(d) => {
                 let bytes = TypedArray::<u8>::new_copy(ctx.clone(), d.bytes())?;
                 constructor(ctx, "Decimal128")?.construct((bytes,))?
             }
-            Bson::Timestamp(ts) => {
-                let parts = Object::new(ctx.clone())?;
-                parts.set("t", f64::from(ts.time))?;
-                parts.set("i", f64::from(ts.increment))?;
-                constructor(ctx, "Timestamp")?.construct((parts,))?
-            }
-            Bson::Binary(bin) => {
-                let bytes = TypedArray::<u8>::new_copy(ctx.clone(), &bin.bytes)?;
-                if bin.subtype == BinarySubtype::Uuid && bin.bytes.len() == 16 {
-                    constructor(ctx, "UUID")?.construct((bytes,))?
-                } else {
-                    constructor(ctx, "Binary")?.construct((bytes, u8::from(bin.subtype)))?
-                }
-            }
+            Bson::Timestamp(ts) => timestamp::from_bson(ctx, *ts)?,
+            Bson::Binary(bin) => binary::from_bson(ctx, bin)?,
             Bson::MinKey => constructor(ctx, "MinKey")?.construct(())?,
             Bson::MaxKey => constructor(ctx, "MaxKey")?.construct(())?,
             Bson::RegularExpression(re) => {
@@ -158,6 +146,15 @@ impl<'js> Conv<'js> {
             }
         })
     }
+}
+
+/// Measure the exact ordered document produced by the wire encoder.
+pub(crate) fn encoded_size(value: &Value<'_>) -> JsResult<usize> {
+    let ctx = value.ctx();
+    let document = Conv::new(ctx)?.to_document(value)?;
+    mongodb::bson::to_vec(&document)
+        .map(|bytes| bytes.len())
+        .map_err(|error| Exception::throw_message(ctx, &error.to_string()))
 }
 
 /// Mirrors the BSON library's check for documents that deserialize to DBRef.

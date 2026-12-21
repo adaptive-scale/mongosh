@@ -1,7 +1,5 @@
 //! Mongo connections and connection-level shell helpers.
 
-use std::collections::HashMap;
-
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -144,18 +142,6 @@ fn write_concern<'js>(ctx: Ctx<'js>, concern: Object<'js>) -> Result<Object<'js>
     Ok(out)
 }
 
-fn query_params(uri: &str) -> HashMap<String, Vec<String>> {
-    let mut params: HashMap<String, Vec<String>> = HashMap::new();
-    if let Some((_, query)) = uri.split_once('?') {
-        for part in query.split('&').filter(|part| !part.is_empty()) {
-            let (name, value) = part.split_once('=').unwrap_or((part, ""));
-            let value = crate::connection_string::percent_decode(&value.replace('+', " "));
-            params.entry(name.to_ascii_lowercase()).or_default().push(value);
-        }
-    }
-    params
-}
-
 fn constructor_mongo<'js>(
     ctx: Ctx<'js>,
     This(receiver): This<Value<'js>>,
@@ -243,10 +229,16 @@ fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
 
 fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
     let ctx = mongo.ctx();
-    let params = query_params(uri);
-    if let Some(mode) = params.get("readpreference").filter(|values| values.len() == 1 && values[0] != "primary") {
-        let preference = object!(ctx; "mode" => mode[0].as_str());
-        if let Some(tags) = params.get("readpreferencetags") {
+    use crate::connection_string::decoded_query_values;
+
+    let modes = decoded_query_values(uri, "readPreference");
+    if let [mode] = modes.as_slice() {
+        if mode == "primary" {
+            return apply_uri_read_concern(mongo, uri);
+        }
+        let preference = object!(ctx; "mode" => mode.as_str());
+        let tags = decoded_query_values(uri, "readPreferenceTags");
+        if !tags.is_empty() {
             let sets = Array::new(ctx.clone())?;
             for (index, tag) in tags.iter().enumerate() {
                 let set = Object::new(ctx.clone())?;
@@ -262,18 +254,24 @@ fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
             }
             preference.set("tagSet", sets)?;
         }
-        if let Some(stale) = params.get("maxstalenessseconds") {
+        let stale = decoded_query_values(uri, "maxStalenessSeconds");
+        if !stale.is_empty() {
             let number: Function = ctx.globals().get("Number")?;
             preference.set("maxStalenessSeconds", number.call::<_, Value>((stale.join(","),))?)?;
         }
         mongo.set("_readPref", preference)?;
     }
-    if let Some(level) = params.get("readconcernlevel") {
-        if level.len() > 1 {
-            mongo.set("_readConcern", object!(ctx; "level" => level.clone()))?;
-        } else if let Some(level) = level.first().filter(|level| !level.is_empty()) {
-            mongo.set("_readConcern", object!(ctx; "level" => level.as_str()))?;
-        }
+    apply_uri_read_concern(mongo, uri)
+}
+
+fn apply_uri_read_concern(mongo: &Object<'_>, uri: &str) -> Result<()> {
+    let ctx = mongo.ctx();
+    let levels = crate::connection_string::decoded_query_values(uri, "readConcernLevel");
+    match levels.as_slice() {
+        [] => {}
+        [level] if level.is_empty() => {}
+        [level] => mongo.set("_readConcern", object!(ctx; "level" => level.as_str()))?,
+        _ => mongo.set("_readConcern", object!(ctx; "level" => levels))?,
     }
     Ok(())
 }
@@ -312,66 +310,16 @@ fn assert_open(This(mongo): This<Object<'_>>) -> Result<()> {
 }
 
 fn read_preference_for_reads<'js>(This(mongo): This<Object<'js>>) -> Result<Value<'js>> {
-    let pref: Value = mongo.get("_readPref")?;
-    if let Some(pref) = pref.as_object() {
-        if pref.get::<_, Option<String>>("mode")?.as_deref() != Some("primary") {
-            return Ok(pref.clone().into_value());
-        }
-    }
-    Ok(Value::new_undefined(mongo.ctx().clone()))
-}
-
-/// Supply a connection-level read concern only when a read has no explicit
-/// concern and the driver is not responsible for a transaction's read concern.
-pub(crate) fn default_read_concern<'js>(
-    mongo: &Object<'js>,
-    command: &Object<'js>,
-    in_transaction: bool,
-) -> Result<Option<Value<'js>>> {
-    if in_transaction || !command.get::<_, Value>("readConcern")?.is_undefined() {
-        return Ok(None);
-    }
-    let concern: Value = mongo.get("_readConcern")?;
-    Ok(truthy(&concern)?.then_some(concern))
+    crate::command::connection_read_preference(&mongo)
 }
 
 fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
     call::<()>(&mongo, "_assertOpen", ())?;
-    let database = argument(ctx, &args, 0);
-    let mut cmd = argument(ctx, &args, 1);
-    let opts = argument(ctx, &args, 2);
-    let options = Object::new(ctx.clone())?;
-    if let Some(opts) = opts.as_object() {
-        if opts.get::<_, Value>("collectionWrite")?.as_bool() == Some(true) {
-            options.set("collectionWrite", true)?;
-        }
-        let session: Value = opts.get("session")?;
-        if !session.is_undefined() {
-            options.set("session", session.clone())?;
-        }
-        let read = opts.get::<_, Coerced<bool>>("read")?.0;
-        let mut pref: Value = opts.get("readPreference")?;
-        if !truthy(&pref)? && read {
-            pref = call(&mongo, "_readPreferenceForReads", ())?;
-        }
-        if truthy(&pref)? {
-            options.set("readPreference", pref)?;
-        }
-        let in_transaction = opts.get::<_, Option<bool>>("inTransaction")?.unwrap_or(!session.is_undefined());
-        if let Some(command) = cmd.as_object().filter(|_| read) {
-            if let Some(concern) = default_read_concern(&mongo, command, in_transaction)? {
-                let extra = object!(ctx; "readConcern" => concern);
-                cmd = assign(ctx, (Object::new(ctx.clone())?, cmd, extra))?.into_value();
-            }
-        }
-    }
-    let database = database
-        .as_string()
-        .ok_or_else(|| rquickjs::Exception::throw_type(ctx, "database name must be a string"))?
-        .to_string()?;
-    let reply = native::run_command(ctx, mongo.get("_clientId")?, &database, &cmd, &options)?;
-    crate::inspect::mark_server(reply, true)
+    let options = argument(ctx, &args, 2);
+    let options = options.as_object().map(crate::command::Options::from_js).transpose()?.unwrap_or_default();
+    let request = crate::command::prepare(&mongo, argument(ctx, &args, 0), argument(ctx, &args, 1), options)?;
+    crate::command::execute(request)
 }
 
 fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

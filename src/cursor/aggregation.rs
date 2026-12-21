@@ -91,27 +91,26 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = cursor.ctx();
     let database: Object = cursor.get("_database")?;
-    let mongo: Object = cursor.get("_mongo")?;
     let opts: Object = cursor.get("_options")?;
     let options = Object::new(ctx.clone())?;
-    set_defined(&options, "session", call(&database, "_sessionHandle", ())?)?;
-    if !call::<bool>(&cursor, "_hasWriteStage", ())? {
-        options.set("retryableRead", true)?;
+    let write_stage = call(&cursor, "_hasWriteStage", ())?;
+    let read_preference = if write_stage {
+        None
+    } else {
         let pref: Value = opts.get("readPreference")?;
-        let pref = if truthy(&pref)? {
-            msh(ctx).get::<_, Function>("normalizeReadPreference")?.call((pref,))?
+        if truthy(&pref)? {
+            Some(msh(ctx).get::<_, Function>("normalizeReadPreference")?.call((pref,))?)
         } else {
-            call(&mongo, "_readPreferenceForReads", ())?
-        };
-        set_defined(&options, "readPreference", pref)?;
-    }
+            None
+        }
+    };
     let size: Value = opts.get("batchSize")?;
     if size.as_number().is_some_and(|size| size > 0.0) {
         options.set("batchSize", size)?;
     }
     set_defined(&options, "comment", opts.get("comment")?)?;
     set_defined(&options, "signal", opts.get("signal")?)?;
-    open_batch(&cursor, database, options, None)
+    open_batch(&cursor, database, options, super::batch::Source::Aggregate { write_stage, read_preference })
 }
 
 fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
@@ -119,11 +118,10 @@ fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let database: Object = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;
     let options = Object::new(ctx.clone())?;
-    set_defined(&options, "session", call(&database, "_sessionHandle", ())?)?;
     for key in ["batchSize", "maxTimeMS", "comment"] {
         set_defined(&options, key, opts.get(key)?)?;
     }
-    open_batch(&cursor, database, options, Some(cursor.get("_commandDoc")?))
+    open_batch(&cursor, database, options, super::batch::Source::Command(cursor.get("_commandDoc")?))
 }
 
 fn add_stage<'js>(This(cursor): This<Object<'js>>, stage: Object<'js>) -> Result<Object<'js>> {
@@ -140,7 +138,8 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let verbosity: Function = msh(ctx).get("explainVerbosity")?;
     let verbosity: Value = verbosity.call((argument(ctx, &args, 0),))?;
     let command = object!(ctx; "explain" => cmd, "verbosity" => verbosity);
-    call(&cursor.get("_database")?, "_run", (command, object!(ctx; "read" => true)))
+    let options = crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() };
+    crate::database::execute(&cursor.get("_database")?, command.into_value(), options, false)
 }
 
 fn projection<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

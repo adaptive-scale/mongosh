@@ -3,6 +3,7 @@
 mod bson_bindings;
 mod cli;
 mod collection;
+mod command;
 mod connection_string;
 mod convert;
 mod cursor;
@@ -20,6 +21,7 @@ mod native;
 mod repl;
 mod replica_set;
 mod runtime_globals;
+mod scheduler;
 mod session;
 mod sharding;
 mod shell;
@@ -27,6 +29,7 @@ mod shell_core;
 mod terminal_color;
 mod timers;
 mod tls;
+mod write_batch;
 
 use std::io::{IsTerminal, Write};
 
@@ -247,17 +250,17 @@ fn run(cli: cli::Cli) -> i32 {
     }
     if !cli.evals.is_empty() || !cli.files.is_empty() {
         code = engine.context().with(|ctx| {
-            if let Err(error) = engine::begin_script(&ctx) {
+            if let Err(error) = scheduler::begin_script(&ctx) {
                 return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
             }
             // Only the result of the last --eval is printed.
             let mut last: Option<Value> = None;
             for script in &cli.evals {
-                match engine::eval_input(&ctx, script, "@(shell eval)") {
+                match engine::evaluate(&ctx, engine::Input::Eval(script)) {
                     Ok(value) => last = Some(value),
                     Err(thrown) => return fail(&ctx, thrown, json.is_some()),
                 }
-                while ctx.execute_pending_job() {}
+                crate::scheduler::drain_jobs(&ctx);
             }
             if let Some(value) = last {
                 if let Err(thrown) = print_result(&ctx, value) {
@@ -269,7 +272,7 @@ fn run(cli: cli::Cli) -> i32 {
                     return fail(&ctx, engine::thrown_value(&ctx, error), json.is_some());
                 }
             }
-            if let Err(error) = engine::finish_script(&ctx) {
+            if let Err(error) = scheduler::finish_script(&ctx) {
                 if json.is_some() {
                     return fail(&ctx, error.thrown, true);
                 }

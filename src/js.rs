@@ -146,20 +146,42 @@ pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object
     Ok(output)
 }
 
-/// Keep synchronous results synchronous. Assimilate a custom thenable on the
-/// job queue using the method obtained by the first property read.
+/// Complete a top-level input using mongosh's thenable probe. A throwing
+/// probe leaves the value available to the formatter.
+pub(crate) fn completion_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
+    resolve_thenable(value, false)
+}
+
+/// Callback results stay synchronous unless a callable then was found. Keep
+/// the first getter result when handing a custom thenable to the job queue.
 pub(crate) fn callback_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
-    if value.is_promise() {
+    resolve_thenable(value, true)
+}
+
+fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>> {
+    if callback && value.is_promise() {
         return Ok(value);
     }
     let Some(object) = value.as_object() else { return Ok(value) };
-    let Some(then) = object.get::<_, Value>("then")?.into_function() else { return Ok(value) };
     let ctx = value.ctx().clone();
-    let function: Object = ctx.globals().get("Function")?;
-    let prototype: Object = function.get("prototype")?;
-    let bind: Function = prototype.get("bind")?;
-    let bound: Function = bind.call((This(then), value))?;
-    let thenable = object!(&ctx; "then" => bound);
+    let then = match object.get::<_, Value>("then") {
+        Ok(then) => then.into_function(),
+        Err(Error::Exception) if !callback => {
+            let _ = ctx.catch();
+            return Ok(value);
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(then) = then else { return Ok(value) };
+    let thenable = if callback {
+        let function: Object = ctx.globals().get("Function")?;
+        let prototype: Object = function.get("prototype")?;
+        let bind: Function = prototype.get("bind")?;
+        let bound: Function = bind.call((This(then), value))?;
+        object!(&ctx; "then" => bound).into_value()
+    } else {
+        value
+    };
     call(&ctx.globals().get("Promise")?, "resolve", (thenable,))
 }
 

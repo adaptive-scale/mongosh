@@ -1,9 +1,6 @@
 //! Terminal and operating-system operations exposed to shell commands.
 
-use std::{
-    io::Write,
-    time::{Duration, Instant},
-};
+use std::{io::Write, time::Duration};
 
 use rquickjs::{Ctx, Exception, Result as JsResult};
 
@@ -20,23 +17,6 @@ pub fn write_text(text: &str, to_stderr: bool) {
         if out.write_all(text.as_bytes()).is_err() || out.flush().is_err() {
             std::process::exit(0);
         }
-    }
-}
-
-pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
-    let delay = Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0)
-        .map_err(|_| Exception::throw_range(ctx, "Sleep duration is out of range"))?;
-    let start = Instant::now();
-    loop {
-        while ctx.execute_pending_job() {}
-        let next_timer = crate::timers::tick(ctx)?;
-        let remaining = delay.saturating_sub(start.elapsed());
-        if remaining.is_zero() {
-            while ctx.execute_pending_job() {}
-            return Ok(());
-        }
-        let next_wake = next_timer.map_or(remaining, |next| next.min(remaining));
-        sleep_for(ctx, next_wake)?;
     }
 }
 

@@ -1,7 +1,7 @@
 //! BSON binary data, UUIDs, and vector subtypes.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use mongodb::bson::Uuid;
+use mongodb::bson::{spec::BinarySubtype, Binary, Uuid};
 use rquickjs::{
     function::{Rest, This},
     object::Accessor,
@@ -14,11 +14,11 @@ use super::{
 };
 use crate::{engine::msh, shell_core};
 
+mod vector;
+use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
+
 const VECTOR: i32 = 9;
 const UUID_SUBTYPE: i32 = 4;
-const INT8: u8 = 0x03;
-const FLOAT32: u8 = 0x27;
-const PACKED: u8 = 0x10;
 
 fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedArray<'js, u8>> {
     let ctor: Constructor = ctx.globals().get("Uint8Array")?;
@@ -263,81 +263,6 @@ fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js
     }
 }
 
-fn vector_payload(data: &Object<'_>, kind: u8) -> Result<Vec<u8>> {
-    let payload = bytes(&content(data)?);
-    if subtype(data)? != Some(VECTOR) {
-        return Err(bson_error(data.ctx(), "Binary sub_type is not Vector"));
-    }
-    if payload.first().copied() != Some(kind) {
-        let kind = match kind {
-            INT8 => "Int8",
-            FLOAT32 => "Float32",
-            _ => "packed bit",
-        };
-        return Err(bson_error(data.ctx(), format!("Binary datatype field is not {kind}")));
-    }
-    Ok(payload.get(2..).unwrap_or_default().to_vec())
-}
-
-fn vector_array<'js>(binary: Object<'js>, kind: u8) -> Result<Value<'js>> {
-    let ctx = binary.ctx();
-    let data = TypedArray::new(ctx.clone(), vector_payload(&binary, kind)?)?;
-    let ctor = match kind {
-        INT8 => "Int8Array",
-        FLOAT32 => "Float32Array",
-        _ => return Ok(data.into_value()),
-    };
-    let data: Value = data.as_object().get("buffer")?;
-    ctx.globals().get::<_, Constructor>(ctor)?.construct((data,))
-}
-
-fn unpack_bits<'js>(This(binary): This<Object<'js>>) -> Result<TypedArray<'js, i8>> {
-    let ctx = binary.ctx();
-    let data: TypedArray<u8> = call(&binary, "toPackedBits", ())?;
-    let buffer = buffer(&binary)?;
-    let padding = buffer.get::<_, Coerced<i32>>(1)?.0.max(0) as usize;
-    let bits = data
-        .len()
-        .checked_mul(8)
-        .and_then(|length| length.checked_sub(padding))
-        .ok_or_else(|| Exception::throw_range(ctx, "invalid array length"))?;
-    let data = bytes(&data);
-    let values = (0..bits).map(|index| ((data[index >> 3] >> (7 - (index & 7))) & 1) as i8).collect::<Vec<_>>();
-    TypedArray::new(ctx.clone(), values)
-}
-
-fn make_vector<'js>(ctx: &Ctx<'js>, kind: u8, padding: u8, data: Vec<u8>) -> Result<Object<'js>> {
-    let mut vector = Vec::with_capacity(data.len() + 2);
-    vector.extend([kind, padding]);
-    vector.extend(data);
-    constructor(ctx, "Binary")?.construct((TypedArray::new(ctx.clone(), vector)?, VECTOR))
-}
-
-fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Result<Object<'js>> {
-    let input: Object = argument(&ctx, &args, 0).get()?;
-    let padding = if kind == PACKED { argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u8 } else { 0 };
-    let input = as_view(&ctx, &input)?;
-    make_vector(&ctx, kind, padding, bytes(&input))
-}
-
-fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let bits: Object = argument(&ctx, &args, 0).get()?;
-    let length: u32 = bits.get("length")?;
-    let mut packed = vec![0; (length as usize).div_ceil(8)];
-    for index in 0..length {
-        let bit: Value = bits.get(index)?;
-        match bit.as_number() {
-            Some(0.0) => {}
-            Some(1.0) => packed[index as usize >> 3] |= 1 << (7 - (index & 7)),
-            _ => {
-                let value = bit.get::<Coerced<String>>()?.0;
-                return Err(bson_error(&ctx, format!("Invalid bit value at {index}: must be 0 or 1, found {value}")));
-            }
-        }
-    }
-    make_vector(&ctx, PACKED, (packed.len() * 8 - length as usize) as u8, packed)
-}
-
 fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedArray<'js, u8>> {
     let string: Function = ctx.globals().get("String")?;
     let text: rquickjs::String = string.call((input,))?;
@@ -542,4 +467,29 @@ pub fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Result<()
         constructor(&ctx, "UUID")?.construct::<_, Object>((decode(&ctx, argument(&ctx, &args, 0), true)?,))
     })?;
     Ok(())
+}
+pub(crate) fn from_bson<'js>(ctx: &Ctx<'js>, value: &Binary) -> Result<Value<'js>> {
+    let bytes = TypedArray::<u8>::new_copy(ctx.clone(), &value.bytes)?;
+    if value.subtype == BinarySubtype::Uuid && value.bytes.len() == 16 {
+        constructor(ctx, "UUID")?.construct((bytes,))
+    } else {
+        constructor(ctx, "Binary")?.construct((bytes, u8::from(value.subtype)))
+    }
+}
+
+pub(crate) fn to_bson(value: &Object<'_>) -> Result<Binary> {
+    let buffer: Object = value.get("buffer")?;
+    let subtype: i32 = value.get("sub_type")?;
+    let position: Value = value.get("position")?;
+    let mut bytes = uint8_bytes(&buffer).unwrap_or_default();
+    if let Some(position) = position.as_number() {
+        bytes.truncate(position.max(0.0) as usize);
+    }
+    Ok(Binary { subtype: BinarySubtype::from(subtype as u8), bytes })
+}
+
+/// Copy before any JS can detach or resize the underlying buffer.
+pub(crate) fn uint8_bytes(value: &Object<'_>) -> Option<Vec<u8>> {
+    let array = value.as_typed_array::<u8>()?;
+    Some(unsafe { array.as_bytes() }.map(<[u8]>::to_vec).unwrap_or_default())
 }

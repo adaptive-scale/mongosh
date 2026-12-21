@@ -10,9 +10,13 @@ use crate::js::{argument, call, method, nullish, typeof_name};
 use crate::{engine::msh, errors::invalid as invalid_input};
 
 mod aliases;
-mod binary;
-mod long;
+pub(crate) mod binary;
+mod kind;
+pub(crate) mod long;
 mod scalars;
+pub(crate) mod timestamp;
+
+pub(crate) use kind::Kind;
 
 pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
     msh(ctx).get::<_, Object>("bson")?.get(name)
@@ -169,26 +173,12 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     scalars::register(&bson)?;
     let long = long::register_long(&bson)?;
-    long::register_timestamp(&bson, &long)?;
+    timestamp::register(&bson, &long)?;
     let binary = binary::register_binary(&bson)?;
     binary::register_uuid(&bson, &binary)?;
     let classes = Object::new(ctx.clone())?;
-    for name in [
-        "ObjectId",
-        "Long",
-        "Timestamp",
-        "Int32",
-        "Double",
-        "Decimal128",
-        "Binary",
-        "UUID",
-        "MinKey",
-        "MaxKey",
-        "BSONRegExp",
-        "BSONSymbol",
-        "Code",
-        "DBRef",
-    ] {
+    for &kind in Kind::ALL {
+        let name = kind.name();
         classes.set(name, bson.get::<_, Value>(name)?)?;
     }
     internals.set("bsonClasses", classes)?;

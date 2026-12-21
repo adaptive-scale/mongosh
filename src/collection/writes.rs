@@ -10,16 +10,7 @@ pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: V
     let Some(concern) = concern.as_object().filter(|_| !concern.is_function()) else {
         return Ok(Value::new_undefined(ctx.clone()));
     };
-    let out = Object::new(ctx.clone())?;
-    for (wire, alias) in [("w", "w"), ("wtimeout", "wtimeoutMS"), ("j", "journal"), ("fsync", "fsync")] {
-        let mut value: Value = concern.get(alias)?;
-        if crate::js::nullish(&value) && wire != alias {
-            value = concern.get(wire)?;
-        }
-        if !crate::js::nullish(&value) {
-            out.set(wire, value)?;
-        }
-    }
+    let out = crate::command::WriteConcern::Collection.normalize(concern)?;
     Ok(if out.is_empty() { Value::new_undefined(ctx.clone()) } else { out.into_value() })
 }
 
@@ -97,10 +88,7 @@ pub(super) fn check_update(update: &Value<'_>, replacement: bool) -> Result<()> 
 
 pub(super) fn ensure_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = doc.as_object().filter(|_| !doc.is_array() && !doc.is_function()) {
-        if object.get::<_, Value>("_id")?.is_undefined() {
-            let bson: Object = msh(doc.ctx()).get("bson")?;
-            object.set("_id", bson.get::<_, Constructor>("ObjectId")?.construct::<_, Object>(())?)?;
-        }
+        crate::write_batch::assign_id(object, false)?;
     }
     Ok(doc)
 }
