@@ -8,6 +8,12 @@
         return doc._id * 2;
     }).toArray();
     print("async", JSON.stringify(await values));
+    print("thenable", c.find().sort({_id: 1}).map(doc => ({
+        then(resolve) { resolve(doc._id * 3); }
+    })).toArray());
+    const cursor = c.find().sort({_id: 1}).map(async doc => doc._id * 4);
+    print("next and tryNext", await cursor.next(), await cursor.tryNext());
+    print("sync chain", c.find().sort({_id: 1}).map(doc => doc._id * 2).map(n => n + 1).toArray());
 })()
 ###
 (async () => {

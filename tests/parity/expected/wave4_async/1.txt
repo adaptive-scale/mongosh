@@ -1,3 +1,6 @@
 sync [ 2, 4, 6 ]
 async [2,4,6]
+thenable [ 3, 6, 9 ]
+next and tryNext 4 8
+sync chain [ 3, 5, 7 ]
 [exit 0]

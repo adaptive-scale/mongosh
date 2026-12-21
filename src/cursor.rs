@@ -262,8 +262,14 @@ fn warn_if_blocking(This(cursor): This<Object<'_>>) -> Result<()> {
 }
 
 fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<'js>> {
+    let ctx = cursor.ctx().clone();
     if let Some(transform) = cursor.get::<_, Option<Function>>("_transform")? {
-        transform.call((This(cursor), doc))
+        let transformed = callback_value(transform.call((This(cursor), doc))?)?;
+        if let Some(promise) = transformed.as_promise() {
+            crate::engine::settle(&ctx, promise).map_err(|error| ctx.throw(error))
+        } else {
+            Ok(transformed)
+        }
     } else {
         Ok(doc)
     }
