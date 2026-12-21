@@ -512,14 +512,16 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
 }
 
 fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
-    native::write_text("Setting read preference from \"primary\" to \"primaryPreferred\"\n", false);
-    let existing: Option<Object> = mongo.get("_readPref")?;
-    if existing
-        .is_none_or(|pref| pref.get::<_, Option<String>>("mode").is_ok_and(|mode| mode.as_deref() == Some("primary")))
-    {
-        mongo.set("_readPref", object!(mongo.ctx(); "mode" => "primaryPreferred"))?;
+    let deprecated: Function = msh(mongo.ctx()).get("deprecated")?;
+    deprecated.call::<_, ()>((".setSecondaryOk() is deprecated. Use .setReadPref(\"primaryPreferred\") instead",))?;
+    let mode: String = call(&mongo, "getReadPrefMode", ())?;
+    if mode == "primary" {
+        native::write_text("Setting read preference from \"primary\" to \"primaryPreferred\"\n", false);
+        call(&mongo, "setReadPref", ("primaryPreferred",))
+    } else {
+        native::write_text(&format!("Leaving read preference unchanged (is already \"{mode}\")\n"), false);
+        Ok(())
     }
-    Ok(())
 }
 
 fn watch<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

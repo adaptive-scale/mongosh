@@ -357,8 +357,6 @@ fn sync_from<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>
 }
 
 fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
-    let deprecated: Function = msh(receiver.ctx()).get("deprecated")?;
-    deprecated.call::<_, ()>((".setSecondaryOk() is deprecated. Use .setReadPref(\"primaryPreferred\") instead",))?;
     call(&mongo(&receiver)?, "setSecondaryOk", ())
 }
 

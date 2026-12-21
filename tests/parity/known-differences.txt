@@ -88,9 +88,7 @@ wave_collections:1  convertToCapped with no size fails shell validation before t
 wave_collections:2  cursors report open after the server returns CappedPositionLost
 wave_collections:3  createView reports a different argument-type error message
 wave_collections:4  renaming a collection to itself produces a different server error
-wave_connections:1  Mongo.setSecondaryOk omits the warning and leaves the session live
 wave_connections:4  Mongo.close returns undefined, including on repeated calls
-wave_connections:5  Database.setSecondaryOk omits the warning and leaves the session live
 wave_connections:7  unauthorized write errors expose a different command field order
 
 # Wave 4 (mongosh 2.14.4, MongoDB 8.0.32)

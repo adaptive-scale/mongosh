@@ -1,5 +1,6 @@
 const d = db.getSiblingDB("__DB__");
 const mongo = db.getMongo();
+d.c.insertOne({_id: 1});
 const session = mongo.startSession();
 try {
     print("before", mongo.getReadPrefMode(), session.hasEnded());
@@ -9,6 +10,13 @@ try {
         print(session.getDatabase(d.getName()).c.findOne());
     } catch (error) {
         print(error.name, error.message);
+    }
+    const later = mongo.startSession();
+    try {
+        mongo.setSecondaryOk(false);
+        print("later", later.hasEnded(), later.getDatabase(d.getName()).c.findOne());
+    } finally {
+        later.endSession();
     }
 } finally {
     session.endSession();
@@ -106,6 +114,7 @@ try {
 ###
 const d = db.getSiblingDB("__DB__");
 const mongo = db.getMongo();
+d.c.insertOne({_id: 1});
 const session = mongo.startSession();
 try {
     print("before", mongo.getReadPrefMode(), session.hasEnded());
@@ -115,6 +124,13 @@ try {
         print(session.getDatabase(d.getName()).c.findOne());
     } catch (error) {
         print(error.name, error.message);
+    }
+    const later = mongo.startSession();
+    try {
+        d.setSecondaryOk(false);
+        print("later", later.hasEnded(), later.getDatabase(d.getName()).c.findOne());
+    } finally {
+        later.endSession();
     }
 } finally {
     session.endSession();
