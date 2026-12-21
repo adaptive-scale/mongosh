@@ -205,6 +205,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         };
         "getResumeToken"(0) => resume_token;
     }
+    for name in ["batchSize", "maxTimeMS"] {
+        crate::help::attach_help(&proto.get(name)?, "", None, Some("Not available on change streams"))?;
+    }
+    crate::help::attach_help(&proto.get("objsLeftInBatch")?, "", None, None)?;
     let methods = object!(ctx;
         "close" => "Closes the change stream.",
         "getResumeToken" => "Returns the token to resume the stream after the last event received.",

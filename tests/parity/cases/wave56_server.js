@@ -268,7 +268,13 @@ try {
 // changeStream modifiers still expose help even when the modifier call is rejected.
 const stream = db.getSiblingDB("__DB__").c.watch();
 try {
-    print(typeof stream.batchSize.help, typeof stream.maxTimeMS.help);
+    for (const name of ["batchSize", "maxTimeMS"]) {
+        const details = stream[name].help();
+        print(name, details.attr[0].description);
+        try { stream[name](2); }
+        catch (error) { print(error.name, error.message); }
+    }
+    print("batch inspection help", typeof stream.objsLeftInBatch.help);
 } finally {
     void stream.close();
 }

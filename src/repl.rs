@@ -219,6 +219,7 @@ fn run_terminal(engine: &Engine) -> i32 {
     });
     let config = match Config::builder()
         .color_mode(if colors { ColorMode::Forced } else { ColorMode::Disabled })
+        .keyseq_timeout(Some(500))
         .completion_type(CompletionType::List)
         .history_ignore_dups(true)
         .and_then(|b| b.max_history_size(configured_history_length(engine)))

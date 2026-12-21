@@ -1,5 +1,8 @@
 Rustyline 18.0.1 from crates.io. The completion confirmation prompt and pager
 pass Ctrl+C back to the main editing loop so it clears the interrupted input.
+The pager also resumes editing on Escape and sends Enter through normal input
+validation. Space still advances the completion list. The Unix reader preserves
+the terminal interrupt binding when it arrives immediately after Escape.
 
 The Unix reader watches the resize signal pipe while input is idle. The editor
 recalculates the prompt layout and redraws the current input on resize.
@@ -7,7 +10,7 @@ recalculates the prompt layout and redraws the current input on resize.
 
 | Contract | Editor code to review | Shell verification |
 | --- | --- | --- |
-| Ctrl+C leaves completion confirmation and pager modes | `src/lib.rs` | Run `tests/parity/terminal.py --uri <disposable-server-uri>` to cover completion paging and interruption |
+| Completion paging preserves Escape, Enter, and Ctrl+C behavior | `src/lib.rs`, `src/tty/unix.rs` | Run `tests/parity/terminal.py --uri <disposable-server-uri>` to cover completion paging, submission, and recovery |
 | Resize repaints the prompt even while input is idle | `src/tty/unix.rs`, `src/lib.rs` | Run `tests/parity/terminal.py` and check prompt redraw on resize |
 | Unread terminal input survives a readline boundary | Cargo's `buffer-redux` feature and terminal input creation | Run the paste, bracketed paste and line-by-line probes in `tests/parity/terminal.py` |
 

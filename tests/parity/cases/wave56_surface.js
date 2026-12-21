@@ -13,17 +13,23 @@ for (const [label, value] of [
     print(label, value);
 }
 ###
+const previous = config.get("inspectDepth");
+config.set("inspectDepth", 13);
 for (const [label, run] of [
     ["config.get", () => config.get(1)],
     ["config.reset", () => config.reset(false)],
-    ["snippet", () => snippet()]
+    ["config.set", () => config.set(null, 2)],
+    ["missing key", () => config.get()]
 ]) {
     try {
         print(label, typeof run());
     } catch (error) {
-        print(label, error.name, error.code);
+        print(label, error.name, error.message);
     }
 }
+print("unchanged", config.get("inspectDepth"));
+print(config.reset("inspectDepth"), config.get("inspectDepth"));
+void config.set("inspectDepth", previous);
 ###
 print("apply", typeof help.apply);
 print("title", help.help);
@@ -32,3 +38,14 @@ const attributes = help().attr;
 print("attributes", attributes.length, attributes.slice(0, 2).map(attribute => typeof attribute.name));
 const findHelp = db.c.find.help();
 print("find flags", findHelp.returnsPromise, findHelp.apiVersions ?? null);
+###
+try { print("snippet", typeof snippet()); }
+catch (error) { print("snippet", error.name, error.code); }
+###
+for (const [label, documented] of [["print", print], ["connect", connect]]) {
+    const help = documented.help;
+    const details = help();
+    print(label, help.help, details.help, details.attr[0].description, details.docs ?? null);
+    print(help);
+}
+print("shell title", help.help);

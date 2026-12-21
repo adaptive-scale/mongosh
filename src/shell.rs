@@ -208,6 +208,9 @@ fn unimplemented(ctx: &Ctx<'_>, message: String) -> Error {
     errors::raise(ctx, "MongoshUnimplementedError", (message, "COMMON-90002"))
 }
 
+const PRINT_HELP: &str = "Prints the contents of an object to the output";
+const CONNECT_HELP: &str = "Create a new connection and return the Database object. Usage: connect(URI, username [optional], password [optional])";
+
 fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     let attr = Array::new(ctx.clone())?;
     let show_help = concat!(
@@ -225,13 +228,13 @@ fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
         ("exit", "Quit the MongoDB shell with exit/exit()/.exit"),
         ("quit", "Quit the MongoDB shell with quit/quit()"),
         ("Mongo", "Create a new connection and return the Mongo object. Usage: new Mongo(URI, options [optional])"),
-        ("connect", "Create a new connection and return the Database object. Usage: connect(URI, username [optional], password [optional])"),
+        ("connect", CONNECT_HELP),
         ("it", "result of the last line evaluated; use to further iterate"),
         ("version", "Shell version"),
         ("load", "Loads and runs a JavaScript file into the current shell environment"),
         ("passwordPrompt", "Prompts the user for a password"),
         ("sleep", "Sleep for the specified number of milliseconds"),
-        ("print", "Prints the contents of an object to the output"),
+        ("print", PRINT_HELP),
         ("printjson", "Alias for print()"),
         ("convertShardKeyToHashed", "Returns the hashed value for the input using the same hashing function as a hashed index."),
         ("cls", "Clears the screen like console.clear()"),
@@ -247,7 +250,7 @@ fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     spec.set("help", "Shell Help")?;
     spec.set("docs", msh(ctx).get::<_, Object>("docs")?.get::<_, Value>("manual")?)?;
     spec.set("attr", attr)?;
-    help::help_function(spec)
+    help::help_with_metadata(spec)
 }
 
 fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
@@ -284,6 +287,9 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
             .with_name("passwordPrompt")?,
     )?;
     commands.set("connect", Function::new(ctx.clone(), connect)?.with_name("connect")?.with_length(3)?)?;
+    help::attach_help(&commands.get("print")?, "print({ some: \"value\" })", None, Some(PRINT_HELP))?;
+    let docs: String = internals.get::<_, Object>("docs")?.get("manual")?;
+    help::attach_help(&commands.get("connect")?, "", Some(&format!("{docs}/connect")), Some(CONNECT_HELP))?;
     for name in [
         "use",
         "show",

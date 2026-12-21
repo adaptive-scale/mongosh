@@ -43,14 +43,13 @@ trial_surface:12  URL and URLSearchParams are absent
 trial_surface:13  Node web globals are absent
 trial_surface:14  hostname, pwd and cd are exposed in eval mode
 trial_surface:15  console.groupCollapsed and console.dirxml are absent
-trial_surface:19  config.defaults is absent
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_uri:12     the bundled Snappy and Zstandard codecs work where the reference package reports missing optional modules
 
 # Waves 2 and 3
 wave_inspect:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result
 wave_inspect:8  class and bound function string representations differ
-wave_inspect:9  print has a different function name and lacks help
+wave_inspect:9  print has a different function name
 wave_inspect:13  Date.toString omits the parenthesized time-zone name
 wave_inspect:14  JSON.stringify uses different wording for the BigInt TypeError
 wave_bson:6  an unsupported Timestamp method omits its name in the TypeError
@@ -70,13 +69,11 @@ wave4_wire:4        handshake sends stock Rust-driver OS metadata instead of mon
 wave56_bson:9   Timestamp.fromBits accepts a missing high word
 wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
-wave56_surface:3  config argument validation and snippet availability differ
-wave56_surface:4  help is a named function with apply and has no nested title
+wave56_surface:5  snippet() is unavailable
+wave56_surface:4  help is a named function with apply and a different top-level attribute list
 wave56_server:13 convertShardKeyToHashed returns undefined
-wave56_server:16 change-stream modifiers lack help
 wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
-terminal:17     Enter keeps paging after completion navigation, and Escape then Ctrl-C cannot restore the prompt
 
 # Trial audit across waves 1–6
 wave_audit_runtime:1  web and standard global availability differs

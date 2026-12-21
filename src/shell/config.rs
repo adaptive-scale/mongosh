@@ -125,8 +125,15 @@ fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<V
     if key.is_undefined() {
         return Err(shell_error(
             ctx,
-            &format!("Missing required argument at position 0 (ShellConfig.{name})"),
+            &format!("Missing required argument at position 0 (config.{name})"),
             "COMMON-10001",
+        ));
+    }
+    if !key.is_string() {
+        let kind = crate::js::typeof_name(&key);
+        return Err(crate::errors::invalid(
+            ctx,
+            format!("Argument at position 0 must be of type string, got {kind} instead (config.{name})"),
         ));
     }
     Ok(key)
@@ -376,7 +383,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     let object: Object = ctx.globals().get("Object")?;
     let defaults: Object = call(&object, "assign", (Object::new_proto(ctx.clone(), None)?, user(ctx)?))?;
-    internals.prop("defaultUserConfig", Property::from(defaults))?;
+    internals.prop("defaultUserConfig", Property::from(defaults.clone()))?;
     let prototype = Object::new(ctx.clone())?;
 
     prototype.prop(
@@ -401,7 +408,14 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     spec.set("methods", methods)?;
     help::describe_class(ctx.clone(), class.clone().into_inner(), spec)?;
     let constructor = class.into_value().get::<Constructor>()?;
-    internals.set("configObject", constructor.construct::<_, Object>(())?)?;
+    let config_object: Object = constructor.construct(())?;
+    let public_defaults = Object::new(ctx.clone())?;
+    for key in ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor"] {
+        public_defaults.set(key, defaults.get::<_, Value>(key)?)?;
+    }
+    public_defaults.set("disableSchemaSampling", false)?;
+    config_object.set("defaults", public_defaults)?;
+    internals.set("configObject", config_object)?;
 
     let query = Object::new(ctx.clone())?;
     let options = Object::new(ctx.clone())?;

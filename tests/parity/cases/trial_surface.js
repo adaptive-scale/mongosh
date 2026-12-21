@@ -119,4 +119,12 @@ print("a-b-a".replaceAll("a", "x"), [1, 2, 3].at(-1), (2n ** 54n + 1n).toString(
 print("config defaults", typeof config.defaults);
 if (config.defaults) {
   print(typeof config.defaults.inspectDepth, typeof config.defaults.historyLength);
+  print("own", Object.hasOwn(config, "defaults"));
+  print("defaults", JSON.stringify(config.defaults));
+  const previous = config.get("displayBatchSize");
+  config.defaults.displayBatchSize = 41;
+  config.set("displayBatchSize", 31);
+  config.reset("displayBatchSize");
+  print("reset", config.get("displayBatchSize"));
+  void config.set("displayBatchSize", previous);
 }

@@ -328,11 +328,12 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
                 && cmd != Cmd::SelfInsert(1, 'Q')
                 && cmd != Cmd::SelfInsert(1, ' ')
                 && cmd != Cmd::Kill(Movement::BackwardChar(1))
+                && cmd != Cmd::Abort
                 && cmd != Cmd::AcceptLine
                 && cmd != Cmd::Newline
                 && !matches!(cmd, Cmd::AcceptOrInsertLine { .. })
             {
-                cmd = s.next_cmd(input_state, rdr, false, true)?;
+                cmd = s.next_cmd(input_state, rdr, true, true)?;
                 if cmd == Cmd::Interrupt {
                     return Ok(Some(cmd));
                 }
@@ -342,7 +343,11 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
                     pause_row += s.out.get_rows() - 1;
                 }
                 Cmd::AcceptLine | Cmd::Newline | Cmd::AcceptOrInsertLine { .. } => {
-                    pause_row += 1;
+                    // Finish displaying completions and submit the input through
+                    // the main edit loop with its normal validation.
+                    s.out.write_and_flush("\n")?;
+                    s.repaint(RefreshKind::Min)?;
+                    return Ok(Some(cmd));
                 }
                 _ => break,
             }

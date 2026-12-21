@@ -845,6 +845,12 @@ impl RawReader for PosixRawReader {
                 Ok(_) => {
                     // escape sequence
                     key = self.escape_sequence()?;
+                    // A standalone Escape followed quickly by the terminal's
+                    // interrupt key must still interrupt the current input.
+                    let without_alt = E(key.0, key.1 & !M::ALT);
+                    if self.key_map.get(&without_alt) == Some(&Cmd::Interrupt) {
+                        key = without_alt;
+                    }
                 }
                 // Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),

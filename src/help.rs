@@ -66,6 +66,8 @@ pub(crate) fn format_help(value: Object<'_>) -> Result<String> {
     if value.get::<_, Coerced<bool>>("docs")?.0 {
         let Coerced(docs): Coerced<String> = value.get("docs")?;
         lines.push(format!("\n  {} {}", paint("For more information on usage:", "1"), paint(&docs, "1m\x1b[32"),));
+    } else if !lines.is_empty() {
+        lines.push(String::new());
     }
     Ok(lines.join("\n"))
 }
@@ -128,7 +130,7 @@ fn inspect_help_callback(FuncArg(function): FuncArg<Function<'_>>) -> Result<Str
     format_help(spec_for(function)?)
 }
 
-pub(crate) fn help_function(spec: Object<'_>) -> Result<Function<'_>> {
+pub(crate) fn help_function<'js>(spec: Object<'js>) -> Result<Function<'js>> {
     let ctx = spec.ctx();
     let help = Function::new(ctx.clone(), help_callback)?.with_name("help")?;
     let printable = Function::new(ctx.clone(), help_callback)?;
@@ -142,6 +144,37 @@ pub(crate) fn help_function(spec: Object<'_>) -> Result<Function<'_>> {
     help.prop(crate::js::ShellSymbol::ApiType.get(ctx)?, Property::from("Help"))?;
     help.prop(crate::js::ShellSymbol::Inspect.get(ctx)?, Property::from(inspect))?;
     Ok(help)
+}
+
+pub(crate) fn help_with_metadata(spec: Object<'_>) -> Result<Function<'_>> {
+    let help = help_function(spec.clone())?;
+    for key in ["help", "docs", "attr"] {
+        help.prop(key, Property::from(spec.get::<_, Value>(key)?).configurable())?;
+    }
+    Ok(help)
+}
+
+pub(crate) fn attach_help<'js>(
+    function: &Function<'js>,
+    title: &str,
+    docs: Option<&str>,
+    description: Option<&str>,
+) -> Result<()> {
+    let ctx = function.ctx();
+    let attr = Array::new(ctx.clone())?;
+    if let Some(description) = description {
+        let item = Object::new(ctx.clone())?;
+        item.set("name", Value::new_undefined(ctx.clone()))?;
+        item.set("description", description)?;
+        attr.set(0, item)?;
+    }
+    let spec = Object::new(ctx.clone())?;
+    spec.set("help", title)?;
+    if let Some(docs) = docs {
+        spec.set("docs", docs)?;
+    }
+    spec.set("attr", attr)?;
+    function.prop("help", Property::from(help_with_metadata(spec)?).writable().enumerable().configurable())
 }
 
 pub(crate) fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
