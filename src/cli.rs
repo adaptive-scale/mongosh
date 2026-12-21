@@ -111,7 +111,7 @@ pub struct Cli {
     pub api_strict: Option<bool>,
     pub api_deprecation_errors: Option<bool>,
     /// `canonical` or `relaxed` when --json is set.
-    pub json: Option<String>,
+    pub json: Option<JsonMode>,
     pub retry_writes: Option<bool>,
     pub deep_inspect: Option<bool>,
     pub(crate) browser_missing: bool,
@@ -128,77 +128,8 @@ enum Kind {
     OptionalNext,
 }
 
-const OPTIONS: &[(&str, Kind)] = &[
-    ("help", Kind::Flag),
-    ("version", Kind::Flag),
-    ("build-info", Kind::Flag),
-    ("buildInfo", Kind::Flag),
-    ("quiet", Kind::Flag),
-    ("verbose", Kind::Flag),
-    ("browser", Kind::OptionalNext),
-    ("locale", Kind::Value),
-    ("shell", Kind::Flag),
-    ("nodb", Kind::Flag),
-    ("norc", Kind::Flag),
-    ("eval", Kind::Value),
-    ("file", Kind::Value),
-    ("host", Kind::Value),
-    ("port", Kind::Value),
-    ("username", Kind::Value),
-    ("password", Kind::OptionalNext),
-    ("authenticationDatabase", Kind::Value),
-    ("authenticationMechanism", Kind::Value),
-    ("awsIamSessionToken", Kind::Value),
-    ("gssapiServiceName", Kind::Value),
-    ("tls", Kind::Flag),
-    ("tlsCertificateKeyFile", Kind::Value),
-    ("tlsCertificateKeyFilePassword", Kind::Value),
-    ("tlsCAFile", Kind::Value),
-    ("tlsAllowInvalidHostnames", Kind::Flag),
-    ("tlsAllowInvalidCertificates", Kind::Flag),
-    ("tlsCertificateSelector", Kind::Value),
-    ("tlsCRLFile", Kind::Value),
-    ("tlsDisabledProtocols", Kind::Value),
-    ("tlsFIPSMode", Kind::Flag),
-    ("ssl", Kind::Flag),
-    ("sslPEMKeyFile", Kind::Value),
-    ("sslPEMKeyPassword", Kind::Value),
-    ("sslCAFile", Kind::Value),
-    ("sslAllowInvalidHostnames", Kind::Flag),
-    ("sslAllowInvalidCertificates", Kind::Flag),
-    ("sslCertificateSelector", Kind::Value),
-    ("sslCRLFile", Kind::Value),
-    ("sslDisabledProtocols", Kind::Value),
-    ("sslFIPSMode", Kind::Flag),
-    ("apiVersion", Kind::Value),
-    ("apiStrict", Kind::Flag),
-    ("apiDeprecationErrors", Kind::Flag),
-    ("json", Kind::OptionalValue),
-    ("retryWrites", Kind::OptionalValue),
-    ("deep-inspect", Kind::OptionalValue),
-    ("deepInspect", Kind::OptionalValue),
-];
-
-fn lookup(name: &str) -> Option<(&'static str, Kind)> {
-    OPTIONS.iter().find(|(n, _)| *n == name).copied()
-}
-
-/// mongosh's deprecated `--ssl*` spellings and the options that replace them.
-fn deprecated_replacement(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "ssl" => "tls",
-        "sslPEMKeyFile" => "tlsCertificateKeyFile",
-        "sslPEMKeyPassword" => "tlsCertificateKeyFilePassword",
-        "sslCAFile" => "tlsCAFile",
-        "sslAllowInvalidHostnames" => "tlsAllowInvalidHostnames",
-        "sslAllowInvalidCertificates" => "tlsAllowInvalidCertificates",
-        "sslCertificateSelector" => "tlsCertificateSelector",
-        "sslCRLFile" => "tlsCRLFile",
-        "sslDisabledProtocols" => "tlsDisabledProtocols",
-        "sslFIPSMode" => "tlsFIPSMode",
-        _ => return None,
-    })
-}
+mod options;
+use options::{lookup, OptionId};
 
 /// mongosh's argument parser drops one pair of matching outer quotes from
 /// string values, which is what makes `--eval 'db.c.find()'` work from shells
@@ -240,41 +171,28 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             break;
         }
 
-        let (name, inline): (String, Option<String>) = if let Some(rest) = arg.strip_prefix("--") {
-            match rest.split_once('=') {
-                Some((n, v)) => (n.to_string(), Some(v.to_string())),
-                None => (rest.to_string(), None),
-            }
-        } else if arg.starts_with('-') && arg.len() > 1 {
-            let rest = &arg[1..];
-            let (n, v) = match rest.split_once('=') {
-                Some((n, v)) => (n, Some(v.to_string())),
-                None => (rest, None),
-            };
-            let long = match n {
-                "h" => "help",
-                "f" => "file",
-                "u" => "username",
-                "p" => "password",
-                // Single-dash long options (`-eval`) are how go-mongosh 1.x
-                // spelled them; keep accepting them.
-                other if lookup(other).is_some() => other,
-                _ => return Err(format!("Error parsing command line: unrecognized option: {arg}")),
-            };
-            (long.to_string(), v)
-        } else {
-            positionals.push(arg.clone());
-            continue;
+        let (spelling, single_dash) = match arg.strip_prefix("--") {
+            Some(spelling) => (spelling, false),
+            None => match arg.strip_prefix('-') {
+                Some(spelling) if !spelling.is_empty() => (spelling, true),
+                _ => {
+                    positionals.push(arg.clone());
+                    continue;
+                }
+            },
         };
-
-        let Some((mut name, kind)) = lookup(&name) else {
+        let (spelling, inline) = match spelling.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_owned())),
+            None => (spelling, None),
+        };
+        let Some(option) = lookup(spelling, single_dash) else {
             return Err(format!("Error parsing command line: unrecognized option: {arg}"));
         };
-        if let Some(replacement) = deprecated_replacement(name) {
+        let (name, kind) = (option.diagnostic_name(spelling), option.kind);
+        if option.deprecated == Some(spelling) {
             cli.warnings.push(format!(
-                "WARNING: argument --{name} is deprecated and will be removed. Use --{replacement} instead."
+                "WARNING: argument --{spelling} is deprecated and will be removed. Use --{name} instead."
             ));
-            name = replacement;
         }
 
         let value: Option<String> = match kind {
@@ -305,53 +223,53 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
         let text = value.as_deref().map(strip_outer_quotes);
         let flag = |v: &Option<String>| parse_bool(name, v.as_deref().unwrap_or(""));
 
-        match name {
-            "help" => cli.help = flag(&text)?,
-            "version" => cli.version = flag(&text)?,
-            "build-info" | "buildInfo" => cli.build_info = flag(&text)?,
-            "quiet" => {
+        match option.id {
+            OptionId::Help => cli.help = flag(&text)?,
+            OptionId::Version => cli.version = flag(&text)?,
+            OptionId::BuildInfo => cli.build_info = flag(&text)?,
+            OptionId::Quiet => {
                 cli.quiet = flag(&text)?;
                 cli.quiet_explicit = true;
             }
-            "verbose" => cli.verbose = flag(&text)?,
-            "browser" => cli.browser_missing = text.as_deref().is_none_or(str::is_empty),
+            OptionId::Verbose => cli.verbose = flag(&text)?,
+            OptionId::Browser => cli.browser_missing = text.as_deref().is_none_or(str::is_empty),
             // mongosh accepts --locale without changing the JS runtime locale.
-            "locale" => (),
-            "shell" => cli.shell = flag(&text)?,
-            "nodb" => cli.nodb = flag(&text)?,
-            "norc" => cli.norc = flag(&text)?,
-            "eval" => cli.evals.push(text.unwrap_or_default()),
-            "file" => cli.files.push(text.unwrap_or_default()),
-            "host" => cli.host = text,
-            "port" => cli.port = text,
-            "username" => cli.username = text,
-            "password" => match text {
+            OptionId::Locale => (),
+            OptionId::Shell => cli.shell = flag(&text)?,
+            OptionId::Nodb => cli.nodb = flag(&text)?,
+            OptionId::Norc => cli.norc = flag(&text)?,
+            OptionId::Eval => cli.evals.push(text.unwrap_or_default()),
+            OptionId::File => cli.files.push(text.unwrap_or_default()),
+            OptionId::Host => cli.host = text,
+            OptionId::Port => cli.port = text,
+            OptionId::Username => cli.username = text,
+            OptionId::Password => match text {
                 Some(p) => cli.password = Some(p),
                 None => cli.password_prompt = true,
             },
-            "authenticationDatabase" => cli.auth_db = text,
-            "authenticationMechanism" => cli.auth_mechanism = text,
-            "awsIamSessionToken" => cli.aws_session_token = text,
-            "gssapiServiceName" => cli.gssapi_service_name = text,
-            "tls" => cli.tls = flag(&text)?,
-            "tlsCertificateKeyFile" => cli.tls_cert_key_file = text,
-            "tlsCertificateKeyFilePassword" => cli.tls_cert_key_password = text,
-            "tlsCAFile" => cli.tls_ca_file = text,
-            "tlsAllowInvalidHostnames" => cli.tls_allow_invalid_hostnames = flag(&text)?,
-            "tlsAllowInvalidCertificates" => cli.tls_allow_invalid_certificates = flag(&text)?,
-            "tlsCertificateSelector" => cli.tls_certificate_selector = text,
-            "tlsCRLFile" => cli.tls_crl_file = text,
-            "tlsDisabledProtocols" => cli.tls_disabled_protocols = text,
-            "tlsFIPSMode" => cli.tls_fips_mode = flag(&text)?,
-            "apiVersion" => cli.api_version = text.filter(|version| !version.is_empty()),
-            "apiStrict" => cli.api_strict = Some(flag(&text)?),
-            "apiDeprecationErrors" => cli.api_deprecation_errors = Some(flag(&text)?),
-            "json" => {
+            OptionId::AuthenticationDatabase => cli.auth_db = text,
+            OptionId::AuthenticationMechanism => cli.auth_mechanism = text,
+            OptionId::AwsIamSessionToken => cli.aws_session_token = text,
+            OptionId::GssapiServiceName => cli.gssapi_service_name = text,
+            OptionId::Tls => cli.tls = flag(&text)?,
+            OptionId::TlsCertificateKeyFile => cli.tls_cert_key_file = text,
+            OptionId::TlsCertificateKeyFilePassword => cli.tls_cert_key_password = text,
+            OptionId::TlsCAFile => cli.tls_ca_file = text,
+            OptionId::TlsAllowInvalidHostnames => cli.tls_allow_invalid_hostnames = flag(&text)?,
+            OptionId::TlsAllowInvalidCertificates => cli.tls_allow_invalid_certificates = flag(&text)?,
+            OptionId::TlsCertificateSelector => cli.tls_certificate_selector = text,
+            OptionId::TlsCRLFile => cli.tls_crl_file = text,
+            OptionId::TlsDisabledProtocols => cli.tls_disabled_protocols = text,
+            OptionId::TlsFIPSMode => cli.tls_fips_mode = flag(&text)?,
+            OptionId::ApiVersion => cli.api_version = text.filter(|version| !version.is_empty()),
+            OptionId::ApiStrict => cli.api_strict = Some(flag(&text)?),
+            OptionId::ApiDeprecationErrors => cli.api_deprecation_errors = Some(flag(&text)?),
+            OptionId::Json => {
                 let mode = text.unwrap_or_else(|| "canonical".into());
                 cli.json = match mode.as_str() {
                     "false" => None,
-                    "" | "true" | "canonical" => Some("canonical".to_string()),
-                    "relaxed" => Some("relaxed".to_string()),
+                    "" | "true" | "canonical" => Some(JsonMode::Canonical),
+                    "relaxed" => Some(JsonMode::Relaxed),
                     other => {
                         return Err(format!(
                             "Error parsing command line: --json must be 'canonical' or 'relaxed', got '{other}'"
@@ -359,9 +277,8 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
                     }
                 };
             }
-            "retryWrites" => cli.retry_writes = Some(flag(&text)?),
-            "deep-inspect" | "deepInspect" => cli.deep_inspect = Some(flag(&text)?),
-            _ => unreachable!("option table and match arms are kept in sync"),
+            OptionId::RetryWrites => cli.retry_writes = Some(flag(&text)?),
+            OptionId::DeepInspect => cli.deep_inspect = Some(flag(&text)?),
         }
     }
 
@@ -384,7 +301,36 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
     Ok(cli)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JsonMode {
+    Canonical,
+    Relaxed,
+}
+
+impl JsonMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Canonical => "canonical",
+            Self::Relaxed => "relaxed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaunchMode {
+    Batch,
+    Interactive,
+}
+
 impl Cli {
+    pub(crate) fn launch_mode(&self) -> LaunchMode {
+        if self.shell || (self.evals.is_empty() && self.files.is_empty()) {
+            LaunchMode::Interactive
+        } else {
+            LaunchMode::Batch
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<(), String> {
         if self.browser_missing {
             return Err("MongoshUnimplementedError: [COMMON-10001] --browser can only be true or a string".into());
@@ -533,8 +479,8 @@ mod tests {
 
     #[test]
     fn json_modes() {
-        assert_eq!(cli(&["--json"]).json.as_deref(), Some("canonical"));
-        assert_eq!(cli(&["--json=relaxed"]).json.as_deref(), Some("relaxed"));
+        assert_eq!(cli(&["--json"]).json, Some(JsonMode::Canonical));
+        assert_eq!(cli(&["--json=relaxed"]).json, Some(JsonMode::Relaxed));
         assert!(cli(&["--json=false"]).json.is_none());
     }
 

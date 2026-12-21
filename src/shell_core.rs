@@ -250,16 +250,7 @@ fn map_entries<'js>(ctx: Ctx<'js>, map: Object<'js>) -> Result<Array<'js>> {
 }
 
 fn register_config<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
-    let user = Object::new(ctx.clone())?;
-    user.set("displayBatchSize", 20)?;
-    user.set("maxTimeMS", Value::new_null(ctx.clone()))?;
-    user.set("inspectCompact", 3)?;
-    user.set("inspectDepth", 6)?;
-    user.set("historyLength", 1000)?;
-    user.set("showStackTraces", false)?;
-    user.set("redactHistory", "remove")?;
-    user.set("enableTelemetry", false)?;
-    user.set("editor", Value::new_null(ctx.clone()))?;
+    let user = crate::shell::config::default_settings(ctx)?;
     let config = Object::new(ctx.clone())?;
     config.set("interactive", false)?;
     config.set("quiet", false)?;

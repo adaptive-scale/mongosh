@@ -33,8 +33,6 @@ mod write_batch;
 
 use std::io::{IsTerminal, Write};
 
-use rquickjs::Object;
-
 use engine::Engine;
 
 pub fn os_hostname() -> String {
@@ -83,7 +81,7 @@ fn run(cli: cli::Cli) -> i32 {
         eprintln!("{message}");
         return 1;
     }
-    let interactive = cli.shell || (cli.evals.is_empty() && cli.files.is_empty());
+    let interactive = cli.launch_mode() == cli::LaunchMode::Interactive;
     let stdout_tty = std::io::stdout().is_terminal();
     let stdin_tty = std::io::stdin().is_terminal();
     let colors = terminal_color::enabled(stdout_tty);
@@ -158,32 +156,27 @@ fn run(cli: cli::Cli) -> i32 {
         }
     };
 
-    let json = cli.json.clone();
+    let json = cli.json.is_some();
+    let options = shell::config::StartupOptions {
+        interactive,
+        quiet: cli.quiet,
+        colors,
+        tty: stdout_tty,
+        json: cli.json,
+        deep_inspect: cli.deep_inspect,
+        server_api: cli.api_version.as_deref().map(|version| shell::config::ServerApi {
+            version,
+            strict: cli.api_strict.unwrap_or(false),
+            deprecation_errors: cli.api_deprecation_errors.unwrap_or(false),
+        }),
+    };
     let setup = engine.context().with(|ctx| -> Result<(), i32> {
-        let config = Object::new(ctx.clone()).map_err(|_| 1)?;
-        config.set("interactive", interactive).map_err(|_| 1)?;
-        config.set("quiet", cli.quiet).map_err(|_| 1)?;
-        config.set("colors", colors).map_err(|_| 1)?;
-        config.set("isTTY", stdout_tty).map_err(|_| 1)?;
-        if let Some(mode) = &json {
-            config.set("json", mode.as_str()).map_err(|_| 1)?;
-        }
-        if let Some(deep) = cli.deep_inspect {
-            config.set("deepInspect", deep).map_err(|_| 1)?;
-        }
-        if let Some(version) = &cli.api_version {
-            let api = Object::new(ctx.clone()).map_err(|_| 1)?;
-            api.set("version", version.as_str()).map_err(|_| 1)?;
-            api.set("strict", cli.api_strict.unwrap_or(false)).map_err(|_| 1)?;
-            api.set("deprecationErrors", cli.api_deprecation_errors.unwrap_or(false)).map_err(|_| 1)?;
-            config.set("serverApi", api).map_err(|_| 1)?;
-        }
-        if let Err(error) = shell::config::setup(&ctx, config) {
+        if let Err(error) = shell::config::setup(&ctx, options) {
             return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
         }
         if let Some(conn) = &conn {
             if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
-                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), json.is_some()));
+                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), json));
             }
         }
         Ok(())
@@ -203,7 +196,7 @@ fn run(cli: cli::Cli) -> i32 {
         });
     }
     if !cli.evals.is_empty() || !cli.files.is_empty() {
-        code = engine.context().with(|ctx| shell::script::run(&ctx, &cli.evals, &cli.files, json.is_some()));
+        code = engine.context().with(|ctx| shell::script::run(&ctx, &cli.evals, &cli.files, json));
     }
 
     if code == 0 && interactive {

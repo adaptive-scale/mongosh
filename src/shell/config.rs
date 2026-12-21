@@ -11,6 +11,103 @@ use rquickjs::{
 use super::{argument, call, shell_error};
 use crate::{engine::msh, help, js::strict_equal};
 
+#[derive(Clone, Copy)]
+enum Shape {
+    Positive,
+    Nonnegative,
+    Compact,
+    Redaction,
+    NullableInteger,
+    Boolean,
+    Any,
+}
+
+enum DefaultValue {
+    Number(i32),
+    Bool(bool),
+    Text(&'static str),
+    Null,
+}
+
+struct Setting {
+    name: &'static str,
+    default: DefaultValue,
+    shape: Shape,
+}
+
+use DefaultValue::{Bool, Null, Number, Text};
+use Shape::{Any, Boolean, Compact, Nonnegative, NullableInteger, Positive, Redaction};
+
+pub(crate) const HISTORY_DEFAULT: i32 = 1000;
+
+const SETTINGS: &[Setting] = &[
+    Setting { name: "displayBatchSize", default: Number(20), shape: Positive },
+    Setting { name: "maxTimeMS", default: Null, shape: NullableInteger },
+    Setting { name: "inspectCompact", default: Number(3), shape: Compact },
+    Setting { name: "inspectDepth", default: Number(6), shape: Nonnegative },
+    Setting { name: "historyLength", default: Number(HISTORY_DEFAULT), shape: Nonnegative },
+    Setting { name: "showStackTraces", default: Bool(false), shape: Boolean },
+    Setting { name: "redactHistory", default: Text("remove"), shape: Redaction },
+    Setting { name: "enableTelemetry", default: Bool(false), shape: Any },
+    Setting { name: "editor", default: Null, shape: Any },
+];
+
+pub(crate) fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+    let user = Object::new(ctx.clone())?;
+    for setting in SETTINGS {
+        match setting.default {
+            Number(value) => user.set(setting.name, value)?,
+            Bool(value) => user.set(setting.name, value)?,
+            Text(value) => user.set(setting.name, value)?,
+            Null => user.set(setting.name, Value::new_null(ctx.clone()))?,
+        }
+    }
+    Ok(user)
+}
+
+pub(crate) fn history_length(ctx: &Ctx<'_>) -> Result<f64> {
+    Ok(user(ctx)?.get::<_, Value>("historyLength")?.as_number().unwrap_or(f64::from(HISTORY_DEFAULT)))
+}
+
+impl Setting {
+    fn invalid_live(&self, value: &Value<'_>) -> Option<String> {
+        let expected = match self.shape {
+            Positive if !value.as_number().is_some_and(|number| number > 0.0) => "a positive integer",
+            Nonnegative if value.as_number().is_none_or(|number| number < 0.0) => "a positive integer",
+            Compact if !value.is_bool() && value.as_number().is_none_or(|number| number < 0.0) => {
+                "a boolean or a positive integer"
+            }
+            Redaction
+                if !value
+                    .as_string()
+                    .and_then(|value| value.to_string().ok())
+                    .is_some_and(|value| matches!(value.as_str(), "keep" | "remove" | "remove-redact")) =>
+            {
+                "one of 'keep', 'remove', or 'remove-redact'"
+            }
+            _ => return None,
+        };
+        let key = self.name;
+        Some(format!("Cannot set option \"{key}\": {key} must be {expected}"))
+    }
+
+    fn accepts_import(&self, value: &Value<'_>) -> bool {
+        let integer = |minimum| value.as_number().is_some_and(|n| n >= minimum && n.fract() == 0.0);
+        match self.shape {
+            Positive => integer(1.0),
+            Nonnegative => integer(0.0),
+            NullableInteger => value.is_null() || integer(0.0),
+            Compact => value.is_bool() || integer(0.0),
+            Boolean => value.is_bool(),
+            Redaction | Any => false,
+        }
+    }
+}
+
+fn setting(name: &str) -> Option<&'static Setting> {
+    SETTINGS.iter().find(|setting| setting.name == name)
+}
+
 fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")
 }
@@ -57,31 +154,8 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
         let key = input.get::<Coerced<String>>()?.0;
         return Ok(format!("Option \"{key}\" is not available in this environment"));
     }
-    match name.as_deref() {
-        Some("displayBatchSize") if !value.as_number().is_some_and(|number| number > 0.0) => {
-            let key = name.as_deref().unwrap_or_default();
-            return Ok(format!("Cannot set option \"{key}\": {key} must be a positive integer"));
-        }
-        Some("inspectDepth") if value.as_number().is_none_or(|number| number < 0.0) => {
-            return Ok("Cannot set option \"inspectDepth\": inspectDepth must be a positive integer".to_owned());
-        }
-        Some("historyLength") if value.as_number().is_none_or(|number| number < 0.0) => {
-            return Ok("Cannot set option \"historyLength\": historyLength must be a positive integer".to_owned());
-        }
-        Some("inspectCompact") if !value.is_bool() && value.as_number().is_none_or(|number| number < 0.0) => {
-            return Ok("Cannot set option \"inspectCompact\": inspectCompact must be a boolean or a positive integer"
-                .to_owned());
-        }
-        Some("redactHistory") => {
-            let valid = value
-                .as_string()
-                .and_then(|value| value.to_string().ok())
-                .is_some_and(|value| matches!(value.as_str(), "keep" | "remove" | "remove-redact"));
-            if !valid {
-                return Ok("Cannot set option \"redactHistory\": redactHistory must be one of 'keep', 'remove', or 'remove-redact'".to_owned());
-            }
-        }
-        _ => {}
+    if let Some(message) = name.as_deref().and_then(setting).and_then(|setting| setting.invalid_live(&value)) {
+        return Ok(message);
     }
     user.set(key, value)?;
     save_user_config(&ctx)?;
@@ -118,7 +192,7 @@ fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     }
     let json: Object = ctx.globals().get("JSON")?;
     let text: String = call(&json, "stringify", (delta,))?;
-    if let Err(error) = std::fs::write(&path, text) {
+    if let Err(error) = write_config(&path, text.as_bytes()) {
         warn_access(ctx, &path, "open", &error, true)?;
     }
     Ok(())
@@ -160,17 +234,56 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
-// Copy settings whose behavior and value types are shared by both shells.
 fn compatible_setting(key: &str, value: &Value<'_>) -> bool {
-    let nonnegative_int = || value.as_number().is_some_and(|number| number >= 0.0 && number.fract() == 0.0);
-    match key {
-        "displayBatchSize" => nonnegative_int() && value.as_number() != Some(0.0),
-        "inspectDepth" | "historyLength" => nonnegative_int(),
-        "maxTimeMS" => value.is_null() || nonnegative_int(),
-        "inspectCompact" => value.is_bool() || nonnegative_int(),
-        "showStackTraces" => value.is_bool(),
-        _ => false,
+    setting(key).is_some_and(|setting| setting.accepts_import(value))
+}
+
+// Replace a complete snapshot while retaining the existing last-writer-wins policy.
+fn write_config(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::{
+        fs,
+        io::Write,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if metadata.as_ref().is_some_and(|metadata| !metadata.is_file()) {
+        // Preserve the explicitly configured destination for symlinks and special files.
+        return fs::write(path, contents);
     }
+    let permissions = if metadata.is_some() {
+        Some(fs::OpenOptions::new().write(true).open(path)?.metadata()?.permissions())
+    } else {
+        None
+    };
+    let (temporary, mut file) = loop {
+        let index = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_extension(format!("json.{}.{index}.tmp", std::process::id()));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = (|| {
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
 }
 
 fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {
@@ -197,16 +310,36 @@ fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, f
         .call((format!("Warning: Could not access {prefix}: {reason}, {operation} '{path}'"),))
 }
 
-pub fn setup<'js>(ctx: &Ctx<'js>, options: Object<'js>) -> Result<()> {
+pub(crate) struct StartupOptions<'a> {
+    pub interactive: bool,
+    pub quiet: bool,
+    pub colors: bool,
+    pub tty: bool,
+    pub json: Option<crate::cli::JsonMode>,
+    pub deep_inspect: Option<bool>,
+    pub server_api: Option<ServerApi<'a>>,
+}
+
+pub(crate) struct ServerApi<'a> {
+    pub version: &'a str,
+    pub strict: bool,
+    pub deprecation_errors: bool,
+}
+
+pub(crate) fn setup(ctx: &Ctx<'_>, options: StartupOptions<'_>) -> Result<()> {
     let configuration = config(ctx)?;
-    for key in ["interactive", "quiet", "colors", "isTTY", "json", "deepInspect", "serverApi"] {
-        let value: Value = options.get(key)?;
-        if !value.is_undefined() {
-            configuration.set(key, value)?;
-        }
+    configuration.set("interactive", options.interactive)?;
+    configuration.set("quiet", options.quiet)?;
+    configuration.set("colors", options.colors)?;
+    configuration.set("isTTY", options.tty)?;
+    if let Some(json) = options.json {
+        configuration.set("json", json.as_str())?;
     }
-    if configuration.get::<_, Value>("deepInspect")?.is_undefined() {
-        configuration.set("deepInspect", configuration.get::<_, Coerced<bool>>("interactive")?.0)?;
+    configuration.set("deepInspect", options.deep_inspect.unwrap_or(options.interactive))?;
+    if let Some(api) = options.server_api {
+        let api = crate::js::object!(ctx;
+            "version" => api.version, "strict" => api.strict, "deprecationErrors" => api.deprecation_errors);
+        configuration.set("serverApi", api)?;
     }
     load_user_config(ctx)
 }
