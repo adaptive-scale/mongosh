@@ -84,8 +84,17 @@ def interactive(binary, home):
 
 
 def paste(terminal):
-    terminal.send(b"const pasted = {\n  a: 20,\n  b: 22\n}; print(pasted.a + pasted.b)\n")
-    return terminal.read(rb"[\r\n]42[\r\n]")[1]
+    terminal.send(b"const pasted = {\n  a: 20,\n  b: 22\n}; print(pasted.a + pasted.b)\nprint(44)\n")
+    _, completed = terminal.read(rb"[\r\n]42[\r\n]+[ ]*> \r*[^\r\n]*[\r\n]+44[\r\n]+[ ]*> ")
+    if not completed:
+        return False
+    terminal.send(b"print(45)\n")
+    return terminal.read(rb"[\r\n]45[\r\n]+[ ]*> ")[1]
+
+
+def bracketed_paste(terminal):
+    terminal.send(b"\x1b[200~const pasted = {\r\n  a: 20,\r\n  b: 22\r\n}; print(pasted.a + pasted.b)\x1b[201~\r")
+    return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
 
 
 def complete(terminal):
@@ -160,6 +169,7 @@ def main():
         ("interrupt", interrupt),
         ("password masking", password),
         ("line-by-line input", line_by_line),
+        ("bracketed paste", bracketed_paste),
     ]
     known = {}
     for line in (DIRECTORY / "known-differences.txt").read_text().splitlines():

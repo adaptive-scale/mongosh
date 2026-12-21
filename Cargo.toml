@@ -19,7 +19,8 @@ hex = "0.4"
 regex = "1"
 mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "cert-key-password"] }
 rquickjs = { version = "0.14", features = ["properties"] }
-rustyline = "18"
+# Preserve unread terminal input between readline calls on Unix.
+rustyline = { version = "18", features = ["buffer-redux"] }
 tokio = { version = "1", features = ["rt-multi-thread", "signal", "time", "macros", "sync"] }
 futures-util = { version = "0.3", default-features = false }
 rpassword = "7"
