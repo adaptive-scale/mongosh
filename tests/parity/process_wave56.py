@@ -103,8 +103,12 @@ def invalid_filename(binary, home):
 
 
 def timer_rc(binary, home):
-    (home / ".mongoshrc.js").write_text("setTimeout(() => print('TIMER'), 50);\n", encoding="utf-8")
-    return run(binary, home, stdin=b"print('INPUT')\n")
+    (home / ".mongoshrc.js").write_text(
+        "setTimeout(() => print('TIMER'), 50);\n"
+        "setTimeout(() => print('LATE RC'), 500);\n",
+        encoding="utf-8",
+    )
+    return run(binary, home, stdin=b"void setTimeout(() => print('LATE INPUT'), 500); print('INPUT')\n")
 
 
 def broken_pipe(binary, home):
@@ -132,19 +136,48 @@ def broken_pipe(binary, home):
 
 
 def piped_history(binary, home):
-    history = [
-        home / ".mongodb/mongosh/mongosh_repl_history",
-        home / ".mongodb/mongo-sh/repl_history",
-    ]
-    for path in history:
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"// \xff\n")
-    result = run(binary, home, stdin=b"print('INPUT')\n")
-    if b"INPUT\n" not in result.stdout:
-        raise RuntimeError(f"shell did not execute piped input: {result.stdout!r}")
-    rewritten = any(path.exists() and b"\xff" not in path.read_bytes() for path in history)
-    result.stdout = b"rewritten" if rewritten else b"retained"
+    reference = home / ".mongodb/mongosh/mongosh_repl_history"
+    native = home / ".mongodb/mongo-sh/repl_history"
+    reference.parent.mkdir(parents=True)
+    native.parent.mkdir(parents=True)
+    reference.write_bytes(b"newest\nolder\noldest\xff")
+    native.write_bytes(b"#V2\noldest\xff\nolder\nnewest\n")
+    result = run(binary, home, stdin=b"print(JSON.stringify(history())); print('INPUT')\n")
+    expected = b'> ["oldest\xef\xbf\xbd","older"]\nINPUT\n\n> '
+    if outcome(result) != success(expected):
+        return result
+    expected_files = {
+        reference: b"newest\nolder\noldest\xef\xbf\xbd",
+        native: b"#V2\noldest\xef\xbf\xbd\nolder\nnewest\n",
+    }
+    if not any(path.read_bytes() == contents for path, contents in expected_files.items()):
+        raise RuntimeError("piped history did not rewrite invalid UTF-8")
     return result
+
+
+def piped_history_limit(binary, home, limit):
+    reference = home / ".mongodb/mongosh/mongosh_repl_history"
+    native = home / ".mongodb/mongo-sh/repl_history"
+    reference.parent.mkdir(parents=True)
+    reference.write_bytes(b"newest\nolder\noldest")
+    (reference.parent / "config").write_text(f'{{"historyLength":{limit}}}', encoding="utf-8")
+    command = (
+        b"print(JSON.stringify(history())); if (false) db.auth('u', 'PIPE_HISTORY_DUMMY');\n"
+        b"print('INPUT')\n"
+    )
+    first = run(binary, home, stdin=command)
+    persisted = native if native.exists() else reference
+    expected = b""
+    if limit:
+        expected = b"#V2\nolder\nnewest\n" if persisted == native else b"newest\nolder"
+    if persisted.read_bytes() != expected:
+        raise RuntimeError("history was not trimmed, or piped commands were saved")
+    relaunched = run(binary, home, stdin=b"print(JSON.stringify(history()))\n")
+    if persisted.read_bytes() != expected:
+        raise RuntimeError("history changed after relaunch with no new history entries")
+    status = first.returncode or relaunched.returncode
+    return subprocess.CompletedProcess(first.args, status, first.stdout + relaunched.stdout,
+                                       first.stderr + relaunched.stderr)
 
 
 def outcome(result):
@@ -199,12 +232,24 @@ print('DONE');
         ("invalid startup script bytes", lambda home: invalid_script(binary, home, "rc"),
          success(b"caf\xef\xbf\xbd\n> INPUT\n\n> "), None),
         ("startup timer at EOF", lambda home: timer_rc(binary, home),
-         [success(b"> INPUT\n\n> TIMER\n"), success(b"> INPUT\n\n> ")],
-         None),
+         success(b"> INPUT\n\n> TIMER\n"), None),
         ("invalid history bytes in pipe mode", lambda home: piped_history(binary, home),
-         success(b"rewritten"), success(b"retained")),
+         success(b'> ["oldest\xef\xbf\xbd","older"]\nINPUT\n\n> '), None),
+        ("piped history limit, redaction and relaunch", lambda home: piped_history_limit(binary, home, 2),
+         success(b'> ["older"]\n\n> INPUT\n\n> > ["older"]\n\n> '), None),
+        ("zero history limit at pipe startup", lambda home: piped_history_limit(binary, home, 0),
+         success(b'> []\n\n> INPUT\n\n> > []\n\n> '), None),
         ("stdin without final newline", lambda home: run(binary, home, stdin=b"print(42)"),
-         success(b"> 42\n\n"), success(b"> 42\n\n> ")),
+         success(b"> 42\n\n"), None),
+        ("stdin with final newline", lambda home: run(binary, home, stdin=b"print(42)\n"),
+         success(b"> 42\n\n> "), None),
+        ("complete multiline stdin without final newline",
+         lambda home: run(binary, home, stdin=b"print(\n42)"), success(b"> | 42\n\n"), None),
+        ("incomplete multiline stdin", lambda home: run(binary, home, stdin=b"({\n"),
+         success(b"> | "), None),
+        ("piped CRLF, CR and invalid UTF-8", lambda home: run(binary, home,
+         stdin=b"print(1)\r\nprint(2)\rprint('caf\xff')"),
+         success(b"> 1\n\n> 2\n\n> caf\xef\xbf\xbd\n\n"), None),
         ("SIGINT in eval", lambda home: interrupt(binary, home, signal.SIGINT),
          success(stopped), None),
         ("SIGINT in a script file", lambda home: interrupt(binary, home, signal.SIGINT, script_file=True),
@@ -250,10 +295,7 @@ print('DONE');
                 failures += 1
                 results.append({"id": label, "outcome": "unexpected", "topology": topology})
                 continue
-        if isinstance(expected, list) and actual in expected:
-            status = "matched"
-            print(f"PASS {label}: {actual!r} (timer timing varies in mongosh)")
-        elif actual == expected:
+        if actual == expected:
             status = "matched"
             suffix = " (known difference resolved)" if known and not args.strict else ""
             print(f"PASS {label}{suffix}")

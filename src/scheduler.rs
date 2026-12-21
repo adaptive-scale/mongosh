@@ -77,6 +77,19 @@ fn wait(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
     Ok(())
 }
 
+/// Keep the pipe REPL alive briefly at EOF, as the reference does while it
+/// flushes history. A timer or interval cannot extend the shutdown window.
+pub(crate) fn finish_pipe(ctx: &Ctx<'_>) -> JsResult<()> {
+    let cutoff = Instant::now() + Duration::from_millis(50);
+    loop {
+        drain_repl_jobs(ctx)?;
+        let Some(delay) = timers::tick_until(ctx, Some(cutoff))? else {
+            return Ok(());
+        };
+        wait(ctx, delay)?;
+    }
+}
+
 #[derive(Default)]
 struct PendingRejections<'js>(Vec<(Value<'js>, Value<'js>)>);
 

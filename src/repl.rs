@@ -26,8 +26,8 @@ use crate::{
 
 mod history;
 use history::{
-    configured_history_length, import_mongosh_history, is_sensitive, snapshot_history, usable_history_path,
-    warn_history,
+    configured_history_length, import_mongosh_history, is_sensitive, prepare_piped_history, snapshot_history,
+    usable_history_path, warn_history,
 };
 
 /// Prompt shown while a statement continues on the next line.
@@ -202,6 +202,9 @@ pub fn run(engine: &Engine, options: Options) -> i32 {
         eprintln!("mongo-sh: cannot initialize REPL state: {error}");
         return 1;
     }
+    if !options.stdin_tty {
+        prepare_piped_history(engine);
+    }
     startup(engine, &options);
     if options.stdin_tty {
         run_terminal(engine)
@@ -241,7 +244,7 @@ fn run_terminal(engine: &Engine) -> i32 {
         match editor.load_history(path) {
             Ok(()) => {}
             Err(ReadlineError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                if import_mongosh_history(&mut editor, path).is_err() {
+                if import_mongosh_history(editor.history_mut()).and_then(|()| editor.save_history(path)).is_err() {
                     warn_history();
                     history = None;
                 }
@@ -323,37 +326,66 @@ fn run_terminal(engine: &Engine) -> i32 {
 /// result, with a bare newline where a statement has no value -- the same
 /// shape mongosh produces.
 fn run_piped(engine: &Engine) -> i32 {
-    usable_history_path();
-    let stdin = std::io::stdin();
+    let mut stdin = std::io::stdin().lock();
     let mut pending = String::new();
     let mut continuation_lines = 0;
+    let mut line = Vec::new();
+    let mut skip_lf = false;
+    let mut last_terminated = None;
     let mut out = std::io::stdout();
-    let mut run = |input: &str, continuation_lines: usize| {
-        print!("{}{}", prompt(engine), CONTINUATION_PROMPT.repeat(continuation_lines));
-        let _ = out.flush();
-        if !eval_and_print(engine, input) {
-            println!();
-        }
-    };
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if pending.is_empty() {
-            pending = line;
-        } else {
+    while let Ok(Some(line_terminated)) = read_pipe_line(&mut stdin, &mut line, &mut skip_lf) {
+        last_terminated = Some(line_terminated);
+        if !pending.is_empty() {
             pending.push('\n');
-            pending.push_str(&line);
             continuation_lines += 1;
         }
+        pending.push_str(&String::from_utf8_lossy(&line));
         if !shell::is_direct_command(&pending) && lexer::is_incomplete(&pending) {
             continue;
         }
-        let input = std::mem::take(&mut pending);
-        run(&input, std::mem::take(&mut continuation_lines));
+        print!("{}{}", prompt(engine), CONTINUATION_PROMPT.repeat(continuation_lines));
+        let _ = out.flush();
+        if !eval_and_print(engine, &pending) {
+            println!();
+        }
+        pending.clear();
+        continuation_lines = 0;
     }
-    print!("{}", prompt(engine));
-    if !pending.is_empty() {
-        print!("{}", CONTINUATION_PROMPT.repeat(continuation_lines + 1));
+    drop(stdin);
+    if last_terminated.unwrap_or(true) || !pending.is_empty() {
+        print!("{}", prompt(engine));
+        if !pending.is_empty() {
+            print!("{}", CONTINUATION_PROMPT.repeat(continuation_lines + 1));
+        }
     }
-    let _ = std::io::stdout().flush();
+    let _ = out.flush();
+    if last_terminated.is_some() {
+        return engine.context().with(|ctx| match crate::scheduler::finish_pipe(&ctx) {
+            Ok(()) => 0,
+            Err(error) => shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false),
+        });
+    }
     0
+}
+
+/// Read one LF, CRLF or CR-delimited line and report whether it had a delimiter.
+fn read_pipe_line(input: &mut impl BufRead, line: &mut Vec<u8>, skip_lf: &mut bool) -> std::io::Result<Option<bool>> {
+    line.clear();
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok((!line.is_empty()).then_some(false));
+        }
+        let start = usize::from(std::mem::take(skip_lf) && buffer[0] == b'\n');
+        if let Some(end) = buffer[start..].iter().position(|byte| matches!(byte, b'\n' | b'\r')) {
+            let end = start + end;
+            *skip_lf = buffer[end] == b'\r';
+            line.extend_from_slice(&buffer[start..end]);
+            input.consume(end + 1);
+            return Ok(Some(true));
+        }
+        line.extend_from_slice(&buffer[start..]);
+        let consumed = buffer.len();
+        input.consume(consumed);
+    }
 }

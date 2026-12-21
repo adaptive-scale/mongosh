@@ -1,12 +1,12 @@
 //! On-disk REPL history, legacy import, and the shell history view.
 
-use std::path::PathBuf;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use rquickjs::{Array, CatchResultExt};
-use rustyline::{
-    history::{DefaultHistory, History, SearchDirection},
-    Editor,
-};
+use rustyline::history::{DefaultHistory, History};
 
 use crate::{
     engine::{self, Engine},
@@ -54,24 +54,62 @@ pub(super) fn is_sensitive(input: &str) -> bool {
     })
 }
 
-pub(super) fn import_mongosh_history<H: rustyline::Helper>(
-    editor: &mut Editor<H, DefaultHistory>,
-    path: &std::path::Path,
-) -> rustyline::Result<()> {
+pub(super) fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline::Result<()> {
     let Some(dir) = crate::mongosh_state_dir() else { return Ok(()) };
     let source = dir.join("mongosh_repl_history");
     if !source.is_file() {
         return Ok(());
     }
-    let contents = std::fs::read(&source)?;
+    let contents = fs::read(&source)?;
     // Mongosh stores a newest-first plain-text list. Rustyline inserts
     // oldest-first and applies the configured limit as it goes.
     for entry in String::from_utf8_lossy(&contents).lines().rev() {
         if !is_sensitive(entry) {
-            editor.add_history_entry(entry)?;
+            history.add(entry)?;
         }
     }
-    editor.save_history(path)
+    Ok(())
+}
+
+pub(super) fn prepare_piped_history(engine: &Engine) {
+    let Some(path) = usable_history_path() else { return };
+    let mut history = DefaultHistory::new();
+    if read_piped_history(&path, configured_history_length(engine), &mut history).is_err() {
+        warn_history();
+    }
+    snapshot_history(engine, &history);
+}
+
+fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -> rustyline::Result<()> {
+    let contents = match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => Some(fs::read(path)?),
+        Ok(_) => return Err(io::Error::other("history is not a regular file").into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+
+    history.ignore_dups(false)?;
+    history.set_max_len(limit)?;
+    if let Some(contents) = &contents {
+        let mut loaded = DefaultHistory::new();
+        loaded.ignore_dups(false)?;
+        loaded.set_max_len(usize::MAX)?;
+        loaded.read_snapshot(String::from_utf8_lossy(contents).as_bytes())?;
+        for entry in loaded.iter().filter(|entry| !is_sensitive(entry)) {
+            history.add(entry)?;
+        }
+    } else {
+        import_mongosh_history(history)?;
+    }
+
+    let mut normalized = Vec::new();
+    if !history.is_empty() {
+        history.write_snapshot(&mut normalized)?;
+    }
+    if contents.as_deref() != Some(normalized.as_slice()) {
+        crate::state_file::replace(path, &normalized, true)?;
+    }
+    Ok(())
 }
 
 pub(super) fn configured_history_length(engine: &Engine) -> usize {
@@ -90,11 +128,8 @@ pub(super) fn snapshot_history(engine: &Engine, history: &DefaultHistory) {
         let result = (|| {
             let entries = Array::new(ctx.clone())?;
             // The reference excludes the current input, which is the newest entry.
-            for entry in (0..history.len().saturating_sub(1))
-                .filter_map(|index| history.get(index, SearchDirection::Forward).ok().flatten())
-                .filter(|entry| !is_sensitive(&entry.entry))
-            {
-                let line = entry.entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+            for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| !is_sensitive(entry)) {
+                let line = entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
                 entries.set(entries.len(), line)?;
             }
             engine::msh(&ctx).set("replHistory", entries)

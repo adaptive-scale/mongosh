@@ -178,16 +178,21 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
 /// Run the timers due at the start of this tick. Timers scheduled by a
 /// callback wait for the next tick, and a callback can cancel a later timer.
 pub fn tick(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
+    tick_until(ctx, None)
+}
+
+pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Option<Duration>> {
     if crate::runtime_globals::run_next_ticks(ctx)? {
         return Ok(Some(Duration::ZERO));
     }
     let queue = queue(ctx)?;
     let now = Instant::now();
+    let due_by = cutoff.map_or(now, |cutoff| now.min(cutoff));
     let mut due: Vec<_> = queue
         .try_borrow()?
         .pending
         .iter()
-        .filter_map(|(&id, timer)| (timer.deadline <= now).then_some((timer.deadline, id)))
+        .filter_map(|(&id, timer)| (timer.deadline <= due_by).then_some((timer.deadline, id)))
         .collect();
     due.sort_unstable();
     let ran = !due.is_empty();
@@ -213,7 +218,13 @@ pub fn tick(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
     if ran {
         return Ok(Some(Duration::ZERO));
     }
-    let deadline = queue.try_borrow()?.pending.values().map(|timer| timer.deadline).min();
+    let deadline = queue
+        .try_borrow()?
+        .pending
+        .values()
+        .map(|timer| timer.deadline)
+        .filter(|deadline| cutoff.is_none_or(|cutoff| *deadline <= cutoff))
+        .min();
     Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
 }
 

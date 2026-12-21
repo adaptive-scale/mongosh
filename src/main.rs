@@ -26,6 +26,7 @@ mod session;
 mod sharding;
 mod shell;
 mod shell_core;
+mod state_file;
 mod terminal_color;
 mod timers;
 mod tls;

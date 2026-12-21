@@ -199,7 +199,7 @@ fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     }
     let json: Object = ctx.globals().get("JSON")?;
     let text: String = call(&json, "stringify", (delta,))?;
-    if let Err(error) = write_config(&path, text.as_bytes()) {
+    if let Err(error) = crate::state_file::replace(&path, text.as_bytes(), false) {
         warn_access(ctx, &path, "open", &error, true)?;
     }
     Ok(())
@@ -243,54 +243,6 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
 
 fn compatible_setting(key: &str, value: &Value<'_>) -> bool {
     setting(key).is_some_and(|setting| setting.accepts_import(value))
-}
-
-// Replace a complete snapshot while retaining the existing last-writer-wins policy.
-fn write_config(path: &Path, contents: &[u8]) -> io::Result<()> {
-    use std::{
-        fs,
-        io::Write,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    if metadata.as_ref().is_some_and(|metadata| !metadata.is_file()) {
-        // Preserve the explicitly configured destination for symlinks and special files.
-        return fs::write(path, contents);
-    }
-    let permissions = if metadata.is_some() {
-        Some(fs::OpenOptions::new().write(true).open(path)?.metadata()?.permissions())
-    } else {
-        None
-    };
-    let (temporary, mut file) = loop {
-        let index = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let temporary = path.with_extension(format!("json.{}.{index}.tmp", std::process::id()));
-        match fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
-            Ok(file) => break (temporary, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    };
-    let result = (|| {
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
-        }
-        file.write_all(contents)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
 }
 
 fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {
