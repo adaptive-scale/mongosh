@@ -137,10 +137,12 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
         return Ok(true);
     }
     let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? else { return Ok(false) };
-    let Some(reply) = native::cursor_more(ctx, handle)? else {
-        batch.set("handle", Value::new_null(ctx.clone()))?;
-        batch.set("closed", true)?;
-        return Ok(false);
+    let reply = match native::cursor_more(ctx, handle) {
+        Ok(Some(reply)) => reply,
+        result => {
+            call::<()>(&batch, "finish", ())?;
+            return result.map(|_| false);
+        }
     };
     call::<()>(&batch, "accept", (reply,))?;
     Ok(true)

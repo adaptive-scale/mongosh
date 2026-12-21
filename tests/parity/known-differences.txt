@@ -82,7 +82,6 @@ wave_server:3  DBQuery.Option exposes legacy bit flags
 wave_server:7  findOne includes singleBatch on the wire
 wave_server:8  inserts omit txnNumber for retryable writes
 wave_collections:1  convertToCapped with no size fails shell validation before the server sees it
-wave_collections:2  cursors report open after the server returns CappedPositionLost
 wave_collections:3  createView reports a different argument-type error message
 wave_collections:4  renaming a collection to itself produces a different server error
 wave_connections:4  Mongo.close returns undefined, including on repeated calls

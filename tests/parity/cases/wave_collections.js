@@ -14,7 +14,7 @@ d.createCollection("c", {capped: true, size: 4096});
 const row = id => ({_id: id, pad: "x".repeat(200)});
 d.c.insertMany(Array.from({length: 5}, (_, i) => row(i)));
 const cursor = d.c.find().tailable(true);
-print("first", cursor.tryNext()._id);
+print("first", cursor.tryNext()._id, "buffered", cursor.objsLeftInBatch());
 for (let i = 5; i < 40; i++) {
     d.c.insertOne(row(i));
 }
@@ -23,7 +23,7 @@ try {
     for (let i = 0; i < 6; i++) {
         const document = cursor.tryNext();
         if (document === null) break;
-        print("read", document._id);
+        print("read", document._id, "buffered", cursor.objsLeftInBatch());
     }
 } catch (error) {
     print(error.name, error.code, error.codeName);
