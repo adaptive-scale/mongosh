@@ -88,16 +88,8 @@ fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Re
     let batches = build_batches(&ops, ordered)?;
     // On success the driver discards dispatched batches and exposes the
     // current batch, or the current batch of each kind for unordered writes.
-    let remaining: Vec<_> = if ordered {
-        batches.last().into_iter().collect()
-    } else {
-        [Kind::Insert, Kind::Update, Kind::Delete]
-            .into_iter()
-            .filter_map(|kind| batches.iter().rfind(|batch| batch.kind == kind))
-            .collect()
-    };
     let saved = Array::new(ctx.clone())?;
-    for (index, batch) in remaining.into_iter().enumerate() {
+    for (index, batch) in plan::remaining(&batches, ordered).into_iter().enumerate() {
         let operations = batch
             .ops
             .iter()

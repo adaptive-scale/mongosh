@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 
 use mongodb::bson::{doc, Binary, Bson, Document, Regex};
-use rquickjs::{Array, Object, Result, Value};
+use rquickjs::{Array, Coerced, Object, Result, Value};
 
-use super::{aggregate, collection, document, find, sort};
-use crate::convert::Conv;
+use super::{aggregate, call, collection, document, find, sort};
+use crate::{convert::Conv, js::object};
 
 const QUERY_BATCH_SIZE: usize = 128;
 
@@ -20,10 +20,7 @@ fn rows<'js>(source: &Object<'js>, query: Document, projection: Document, order:
     super::call(&cursor, "toArray", ())
 }
 
-pub(super) fn collections<'js>(
-    config: &Object<'js>,
-    database_names: &[&str],
-) -> Result<HashMap<String, Vec<Object<'js>>>> {
+fn collections<'js>(config: &Object<'js>, database_names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
     let mut by_database = HashMap::<_, Vec<_>>::new();
     let source = collection(config, "collections")?;
     for names in database_names.chunks(QUERY_BATCH_SIZE) {
@@ -45,20 +42,20 @@ pub(super) fn collections<'js>(
     Ok(by_database)
 }
 
-pub(super) fn collections_for_database<'js>(config: &Object<'js>, name: &str) -> Result<Array<'js>> {
+fn collections_for_database<'js>(config: &Object<'js>, name: &str) -> Result<Array<'js>> {
     let query = doc! { "_id": database_prefix(name), "$or": [{ "unsplittable": { "$exists": false } }, { "unsplittable": false }] };
     let cursor = find(&collection(config, "collections")?, (document(config.ctx(), query)?,))?;
     super::call(&sort(cursor, doc! { "_id": 1 })?, "toArray", ())
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
-pub(super) enum ChunkKey {
+enum ChunkKey {
     Uuid(Binary),
     Namespace(String),
 }
 
 impl ChunkKey {
-    pub(super) fn for_entry(entry: &Object<'_>, namespace: &str) -> Result<Option<Self>> {
+    fn for_entry(entry: &Object<'_>, namespace: &str) -> Result<Option<Self>> {
         let filter = crate::sharding::chunk_filter(entry, || entry.get("_id"))?;
         let uuid: Value = filter.get("uuid")?;
         if uuid.is_undefined() && !filter.contains_key("uuid")? {
@@ -91,11 +88,7 @@ pub(super) struct Chunks<'js> {
     pub details: Vec<Object<'js>>,
 }
 
-pub(super) fn chunks<'js>(
-    source: &Object<'js>,
-    keys: &[ChunkKey],
-    verbose: bool,
-) -> Result<HashMap<ChunkKey, Chunks<'js>>> {
+fn chunks<'js>(source: &Object<'js>, keys: &[ChunkKey], verbose: bool) -> Result<HashMap<ChunkKey, Chunks<'js>>> {
     let conv = Conv::new(source.ctx())?;
     let mut result = HashMap::<_, Chunks<'js>>::new();
     for field in ["uuid", "ns"] {
@@ -122,7 +115,7 @@ pub(super) fn chunks<'js>(
                 let key: Value = row.get("key")?;
                 if let Some(key) = ChunkKey::decode(field, conv.to_bson_value(&key)?) {
                     let entry = result.entry(key).or_default();
-                    entry.total += row.get::<_, rquickjs::Coerced<f64>>("nChunks")?.0;
+                    entry.total += row.get::<_, Coerced<f64>>("nChunks")?.0;
                     entry.counts.push(row);
                 }
             }
@@ -160,7 +153,7 @@ pub(super) fn chunks<'js>(
     Ok(result)
 }
 
-pub(super) fn tags<'js>(config: &Object<'js>, names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
+fn tags<'js>(config: &Object<'js>, names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
     let mut result = HashMap::<_, Vec<_>>::new();
     let source = collection(config, "tags")?;
     for names in names.chunks(QUERY_BATCH_SIZE) {
@@ -176,6 +169,126 @@ pub(super) fn tags<'js>(config: &Object<'js>, names: &[&str]) -> Result<HashMap<
         }
     }
     Ok(result)
+}
+
+struct Snapshot<'js> {
+    collections: HashMap<String, Vec<Object<'js>>>,
+    keys: HashMap<String, ChunkKey>,
+    chunks: HashMap<ChunkKey, Chunks<'js>>,
+    tags: HashMap<String, Vec<Object<'js>>>,
+}
+
+impl<'js> Snapshot<'js> {
+    fn load(config: &Object<'js>, chunk_source: &Object<'js>, databases: &[&str], verbose: bool) -> Result<Self> {
+        let collections = collections(config, databases)?;
+        let mut keys = HashMap::new();
+        for entry in collections.values().flatten() {
+            let namespace: String = entry.get("_id")?;
+            if let Some(key) = ChunkKey::for_entry(entry, &namespace)? {
+                keys.insert(namespace, key);
+            }
+        }
+        let query_keys = keys.values().cloned().collect::<Vec<_>>();
+        let chunks = chunks(chunk_source, &query_keys, verbose)?;
+        let namespaces = keys.keys().map(String::as_str).collect::<Vec<_>>();
+        let tags = tags(config, &namespaces)?;
+        Ok(Self { collections, keys, chunks, tags })
+    }
+}
+
+/// A real config database can use a batched snapshot. Caller-provided
+/// databases keep their per-collection reads and JavaScript query arguments.
+pub(super) struct Reader<'a, 'js> {
+    config: &'a Object<'js>,
+    chunks: &'a Object<'js>,
+    verbose: bool,
+    snapshot: Option<Snapshot<'js>>,
+}
+
+impl<'a, 'js> Reader<'a, 'js> {
+    pub(super) fn new(
+        config: &'a Object<'js>,
+        chunks: &'a Object<'js>,
+        names: &[&str],
+        verbose: bool,
+        batched: bool,
+    ) -> Result<Self> {
+        let snapshot = batched.then(|| Snapshot::load(config, chunks, names, verbose)).transpose()?;
+        Ok(Self { config, chunks, verbose, snapshot })
+    }
+
+    pub(super) fn for_each_collection(
+        &self,
+        database: &str,
+        mut visit: impl FnMut(&Object<'js>) -> Result<()>,
+    ) -> Result<()> {
+        if let Some(snapshot) = &self.snapshot {
+            for entry in snapshot.collections.get(database).into_iter().flatten() {
+                visit(entry)?;
+            }
+        } else {
+            for entry in collections_for_database(self.config, database)?.iter::<Object>() {
+                visit(&entry?)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn with_details<T>(
+        &self,
+        entry: &Object<'js>,
+        render: impl FnOnce(&Chunks<'js>, &[Object<'js>]) -> Result<T>,
+    ) -> Result<T> {
+        if let Some(snapshot) = &self.snapshot {
+            let namespace: String = entry.get("_id")?;
+            if let Some(key) = snapshot.keys.get(&namespace) {
+                let empty = Chunks::default();
+                let chunks = snapshot.chunks.get(key).unwrap_or(&empty);
+                let tags = snapshot.tags.get(&namespace).map(Vec::as_slice).unwrap_or_default();
+                return render(chunks, tags);
+            }
+        }
+        let (chunks, tags) = read_collection(self.config, self.chunks, entry, self.verbose)?;
+        render(&chunks, &tags)
+    }
+}
+
+fn read_collection<'js>(
+    config: &Object<'js>,
+    chunks: &Object<'js>,
+    entry: &Object<'js>,
+    verbose: bool,
+) -> Result<(Chunks<'js>, Vec<Object<'js>>)> {
+    let ctx = config.ctx();
+    let namespace: Value = entry.get("_id")?;
+    let filter = crate::sharding::chunk_filter(entry, || Ok(namespace.clone()))?;
+    let query = Conv::new(ctx)?.to_document(filter.as_value())?;
+    let counts = aggregate(
+        chunks,
+        vec![
+            doc! { "$match": query },
+            doc! { "$group": { "_id": "$shard", "cnt": { "$sum": 1 } } },
+            doc! { "$project": { "_id": 0, "shard": "$_id", "nChunks": "$cnt" } },
+            doc! { "$sort": { "shard": 1 } },
+        ],
+    )?;
+    let counts = counts.iter::<Object>().collect::<Result<Vec<_>>>()?;
+    let mut total = 0.0;
+    for shard in &counts {
+        total += shard.get::<_, Coerced<f64>>("nChunks")?.0;
+    }
+    let details = if super::show_chunk_details(total, verbose) {
+        let cursor = sort(find(chunks, (filter.clone(),))?, doc! { "min": 1 })?;
+        call::<Array>(&cursor, "toArray", ())?.iter::<Object>().collect::<Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let tag_filter =
+        if filter.get::<_, Value>("uuid")?.is_undefined() { filter } else { object!(ctx; "ns" => namespace) };
+    let tags = collection(config, "tags")?;
+    let cursor = sort(find(&tags, (tag_filter,))?, doc! { "min": 1 })?;
+    let tags = call::<Array>(&cursor, "toArray", ())?.iter::<Object>().collect::<Result<Vec<_>>>()?;
+    Ok((Chunks { counts, total, details }, tags))
 }
 
 #[cfg(test)]

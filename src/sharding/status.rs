@@ -1,7 +1,5 @@
 //! Collect the configuration, balancer, migration, and chunk details for sh.status().
 
-use std::collections::HashMap;
-
 use mongodb::bson::{doc, DateTime, Document};
 use rquickjs::{
     function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol,
@@ -13,7 +11,7 @@ use crate::convert::Conv;
 use crate::js::object;
 
 mod metadata;
-use metadata::{ChunkKey, Chunks};
+use metadata::Chunks;
 
 fn document<'js>(ctx: &Ctx<'js>, doc: Document) -> Result<Value<'js>> {
     Conv::new(ctx)?.document_to_js(&doc)
@@ -313,94 +311,25 @@ fn collection_status<'js>(
     Ok(info)
 }
 
-/// Preserve the original query behavior for metadata whose chunk key cannot be batched.
-fn unbatched_collection_status<'js>(
+fn database_status<'js>(
     config: &Object<'js>,
     chunks: &Object<'js>,
-    entry: &Object<'js>,
     verbose: bool,
-) -> Result<Object<'js>> {
-    let ctx = config.ctx();
-    let info = collection_header(entry)?;
-    let namespace: Value = entry.get("_id")?;
-    let filter = super::chunk_filter(entry, || Ok(namespace.clone()))?;
-    let query = Conv::new(ctx)?.to_document(filter.as_value())?;
-    let counts = aggregate(
-        chunks,
-        vec![
-            doc! { "$match": query },
-            doc! { "$group": { "_id": "$shard", "cnt": { "$sum": 1 } } },
-            doc! { "$project": { "_id": 0, "shard": "$_id", "nChunks": "$cnt" } },
-            doc! { "$sort": { "shard": 1 } },
-        ],
-    )?;
-    let counts = counts.iter::<Object>().collect::<Result<Vec<_>>>()?;
-    let mut total = 0.0;
-    for shard in &counts {
-        total += shard.get::<_, Coerced<f64>>("nChunks")?.0;
-    }
-    let details = if show_chunk_details(total, verbose) {
-        let cursor = sort(find(chunks, (filter.clone(),))?, doc! { "min": 1 })?;
-        call::<Array>(&cursor, "toArray", ())?.iter::<Object>().collect::<Result<Vec<_>>>()?
-    } else {
-        Vec::new()
-    };
-    let tag_filter =
-        if filter.get::<_, Value>("uuid")?.is_undefined() { filter } else { object!(ctx; "ns" => namespace) };
-    let tags = collection(config, "tags")?;
-    let cursor = sort(find(&tags, (tag_filter,))?, doc! { "min": 1 })?;
-    let tags = call::<Array>(&cursor, "toArray", ())?.iter::<Object>().collect::<Result<Vec<_>>>()?;
-    collection_status(info, &Chunks { counts, total, details }, &tags, verbose)
-}
-
-fn database_status<'js>(config: &Object<'js>, chunks: &Object<'js>, verbose: bool) -> Result<Array<'js>> {
+    batch_metadata: bool,
+) -> Result<Array<'js>> {
     let ctx = config.ctx();
     let databases = new_database_list(config)?;
     let names = databases.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>();
-    let collections_by_db = metadata::collections(config, &names)?;
-    let mut keys = HashMap::new();
-    for entry in collections_by_db.values().flatten() {
-        let namespace: String = entry.get("_id")?;
-        if let Some(key) = ChunkKey::for_entry(entry, &namespace)? {
-            keys.insert(namespace, key);
-        }
-    }
-    let batched_keys = keys.values().cloned().collect::<Vec<_>>();
-    let chunks_by_key = metadata::chunks(chunks, &batched_keys, verbose)?;
-    let namespaces = keys.keys().map(String::as_str).collect::<Vec<_>>();
-    let tags_by_name = metadata::tags(config, &namespaces)?;
-
+    let reader = metadata::Reader::new(config, chunks, &names, verbose, batch_metadata)?;
     let result = Array::new(ctx.clone())?;
-    let empty = Chunks::default();
     for (index, (name, database)) in databases.into_iter().enumerate() {
         let collections = Object::new(ctx.clone())?;
-        for entry in collections_by_db.get(&name).into_iter().flatten() {
-            let namespace: String = entry.get("_id")?;
-            let info = if let Some(key) = keys.get(&namespace) {
-                let chunks = chunks_by_key.get(key).unwrap_or(&empty);
-                let tags = tags_by_name.get(&namespace).map(Vec::as_slice).unwrap_or_default();
-                collection_status(collection_header(entry)?, chunks, tags, verbose)?
-            } else {
-                unbatched_collection_status(config, chunks, entry, verbose)?
-            };
-            collections.prop(namespace, Property::from(info).writable().enumerable().configurable())?;
-        }
-        result.set(index, object!(ctx; "database" => database, "collections" => collections))?;
-    }
-    Ok(result)
-}
-
-fn unbatched_database_status<'js>(config: &Object<'js>, chunks: &Object<'js>, verbose: bool) -> Result<Array<'js>> {
-    let ctx = config.ctx();
-    let result = Array::new(ctx.clone())?;
-    for (index, (name, database)) in new_database_list(config)?.into_iter().enumerate() {
-        let collections = Object::new(ctx.clone())?;
-        for entry in metadata::collections_for_database(config, &name)?.iter::<Object>() {
-            let entry = entry?;
-            let name = Atom::from_value(ctx.clone(), &entry.get::<_, Value>("_id")?)?;
-            let info = unbatched_collection_status(config, chunks, &entry, verbose)?;
-            collections.prop(name, Property::from(info).writable().enumerable().configurable())?;
-        }
+        reader.for_each_collection(&name, |entry| {
+            let namespace = Atom::from_value(ctx.clone(), &entry.get::<_, Value>("_id")?)?;
+            let header = collection_header(entry)?;
+            let info = reader.with_details(entry, |chunks, tags| collection_status(header, chunks, tags, verbose))?;
+            collections.prop(namespace, Property::from(info).writable().enumerable().configurable())
+        })?;
         result.set(index, object!(ctx; "database" => database, "collections" => collections))?;
     }
     Ok(result)
@@ -432,13 +361,7 @@ pub fn printable_status(config: Object<'_>, verbose: bool, batch_metadata: bool)
     };
     result.set("shardedDataDistribution", distribution)?;
 
-    let databases = if batch_metadata {
-        database_status(&config, &chunks, verbose)?
-    } else {
-        // The second sh.status() argument can supply custom collection methods.
-        unbatched_database_status(&config, &chunks, verbose)?
-    };
-    result.set("databases", databases)?;
+    result.set("databases", database_status(&config, &chunks, verbose, batch_metadata)?)?;
     version.remove("currentVersion")?;
     Ok(result)
 }

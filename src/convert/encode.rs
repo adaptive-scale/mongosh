@@ -2,9 +2,7 @@
 
 use std::collections::HashSet;
 
-use mongodb::bson::{
-    oid::ObjectId, spec::BinarySubtype, Binary, Bson, DateTime, Decimal128, Document, JavaScriptCodeWithScope, Regex,
-};
+use mongodb::bson::{spec::BinarySubtype, Binary, Bson, DateTime, Document, JavaScriptCodeWithScope, Regex};
 use rquickjs::{
     function::This, Array, Atom, Error, Exception, Function, Object, Result as JsResult, String as JsString, Type,
     Value,
@@ -12,7 +10,13 @@ use rquickjs::{
 
 use super::Conv;
 use crate::{
-    bson_bindings::{binary, binary::uint8_bytes, bson_error, long, timestamp, Kind},
+    bson_bindings::{
+        binary,
+        binary::uint8_bytes,
+        bson_error, long,
+        scalars::{decimal, number, object_id},
+        timestamp, Kind,
+    },
     js::instance_of,
 };
 
@@ -219,30 +223,12 @@ impl<'a, 'js> Encoder<'a, 'js> {
     fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str, depth: usize) -> JsResult<Option<Bson>> {
         let Some(kind) = Kind::from_tag(tag) else { return Ok(None) };
         Ok(Some(match kind {
-            Kind::ObjectId => {
-                let buffer: Object = obj.get("buffer")?;
-                match uint8_bytes(&buffer).and_then(|b| <[u8; 12]>::try_from(b).ok()) {
-                    Some(raw) => Bson::ObjectId(ObjectId::from_bytes(raw)),
-                    None => return self.bson_error("invalid ObjectId"),
-                }
-            }
+            Kind::ObjectId => Bson::ObjectId(object_id::to_bson(obj)?),
             Kind::Long => Bson::Int64(long::to_bson(obj)?),
             Kind::Timestamp => Bson::Timestamp(timestamp::to_bson(obj)?),
-            Kind::Int32 => {
-                let v: f64 = obj.get("value")?;
-                Bson::Int32(v as i32)
-            }
-            Kind::Double => {
-                let v: f64 = obj.get("value")?;
-                Bson::Double(v)
-            }
-            Kind::Decimal128 => {
-                let bytes: Object = obj.get("bytes")?;
-                match uint8_bytes(&bytes).and_then(|b| <[u8; 16]>::try_from(b).ok()) {
-                    Some(raw) => Bson::Decimal128(Decimal128::from_bytes(raw)),
-                    None => return self.bson_error("invalid Decimal128"),
-                }
-            }
+            Kind::Int32 => Bson::Int32(number::value::<f64>(obj)? as i32),
+            Kind::Double => Bson::Double(number::value(obj)?),
+            Kind::Decimal128 => Bson::Decimal128(decimal::to_bson(obj)?),
             Kind::Binary | Kind::UUID => Bson::Binary(binary::to_bson(obj)?),
             Kind::MinKey => Bson::MinKey,
             Kind::MaxKey => Bson::MaxKey,

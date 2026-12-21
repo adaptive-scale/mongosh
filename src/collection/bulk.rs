@@ -1,12 +1,12 @@
-use std::collections::HashSet;
-
 use rquickjs::object::Accessor;
 
 use super::*;
 
-use crate::{convert::Conv, write_batch};
-// Leave room for the command envelope in the server's BSON document limit.
-const MAX_BATCH_BYTES: usize = write_batch::MAX_BSON_BYTES - 16 * 1024;
+mod plan;
+mod reply;
+
+use plan::build_batches;
+use reply::Outcome;
 const EMPTY_BATCH_ERROR: &str = "Invalid BulkOperation, Batch cannot be empty";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,132 +64,6 @@ impl<'js> Operation<'js> {
     }
 }
 
-struct Batch<'a, 'js> {
-    kind: Kind,
-    ops: Vec<&'a Operation<'js>>,
-    bytes: usize,
-}
-
-impl<'a, 'js> Batch<'a, 'js> {
-    fn new(kind: Kind) -> Self {
-        Self { kind, ops: Vec::new(), bytes: 0 }
-    }
-
-    fn can_fit(&self, kind: Kind, bytes: usize) -> bool {
-        self.kind == kind && write_batch::fits(self.ops.len(), self.bytes, bytes, MAX_BATCH_BYTES)
-    }
-    fn operation(&self, index: usize, ctx: &Ctx<'_>) -> Result<&'a Operation<'js>> {
-        self.ops
-            .get(index)
-            .copied()
-            .ok_or_else(|| Exception::throw_type(ctx, "cannot read property 'index' of undefined"))
-    }
-
-    fn upsert_key(&self, index: usize, ctx: &Ctx<'_>) -> Result<u32> {
-        self.operation(index, ctx)?;
-        // mongosh offsets the batch-local index by the first operation's
-        // original position, even when unordered writes group by command.
-        Ok((self.ops[0].index + index) as u32)
-    }
-}
-
-fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -> Result<Vec<Batch<'a, 'js>>> {
-    let mut batches: Vec<Batch<'a, 'js>> = Vec::new();
-    let mut open: [Option<Batch<'a, 'js>>; 3] = Default::default();
-    let sizing = match ops {
-        [first, _, ..] => Some(Conv::new(first.payload.ctx())?),
-        _ => None,
-    };
-    for op in ops {
-        // Keep the sizing visit separate from execution. Hooks and getters can
-        // supply a different document when the command is sent.
-        let size = if let Some(sizing) = &sizing {
-            let payload = if op.kind == Kind::Insert {
-                op.payload.clone()
-            } else {
-                object!(op.payload.ctx(); "d" => op.payload.clone()).into_value()
-            };
-            sizing.measure_bulk_document(&payload)?
-        } else {
-            0
-        };
-        let batch = if ordered {
-            if !batches.last().is_some_and(|batch| batch.can_fit(op.kind, size)) {
-                batches.push(Batch::new(op.kind));
-            }
-            batches.last_mut().expect("a batch was selected")
-        } else {
-            let slot = &mut open[op.kind.index()];
-            if slot.as_ref().is_some_and(|batch| !batch.can_fit(op.kind, size)) {
-                batches.extend(slot.take());
-            }
-            slot.get_or_insert_with(|| Batch::new(op.kind))
-        };
-        batch.ops.push(op);
-        batch.bytes += size;
-    }
-    // Full batches have already been queued. Flush the remaining unordered
-    // batches in insert, update, delete order.
-    batches.extend(open.into_iter().flatten());
-    Ok(batches)
-}
-
-struct Counts<'js> {
-    inserted: f64,
-    matched: f64,
-    modified: f64,
-    deleted: f64,
-    upserted: usize,
-    inserted_ids: Object<'js>,
-    upserted_ids: Object<'js>,
-}
-
-impl<'js> Counts<'js> {
-    fn new(ctx: &Ctx<'js>) -> Result<Self> {
-        Ok(Self {
-            inserted: 0.0,
-            matched: 0.0,
-            modified: 0.0,
-            deleted: 0.0,
-            upserted: 0,
-            inserted_ids: Object::new(ctx.clone())?,
-            upserted_ids: Object::new(ctx.clone())?,
-        })
-    }
-
-    fn record(&mut self, batch: &Batch<'_, 'js>, reply: &Object<'js>) -> Result<()> {
-        let n = to_number(reply.get("n")?)?;
-        match batch.kind {
-            Kind::Insert => self.inserted += n,
-            Kind::Delete => self.deleted += n,
-            Kind::Update => {
-                let upserted: Value = reply.get("upserted")?;
-                let count = if let Some(upserted) = upserted.as_array() {
-                    for entry in upserted.iter::<Object>() {
-                        let entry = entry?;
-                        let index: usize = entry.get("index")?;
-                        self.upserted_ids.set(batch.upsert_key(index, reply.ctx())?, entry.get::<_, Value>("_id")?)?;
-                    }
-                    upserted.len()
-                } else {
-                    0
-                };
-                self.upserted += count;
-                self.matched += n - count as f64;
-                self.modified += to_number(reply.get("nModified")?)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn into_object(self) -> Result<Object<'js>> {
-        let ctx = self.inserted_ids.ctx().clone();
-        Ok(object!(&ctx; "insertedCount" => self.inserted, "matchedCount" => self.matched,
-            "modifiedCount" => self.modified, "deletedCount" => self.deleted, "upsertedCount" => self.upserted,
-            "insertedIds" => self.inserted_ids, "upsertedIds" => self.upserted_ids))
-    }
-}
-
 fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     if ops.is_empty() {
@@ -202,11 +76,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
         }
     }
     let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
-    let mut counts = Counts::new(ctx)?;
-    let write_errors = Array::new(ctx.clone())?;
-    let mut failed = HashSet::new();
-    let mut attempted = HashSet::new();
-    let mut concern_error = Value::new_null(ctx.clone());
+    let mut outcome = Outcome::new(ctx, ordered)?;
     let shared = pick(ctx, options.clone(), &["bypassDocumentValidation", "comment", "let", "maxTimeMS"])?;
     let concern: Value = call(collection, "_writeConcern", (options,))?;
     let inserts = ops
@@ -228,53 +98,12 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
             command.set("writeConcern", concern.clone())?;
         }
         let reply: Object = run_write(collection, command)?;
-        attempted.extend(batch.ops.iter().map(|op| op.index));
-        counts.record(&batch, &reply)?;
-        let errors: Value = reply.get("writeErrors")?;
-        if let Some(errors) = errors.as_array() {
-            for error in errors.iter::<Object>() {
-                let error = error?;
-                let op = batch.operation(error.get("index")?, ctx)?;
-                failed.insert(op.index);
-                let details = object!(ctx; "index" => op.index, "code" => error.get::<_, Value>("code")?,
-                    "errmsg" => error.get::<_, Value>("errmsg")?, "errInfo" => error.get::<_, Value>("errInfo")?, "op" => op.payload.clone());
-                write_errors.set(write_errors.len(), construct::<Object>(ctx, "WriteError", (details,))?)?;
-            }
-        }
-        let error: Value = reply.get("writeConcernError")?;
-        if truthy(&error)? {
-            concern_error = error;
-            break;
-        }
-        if ordered && !failed.is_empty() {
+        if outcome.record(&batch, &reply)? {
             break;
         }
     }
 
-    let first_error = failed.iter().copied().min().unwrap_or(usize::MAX);
-    for (position, (index, id)) in inserts.into_iter().enumerate() {
-        let written = if ordered { index < first_error } else { !failed.contains(&index) };
-        if written && attempted.contains(&index) {
-            counts.inserted_ids.set(if ordered { index as u32 } else { position as u32 }, id)?;
-        }
-    }
-    let counts = counts.into_object()?;
-    let failed_concern = truthy(&concern_error)?;
-    if failed_concern || !write_errors.is_empty() {
-        let error = if failed_concern { concern_error.clone() } else { write_errors.get(0)? };
-        let message: Value = get(&error, "errmsg")?;
-        let details = object!(ctx; "code" => get::<Value>(&error, "code")?);
-        if failed_concern {
-            details.set("message", message.clone())?;
-        } else {
-            details.set("writeErrors", write_errors)?;
-        }
-        let result: Object = construct(ctx, "DriverBulkWriteResult", (counts,))?;
-        let concerns = if failed_concern { array(ctx, [concern_error])? } else { Array::new(ctx.clone())? };
-        hide(&result, "result", object!(ctx; "writeConcernErrors" => concerns))?;
-        return Err(throw(ctx, "MongoBulkWriteError", (message, details, result)));
-    }
-    construct(ctx, "BulkWriteResult", (writes::concern_acknowledged(&concern)?, counts))
+    outcome.finish(inserts, &concern)
 }
 
 fn insert_many<'js>(

@@ -13,7 +13,7 @@ mod aliases;
 pub(crate) mod binary;
 mod kind;
 pub(crate) mod long;
-mod scalars;
+pub(crate) mod scalars;
 pub(crate) mod timestamp;
 
 pub(crate) use kind::Kind;
