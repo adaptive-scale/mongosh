@@ -11,7 +11,7 @@ use rquickjs::{
 use crate::js::{argument, assign, call, object, truthy};
 use crate::{engine::msh, errors, help, native, shell};
 
-mod bulk;
+pub(crate) mod bulk;
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
@@ -598,7 +598,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getCollection"(1) => get_collection, "Returns a collection from a \"database.collection\" namespace string.";
         "getURI"(0) => |This(mongo): This<Object<'js>>| mongo.get::<_, Value>("_uri"), "Returns the connection string of this connection.";
         "getDBs"(1) => get_dbs, "Returns the listDatabases reply: every database with its size on disk.";
-        "bulkWrite"(2) => bulk::bulk_write, "Runs write operations across several collections in one command (MongoDB 8.0+).";
+        "bulkWrite"(1) => bulk::bulk_write, "Runs write operations across several collections in a single call (MongoDB 8.0+).";
         "getDBNames"(1) => get_db_names, "Returns the names of all databases.";
         "close"(0) => close, "Closes the connection and ends its sessions.";
         "getReadPrefMode"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "mode", rquickjs::String::from_str(mongo.ctx().clone(), "primary")?.into_value()), "Returns the read preference mode of the connection.";

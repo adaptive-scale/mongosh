@@ -33,7 +33,6 @@ trial_crud:12  malformed filters can reach the server instead of failing client-
 trial_cursor:3  aggregate(null) fails on iteration at the server instead of at cursor construction
 trial_cursor:4  invalid hint and collation options reach the server instead of being ignored
 trial_cursor:5  cursor readPref accepts object/tag arguments rejected by mongosh
-trial_sessions:1   Session.bulkWrite is missing
 trial_sessions:3   withTransaction returns a promise for an async callback
 trial_sessions:4   setting the connection read preference does not expire its sessions
 trial_sessions:5   getOptions echoes defaultTransactionOptions
@@ -119,12 +118,10 @@ trial_uri:8   an empty appName is accepted
 trial_uri:9   getURI includes an implicitly generated appName
 trial_uri:11  compressor support and fallback differ between the drivers
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
-trial_server_gaps:5  Mongo.bulkWrite rejects the namespace form before reaching the server
 trial_server_gaps:6  malformed read preference hedge settings are accepted
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
 trial_more_cli:1  --locale is unimplemented
 trial_more_cli:2  --verbose is unimplemented
-mongos_supplement:1  Mongo and session bulkWrite fail at different stages on mongos
 terminal:2  tab completion does not complete JavaScript members
 terminal:4  password prompt suppresses echo without displaying asterisks
 trial_repl_eof_object:1  EOF in an unfinished object emits a syntax diagnostic

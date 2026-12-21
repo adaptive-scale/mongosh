@@ -319,6 +319,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     crate::js::methods! { &proto, methods;
         "_assertActive"(0) => assert_active;
         "getDatabase"(1) => get_database, "Returns a database whose operations run inside this session.";
+        "bulkWrite"(1) => crate::mongo::bulk::session_bulk_write, "Runs write operations across several collections within this session (MongoDB 8.0+).";
         "advanceOperationTime"(1) => |This(session), args| advance(session, args, false), "Moves the operation time of the session forward.";
         "advanceClusterTime"(1) => |This(session), args| advance(session, args, true), "Moves the cluster time of the session forward.";
         "endSession"(0) => end_session, "Ends the session, aborting a transaction that is still open.";

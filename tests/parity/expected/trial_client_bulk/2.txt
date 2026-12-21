@@ -1,0 +1,14 @@
+summary [ true, 3, 4, 4, 2, 0 ]
+insert results [
+  [ 0, { insertedId: 1 } ],
+  [ 1, { insertedId: 2 } ],
+  [ 2, { insertedId: 3 } ]
+]
+update results [
+  [ 3, { matchedCount: 1, modifiedCount: 1, didUpsert: false } ],
+  [ 4, { matchedCount: 2, modifiedCount: 2, didUpsert: false } ],
+  [ 5, { matchedCount: 1, modifiedCount: 1, didUpsert: false } ]
+]
+delete results [ [ 6, { deletedCount: 1 } ], [ 7, { deletedCount: 1 } ] ]
+stored [ { _id: 1, n: 5 } ] []
+[exit 0]

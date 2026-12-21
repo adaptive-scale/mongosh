@@ -190,6 +190,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         ("MongoServerError", "MongoError", Fields::Server),
         ("MongoWriteConcernError", "MongoServerError", Fields::Server),
         ("MongoBulkWriteError", "MongoServerError", Fields::BulkWrite),
+        ("MongoClientBulkWriteError", "MongoServerError", Fields::Server),
+        ("MongoClientBulkWriteExecutionError", "MongoRuntimeError", Fields::Driver),
     ] {
         define_class(ctx, &classes, name, &classes.get(base)?, fields)?;
     }
