@@ -1,6 +1,6 @@
 //! Shell value formatting with the layout and custom hooks used by mongosh.
 
-use std::{cell::Cell, collections::HashSet};
+use std::collections::HashSet;
 
 use rquickjs::{
     function::{Opt, This},
@@ -26,26 +26,6 @@ const OPTION_NAMES: &[&str] = &[
     "sorted",
     "getters",
 ];
-
-// Formatting can recurse through ordinary JS objects without entering the VM,
-// so protect the native stack independently of QuickJS's call stack.
-const STACK_BUDGET: usize = if cfg!(test) { 512 * 1024 } else { 32 * 1024 * 1024 };
-
-fn stack_position(marker: &u8) -> usize {
-    std::hint::black_box(marker) as *const u8 as usize
-}
-
-thread_local! {
-    static STACK_ORIGIN: Cell<Option<usize>> = const { Cell::new(None) };
-}
-
-struct StackOrigin(Option<usize>);
-
-impl Drop for StackOrigin {
-    fn drop(&mut self) {
-        STACK_ORIGIN.set(self.0);
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Compact {
@@ -154,18 +134,25 @@ struct Inspector<'js> {
     settings: Settings<'js>,
     indentation: usize,
     current_depth: usize,
-    stack_start: usize,
     seen: Vec<Object<'js>>,
     circular: Vec<Object<'js>>,
 }
 
 impl<'js> Inspector<'js> {
-    fn new(ctx: Ctx<'js>, settings: Settings<'js>, stack_start: usize) -> Self {
-        Self { ctx, settings, indentation: 0, current_depth: 0, stack_start, seen: Vec::new(), circular: Vec::new() }
+    fn new(ctx: Ctx<'js>, settings: Settings<'js>) -> Self {
+        Self { ctx, settings, indentation: 0, current_depth: 0, seen: Vec::new(), circular: Vec::new() }
     }
 
-    fn server_document(&self) -> Result<Self> {
-        Ok(Self::new(self.ctx.clone(), self.settings.for_server_document()?, self.stack_start))
+    fn server_document(&mut self, object: &Object<'js>) -> Result<String> {
+        let settings = self.settings.for_server_document()?;
+        let previous = std::mem::replace(&mut self.settings, settings);
+        let indentation = std::mem::take(&mut self.indentation);
+        let current_depth = std::mem::take(&mut self.current_depth);
+        let result = self.raw(object, 0);
+        self.settings = previous;
+        self.indentation = indentation;
+        self.current_depth = current_depth;
+        result.map(|text| text::line_indent(&text, indentation))
     }
 
     fn stylize(&self, value: &str, style: &str) -> Result<String> {
@@ -200,11 +187,7 @@ impl<'js> Inspector<'js> {
     }
 
     fn value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
-        let marker = 0;
-        let here = stack_position(&marker);
-        if self.stack_start.abs_diff(here) > STACK_BUDGET {
-            return Err(Exception::throw_range(&self.ctx, "Maximum call stack size exceeded"));
-        }
+        crate::js::stack::StackBudget::check(&self.ctx)?;
         self.format_value(value, depth)
     }
 
@@ -263,8 +246,7 @@ impl<'js> Inspector<'js> {
         let seen = self.seen.contains(object);
         let server_values: Object = internals.get("serverValues")?;
         if call::<bool>(&server_values, "has", (value.clone(),))? && !seen {
-            let formatted = self.server_document()?.raw(object, 0)?;
-            return Ok(text::line_indent(&formatted, self.indentation));
+            return self.server_document(object);
         }
         if seen {
             let index = match self.circular.iter().position(|candidate| candidate == object) {
@@ -375,13 +357,9 @@ fn inspect<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>, options: Opt<Value<'js>>)
     let value = value.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     let options = options.0.filter(|value| !value.is_function()).and_then(Value::into_object);
     let marker = 0;
-    let here = stack_position(&marker);
-    let previous = STACK_ORIGIN.get();
-    let start = previous.unwrap_or(here);
-    STACK_ORIGIN.set(Some(start));
-    let _guard = StackOrigin(previous);
+    let _budget = crate::js::stack::StackBudget::enter(&marker);
     let settings = Settings::new(&ctx, options)?;
-    Inspector::new(ctx, settings, start).value(value, 0)
+    Inspector::new(ctx, settings).value(value, 0)
 }
 
 fn default_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {

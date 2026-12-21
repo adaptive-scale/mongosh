@@ -120,6 +120,27 @@ pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'j
         Input::File { source, filename } => (source, filename, false, false),
     };
     msh(ctx).set("lastSource", source).map_err(|error| thrown_value(ctx, error))?;
+    let result = evaluate_source(ctx, source, filename, direct_commands, repl);
+    if let Err(thrown) = &result {
+        if let Some(error) = thrown.as_object() {
+            if let Err(rquickjs::Error::Exception) = msh(ctx)
+                .get::<_, rquickjs::Function>("rememberErrorSource")
+                .and_then(|remember| remember.call::<_, ()>((error.clone(), source)))
+            {
+                let _ = ctx.catch();
+            }
+        }
+    }
+    result
+}
+
+fn evaluate_source<'js>(
+    ctx: &Ctx<'js>,
+    source: &str,
+    filename: &str,
+    direct_commands: bool,
+    repl: bool,
+) -> Result<Value<'js>, Value<'js>> {
     if direct_commands {
         if let Some(value) = shell::run_direct_command(ctx, source).map_err(|error| thrown_value(ctx, error))? {
             return Ok(value);

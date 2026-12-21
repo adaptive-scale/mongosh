@@ -6,6 +6,8 @@ use rquickjs::{
     qjs, Array, Atom, Coerced, Constructor, Ctx, Error, FromJs, Function, Object, Result, Symbol, Value,
 };
 
+pub(crate) mod stack;
+
 #[derive(Clone, Copy)]
 pub(crate) enum ShellSymbol {
     Printable,

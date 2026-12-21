@@ -134,18 +134,11 @@ pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
     global.set("__filename", filename)?;
     global.set("__dirname", dirname)?;
     let previous_source: Value = msh(ctx).get("lastSource")?;
-    let result =
-        engine::evaluate(ctx, engine::Input::File { source: &source, filename }).map_err(|thrown| ctx.throw(thrown));
-    // Take the exception off the engine while running cleanup, since a
-    // setter invoked during cleanup can throw a different exception.
-    let thrown = matches!(result, Err(Error::Exception)).then(|| ctx.catch());
+    let result = engine::evaluate(ctx, engine::Input::File { source: &source, filename });
+    msh(ctx).set("lastSource", previous_source)?;
     global.set("__filename", previous_filename)?;
     global.set("__dirname", previous_dirname)?;
-    if let Some(thrown) = thrown {
-        return Err(ctx.throw(thrown));
-    }
-    msh(ctx).set("lastSource", previous_source)?;
-    result.map(|_| true)
+    result.map(|_| true).map_err(|thrown| ctx.throw(thrown))
 }
 
 fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
@@ -370,6 +363,21 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     internals.set("currentDb", Value::new_null(ctx.clone()))?;
     internals.set("currentCursor", Value::new_null(ctx.clone()))?;
     internals.set("lastSource", Value::new_null(ctx.clone()))?;
+    ctx.eval::<(), _>(
+        r#"
+        (() => {
+            const sources = new WeakMap();
+            const get = sources.get.bind(sources);
+            const set = sources.set.bind(sources);
+            Object.defineProperties(__msh, {
+                errorSource: { value: get },
+                rememberErrorSource: { value(error, source) {
+                    if (get(error) === undefined) set(error, source);
+                } }
+            });
+        })();
+    "#,
+    )?;
     internals.set("setCurrentDb", Function::new(ctx.clone(), set_current_db)?)?;
     internals.set("requireMongo", Function::new(ctx.clone(), require_mongo)?)?;
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
@@ -406,6 +414,26 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::engine::{evaluate, Engine, Input};
+
+    #[test]
+    fn nested_load_restores_source_and_keeps_thrown_source() {
+        let engine = crate::engine::Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let filename = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parity/fixtures/throws.js");
+            let parent = format!(
+                r#"
+                try {{ load({filename:?}); }} catch (error) {{
+                    throw error;
+                }}
+            "#
+            );
+            let error = crate::engine::evaluate(&ctx, crate::engine::Input::Eval(&parent)).unwrap_err();
+            let internals = crate::engine::msh(&ctx);
+            assert_eq!(internals.get::<_, String>("lastSource").unwrap(), parent);
+            let source: String = internals.get::<_, rquickjs::Function>("errorSource").unwrap().call((error,)).unwrap();
+            assert!(source.contains("throw new Error('script failure')"));
+        });
+    }
 
     #[test]
     fn bare_commands_keep_the_shell_binding_after_user_shadowing() {

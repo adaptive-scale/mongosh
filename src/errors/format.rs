@@ -8,7 +8,7 @@ use rquickjs::{
     Atom, CatchResultExt, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
-use crate::engine::msh;
+use crate::{engine::msh, js::stack::StackBudget};
 
 fn is_error_like<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<bool> {
     let Some(object) = value.as_object() else { return Ok(false) };
@@ -45,7 +45,9 @@ fn error_name(error: &Object<'_>) -> Result<String> {
 }
 
 fn source_and_stack(error: &Object<'_>) -> Result<(String, String)> {
-    let source: Value = msh(error.ctx()).get("lastSource")?;
+    let internals = msh(error.ctx());
+    let source: Value = internals.get::<_, Function>("errorSource")?.call((error.clone(),))?;
+    let source = if source.is_undefined() { internals.get("lastSource")? } else { source };
     let stack: Value = error.get("stack")?;
     Ok((
         if source.get::<Coerced<bool>>()?.0 { source.get::<Coerced<String>>()?.0 } else { String::new() },
@@ -349,6 +351,7 @@ fn headline(text: &str, escape: bool) -> Cow<'_, str> {
 
 fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) -> Result<String> {
     let ctx = error.ctx();
+    StackBudget::check(ctx)?;
     if seen.contains(&error) {
         return Err(Exception::throw_range(ctx, "Maximum call stack size exceeded"));
     }
@@ -397,6 +400,8 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
 }
 
 fn display<'js>(ctx: Ctx<'js>, thrown: Value<'js>, escape: bool) -> Result<String> {
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
     render(normalize(&ctx, thrown)?, &mut Vec::new(), escape)
 }
 

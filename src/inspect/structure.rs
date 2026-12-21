@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use super::*;
 use regex::Regex;
 
-use crate::js::instance_of;
+use crate::js::{instance_of, stack::StackBudget};
 
 mod entries;
 
@@ -114,9 +114,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
     let Some(first) = first else { return Ok(None) };
     let tag = object_tag(obj)?;
     let tag = tag.strip_prefix("[object ").and_then(|tag| tag.strip_suffix(']')).unwrap_or(&tag);
-    let marker = 0;
-    let exceeded_stack = state.stack_start.abs_diff(stack_position(&marker)) > STACK_BUDGET;
-    if state.over_depth(depth) || exceeded_stack {
+    if state.over_depth(depth) || StackBudget::exceeded() {
         return Ok(Some(format!("{tag} <Complex prototype>")));
     }
     let name = constructor_name(&first, state, depth + 1)?.unwrap_or_else(|| "[Object: null prototype] {}".into());

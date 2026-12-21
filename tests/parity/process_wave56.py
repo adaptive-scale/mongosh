@@ -200,7 +200,7 @@ print('DONE');
         ("JavaScript recursion depth", lambda home: eval_code(binary, home, recursion),
          (1, b"DONE NaN\n", ("range error",)), abort),
         ("EJSON depth", lambda home: eval_code(binary, home, ejson),
-         success(b"RangeError\nDONE\n"), abort),
+         success(b"RangeError\nDONE\n"), None),
         ("JSON.parse depth", lambda home: eval_code(binary, home,
          "const value = JSON.parse('['.repeat(100000) + ']'.repeat(100000)); print(value.length, Array.isArray(value[0]));"),
          success(b"1 true\n"), None),

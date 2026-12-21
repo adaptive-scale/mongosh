@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
-use crate::js::{call, instance_of, nullish, truthy};
+use crate::js::{call, instance_of, nullish, stack::StackBudget, truthy};
 use crate::{
     bson_bindings::{self, bson_error, Kind},
     engine::msh,
@@ -97,6 +97,11 @@ fn serialize_value<'js>(
     seen: &mut Vec<(Value<'js>, String)>,
     key: String,
 ) -> Result<Value<'js>> {
+    StackBudget::check(ctx)?;
+    // Bound a deep acyclic tree before allocating a second copy of it.
+    if seen.len() > 1024 {
+        return Err(Exception::throw_range(ctx, "Maximum call stack size exceeded"));
+    }
     if value.is_undefined() {
         return Ok(Value::new_null(ctx.clone()));
     }
@@ -121,21 +126,20 @@ fn serialize_value<'js>(
     }
     let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(value) };
     if object.is_array() {
-        check_cycle(ctx, &value, seen, &key)?;
-        let out = Array::new(ctx.clone())?;
-        let length: u32 = object.get("length")?;
-        out.as_object().set("length", length)?;
-        seen.push((value.clone(), key));
-        for index in 0..length {
-            if object.contains_key(index)? {
-                out.set(
-                    index as usize,
-                    serialize_value(ctx, object.get(index)?, opts, seen, format!("index {index}"))?,
-                )?;
+        return with_ancestor(ctx, seen, &value, key, |seen| {
+            let out = Array::new(ctx.clone())?;
+            let length: u32 = object.get("length")?;
+            out.as_object().set("length", length)?;
+            for index in 0..length {
+                if object.contains_key(index)? {
+                    out.set(
+                        index as usize,
+                        serialize_value(ctx, object.get(index)?, opts, seen, format!("index {index}"))?,
+                    )?;
+                }
             }
-        }
-        seen.pop();
-        return Ok(out.into_value());
+            Ok(out.into_value())
+        });
     }
     let date: Object = ctx.globals().get("Date")?;
     if instance_of(object, &date)? {
@@ -151,9 +155,7 @@ fn serialize_value<'js>(
     if let Some(kind) = object.get::<_, Value>("_bsontype")?.as_string() {
         let to_extended: Value = object.get("toExtendedJSON")?;
         if let Some(to_extended) = to_extended.into_function() {
-            check_cycle(ctx, &value, seen, &key)?;
-            seen.push((value.clone(), key));
-            let result = match Kind::from_tag(&kind.to_string()?) {
+            return with_ancestor(ctx, seen, &value, key, |seen| match Kind::from_tag(&kind.to_string()?) {
                 Some(Kind::Code) if object.get::<_, Coerced<bool>>("scope")?.0 => {
                     let out = Object::new(ctx.clone())?;
                     out.set("$code", object.get::<_, Value>("code")?)?;
@@ -162,36 +164,47 @@ fn serialize_value<'js>(
                 }
                 Some(Kind::DBRef) => serialize_dbref(object, opts, seen),
                 _ => to_extended.call((This(object.clone()), opts.clone())),
-            };
-            seen.pop();
-            return result;
+            });
         }
     }
-    check_cycle(ctx, &value, seen, &key)?;
-    let out = Object::new(ctx.clone())?;
-    seen.push((value.clone(), key));
-    if instance_of(object, &intrinsics.map()?)? {
-        let entries: Array = intrinsics.map_entries()?.call((object.clone(),))?;
-        for pair in entries.iter::<Array>() {
-            let pair = pair?;
-            let key: Value = pair.get(0)?;
-            if !key.is_string() {
-                return Err(bson_error(ctx, "Can only serialize maps with string keys"));
+    with_ancestor(ctx, seen, &value, key, |seen| {
+        let out = Object::new(ctx.clone())?;
+        if instance_of(object, &intrinsics.map()?)? {
+            let entries: Array = intrinsics.map_entries()?.call((object.clone(),))?;
+            for pair in entries.iter::<Array>() {
+                let pair = pair?;
+                let key: Value = pair.get(0)?;
+                if !key.is_string() {
+                    return Err(bson_error(ctx, "Can only serialize maps with string keys"));
+                }
+                let label = key.get::<Coerced<String>>()?.0;
+                let key = Atom::from_value(ctx.clone(), &key)?;
+                let value = serialize_value(ctx, pair.get(1)?, opts, seen, label)?;
+                out.prop(key, Property::from(value).writable().enumerable().configurable())?;
             }
-            let label = key.get::<Coerced<String>>()?.0;
-            let key = Atom::from_value(ctx.clone(), &key)?;
-            let value = serialize_value(ctx, pair.get(1)?, opts, seen, label)?;
-            out.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        } else {
+            for key in object.keys::<Atom>() {
+                let key = key?;
+                let value = serialize_value(ctx, object.get(key.clone())?, opts, seen, key.to_string()?)?;
+                out.prop(key, Property::from(value).writable().enumerable().configurable())?;
+            }
         }
-    } else {
-        for key in object.keys::<Atom>() {
-            let key = key?;
-            let value = serialize_value(ctx, object.get(key.clone())?, opts, seen, key.to_string()?)?;
-            out.prop(key, Property::from(value).writable().enumerable().configurable())?;
-        }
-    }
+        Ok(out.into_value())
+    })
+}
+
+fn with_ancestor<'js, T>(
+    ctx: &Ctx<'js>,
+    seen: &mut Vec<(Value<'js>, String)>,
+    value: &Value<'js>,
+    key: String,
+    visit: impl FnOnce(&mut Vec<(Value<'js>, String)>) -> Result<T>,
+) -> Result<T> {
+    check_cycle(ctx, value, seen, &key)?;
+    seen.push((value.clone(), key));
+    let result = visit(seen);
     seen.pop();
-    Ok(out.into_value())
+    result
 }
 
 fn check_cycle<'js>(ctx: &Ctx<'js>, value: &Value<'js>, seen: &[(Value<'js>, String)], key: &str) -> Result<()> {
@@ -239,6 +252,8 @@ fn serialize_dbref<'js>(
 }
 
 fn serialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
     let opts = assign_options(&ctx, undefined(&ctx, args.get(1)), false, false)?;
     serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new(), "(root)".into())
 }
@@ -366,6 +381,7 @@ fn dbref_like(object: &Object<'_>) -> Result<bool> {
 }
 
 fn deserialize_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<Value<'js>> {
+    StackBudget::check(ctx)?;
     if let Some(number) = value.as_number() {
         if opts.get::<_, Coerced<bool>>("relaxed")?.0 || opts.get::<_, Coerced<bool>>("legacy")?.0 {
             return Ok(value);
@@ -449,6 +465,8 @@ fn reviver<'js>(
 }
 
 fn parse_value<'js>(ctx: &Ctx<'js>, text: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
     let json: Object = ctx.globals().get("JSON")?;
     let callback = Function::new(ctx.clone(), reviver)?;
     callback.prop("options", Property::from(assign_options(ctx, options, true, true)?))?;
@@ -466,6 +484,8 @@ fn deserialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value
 }
 
 fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
     let mut replacer = undefined(&ctx, args.get(1));
     let mut space = undefined(&ctx, args.get(2));
     let mut options = undefined(&ctx, args.get(3));
