@@ -39,10 +39,11 @@ function finish(value) {
 async function checkCommit() {
   const result = session.withTransaction(async function () {
     session.getDatabase("__DB__").c.insertOne({_id: 1});
+    await new Promise(resolve => setTimeout(resolve, 1));
     return "committed";
   });
   print("returns promise", result instanceof Promise);
-  finish(await result);
+  finish(result);
 }
 checkCommit();
 ###
@@ -73,25 +74,62 @@ replacement.endSession();
 session.endSession();
 idle.endSession();
 ###
-const session = db.getMongo().startSession({defaultTransactionOptions: {
+const mongo = db.getMongo();
+const nested = mongo.startSession({defaultTransactionOptions: {writeConcern: {w: 0}}});
+try {
+  print("nested options", JSON.stringify(nested.getOptions()));
+  nested.startTransaction();
+  nested.abortTransaction();
+  print("transaction without nested defaults", "accepted");
+} finally {
+  nested.endSession();
+}
+const input = {
   readConcern: {level: "snapshot"},
   writeConcern: {w: "majority"},
-}});
-print("defaultTransactionOptions", String(JSON.stringify(session.getOptions().defaultTransactionOptions)));
+  readPreference: "primary",
+  maxCommitTimeMS: 500,
+  causalConsistency: false,
+  snapshot: false,
+  unrelated: true,
+};
+const session = mongo.startSession(input);
+const options = session.getOptions();
+print("options", JSON.stringify(options));
+print("option identity", options === input, options === session.getOptions());
 session.endSession();
+try {
+  mongo.startSession({causalConsistency: true, snapshot: true});
+} catch (error) {
+  print("conflicting options", error.name, error.message);
+}
 ###
 const session = db.getMongo().startSession();
 session.advanceOperationTime(Timestamp(10, 20));
+session.advanceOperationTime(Timestamp(10, 19));
 const time = session.getOperationTime();
 print("operation time", time.t, time.i);
-for (const method of ["advanceOperationTime", "advanceClusterTime"]) {
+const cluster = db.adminCommand({ping: 1}).$clusterTime;
+session.advanceClusterTime(cluster);
+const before = EJSON.stringify(session.getClusterTime());
+for (const [label, method, value] of [
+  ["operation string", "advanceOperationTime", "x"],
+  ["operation null", "advanceOperationTime", null],
+  ["operation plain object", "advanceOperationTime", {t: 100, i: 1}],
+  ["cluster string", "advanceClusterTime", "x"],
+  ["cluster null", "advanceClusterTime", null],
+  ["cluster timestamp field", "advanceClusterTime", {clusterTime: "x", signature: cluster.signature}],
+  ["cluster signature", "advanceClusterTime", {clusterTime: cluster.clusterTime}],
+]) {
   try {
-    session[method]("x");
-    print(method, "accepted");
+    session[method](value);
+    print(label, "accepted");
   } catch (error) {
-    print(method, error.name, String(error.code));
+    print(label, error.name, error.message);
   }
 }
+print("operation time after errors", session.getOperationTime().t, session.getOperationTime().i);
+print("cluster time accepted and preserved", before === EJSON.stringify(cluster), before === EJSON.stringify(session.getClusterTime()));
 session.endSession();
 ###
 const d = db.getSiblingDB("__DB__");

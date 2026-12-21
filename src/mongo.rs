@@ -633,7 +633,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "startSession"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let options = argument(ctx, &args, 0);
-            let options = if truthy(&options)? { options } else { Object::new(ctx.clone())?.into_value() };
             msh(ctx).get::<_, Constructor>("Session")?.construct::<_, Object>((mongo.clone(), options))
         }, "Starts a session, the entry point for transactions.";
         "setCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {

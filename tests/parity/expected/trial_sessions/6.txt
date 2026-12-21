@@ -1,4 +1,11 @@
 operation time 10 20
-advanceOperationTime TypeError undefined
-advanceClusterTime MongoInvalidArgumentError undefined
+operation string TypeError e.greaterThan is not a function
+operation null TypeError Cannot read properties of null (reading 'greaterThan')
+operation plain object TypeError e.greaterThan is not a function
+cluster string MongoInvalidArgumentError input cluster time must be an object
+cluster null MongoInvalidArgumentError input cluster time must be an object
+cluster timestamp field MongoInvalidArgumentError input cluster time "clusterTime" property must be a valid BSON Timestamp
+cluster signature MongoInvalidArgumentError input cluster time must have a valid "signature" property with BSON Binary hash and BSON Long keyId
+operation time after errors 10 20
+cluster time accepted and preserved true true
 [exit 0]

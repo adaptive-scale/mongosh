@@ -112,7 +112,7 @@ pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Va
 }
 
 /// Drive the job queue and pending timers until `promise` settles.
-fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> Result<T, Value<'js>> {
+pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> Result<T, Value<'js>> {
     loop {
         if let Some(result) = promise.result::<T>() {
             return result.map_err(|e| thrown_value(ctx, e));

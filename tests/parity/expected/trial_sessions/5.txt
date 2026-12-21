@@ -1,2 +1,6 @@
-defaultTransactionOptions undefined
+nested options {}
+transaction without nested defaults accepted
+options {"defaultTransactionOptions":{"readConcern":{"level":"snapshot"},"writeConcern":{"w":"majority"},"readPreference":"primary","maxCommitTimeMS":500},"causalConsistency":false,"snapshot":false}
+option identity false true
+conflicting options MongoInvalidArgumentError Properties "causalConsistency" and "snapshot" are mutually exclusive
 [exit 0]

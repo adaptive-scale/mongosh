@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use mongodb::{
-    bson::{self, Bson},
+    bson::{self, doc, Bson, Timestamp},
     options::{ReadConcern, SessionOptions, TransactionOptions, WriteConcern},
 };
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
@@ -11,7 +11,12 @@ use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 use super::{
     client_for, drive, opt_number, opt_object, parse_read_preference, runtime, with_session, ClientId, SessionId, STATE,
 };
-use crate::convert::Conv;
+use crate::{
+    bson_bindings,
+    convert::Conv,
+    errors,
+    js::{instance_of, object},
+};
 
 pub(crate) struct StartedSession<'js> {
     pub handle: SessionId,
@@ -55,6 +60,7 @@ fn parse_transaction_options<'js>(
         );
     }
     let read_pref: Value = obj.get("readPreference")?;
+    let read_pref = if read_pref.is_string() { object!(ctx; "mode" => read_pref).into_value() } else { read_pref };
     options.selection_criteria = parse_read_preference(ctx, conv, &read_pref)?;
     options.max_commit_time = opt_number(&obj, "maxCommitTimeMS")?.map(|n| Duration::from_millis(n as u64));
     Ok(Some(options))
@@ -129,25 +135,77 @@ pub(crate) fn session_state<'js>(ctx: &Ctx<'js>, handle: SessionId, field: Sessi
 pub(crate) fn session_advance<'js>(
     ctx: &Ctx<'js>,
     handle: SessionId,
-    cluster_time: &Value<'js>,
-    operation_time: &Value<'js>,
+    field: SessionTime,
+    time: &Value<'js>,
 ) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let cluster_time =
-        if cluster_time.is_object() { bson::from_document(conv.to_document(cluster_time)?).ok() } else { None };
-    let operation_time = match conv.to_bson_value(operation_time)? {
-        Bson::Timestamp(ts) => Some(ts),
-        _ => None,
-    };
-    STATE.with(|s| {
-        if let Some(session) = s.borrow_mut().sessions.get_mut(&handle) {
-            if let Some(ct) = &cluster_time {
-                session.advance_cluster_time(ct);
-            }
-            if let Some(ts) = operation_time {
+    match field {
+        SessionTime::Operation => {
+            let ts = timestamp(ctx, &conv, time)?.ok_or_else(|| {
+                let message = if time.is_undefined() {
+                    "Cannot read properties of undefined (reading 'greaterThan')"
+                } else if time.is_null() {
+                    "Cannot read properties of null (reading 'greaterThan')"
+                } else {
+                    "e.greaterThan is not a function"
+                };
+                Exception::throw_type(ctx, message)
+            })?;
+            with_session(ctx, handle, |session| {
                 session.advance_operation_time(ts);
-            }
+                Ok(())
+            })
         }
-    });
-    Ok(())
+        SessionTime::Cluster => {
+            let invalid = |message| errors::raise(ctx, "MongoInvalidArgumentError", (message,));
+            let time = time
+                .as_object()
+                .filter(|_| !time.is_function())
+                .ok_or_else(|| invalid("input cluster time must be an object"))?;
+            let ts = timestamp(ctx, &conv, &time.get("clusterTime")?)?
+                .ok_or_else(|| invalid("input cluster time \"clusterTime\" property must be a valid BSON Timestamp"))?;
+            let invalid_signature = || {
+                invalid("input cluster time must have a valid \"signature\" property with BSON Binary hash and BSON Long keyId")
+            };
+            let signature: Value = time.get("signature")?;
+            let obj = signature.as_object().filter(|_| !signature.is_function()).ok_or_else(&invalid_signature)?;
+            let hash: Value = obj.get("hash")?;
+            let key_id: Value = obj.get("keyId")?;
+            if !bson_instance(ctx, &hash, "Binary")?
+                || !(key_id.is_number() || key_id.is_big_int() || bson_instance(ctx, &key_id, "Long")?)
+            {
+                return Err(invalid_signature());
+            }
+            let hash = conv.to_bson_value(&hash)?;
+            let key_id = conv.to_bson_value(&key_id)?;
+            if !matches!(hash, Bson::Binary(_)) || !matches!(key_id, Bson::Int32(_) | Bson::Int64(_) | Bson::Double(_))
+            {
+                return Err(invalid_signature());
+            }
+            let cluster_time = bson::from_document(doc! {
+                "clusterTime": ts, "signature": { "hash": hash, "keyId": key_id },
+            })
+            .map_err(|_| invalid_signature())?;
+            with_session(ctx, handle, |session| {
+                session.advance_cluster_time(&cluster_time);
+                Ok(())
+            })
+        }
+    }
+}
+
+fn timestamp<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, value: &Value<'js>) -> JsResult<Option<Timestamp>> {
+    if bson_instance(ctx, value, "Timestamp")? {
+        if let Bson::Timestamp(timestamp) = conv.to_bson_value(value)? {
+            return Ok(Some(timestamp));
+        }
+    }
+    Ok(None)
+}
+
+fn bson_instance<'js>(ctx: &Ctx<'js>, value: &Value<'js>, name: &str) -> JsResult<bool> {
+    match value.as_object() {
+        Some(object) => instance_of(object, bson_bindings::constructor(ctx, name)?.as_inner()),
+        None => Ok(false),
+    }
 }

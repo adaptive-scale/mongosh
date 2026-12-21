@@ -51,11 +51,11 @@ output=$(run_eval "
         writes.updateOne({_id: 'committed'}, {\$set: {ready: true}});
         return reader.findOne({_id: 'committed'}) === null ? 'done' : 'visible too early';
     });
-    const result = await completion;
+    const result = typeof completion + ':' + completion;
     session.endSession();
     result + ':' + reader.countDocuments({ready: true});
 ")
-assert_equals "$output" "done:1" "fulfilled async transaction commits after the final write"
+assert_equals "$output" "string:done:1" "fulfilled async transaction returns its value after the final write commits"
 
 output=$(run_eval "
     const session = db.getMongo().startSession();

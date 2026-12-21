@@ -33,9 +33,6 @@ trial_crud:12  malformed filters can reach the server instead of failing client-
 trial_cursor:3  aggregate(null) fails on iteration at the server instead of at cursor construction
 trial_cursor:4  invalid hint and collation options reach the server instead of being ignored
 trial_cursor:5  cursor readPref accepts object/tag arguments rejected by mongosh
-trial_sessions:3   withTransaction returns a promise for an async callback
-trial_sessions:5   getOptions echoes defaultTransactionOptions
-trial_sessions:6   advanceOperationTime and advanceClusterTime silently accept wrong argument types
 trial_sessions:11  change stream cursor modifiers report different errors or accept batchSize
 trial_admin:1   db.isMaster and rs.isMaster omit isWritablePrimary
 trial_admin:2   currentOp forwards the legacy truncate option to the server
