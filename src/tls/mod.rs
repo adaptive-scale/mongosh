@@ -24,7 +24,7 @@ mod cert_store;
 mod keychain;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
@@ -323,7 +323,14 @@ pub fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<Cl
                     return Err(format!("No usable certificate in CA file {}", path.display()));
                 }
             }
-            None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+            None => {
+                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                if let Some(certs) =
+                    std::env::var_os("SSL_CERT_FILE").and_then(|path| keys::load_ca_file(Path::new(&path)).ok())
+                {
+                    roots.add_parsable_certificates(certs);
+                }
+            }
         }
         let mut builder = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone());
         if let Some(path) = &settings.crl_file {

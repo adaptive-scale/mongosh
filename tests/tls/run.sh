@@ -163,9 +163,6 @@ ca_file_from_environment() {
     if [ "${status}" -eq 0 ] && [ "${output}" = "1" ]; then
         passed=$((passed + 1))
         echo -e "  ${GREEN}✓${NC} CA file from SSL_CERT_FILE"
-    elif [ "${status}" -ne 0 ] && [[ "${output}" == *"unable to get local issuer certificate"* ]]; then
-        known=$((known + 1))
-        echo -e "  ${YELLOW}~${NC} CA file from SSL_CERT_FILE (known difference: environment CA is ignored)"
     else
         failed=$((failed + 1))
         echo -e "  ${RED}✗${NC} CA file from SSL_CERT_FILE (exit ${status})"
@@ -176,7 +173,7 @@ ca_file_from_environment() {
 echo ""
 echo "Server certificate checks"
 ok "CA file" "${OPTIONAL}" "${CA[@]}"
-fails "unknown CA is rejected" "unable to get local issuer certificate" "${OPTIONAL}" --tls
+SSL_CERT_FILE= fails "unknown CA is rejected without SSL_CERT_FILE" "unable to get local issuer certificate" "${OPTIONAL}" --tls
 ca_file_from_environment
 ok "tlsAllowInvalidCertificates" "${OPTIONAL}" --tls --tlsAllowInvalidCertificates
 ok "tlsInsecure in the connection string" "${OPTIONAL}?tls=true&tlsInsecure=true"
