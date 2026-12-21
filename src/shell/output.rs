@@ -122,7 +122,10 @@ fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
 
 fn simple<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<String> {
     if let Some(string) = value.as_string() {
-        return string.to_string();
+        return match string.to_string() {
+            Ok(text) => Ok(text),
+            Err(_) => Ok(String::from_utf16_lossy(&crate::shell_core::code_units(string.clone())?)),
+        };
     }
     if value.is_undefined() {
         return Ok(String::new());
@@ -322,6 +325,103 @@ fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, opts: Object<'js>)
     Ok(())
 }
 
+fn node_inspect_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+    let opts = Object::new(ctx.clone())?;
+    opts.set("depth", 2)?;
+    opts.set("nodeDates", true)?;
+    Ok(opts)
+}
+
+fn console_debug<'js>(ctx: Ctx<'js>, Rest(values): Rest<Value<'js>>) -> Result<()> {
+    let opts = node_inspect_options(&ctx)?;
+    let mut args = values.into_iter().peekable();
+    let Some(first) = args.next() else {
+        native::write_text("\n", false);
+        return Ok(());
+    };
+    let mut output = if first.is_string() && args.peek().is_some() {
+        let format = simple(&ctx, first, &opts)?;
+        let mut chars = format.chars().peekable();
+        let mut output = String::new();
+        while let Some(ch) = chars.next() {
+            if ch != '%' {
+                output.push(ch);
+                continue;
+            }
+            match chars.peek().copied() {
+                Some('%') => {
+                    chars.next();
+                    output.push('%');
+                }
+                Some(token @ ('s' | 'o' | 'O' | 'd' | 'i' | 'f' | 'j' | 'c')) if args.peek().is_some() => {
+                    chars.next();
+                    let value = args.next().expect("checked above");
+                    output.push_str(&debug_substitution(&ctx, token, value, &opts)?);
+                }
+                _ => output.push('%'),
+            }
+        }
+        output
+    } else {
+        simple(&ctx, first, &opts)?
+    };
+    for arg in args {
+        output.push(' ');
+        output.push_str(&simple(&ctx, arg, &opts)?);
+    }
+    native::write_text(&format!("{output}\n"), false);
+    Ok(())
+}
+
+fn debug_substitution<'js>(ctx: &Ctx<'js>, token: char, value: Value<'js>, opts: &Object<'js>) -> Result<String> {
+    match token {
+        'c' => Ok(String::new()),
+        's' if !value.is_object() => {
+            if value.is_big_int() {
+                inspect(ctx, value, opts.clone())
+            } else {
+                let string: Function = ctx.globals().get("String")?;
+                let text: Value = string.call((value,))?;
+                simple(ctx, text, opts)
+            }
+        }
+        'd' | 'i' | 'f' => {
+            if value.is_symbol() {
+                return Ok("NaN".to_owned());
+            }
+            if value.is_big_int() && token != 'f' {
+                return inspect(ctx, value, opts.clone());
+            }
+            let function: Function = ctx.globals().get(match token {
+                'd' => "Number",
+                'i' => "parseInt",
+                _ => "parseFloat",
+            })?;
+            inspect(ctx, function.call((value,))?, opts.clone())
+        }
+        'j' => match ctx.json_stringify(value) {
+            Ok(Some(text)) => text.to_string(),
+            Ok(None) => Ok("undefined".to_owned()),
+            Err(rquickjs::Error::Exception) => {
+                let error = ctx.catch();
+                let message = error.as_object().and_then(|object| object.get::<_, String>("message").ok());
+                if message.is_some_and(|text| text.to_ascii_lowercase().contains("circular")) {
+                    Ok("[Circular]".to_owned())
+                } else {
+                    Err(ctx.throw(error))
+                }
+            }
+            Err(error) => Err(error),
+        },
+        'o' | 's' => {
+            let opts = node_inspect_options(ctx)?;
+            opts.set("depth", if token == 'o' { 4 } else { 0 })?;
+            opts.set("showHidden", token == 'o')?;
+            inspect(ctx, value, opts)
+        }
+        _ => inspect(ctx, value, opts.clone()),
+    }
+}
 fn label<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> Result<Value<'js>> {
     let label = argument(ctx, args, 0);
     if label.is_undefined() {
@@ -424,7 +524,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let map: Constructor = ctx.globals().get("Map")?;
     internals.prop("consoleTimers", Property::from(map.construct::<_, Object>(())?))?;
     internals.prop("consoleCounts", Property::from(map.construct::<_, Object>(())?))?;
-    for name in ["log", "info", "warn", "error", "debug", "trace"] {
+    for name in ["log", "info", "warn", "error", "trace"] {
         console.set(
             name,
             Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| {
@@ -438,8 +538,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         };
     }
     def! {
+        "debug"(0) => console_debug;
         "dir"(2) => |ctx: Ctx<'js>, Rest(args)| {
-            let opts = options(&ctx, false)?;
+            let opts = node_inspect_options(&ctx)?;
+            opts.set("customInspect", false)?;
             let object: Object = ctx.globals().get("Object")?;
             call::<Value>(&object, "assign", (opts.clone(), argument(&ctx, &args, 1)))?;
             let text = inspect(&ctx, argument(&ctx, &args, 0), opts)?;

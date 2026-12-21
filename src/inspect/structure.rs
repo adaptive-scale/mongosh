@@ -355,7 +355,11 @@ impl<'js> Inspector<'js> {
                 self.stylize("Invalid Date", "date")?
             } else {
                 let date: String = method_on(value, "Date", "toISOString")?.call((This(value.clone()),))?;
-                format!("ISODate('{date}')")
+                if self.settings.node_dates {
+                    self.stylize(&date, "date")?
+                } else {
+                    format!("ISODate('{date}')")
+                }
             };
             if keys.is_empty() {
                 return Ok(Display::Complete(base));

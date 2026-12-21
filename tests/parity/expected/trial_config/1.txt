@@ -1,5 +1,4 @@
 0 0
 NaN NaN
 undefined 6
-Setting "inspectDepth" has been reset to its default value
 [exit 0]

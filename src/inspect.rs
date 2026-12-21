@@ -68,6 +68,7 @@ struct Settings<'js> {
     compact: Compact,
     sorted: Value<'js>,
     getters: bool,
+    node_dates: bool,
 }
 
 impl<'js> Settings<'js> {
@@ -79,7 +80,9 @@ impl<'js> Settings<'js> {
             options.set(key, value)?;
         }
         let mut custom_stylize = None;
+        let mut node_dates = false;
         if let Some(opts) = opts {
+            node_dates = flag(&opts, "nodeDates")?;
             for key in opts.keys::<String>() {
                 let key = key?;
                 if defaults.contains_key(key.as_str())? {
@@ -127,6 +130,7 @@ impl<'js> Settings<'js> {
             compact,
             sorted,
             getters,
+            node_dates,
         })
     }
 
@@ -204,7 +208,18 @@ impl<'js> Inspector<'js> {
         self.format_value(value, depth)
     }
 
-    fn format_value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
+    fn format_value(&mut self, mut value: Value<'js>, depth: usize) -> Result<String> {
+        while value.is_proxy() {
+            // QuickJS duplicates the target for the caller without invoking the handler.
+            value = unsafe {
+                let raw = rquickjs::qjs::JS_GetProxyTarget(self.ctx.as_raw().as_ptr(), value.as_raw());
+                Value::from_raw(self.ctx.clone(), raw)
+            };
+            if value.is_exception() {
+                self.ctx.catch();
+                return self.stylize("<Revoked Proxy>", "special");
+            }
+        }
         if value.is_null() {
             return self.stylize("null", "null");
         }

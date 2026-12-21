@@ -9,3 +9,4 @@ for (const value of [0, NaN, undefined]) {
     config.reset("inspectDepth");
   }
 }
+void 0;

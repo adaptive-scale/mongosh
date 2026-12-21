@@ -40,9 +40,14 @@ fn get<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
 
 fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let input = setting_key(&ctx, &args, "set")?;
+    let name = input.as_string().map(|name| name.to_string()).transpose()?;
     let value = argument(&ctx, &args, 1);
     if value.is_undefined() {
-        return Err(shell_error(&ctx, "Missing required argument at position 1 (ShellConfig.set)", "COMMON-10001"));
+        if name.as_deref() == Some("inspectDepth") && args.len() > 1 {
+            return Ok("Cannot set option \"inspectDepth\": inspectDepth must be a positive integer".to_owned());
+        } else {
+            return Err(shell_error(&ctx, "Missing required argument at position 1 (ShellConfig.set)", "COMMON-10001"));
+        }
     }
     let user = user(&ctx)?;
     let key = Atom::from_value(ctx.clone(), &input)?;
@@ -50,11 +55,13 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
         let key = input.get::<Coerced<String>>()?.0;
         return Ok(format!("Option \"{key}\" is not available in this environment"));
     }
-    let name = input.as_string().map(|name| name.to_string()).transpose()?;
     match name.as_deref() {
-        Some("displayBatchSize" | "inspectDepth") if !value.as_number().is_some_and(|number| number > 0.0) => {
+        Some("displayBatchSize") if !value.as_number().is_some_and(|number| number > 0.0) => {
             let key = name.as_deref().unwrap_or_default();
             return Ok(format!("Cannot set option \"{key}\": {key} must be a positive integer"));
+        }
+        Some("inspectDepth") if value.as_number().is_none_or(|number| number < 0.0) => {
+            return Ok("Cannot set option \"inspectDepth\": inspectDepth must be a positive integer".to_owned());
         }
         Some("historyLength") if value.as_number().is_none_or(|number| number < 0.0) => {
             return Ok("Cannot set option \"historyLength\": historyLength must be a positive integer".to_owned());

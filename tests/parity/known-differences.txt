@@ -37,7 +37,6 @@ trial_cli:27  --awsSecretAccessKey is unimplemented
 trial_cli:28  --awsSessionToken is unimplemented
 trial_cli:29  --sspiHostnameCanonicalization is unimplemented
 trial_cli:30  --sspiRealmOverride is unimplemented
-trial_config:1  inspectDepth does not preserve zero, NaN or undefined settings
 trial_inspect:1  console.table prints ordinary inspected objects instead of a table
 trial_inspect:2  console.assert omits the colon before the failure message
 trial_inspect:3  console.countReset returns a boolean instead of undefined
@@ -79,13 +78,7 @@ terminal:14  resizing the terminal does not redraw the prompt
 # Waves 2 and 3
 mongos_wave:1  a rejected split without an error code loses the server diagnostic
 mongos_wave:3  legacy moveRange argument order reaches the server instead of failing client validation
-wave_inspect:1  Proxy enumeration and inspection disagree with the reference when the descriptor trap omits values
-wave_inspect:2  inspection propagates a throwing Proxy ownKeys trap
-wave_inspect:3  an array Proxy renders as an indexed object
-wave_inspect:4  print rejects an unpaired UTF-16 surrogate
-wave_inspect:5  console.dir omits the default inspection depth
-wave_inspect:6  console.dir wraps a Date in ISODate
-wave_inspect:7  console.debug leaves a substitution token literal
+wave_inspect:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result
 wave_inspect:8  class and bound function string representations differ
 wave_inspect:9  print has a different function name and lacks help
 wave_inspect:10  the EJSON circular-reference error omits the object path
