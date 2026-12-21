@@ -1,0 +1,4 @@
+c MongoServerError null This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.
+other MongoServerError 48 target namespace exists
+1 2
+[exit 0]

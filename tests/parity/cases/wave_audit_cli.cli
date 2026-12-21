@@ -1,0 +1,3 @@
+--nodb --quiet --eval 'print("edit", typeof edit, edit.name, typeof edit.help); print("stream processing", typeof sp);'
+###
+--nodb --quiet --eval 'for (const name of ["rs", "sh"]) { try { print(name, typeof globalThis[name], Object.keys(globalThis[name])); } catch (error) { print(name, error.name, error.code ?? null); } }'

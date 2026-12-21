@@ -1,0 +1,5 @@
+cursor MongoServerError 50
+option MongoServerError 50
+invalid option 1
+ping 1
+[exit 0]

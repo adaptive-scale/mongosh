@@ -1,0 +1,3 @@
+rs object [ '_database' ]
+sh object [ '_database' ]
+[exit 0]

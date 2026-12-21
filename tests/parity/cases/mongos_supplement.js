@@ -17,24 +17,46 @@ try {
 }
 print("stored ids", d.c.find().sort({_id: 1}).toArray().map(doc => doc._id));
 ###
-if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
-const d = db.getSiblingDB("__DB__");
-const filter = [{$match: {operationType: "insert", "ns.coll": "c"}}];
-d.createCollection("c");
-const collection = d.c.watch(filter, {maxAwaitTimeMS: 100});
-const database = d.watch(filter, {maxAwaitTimeMS: 100});
-try {
-  print("before insert", collection.tryNext(), database.tryNext());
-  d.c.insertOne({_id: 1, value: "sharded watch"});
-  for (const [label, stream] of [["collection", collection], ["database", database]]) {
-    let event;
-    for (let attempt = 0; attempt < 30 && !event; attempt++) event = stream.tryNext();
-    print(label, event?.operationType, event?.documentKey._id, event?.fullDocument.value);
+(async () => {
+  if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
+  const d = db.getSiblingDB("__DB__");
+  const [source, destination] = db.adminCommand({listShards: 1}).shards.map(shard => shard._id).sort();
+  if (!destination) throw new Error("This case requires two shards");
+  sh.enableSharding(d.getName(), source);
+  const filter = [{$match: {operationType: "insert", "ns.coll": "c", "documentKey._id": 1}}];
+  d.createCollection("c");
+  sh.shardCollection(d.c.getFullName(), {_id: 1});
+  sh.disableBalancing(d.c.getFullName());
+  sh.splitAt(d.c.getFullName(), {_id: 1});
+  d.adminCommand({moveChunk: d.c.getFullName(), find: {_id: 1}, to: destination, _waitForDelete: true});
+  const origin = d.runCommand({insert: "c", documents: [{_id: 0}], writeConcern: {w: "majority"}}).operationTime;
+  const options = {maxAwaitTimeMS: 100, startAtOperationTime: origin};
+  const collection = d.c.watch(filter, options);
+  const database = d.watch(filter, options);
+  try {
+    print("before insert", await collection.tryNext(), await database.tryNext());
+    d.c.insertOne({_id: 1, value: "sharded watch"}, {writeConcern: {w: "majority"}});
+    // Advance the other shard's change-stream watermark with an excluded write.
+    d.c.insertOne({_id: -1}, {writeConcern: {w: "majority"}});
+    for (const [label, stream] of [["collection", collection], ["database", database]]) {
+      let event;
+      // An idle shard can delay the merge until its periodic no-op advances the watermark.
+      const deadline = Date.now() + 15000;
+      for (let attempt = 0; attempt < 300 && Date.now() < deadline; attempt++) {
+        const received = await stream.tryNext();
+        if (received?.operationType === "insert") {
+          event = received;
+          break;
+        }
+        await sleep(50);
+      }
+      print(label, event?.operationType, event?.documentKey?._id, event?.fullDocument?.value);
+    }
+  } finally {
+    await collection.close();
+    await database.close();
   }
-} finally {
-  collection.close();
-  database.close();
-}
+})()
 ###
 if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
 const d = db.getSiblingDB("__DB__");

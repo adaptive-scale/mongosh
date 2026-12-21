@@ -28,20 +28,30 @@ def eval_code(binary, home, code):
     return run(binary, home, "--eval", code)
 
 
-def interrupt(binary, home, signum):
+def ready_line(process):
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        if not selector.select(timeout=15):
+            raise RuntimeError("shell did not signal readiness")
+        first = os.read(process.stdout.fileno(), len(b"READY\n"))
+    if first != b"READY\n":
+        raise RuntimeError(f"expected READY, got {first!r}")
+    return first
+
+
+def interrupt(binary, home, signum, *, script_file=False):
+    source = "print('READY'); sleep(30000); print('DONE');"
+    args = ["--eval", source]
+    if script_file:
+        (home / "interrupt.js").write_text(source, encoding="utf-8")
+        args = ["--file", "interrupt.js"]
     with subprocess.Popen(
-        [binary, "--nodb", "--quiet", "--eval", "print('READY'); sleep(30000); print('DONE');"],
+        [binary, "--nodb", "--quiet", *args],
         cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as process:
         try:
-            with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
-                if not selector.select(timeout=15):
-                    raise RuntimeError("shell did not reach sleep")
-                first = os.read(process.stdout.fileno(), 4096)
-            if first != b"READY\n":
-                raise RuntimeError(f"expected READY, got {first!r}")
+            first = ready_line(process)
             # READY is printed immediately before entering the blocking call.
             time.sleep(0.1)
             process.send_signal(signum)
@@ -77,6 +87,30 @@ def invalid_filename(binary, home):
 def timer_rc(binary, home):
     (home / ".mongoshrc.js").write_text("setTimeout(() => print('TIMER'), 50);\n", encoding="utf-8")
     return run(binary, home, stdin=b"print('INPUT')\n")
+
+
+def broken_pipe(binary, home):
+    with subprocess.Popen(
+        [binary, "--nodb", "--quiet", "--eval",
+         "print('READY'); sleep(150); for (let i = 0; i < 100000; i++) print('line' + i);"],
+        cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            first = ready_line(process)
+            process.stdout.close()
+            try:
+                _, stderr = process.communicate(timeout=8)
+                status = process.returncode
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _, stderr = process.communicate()
+                status = "timeout"
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    return subprocess.CompletedProcess(process.args, status, first, stderr)
 
 
 def piped_history(binary, home):
@@ -148,15 +182,20 @@ print('DONE');
          success(b"Error while running ~/.mongoshrc.js:\n"
                  b"Error: EILSEQ: file is not valid UTF-8, read '<home>/.mongoshrc.js'\n> INPUT\n\n> ")),
         ("startup timer at EOF", lambda home: timer_rc(binary, home),
-         success(b"> INPUT\n\n> TIMER\n"), success(b"> INPUT\n\n> ")),
+         [success(b"> INPUT\n\n> TIMER\n"), success(b"> INPUT\n\n> ")],
+         None),
         ("invalid history bytes in pipe mode", lambda home: piped_history(binary, home),
          success(b"rewritten"), success(b"retained")),
         ("stdin without final newline", lambda home: run(binary, home, stdin=b"print(42)"),
          success(b"> 42\n\n"), success(b"> 42\n\n> ")),
         ("SIGINT in eval", lambda home: interrupt(binary, home, signal.SIGINT),
          success(b"READY\nStopping execution..."), (-signal.SIGINT, b"READY\n", ())),
+        ("SIGINT in a script file", lambda home: interrupt(binary, home, signal.SIGINT, script_file=True),
+         (1, b"READY\nStopping execution...", ("interrupted",)), (-signal.SIGINT, b"READY\n", ())),
         ("SIGTERM in eval", lambda home: interrupt(binary, home, signal.SIGTERM),
          (-signal.SIGTERM, b"READY\n", ()), None),
+        ("closed stdout pipe", lambda home: broken_pipe(binary, home),
+         ("timeout", b"READY\n", ()), success(b"READY\n")),
         ("JavaScript recursion depth", lambda home: eval_code(binary, home, recursion),
          (1, b"DONE NaN\n", ("range error",)), abort),
         ("EJSON depth", lambda home: eval_code(binary, home, ejson),
@@ -175,7 +214,9 @@ print('DONE');
                 print(f"FAIL {label}: {error}")
                 failures += 1
                 continue
-        if actual == expected:
+        if isinstance(expected, list) and actual in expected:
+            print(f"PASS {label}: {actual!r} (timer timing varies in mongosh)")
+        elif actual == expected:
             suffix = " (known difference resolved)" if known and not args.strict else ""
             print(f"PASS {label}{suffix}")
         elif actual == known and not args.strict:

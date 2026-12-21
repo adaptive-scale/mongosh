@@ -105,3 +105,16 @@ wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 wave56_cli:1    the driver rejects socketTimeoutMS in connection strings
 terminal:17     Enter keeps paging after completion navigation, and Escape then Ctrl-C cannot restore the prompt
+
+# Trial audit across waves 1–6
+wave_audit_runtime:1  web and standard global availability differs
+wave_audit_runtime:2  global descriptors and shell-specific helpers differ
+wave_audit_runtime:3  public help availability, metadata, and callable arities differ
+wave_audit_runtime:6  fractional Long radix formatting and sign, string, or BigInt coercion differ
+wave_audit_runtime:7  UUID exposes extra static methods
+wave_audit_runtime:8  Decimal128 and Long report different diagnostics
+wave_audit_runtime:9  numeric ObjectId validity and legacy binary subtype coercion differ
+wave_audit_server:3   next returns null after a change stream invalidates instead of throwing
+wave_audit_cli:1      edit reports a different name and the sp namespace is absent
+wave_audit_cli:2      rs and sh accessors throw without a database
+failpoint/wave_audit:2  shutdown write returns 11600 and leaves one stale selection error instead of retrying successfully

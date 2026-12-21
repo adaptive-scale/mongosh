@@ -1,0 +1,3 @@
+metadata keys [ 'architecture', 'name', 'type', 'version' ]
+architecture spelling x64
+[exit 0]

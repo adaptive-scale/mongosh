@@ -1,0 +1,7 @@
+exhausted MongoServerError 13435 [ 'RetryableWriteError' ]
+failed attempts 2
+stored 0
+connection closed true
+failed attempts 1
+stored 1
+[exit 0]

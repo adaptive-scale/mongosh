@@ -1,0 +1,8 @@
+initial null
+event drop
+event invalidate
+invalidated true closed true
+Warning: If there are no documents in the batch, next will block. Use tryNext if you want to check if there are any documents without waiting, or cursor.disableBlockWarnings() if you want to disable this warning.
+next MongoRuntimeError null
+tryNext MongoshRuntimeError null
+[exit 0]

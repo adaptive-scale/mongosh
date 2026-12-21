@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Replay MongoDB wire cases from waves 5 and 6 against a local test fixture.
+
+Usage: python3 tests/parity/wire_trials.py [shell-binary] [--strict]
+       python3 tests/parity/wire_trials.py /path/to/mongosh --strict
+
+The fixture uses no authentication and binds an ephemeral loopback port. It only
+implements the BSON types and commands needed by the scenarios below.
+"""
+
+import argparse
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import socket
+import socketserver
+import struct
+import subprocess
+import tempfile
+import threading
+import traceback
+
+from terminal import DIRECTORY, environment
+
+
+@dataclass(frozen=True)
+class Int64:
+    value: int
+
+
+def int32(value):
+    return struct.pack("<i", value)
+
+
+def cstring(value):
+    return value.encode() + b"\0"
+
+
+def document(fields):
+    body = bytearray()
+    for name, value in fields:
+        if isinstance(value, bool):
+            kind, payload = 8, bytes([value])
+        elif isinstance(value, Int64):
+            kind, payload = 18, struct.pack("<q", value.value)
+        elif isinstance(value, int):
+            kind, payload = 16, int32(value)
+        elif isinstance(value, str):
+            data = cstring(value)
+            kind, payload = 2, int32(len(data)) + data
+        elif isinstance(value, dict):
+            kind, payload = 3, document(value.items())
+        elif isinstance(value, list):
+            kind, payload = 4, document((str(index), entry) for index, entry in enumerate(value))
+        else:
+            raise TypeError(type(value))
+        body.extend(bytes([kind]) + cstring(name) + payload)
+    return int32(len(body) + 5) + body + b"\0"
+
+
+def request_fields(data):
+    """Read the command name and top-level field values used by the fixture."""
+    fields = {}
+    end = struct.unpack_from("<i", data)[0] - 1
+    offset = 4
+    while offset < end:
+        kind = data[offset]
+        key_end = data.index(0, offset + 1)
+        key = data[offset + 1:key_end].decode()
+        offset = key_end + 1
+        value = None
+        if kind == 2:
+            length = struct.unpack_from("<i", data, offset)[0]
+            value = data[offset + 4:offset + 3 + length].decode()
+            size = length + 4
+        elif kind in (3, 4):
+            size = struct.unpack_from("<i", data, offset)[0]
+        elif kind == 5:
+            size = struct.unpack_from("<i", data, offset)[0] + 5
+        elif kind == 18:
+            value = struct.unpack_from("<q", data, offset)[0]
+            size = 8
+        else:
+            size = {1: 8, 7: 12, 8: 1, 9: 8, 10: 0, 16: 4, 17: 8}[kind]
+        fields[key] = value
+        offset += size
+    return fields
+
+
+CURSOR_BATCHES = {
+    "empty-first": [(777, [], "test.c"), (0, [5], "test.c")],
+    "early-close": [(0, [1], "test.c")],
+    "different-namespace": [(777, [1, 2], "test.c"), (0, [3], "other.c")],
+    "changed-id": [(777, [1], "test.c"), (888, [2], "test.c"), (0, [3], "test.c")],
+    "duplicate-ids": [(777, [1, 1], "test.c"), (0, [1], "test.c")],
+}
+
+
+class MongoFixture(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+
+    def __init__(self, variant):
+        self.variant = variant
+        self.requests = []
+        self.errors = []
+        super().__init__(("127.0.0.1", 0), Handler)
+
+    def handle_error(self, request, client_address):
+        self.errors.append(traceback.format_exc())
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.cursor_step = 0
+        try:
+            while header := self.rfile.read(16):
+                length, request_id, _, opcode = struct.unpack("<iiii", header)
+                if length < 16 or length > 1024 * 1024:
+                    raise ValueError(f"unexpected message length {length}")
+                payload = self.rfile.read(length - 16)
+                if len(payload) != length - 16:
+                    return
+                if opcode == 2004:  # OP_QUERY handshake
+                    data = payload[payload.index(0, 4) + 9:]
+                elif opcode == 2013 and payload[4] == 0:  # OP_MSG first section
+                    data = payload[5:]
+                else:
+                    raise ValueError(f"unexpected request opcode {opcode}")
+                fields = request_fields(data)
+                command = next(iter(fields)).lower()
+                self.server.requests.append((command, fields))
+                reply = self.reply(command, fields)
+                if reply is None:
+                    return
+                if not isinstance(reply, bytes):
+                    reply = document(reply.items())
+                if opcode == 2004:
+                    reply = struct.pack("<iqii", 0, 0, 0, 1) + reply
+                    response_opcode = 1  # OP_REPLY
+                else:
+                    reply = b"\0" * 5 + reply
+                    response_opcode = 2013
+                self.wfile.write(struct.pack("<iiii", len(reply) + 16, 1, request_id, response_opcode) + reply)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def reply(self, command, fields):
+        variant = self.server.variant
+        if command in ("hello", "ismaster"):
+            writable = variant not in ("secondary", "no-primary")
+            hello = {
+                "ok": 1, "ismaster": writable, "isWritablePrimary": writable, "helloOk": True,
+                "maxWireVersion": 0 if variant == "old-wire-version" else 17,
+                "minWireVersion": 0, "maxBsonObjectSize": 16777216, "maxMessageSizeBytes": 48000000,
+                "maxWriteBatchSize": 100000, "logicalSessionTimeoutMinutes": 30,
+            }
+            if variant == "mongos":
+                hello["msg"] = "isdbgrid"
+            if variant in ("secondary", "no-primary"):
+                hello.update(setName="rs0", secondary=variant == "secondary", hosts=[])
+            if variant == "dead-seed":
+                member = f"127.0.0.1:{self.server.server_address[1]}"
+                hello.update(setName="rs0", hosts=[member], primary=member)
+            if variant == "hello-without-primary":
+                del hello["ismaster"], hello["isWritablePrimary"]
+            return hello
+        if variant == "invalid-bson":
+            return int32(3)
+        if command == "buildinfo":
+            return {"ok": 1, "version": "8.0.32", "versionArray": [8, 0, 32, 0]}
+        if command == "atlasversion":
+            return {"ok": 0, "code": 59, "errmsg": "no such command"}
+        if command == "getparameter":
+            return {"ok": 1, "featureCompatibilityVersion": {"version": "8.0"}}
+        if command == "replsetgetstatus":
+            return {"ok": 1, "set": "rs0", "members": []}
+        if command == "ping":
+            if variant == "codeless":
+                return {"ok": 0, "errmsg": "fixture rejected command"}
+            if variant == "string-code":
+                return {"ok": 0, "code": "42", "errmsg": "fixture rejected command"}
+            if variant == "string-ok":
+                return {"ok": "1"}
+            if variant == "duplicate-ok":
+                return document([("ok", 1), ("ok", 0)])
+            return {"ok": 1}
+        if command == "update":
+            return {"ok": 1, "n": 1, "nModified": "1" if variant == "string-nmodified" else 1}
+        if command == "insert":
+            return {"ok": 1, "n": 1}
+        if command in ("find", "getmore", "aggregate"):
+            if command == "find" and variant == "connection-closed":
+                return None
+            initial = command != "getmore"
+            if command == "find":
+                self.cursor_step = 0
+            batches = CURSOR_BATCHES.get(variant) if command != "aggregate" else None
+            database = fields.get("$db", "test")
+            collection = fields.get(command, "c") if initial else fields.get("collection", "c")
+            cursor_id, ids, namespace = 0, [], f"{database}.{collection}"
+            if batches and self.cursor_step < len(batches):
+                cursor_id, ids, namespace = batches[self.cursor_step]
+                self.cursor_step += 1
+            id_value = "0" if variant == "string-cursor-id" and command == "find" else Int64(cursor_id)
+            return {"ok": 1, "cursor": {"id": id_value, "ns": namespace,
+                    "firstBatch" if initial else "nextBatch": [{"_id": i} for i in ids]}}
+        return {"ok": 1}
+
+
+PROBES = {
+    "ping": """
+try { print("ping", db.runCommand({ping: 1}).ok); }
+catch (error) { print("ping", error.name, typeof error.code, error.code ?? null, error.message); }
+""",
+    "cursor": """
+try { print("ids", JSON.stringify(db.c.find().limit(5).toArray().map(doc => doc._id))); }
+catch (error) { print("find", error.name, error.code ?? null, error.message); }
+print("ping", db.runCommand({ping: 1}).ok);
+""",
+    "update": """
+const result = db.c.updateOne({_id: 1}, {$set: {value: 2}});
+print("modified", typeof result.modifiedCount, result.modifiedCount);
+""",
+    "topology": """
+const hello = db.hello();
+print("hello", hello.isWritablePrimary ?? null, hello.secondary ?? null, hello.msg ?? null);
+print("rs status", rs.status().set);
+""",
+    "capture": """
+db.c.insertOne({_id: 1});
+db.c.find({_id: 1}).toArray();
+db.c.updateOne({_id: 1}, {$set: {value: 2}});
+print("done");
+""",
+}
+SCENARIOS = {
+    **dict.fromkeys(CURSOR_BATCHES, "cursor"),
+    **dict.fromkeys(["codeless", "string-code", "string-ok", "duplicate-ok", "old-wire-version", "invalid-bson"], "ping"),
+    "string-cursor-id": "cursor",
+    "connection-closed": "cursor",
+    "dead-seed": "ping",
+    "string-nmodified": "update",
+    **dict.fromkeys(["standalone", "mongos", "secondary", "no-primary", "hello-without-primary"], "topology"),
+    "capture": "capture",
+}
+
+
+def run(binary, variant):
+    with MongoFixture(variant) as server, socket.socket() as dead_seed, tempfile.TemporaryDirectory() as home:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            port = server.server_address[1]
+            address = f"127.0.0.1:{port}"
+            options = "directConnection=true"
+            if variant == "dead-seed":
+                dead_seed.bind(("127.0.0.1", 0))
+                address = f"127.0.0.1:{dead_seed.getsockname()[1]},{address}"
+                options = "replicaSet=rs0"
+            uri = f"mongodb://{address}/test?{options}&serverSelectionTimeoutMS=1500"
+            cmd = [binary, uri, "--quiet", "--eval", PROBES[SCENARIOS[variant]]]
+            try:
+                result = subprocess.run(cmd, env=environment(home), cwd=home, capture_output=True,
+                                        text=True, timeout=15)
+                status, stdout, stderr = result.returncode, result.stdout, result.stderr
+            except subprocess.TimeoutExpired as error:
+                status, stdout, stderr = "timeout", (error.stdout or b"").decode(), (error.stderr or b"").decode()
+        finally:
+            server.shutdown()
+            thread.join()
+        if server.errors:
+            raise RuntimeError(server.errors[0])
+        outcome = [status, stdout, stderr]
+        if variant in CURSOR_BATCHES:
+            outcome.append([
+                [command, values.get("getMore"), "batchSize" in values]
+                for command, values in server.requests if command in ("find", "getmore")
+            ])
+        if variant == "capture":
+            outcome.append([[command, list(values)] for command, values in server.requests
+                            if command in ("insert", "find", "update")])
+    for index in (1, 2):
+        outcome[index] = re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1:<port>", outcome[index])
+        outcome[index] = re.sub(r"\bconnection \d+ to ", "connection <id> to ", outcome[index])
+    return outcome
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
+    parser.add_argument("--strict", action="store_true", help="fail on known differences too")
+    parser.add_argument("--show", action="store_true", help="print actual outcomes as JSON")
+    parser.add_argument("--case", action="append", choices=SCENARIOS)
+    args = parser.parse_args()
+    binary = args.shell.resolve()
+    cases = args.case or SCENARIOS
+    expected = {} if args.show else json.loads((DIRECTORY / "wire_trials_expected.json").read_text())
+    actual = {}
+    failures = 0
+    for variant in cases:
+        actual[variant] = result = run(binary, variant)
+        if args.show:
+            continue
+        reference, *known = expected[variant]
+        if result == reference:
+            print(f"PASS {variant}")
+        elif not args.strict and known and result == known[0]:
+            print(f"KNOWN {variant}: {result!r}")
+        else:
+            print(f"FAIL {variant}: expected {reference!r}, got {result!r}")
+            failures += 1
+    if args.show:
+        print(json.dumps(actual, indent=2))
+    return bool(failures)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

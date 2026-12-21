@@ -1,0 +1,9 @@
+12 false
+"abcdefghijkl" false
+"507f1f77bcf86cd799439011" true
+-1 255
+256 0
+1.5 1
+128 128
+default subtype constant undefined
+[exit 0]

@@ -30,6 +30,7 @@
 #   PARITY_USER/PASS   credentials                  (default: admin / password)
 #   PARITY_CONTAINER   container with real mongosh  (default: mongo-sh-parity; --record only)
 #   PARITY_JOBS        snippets run in parallel     (default: 8)
+#   PARITY_SHOW_KNOWN  print full diffs for known differences when set to 1
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -250,6 +251,10 @@ for name in "${cases[@]}"; do
         else
             if [ -n "$reason" ]; then
                 known=$((known + 1)); case_known=$((case_known + 1))
+                if [ "${PARITY_SHOW_KNOWN:-}" = 1 ]; then
+                    echo "KNOWN $name:$i  $(head -1 "$tmp/$name/$i.js" | cut -c1-110)"
+                    diff -u "${DIR}/expected/$name/$i.txt" "$tmp/actual/$name/$i.txt" | sed 's/^/     /'
+                fi
                 continue
             fi
             failed=$((failed + 1)); case_failed=$((case_failed + 1))
