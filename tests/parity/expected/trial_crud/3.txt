@@ -1,4 +1,7 @@
-bulkWrite MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
-insertMany MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
-count 0
+bulkWrite missing MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
+bulkWrite seeded MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
+insertMany missing MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
+insertMany seeded MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
+collections [ 'seeded' ]
+stored [ { _id: 1, keep: 'original' } ]
 [exit 0]

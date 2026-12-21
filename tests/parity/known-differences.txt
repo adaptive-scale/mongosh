@@ -25,7 +25,6 @@ trial_bson:7   EJSON strips unsupported RegExp flags instead of rejecting them
 trial_bson:8   btoa truncates non-Latin-1 input and atob accepts malformed base64
 trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of serializing its invalid timestamp
 trial_crud:2   countDocuments returns the real count with explain enabled
-trial_crud:3   bulkWrite and insertMany accept empty batches
 trial_crud:8   replaceOne supports explain without executing the replacement
 trial_crud:9   distinct ignores explain and returns the distinct values
 trial_crud:10  explained writes omit some default command fields

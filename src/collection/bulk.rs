@@ -7,6 +7,7 @@ use super::*;
 const MAX_WRITE_BATCH_SIZE: usize = 100_000;
 // Leave room for the command envelope in the server's BSON document limit.
 const MAX_BATCH_BYTES: f64 = (16 * 1024 * 1024 - 16 * 1024) as f64;
+const EMPTY_BATCH_ERROR: &str = "Invalid BulkOperation, Batch cannot be empty";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -168,6 +169,9 @@ fn batch_operation<'a, 'js>(batch: &Batch<'a, 'js>, index: usize, ctx: &Ctx<'js>
 
 fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    if ops.is_empty() {
+        return Err(argument_error(ctx, EMPTY_BATCH_ERROR));
+    }
     let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
     let mut counts = Counts::new(ctx)?;
     let write_errors = Array::new(ctx.clone())?;
@@ -406,7 +410,7 @@ fn execute<'js>(This(bulk): This<Object<'js>>, write_concern: Value<'js>) -> Res
     }
     let ops = bulk_ops(&bulk)?;
     if ops.is_empty() {
-        return Err(argument_error(ctx, "Invalid BulkOperation, Batch cannot be empty"));
+        return Err(argument_error(ctx, EMPTY_BATCH_ERROR));
     }
     let ordered: Value = bulk.get("_ordered")?;
     let batches = build_batches(&ops, truthy(&ordered)?)?;

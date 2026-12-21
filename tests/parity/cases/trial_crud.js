@@ -22,16 +22,20 @@ c.insertMany([{_id: 1}, {_id: 2}]);
 print("normal", c.countDocuments({}));
 print("explain", c.countDocuments({}, {explain: true}));
 ###
-const c = db.getSiblingDB("__DB__").c;
+const d = db.getSiblingDB("__DB__");
+d.seeded.insertOne({_id: 1, keep: "original"});
 for (const method of ["bulkWrite", "insertMany"]) {
-  try {
-    c[method]([]);
-    print(method, "accepted");
-  } catch (error) {
-    print(method, error.name, error.message);
+  for (const name of ["missing", "seeded"]) {
+    try {
+      d.getCollection(name)[method]([]);
+      print(method, name, "accepted");
+    } catch (error) {
+      print(method, name, error.name, error.message);
+    }
   }
 }
-print("count", c.countDocuments());
+print("collections", d.getCollectionNames().sort());
+print("stored", d.seeded.find().toArray());
 ###
 const c = db.getSiblingDB("__DB__").c;
 try {
