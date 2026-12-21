@@ -161,6 +161,23 @@ fn list_shards<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>> {
     call::<Object>(&shard, "_admin", (cmd,))?.get("shards")
 }
 
+fn move_range<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let ctx = shard.ctx();
+    for (index, expected) in
+        [&["string"][..], &["string"], &["object", "undefined"], &["object", "undefined"]].into_iter().enumerate()
+    {
+        crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args, index), expected, index, "Shard.moveRange")?;
+    }
+    let spec = RawCommand {
+        method: "moveRange",
+        command: "moveRange",
+        required: 2,
+        fields: &["toShard", "min", "max"],
+        constants: &[],
+    };
+    raw_command(shard, Rest(args), spec)
+}
+
 fn zone_alias<'js>(
     shard: Object<'js>,
     Rest(args): Rest<Value<'js>>,
@@ -453,13 +470,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         &[],
         "Moves the chunk containing the matching document to another shard."
     );
-    cmd!(
-        "moveRange"(4, 2),
-        "moveRange",
-        &["toShard", "min", "max"],
-        &[],
-        "Moves a range of shard key values to another shard."
-    );
+    def!("moveRange"(4) => move_range, "Moves a range of shard key values to another shard.");
     cmd!(
         "balancerCollectionStatus"(1, 1),
         "balancerCollectionStatus",

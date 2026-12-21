@@ -3,7 +3,7 @@
 use std::error::Error as _;
 
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     error::{Error as MongoError, ErrorKind, WriteConcernError, WriteFailure},
 };
 use rquickjs::{function::This, Constructor, Ctx, Object, Result};
@@ -24,6 +24,21 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
                 response.into_value()
             };
             construct(ctx, "MongoServerError", (command.message.as_str(), response))?
+        }
+        ErrorKind::InvalidResponse { .. } => {
+            // The driver requires a code even in failed command replies that omit it.
+            let response = server_response(error).filter(|response| {
+                !response.contains_key("code")
+                    && matches!(response.get("ok"), Some(Bson::Double(0.0) | Bson::Int32(0) | Bson::Int64(0)))
+            });
+            if let Some((response, message)) = response
+                .as_ref()
+                .and_then(|response| response.get_str("errmsg").ok().map(|message| (response, message)))
+            {
+                construct(ctx, "MongoServerError", (message, conv.document_to_js(response)?))?
+            } else {
+                construct(ctx, "MongoRuntimeError", (kind.to_string(),))?
+            }
         }
         ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, conv, error, concern)?,
         ErrorKind::Authentication { .. } => {

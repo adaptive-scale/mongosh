@@ -7,6 +7,7 @@ try {
     print(sh.splitAt(namespace, {wrong: 0}).ok);
 } catch (error) {
     print(error.name, error.code, error.message);
+    print("server reply", "code" in error, error.errorResponse?.errmsg === error.message);
 }
 const config = db.getSiblingDB("config");
 const {uuid} = config.collections.findOne({_id: namespace});
@@ -42,7 +43,7 @@ d.c.insertOne({_id: 1});
 try {
     print(sh.moveRange(namespace, {_id: MinKey()}, {_id: MaxKey()}, shard).ok);
 } catch (error) {
-    print(error.name, error.code, String(error.codeName));
+    print(error.name, error.code, String(error.codeName), error.message);
 }
 print(d.c.findOne());
 ###

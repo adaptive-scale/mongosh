@@ -1,4 +1,5 @@
 MongoServerError  new split key { wrong: 0 } is not valid for shard key pattern { _id: 1 }
+server reply false true
 chunks after rejection 1
 valid split 1
 chunks after split 2
