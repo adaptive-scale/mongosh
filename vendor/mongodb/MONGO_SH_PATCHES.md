@@ -1,7 +1,7 @@
 # mongo-sh patches to the MongoDB Rust driver
 
 This is the `mongodb` crate 3.9.1 as published on crates.io, used through
-`[patch.crates-io]` in the top-level `Cargo.toml`, with one change.
+`[patch.crates-io]` in the top-level `Cargo.toml`, with the changes below.
 
 ## `TlsOptions::rustls_client_config`
 
@@ -18,11 +18,19 @@ mongo-sh builds the rustls `ClientConfig` itself (`src/tls`) and passes it in.
 - `src/runtime/tls_rustls.rs`: `make_rustls_config` returns a clone of that
   configuration when it is set.
 
+## Retryable shell writes
+
+`RunCommand::shell_retryable_write` lets the shell opt its collection write
+helpers into the driver's existing retry loop, session handling, and transaction
+number assignment. Plain `runCommand()` keeps the driver's default behavior.
+For eligible shell writes, the operation also adds the Node driver's
+`RetryableWriteError` label for retryable command error codes.
+
 ## Upgrading the driver
 
 Replace this directory with the new release's source (from
 `~/.cargo/registry/src/*/mongodb-<version>` after `cargo fetch`, or the
-published `.crate` file), keep this file, re-apply the two changes above
+published `.crate` file), keep this file, re-apply the changes above
 (search for "mongo-sh patch"), update the version in the top-level
 `Cargo.toml` and run `cargo update -p mongodb`, `cargo test` and
 `bash tests/tls/run.sh`.

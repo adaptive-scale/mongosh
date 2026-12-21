@@ -31,16 +31,19 @@ for (const [id, times, errorCode, errorLabels] of [
     [2, 2, 10107, undefined],
     [3, 1, 10003, undefined],
     [4, 1, 10003, ["RetryableWriteError"]],
+    [5, 1, 13435, undefined],
+    [6, 2, 13436, undefined],
 ]) {
     const data = {failCommands: ["insert"], errorCode};
     if (errorLabels) data.errorLabels = errorLabels;
-    admin.runCommand({configureFailPoint: "failCommand", mode: {times}, data});
+    const before = admin.runCommand({configureFailPoint: "failCommand", mode: {times}, data}).count;
     try {
         print(id, "acknowledged", c.insertOne({_id: id}).acknowledged);
     } catch (error) {
         print(id, error.name, error.code, Array.from(error.errorLabels || []).sort());
     } finally {
-        void admin.runCommand({configureFailPoint: "failCommand", mode: "off"});
+        const after = admin.runCommand({configureFailPoint: "failCommand", mode: "off"}).count;
+        print("failed attempts", Number(after) - Number(before));
     }
 }
 print(c.find().sort({_id: 1}).toArray());
@@ -87,3 +90,74 @@ try {
     session.endSession();
 }
 print("callbacks", callbacks, "stored", db.getSiblingDB(database).c.countDocuments());
+###
+const admin = db.getSiblingDB("admin");
+const d = db.getSiblingDB("__DB__".replace("/", "_"));
+const c = d.c;
+c.insertMany([5, 6, 7, 8, 9, 10].map(_id => ({_id, n: 0})));
+const session = d.getMongo().startSession();
+const s = session.getDatabase(d.getName()).c;
+const host = d.getMongo().getURI().match(/^mongodb:\/\/(?:[^/]*@)?([^/?]+)/)[1];
+const noRetryMongo = new Mongo("mongodb://" + host + "/?directConnection=true&retryWrites=false");
+const noRetry = noRetryMongo.getDB(d.getName()).c;
+
+let firstSession;
+let firstTransaction;
+let eligibleWrites = 0;
+function run(label, command, write, shouldRetry) {
+    const before = admin.runCommand({
+        configureFailPoint: "failCommand", mode: {times: 1},
+        data: {failCommands: [command], errorCode: 10107},
+    }).count;
+    try {
+        write({comment: label});
+        print(label, "succeeded");
+    } catch (error) {
+        print(label, error.name, error.code, error.errorLabels.sort());
+    } finally {
+        const after = admin.runCommand({configureFailPoint: "failCommand", mode: "off"}).count;
+        print("failed attempts", Number(after) - Number(before));
+    }
+
+    if (shouldRetry) {
+        // The profiler stores update and delete statements without their command's session fields.
+        if (command === "insert" || command === "findAndModify") {
+            const request = d.system.profile.findOne({"command.comment": label}).command;
+            const lsid = EJSON.stringify(request.lsid);
+            const transaction = Number(request.txnNumber);
+            if (firstSession === undefined) {
+                firstSession = lsid;
+                firstTransaction = transaction;
+            }
+            print("session", !!request.lsid, lsid === firstSession, "txnNumber", request.txnNumber instanceof Long,
+                transaction === firstTransaction + eligibleWrites);
+        }
+        eligibleWrites++;
+    }
+}
+
+d.setProfilingLevel(2);
+try {
+    const update = {$inc: {n: 1}};
+    run("insertOne", "insert", options => s.insertOne({_id: 1}, options), true);
+    run("insertMany", "insert", options => s.insertMany([{_id: 2}, {_id: 3}], options), true);
+    run("upsert", "update", options => s.updateOne({_id: 4}, update, {...options, upsert: true}), true);
+    run("updateOne", "update", options => s.updateOne({_id: 5}, update, options), true);
+    run("replaceOne", "update", options => s.replaceOne({_id: 6}, {n: 1}, options), true);
+    run("deleteOne", "delete", options => s.deleteOne({_id: 7}, options), true);
+    run("findAndModify", "findAndModify", options => s.findOneAndUpdate({_id: 8}, update, options), true);
+    run("bulkWrite", "update", options => s.bulkWrite([{updateOne: {filter: {_id: 9}, update}}], options), true);
+    run("updateMany", "update", options => s.updateMany({_id: 10}, update, options), false);
+    run("retryWrites=false", "insert", options => noRetry.insertOne({_id: 11}, options), false);
+    noRetry.insertOne({_id: 12}, {comment: "retry disabled"});
+    const {command} = d.system.profile.findOne({"command.comment": "retry disabled"});
+    print("retry disabled wire", !!command.lsid, command.txnNumber !== undefined);
+    d.runCommand({insert: "c", documents: [{_id: 13}], comment: "raw command"});
+    const raw = d.system.profile.findOne({"command.comment": "raw command"}).command;
+    print("raw command wire", !!raw.lsid, raw.txnNumber !== undefined);
+    print("stored", c.find().sort({_id: 1}).toArray().map(row => [row._id, row.n ?? null]));
+} finally {
+    session.endSession();
+    noRetryMongo.close();
+    void d.setProfilingLevel(0);
+}

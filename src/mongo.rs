@@ -343,6 +343,9 @@ fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Res
     let opts = argument(ctx, &args, 2);
     let options = Object::new(ctx.clone())?;
     if let Some(opts) = opts.as_object() {
+        if opts.get::<_, Value>("collectionWrite")?.as_bool() == Some(true) {
+            options.set("collectionWrite", true)?;
+        }
         let session: Value = opts.get("session")?;
         if !session.is_undefined() {
             options.set("session", session.clone())?;

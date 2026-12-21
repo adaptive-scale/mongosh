@@ -44,6 +44,7 @@ impl Database {
             command: RawDocumentBuf::try_from(&command),
             options: None,
             session: None,
+            shell_retryable_write: false,
         }
     }
 
@@ -64,6 +65,7 @@ impl Database {
             command: Ok(command),
             options: None,
             session: None,
+            shell_retryable_write: false,
         }
     }
 
@@ -158,11 +160,20 @@ pub struct RunCommand<'a> {
     command: RawResult<RawDocumentBuf>,
     options: Option<RunCommandOptions>,
     session: Option<&'a mut ClientSession>,
+    shell_retryable_write: bool,
 }
 
 #[option_setters(crate::db::options::RunCommandOptions)]
 #[export_doc(run_command)]
 impl<'a> RunCommand<'a> {
+    /// Opt a shell-generated write command into the driver's retryable write machinery.
+    /// mongo-sh patch.
+    #[doc(hidden)]
+    pub fn shell_retryable_write(mut self, enabled: bool) -> Self {
+        self.shell_retryable_write = enabled;
+        self
+    }
+
     /// Run the command using the provided [`ClientSession`].
     pub fn session(mut self, value: impl Into<&'a mut ClientSession>) -> Self {
         self.session = Some(value.into());
@@ -201,8 +212,12 @@ impl<'a> Action for RunCommand<'a> {
             }
         }
 
-        let operation =
-            run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None);
+        let client = self.db.client();
+        let retryable_write = self.shell_retryable_write
+            && client.options().retry_writes != Some(false)
+            && !self.session.as_ref().is_some_and(|session| session.in_transaction());
+        let operation = run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None)
+            .with_retryable_write(retryable_write);
         self.db
             .client()
             .execute_operation(operation, self.session)

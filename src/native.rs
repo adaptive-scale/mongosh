@@ -491,6 +491,8 @@ pub(crate) fn run_command<'js>(
     // The driver adds the destination database to the wire command.
     command.remove("$db");
     let insert = command.keys().next().is_some_and(|name| name == "insert");
+    let retryable =
+        options.get::<_, Value>("collectionWrite")?.as_bool() == Some(true) && retryable_collection_write(&command);
     let command =
         bson::RawDocumentBuf::try_from(&command).map_err(|error| throw_driver_error(ctx, &conv, error.into()))?;
     // Node's BSON serializer uses a 17 MiB command buffer.
@@ -506,7 +508,7 @@ pub(crate) fn run_command<'js>(
         return Err(ctx.throw(error.into_value()));
     }
     let options = parse_command_opts(ctx, &conv, options.as_value())?;
-    let mut action = db.run_raw_command(command);
+    let mut action = db.run_raw_command(command).shell_retryable_write(retryable);
     if let Some(criteria) = options.criteria {
         action = action.selection_criteria(criteria);
     }
@@ -515,6 +517,27 @@ pub(crate) fn run_command<'js>(
         None => drive(ctx, &conv, async { action.await })?,
     };
     conv.document_to_js(&reply)
+}
+
+fn retryable_collection_write(command: &bson::Document) -> bool {
+    if matches!(
+        command.get_document("writeConcern").ok().and_then(|concern| concern.get("w")),
+        Some(Bson::Int32(0) | Bson::Int64(0) | Bson::Double(0.0))
+    ) {
+        return false;
+    }
+    match command.keys().next().map(String::as_str) {
+        Some("insert" | "findAndModify") => true,
+        Some("update") => command.get_array("updates").is_ok_and(|updates| {
+            updates
+                .iter()
+                .all(|update| update.as_document().is_some_and(|doc| doc.get_bool("multi").ok() != Some(true)))
+        }),
+        Some("delete") => command.get_array("deletes").is_ok_and(|deletes| {
+            deletes.iter().all(|delete| delete.as_document().is_some_and(|doc| doc.get_i32("limit").ok() == Some(1)))
+        }),
+        _ => false,
+    }
 }
 
 fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::connection_string::ConnString) -> JsResult<Object<'js>> {

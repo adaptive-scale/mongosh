@@ -76,7 +76,6 @@ wave_repl_strict:1  the REPL preserves JavaScript strict runtime semantics, incl
 wave_server:2  deprecated methods expose fewer own error properties
 wave_server:3  DBQuery.Option exposes legacy bit flags
 wave_server:7  findOne includes singleBatch on the wire
-wave_server:8  inserts omit txnNumber for retryable writes
 wave_collections:1  convertToCapped with no size fails shell validation before the server sees it
 wave_collections:3  createView reports a different argument-type error message
 wave_collections:4  renaming a collection to itself produces a different server error
@@ -103,5 +102,4 @@ wave4_wire:1  size helpers fetch storage stats and sum them client-side
 wave4_wire:2  findAndModify omits explicit false defaults and a retryable write transaction number
 wave4_wire:4  client metadata omits OS name and version and lowercases the OS type
 failpoint/wave4_retry:1  find, aggregate and countDocuments do not retry an injected retryable read error
-failpoint/wave4_retry:2  insertOne does not retry and omits the synthesized RetryableWriteError label
 failpoint/wave4_retry:3  withTransaction retries a commit with code 50

@@ -5,8 +5,8 @@ use crate::{
     bson_compat::{cstr, CStr},
     client::SESSIONS_UNSUPPORTED_COMMANDS,
     cmap::{conn::PinnedConnectionHandle, Command, RawCommandResponse, StreamDescription},
-    error::{Error, Result},
-    operation::{Base, OperationImpl},
+    error::{Error, Result, RETRYABLE_READ_CODES, RETRYABLE_WRITE_ERROR},
+    operation::{Base, OperationImpl, Retryability},
     options::ClientOptions,
     selection_criteria::SelectionCriteria,
     Database,
@@ -20,6 +20,7 @@ pub(crate) struct RunCommand<'conn> {
     command: RawDocumentBuf,
     selection_criteria: Option<SelectionCriteria>,
     pinned_connection: Option<&'conn PinnedConnectionHandle>,
+    retryable_write: bool,
 }
 
 impl<'conn> RunCommand<'conn> {
@@ -34,7 +35,13 @@ impl<'conn> RunCommand<'conn> {
             command,
             selection_criteria,
             pinned_connection,
+            retryable_write: false,
         }
+    }
+
+    pub(crate) fn with_retryable_write(mut self, enabled: bool) -> Self {
+        self.retryable_write = enabled;
+        self
     }
 
     fn command_name(&self) -> Option<&CStr> {
@@ -53,13 +60,14 @@ impl BaseOperation for RunCommand<'_> {
     // that should fail loudly if accidentally passed to the server.
     const NAME: &'static CStr = cstr!("$genericRunCommand");
 
-    fn build(&mut self, _description: &StreamDescription) -> Result<Command> {
+    fn build(&mut self, description: &StreamDescription) -> Result<Command> {
         if self.command_name().is_none() {
             return Err(Error::invalid_argument(
                 "an empty document cannot be passed to a run_command operation",
             ));
         }
 
+        self.retryable_write &= description.supports_retryable_writes();
         Ok(Command::from_operation(self, self.command.clone()))
     }
 
@@ -97,6 +105,25 @@ impl BaseOperation for RunCommand<'_> {
                 !SESSIONS_UNSUPPORTED_COMMANDS.contains(command_name.to_lowercase().as_str())
             })
             .unwrap_or(false)
+    }
+
+    fn retryability(&self, _options: &ClientOptions) -> Retryability {
+        if self.retryable_write {
+            Retryability::Write
+        } else {
+            Retryability::None
+        }
+    }
+
+    fn handle_error(&self, mut error: Error) -> Result<Self::O> {
+        // mongo-sh patch: the Node driver labels eligible command failures
+        // by their code even when a server omits the label.
+        if self.retryable_write
+            && error.sdam_code().is_some_and(|code| RETRYABLE_READ_CODES.contains(&code))
+        {
+            error.add_label(RETRYABLE_WRITE_ERROR);
+        }
+        Err(error)
     }
 
     fn is_backpressure_retryable(&self, options: &ClientOptions) -> bool {

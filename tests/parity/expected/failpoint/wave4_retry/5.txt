@@ -1,0 +1,34 @@
+insertOne succeeded
+failed attempts 1
+session true true txnNumber true true
+insertMany succeeded
+failed attempts 1
+session true true txnNumber true true
+upsert succeeded
+failed attempts 1
+updateOne succeeded
+failed attempts 1
+replaceOne succeeded
+failed attempts 1
+deleteOne succeeded
+failed attempts 1
+findAndModify succeeded
+failed attempts 1
+session true true txnNumber true true
+bulkWrite succeeded
+failed attempts 1
+updateMany MongoServerError 10107 []
+failed attempts 1
+retryWrites=false MongoServerError 10107 []
+failed attempts 1
+retry disabled wire true false
+raw command wire true false
+stored [
+  [ 1, null ],  [ 2, null ],
+  [ 3, null ],  [ 4, 1 ],
+  [ 5, 1 ],     [ 6, 1 ],
+  [ 8, 1 ],     [ 9, 1 ],
+  [ 10, 0 ],    [ 12, null ],
+  [ 13, null ]
+]
+[exit 0]
