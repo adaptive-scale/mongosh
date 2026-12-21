@@ -176,6 +176,9 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     }
     global.set("Timestamp", time)?;
     let uuid = alias(ctx, "UUID", 1, Some("UUID"), uuid)?;
+    // The shell's UUID wrapper uses Binary.prototype for instanceof checks.
+    let binary_proto: Object = constructor(ctx, "Binary")?.get("prototype")?;
+    uuid.prop("prototype", Property::from(binary_proto).writable())?;
     let source = constructor(ctx, "UUID")?;
     for name in ["generate", "isValid", "createFromHexString", "createFromBase64"] {
         uuid.set(name, source.get::<_, Value>(name)?)?;

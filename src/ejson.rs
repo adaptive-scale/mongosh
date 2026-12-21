@@ -131,8 +131,7 @@ fn serialize_value<'js>(
     let regexp: Object = ctx.globals().get("RegExp")?;
     if instance_of(object, &regexp)? {
         let flags: String = object.get("flags")?;
-        let allowed: String = "ilmsux".chars().filter(|c| flags.contains(*c)).collect();
-        let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, allowed))?;
+        let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, flags))?;
         return call(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", (opts.clone(),));
     }
     if let Some(kind) = object.get::<_, Value>("_bsontype")?.as_string() {
@@ -255,12 +254,14 @@ fn codec<'js>(
                 Value::new_int(ctx.clone(), 0)
             };
             let binary = bson(ctx, "Binary")?;
-            binary.get::<_, Function>("createFromBase64")?.call((This(binary), data, subtype))?
+            let value: Object = binary.get::<_, Function>("createFromBase64")?.call((This(binary), data, subtype))?;
+            if value.get::<_, i32>("sub_type")? == 4 {
+                call(&value, "toUUID", ())?
+            } else {
+                value.into_value()
+            }
         }
-        "$uuid" => {
-            let uuid = construct(ctx, "UUID", (value,))?;
-            call(uuid.as_object().expect("UUID is an object"), "toBinary", ())?
-        }
+        "$uuid" => construct(ctx, "UUID", (value,))?,
         "$numberDecimal" => call(&bson(ctx, "Decimal128")?, "fromString", (value,))?,
         "$numberDouble" => {
             let parsed: Value = ctx.globals().get::<_, Function>("parseFloat")?.call((value,))?;

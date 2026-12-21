@@ -284,6 +284,87 @@ fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
     constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text)?,))
 }
 
+fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    const MIN_EXPONENT: i32 = -6176;
+    const MAX_EXPONENT: i32 = 6111;
+    const PRECISION: usize = 34;
+    static FINITE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^([+-]?)([0-9]+|[0-9]*\.[0-9]*)?([eE])?([+-]?)([0-9]*)$").unwrap());
+
+    let input = argument(&ctx, &args, 0);
+    let text = js_string(&ctx, input)?;
+    let invalid = || bson_error(&ctx, format!("{text} not a valid Decimal128 string"));
+    let reason = |reason| bson_error(&ctx, format!("\"{text}\" is not a valid Decimal128 string - {reason}"));
+    let make = |normalized: &str| constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, normalized)?,));
+    if text.len() >= 7000 {
+        return Err(invalid());
+    }
+    if matches!(text.trim_start_matches(['+', '-']).to_ascii_lowercase().as_str(), "nan" | "inf" | "infinity") {
+        return make(&text);
+    }
+    let parts = FINITE.captures(&text).ok_or_else(invalid)?;
+    let sign = &parts[1];
+    let base = parts.get(2).map(|part| part.as_str()).unwrap_or_default();
+    let exponent_digits = &parts[5];
+    let has_exponent = parts.get(3).is_some();
+    if has_exponent && exponent_digits.is_empty() {
+        return Err(reason("missing exponent power"));
+    }
+    if has_exponent && base.is_empty() {
+        return Err(reason("missing exponent base"));
+    }
+    if !has_exponent && (!parts[4].is_empty() || !exponent_digits.is_empty()) {
+        return Err(reason("missing e before exponent"));
+    }
+    let (whole, fractional) = base.split_once('.').unwrap_or((base, ""));
+    if whole.is_empty() && fractional.is_empty() {
+        return Err(invalid());
+    }
+    let coefficient = format!("{whole}{fractional}");
+    let digits = coefficient.trim_start_matches('0');
+    let power = format!("{}{exponent_digits}", &parts[4]).parse::<i32>().unwrap_or_else(|_| {
+        if !has_exponent {
+            0
+        } else if &parts[4] == "-" {
+            i32::MIN
+        } else {
+            i32::MAX
+        }
+    });
+    let mut exponent = power.saturating_sub(fractional.len() as i32);
+    // The BSON parser clamps extremely negative exponents before shifting the coefficient.
+    if exponent < -(1 << 14) {
+        exponent = MIN_EXPONENT;
+    }
+    if digits.is_empty() {
+        return make(&format!("{sign}0E{}", exponent.clamp(MIN_EXPONENT, MAX_EXPONENT)));
+    }
+    let dropped = digits.len().saturating_sub(PRECISION).max(MIN_EXPONENT.saturating_sub(exponent).max(0) as usize);
+    let kept = digits.len().saturating_sub(dropped);
+    let rounded_exponent = exponent.saturating_add(dropped as i32);
+    if rounded_exponent > MAX_EXPONENT + (PRECISION - kept) as i32 {
+        return Err(reason("overflow"));
+    }
+    if kept == 0 {
+        return make(&format!("{sign}{}E{MIN_EXPONENT}", &digits[..1]));
+    }
+    let mut coefficient: u128 = digits[..kept].parse().expect("at most 34 decimal digits");
+    let mut exponent = rounded_exponent;
+    if let Some((&next, tail)) = digits.as_bytes()[kept..].split_first() {
+        if next > b'5' || (next == b'5' && (coefficient % 2 == 1 || tail.iter().any(|&digit| digit != b'0'))) {
+            coefficient += 1;
+            if coefficient >= 10u128.pow(kept as u32) {
+                if exponent == MAX_EXPONENT {
+                    return make(&format!("{sign}Infinity"));
+                }
+                coefficient /= 10;
+                exponent += 1;
+            }
+        }
+    }
+    make(&format!("{sign}{coefficient}E{exponent}"))
+}
+
 fn decimal_string(This(object): This<Object<'_>>) -> Result<String> {
     let bytes: TypedArray<u8> = object.get("bytes")?;
     let bytes = unsafe { bytes.as_bytes() }
@@ -308,8 +389,8 @@ fn register_decimal<'js>(bson: &Object<'js>) -> Result<()> {
     method(&prototype, "toString", 0, decimal_string)?;
     method(&prototype, "toJSON", 0, decimal_json)?;
     method(&prototype, "toExtendedJSON", 0, decimal_json)?;
-    let parse = static_method(&ctor, "fromString", 1, decimal_from_string)?;
-    ctor.set("fromStringWithRounding", parse)
+    static_method(&ctor, "fromString", 1, decimal_from_string)?;
+    static_method(&ctor, "fromStringWithRounding", 1, decimal_with_rounding).map(drop)
 }
 
 fn register_boundary<'js>(bson: &Object<'js>, name: &'static str, key: &'static str) -> Result<()> {

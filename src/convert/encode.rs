@@ -132,7 +132,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
             if flags.contains('m') {
                 options.push('m');
             }
-            if flags.contains('g') || flags.contains('s') {
+            if flags.contains('g') {
                 options.push('s');
             }
             return Ok(Bson::RegularExpression(Regex { pattern, options }));

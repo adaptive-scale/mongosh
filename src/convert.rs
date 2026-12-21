@@ -10,7 +10,7 @@
 
 use mongodb::bson::{oid::ObjectId, spec::BinarySubtype, Bson, Document};
 use rquickjs::{
-    object::Property, Array, Constructor, Ctx, Error, Function, Object, Result as JsResult, TypedArray, Value,
+    object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, TypedArray, Value,
 };
 
 use crate::{
@@ -115,7 +115,7 @@ impl<'js> Conv<'js> {
             Bson::MinKey => constructor(ctx, "MinKey")?.construct(())?,
             Bson::MaxKey => constructor(ctx, "MaxKey")?.construct(())?,
             Bson::RegularExpression(re) => {
-                // BSON uses 's' for the flag JavaScript exposes as 'g'.
+                // BSON's legacy 's' maps to JavaScript's global flag when decoding.
                 let options: String = re
                     .options
                     .chars()
@@ -125,16 +125,17 @@ impl<'js> Conv<'js> {
                         _ => None,
                     })
                     .collect();
-                let result = self.regexp_ctor.construct((re.pattern.as_str(), options));
-                match result {
-                    Ok(value) => value,
-                    Err(error) => {
-                        if let Error::Exception = error {
-                            let _ = ctx.catch();
-                        }
-                        constructor(ctx, "BSONRegExp")?.construct((re.pattern.as_str(), re.options.as_str()))?
+                let mut seen = Vec::new();
+                for flag in options.chars() {
+                    if seen.contains(&flag) {
+                        return Err(Exception::throw_syntax(
+                            ctx,
+                            &format!("Invalid flags supplied to RegExp constructor '{options}'"),
+                        ));
                     }
+                    seen.push(flag);
                 }
+                self.regexp_ctor.construct((re.pattern.as_str(), options))?
             }
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
@@ -187,7 +188,7 @@ mod tests {
                 "let fields = {}; const ref = DBRef('items', ObjectId(), undefined, fields); fields.ref = ref; ({ref})",
             ] {
                 let value = ctx.eval::<Value, _>(script).unwrap();
-                assert!(matches!(conv.to_document(&value), Err(Error::Exception)));
+                assert!(matches!(conv.to_document(&value), Err(rquickjs::Error::Exception)));
                 let error: Object = ctx.catch().get().unwrap();
                 assert_eq!(error.get::<_, String>("message").unwrap(), "Cannot convert circular structure to BSON");
             }
