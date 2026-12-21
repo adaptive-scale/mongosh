@@ -80,3 +80,42 @@ options! {
     RetryWrites: "retryWrites", OptionalValue, None, None, None;
     DeepInspect: "deep-inspect", OptionalValue, Some("deepInspect"), None, None;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn published_synopsis_matches_parser() {
+        let mut published = BTreeMap::new();
+        for line in crate::cli::USAGE.lines().map(str::trim_start) {
+            if !line.starts_with('-') {
+                continue;
+            }
+            let synopsis = line.split_once("  ").map_or(line, |(synopsis, _)| synopsis);
+            let mut words = synopsis.split_whitespace();
+            let first = words.next().unwrap();
+            let (short, long) = if first.starts_with("--") {
+                (None, first)
+            } else {
+                (Some(first.trim_start_matches('-').trim_end_matches(',')), words.next().unwrap())
+            };
+            let long = long.trim_start_matches("--");
+            let (name, inline) = long.split_once('[').map_or((long, false), |(name, _)| (name, true));
+            let following = words.next() == Some("[arg]");
+            published.insert(name, (short, inline, following));
+        }
+        for option in OPTIONS {
+            let help = published.remove(option.name);
+            if matches!(option.id, OptionId::Verbose | OptionId::Browser | OptionId::Locale) {
+                assert!(help.is_none(), "hidden option --{}", option.name);
+                continue;
+            }
+            let takes_inline = option.kind == Kind::OptionalValue;
+            let takes_following = matches!(option.kind, Kind::Value | Kind::OptionalNext);
+            assert_eq!(help, Some((option.short, takes_inline, takes_following)), "--{}", option.name);
+        }
+        assert!(published.is_empty(), "unrecognized options in help: {published:?}");
+    }
+}
