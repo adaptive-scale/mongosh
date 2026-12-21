@@ -1,0 +1,4 @@
+string false
+string true
+object true
+[exit 0]

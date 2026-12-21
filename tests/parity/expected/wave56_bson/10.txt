@@ -1,0 +1,5 @@
+undefined TypeError
+object TypeError
+number TypeError
+string abc im
+[exit 0]

@@ -1,0 +1,4 @@
+config.get MongoshInvalidInputError COMMON-10001
+config.reset MongoshInvalidInputError COMMON-10001
+snippet string
+[exit 0]

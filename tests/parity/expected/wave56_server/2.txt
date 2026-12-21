@@ -1,0 +1,3 @@
+insert true
+read [ '_id', '�x' ] 7
+[exit 0]

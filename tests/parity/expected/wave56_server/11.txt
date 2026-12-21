@@ -1,0 +1,6 @@
+number ChangeStreamCursor
+boolean ChangeStreamCursor
+number ChangeStreamCursor
+boolean ChangeStreamCursor
+left MongoshUnimplementedError null
+[exit 0]

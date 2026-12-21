@@ -1,0 +1,6 @@
+apply undefined
+title Shell Help
+topics object object
+attributes 19 [ 'string', 'string' ]
+find flags  null
+[exit 0]

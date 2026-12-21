@@ -1,0 +1,5 @@
+object 000000
+string BSONError
+number 000000
+object 000102
+[exit 0]

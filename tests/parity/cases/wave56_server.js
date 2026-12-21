@@ -1,0 +1,282 @@
+// An unsupported per-operation session must not let a write escape an aborted transaction.
+const d = db.getSiblingDB("__DB__");
+d.createCollection("c");
+const session = d.getMongo().startSession();
+try {
+    session.startTransaction();
+    const inTransaction = session.getDatabase(d.getName()).c;
+    inTransaction.insertOne({_id: 1});
+    print("session control", inTransaction.countDocuments({_id: 1}), d.c.countDocuments({_id: 1}));
+    try {
+        print("per-operation insert", d.c.insertOne({_id: 2}, {session}).acknowledged);
+    } catch (error) {
+        print("per-operation insert", error.name);
+    }
+    print("outside before abort", d.c.countDocuments({_id: 2}));
+    void session.abortTransaction();
+    print("outside after abort", d.c.find().sort({_id: 1}).toArray());
+} finally {
+    void session.endSession();
+}
+###
+// Field names with an unpaired surrogate must remain readable after storage.
+const c = db.getSiblingDB("__DB__").c;
+print("insert", c.insertOne({_id: 1, ["\ud800x"]: 7}).acknowledged);
+try {
+    const doc = c.findOne({_id: 1});
+    print("read", Object.keys(doc), doc["\ufffdx"]);
+} catch (error) {
+    print("read", error.name);
+}
+###
+// Boolean and string explain options return a plan document and execution stats.
+const c = db.getSiblingDB("__DB__").c;
+c.insertOne({_id: 1});
+for (const explain of [true, "executionStats"]) {
+    const result = c.find({_id: 1}, {}, {explain});
+    print(explain, "planner", !!result.queryPlanner, "returned", result.executionStats?.nReturned);
+}
+###
+// Explainable legacy write helpers expose ordered in the echoed command and do not write.
+const c = db.getSiblingDB("__DB__").c;
+c.insertOne({_id: 1, x: 0});
+const explainable = c.explain("executionStats");
+print("update", explainable.update({_id: 1}, {$set: {x: 1}}).command.ordered);
+print("remove", explainable.remove({_id: 1}).command.ordered);
+print("after", c.findOne());
+###
+// A duplicate insert in a mixed bulk reports IDs as well as successful counts and state.
+const d = db.getSiblingDB("__DB__");
+for (const ordered of [true, false]) {
+    const c = d.getCollection("ordered_" + ordered);
+    c.insertOne({_id: 1, hits: 0});
+    try {
+        c.bulkWrite([
+            {updateOne: {filter: {_id: 1}, update: {$inc: {hits: 1}}}},
+            {insertOne: {document: {_id: 2}}},
+            {insertOne: {document: {_id: 1}}},
+            {insertOne: {document: {_id: 3}}}
+        ], {ordered});
+    } catch (error) {
+        print(ordered, error.code, error.writeErrors.map(item => item.index),
+            error.result.insertedCount, error.result.insertedIds);
+    }
+    print("state", c.find().sort({_id: 1}).toArray());
+}
+###
+// A duplicate in the second count-based batch keeps its original operation index.
+const c = db.getSiblingDB("__DB__").c;
+const boundary = 100000;
+const ops = Array.from({length: boundary + 4}, (_, i) => ({
+    insertOne: {document: {_id: i === boundary + 2 ? 0 : i}}
+}));
+try {
+    c.bulkWrite(ops, {ordered: true});
+} catch (error) {
+    print(error.code, error.writeErrors.map(item => item.index), error.result.insertedCount);
+}
+print(c.countDocuments(), c.find({_id: {$gte: boundary}}).sort({_id: 1}).toArray());
+###
+// Skip/limit windows retain the same order as getMore across several batch sizes.
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany(Array.from({length: 17}, (_, i) => ({_id: i, group: i % 3})));
+const sort = {group: 1, _id: 1};
+const ids = docs => docs.map(doc => doc._id).join(",");
+const all = c.find().sort(sort).toArray();
+for (const size of [1, 2, 7]) {
+    const paged = [];
+    for (let skip = 0; skip < all.length; skip += size) {
+        paged.push(...c.aggregate([{$sort: sort}, {$skip: skip}, {$limit: size}]).toArray());
+    }
+    print(size, ids(c.find().sort(sort).batchSize(size).toArray()) === ids(all), ids(paged) === ids(all));
+}
+###
+// An indexed case-insensitive query and a forced collection scan select the same documents.
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany([{_id: 1, s: "Café"}, {_id: 2, s: "CAFE"}, {_id: 3, s: "tea"}]);
+const collation = {locale: "en", strength: 1};
+const query = () => c.find({s: "cafe"}).collation(collation).sort({_id: 1});
+print("before", query().toArray().map(doc => doc._id));
+c.createIndex({s: 1}, {name: "folded", collation});
+print("indexed", query().hint("folded").toArray().map(doc => doc._id));
+print("scan", query().hint({$natural: 1}).toArray().map(doc => doc._id));
+###
+// A cursor closed on the server after a nonempty first batch reports cursor-not-found.
+const d = db.getSiblingDB("__DB__");
+d.c.insertMany([{_id: 1}, {_id: 2}, {_id: 3}]);
+const cursor = d.c.find().sort({_id: 1}).batchSize(1);
+print("first", cursor.next()._id);
+d.c.drop();
+try {
+    print("remaining", cursor.toArray());
+} catch (error) {
+    print(error.name, error.code ?? null);
+}
+###
+// A tailable cursor without awaitData cannot accept maxTimeMS on getMore.
+const d = db.getSiblingDB("__DB__");
+d.createCollection("c", {capped: true, size: 8192});
+d.c.insertOne({_id: 1});
+const cursor = d.c.find({}, null, {tailable: true, maxAwaitTimeMS: 100});
+try {
+    print("first", cursor.tryNext()?._id);
+    print("next", cursor.tryNext());
+} catch (error) {
+    print(error.name, error.code ?? null);
+} finally {
+    void cursor.close();
+}
+###
+// Test the watch pipeline and cursor API without blocking on the stream.
+const d = db.getSiblingDB("__DB__");
+for (const target of [d, d.c]) {
+    for (const pipeline of [1, true]) {
+        try {
+            const stream = target.watch(pipeline);
+            print(typeof pipeline, stream.constructor.name);
+            void stream.close();
+        } catch (error) {
+            print(typeof pipeline, error.name, error.code ?? null);
+        }
+    }
+}
+const stream = d.c.watch();
+try {
+    print("left", stream.objsLeftInBatch());
+} catch (error) {
+    print("left", error.name, error.code ?? null);
+} finally {
+    void stream.close();
+}
+###
+// Calling advanceOperationTime without an argument on a fresh session is a no-op.
+const session = db.getMongo().startSession();
+try {
+    try {
+        session.advanceOperationTime();
+        print("advanced", session.getOperationTime() ?? null);
+    } catch (error) {
+        print(error.name);
+    }
+} finally {
+    void session.endSession();
+}
+###
+// Empty objects are valid inputs to the shard key hash helper.
+const mongo = db.getMongo();
+for (const value of [{}, {a: 1}]) {
+    try {
+        const hash = mongo.convertShardKeyToHashed(value);
+        print(hash === undefined ? "undefined" : hash.toString());
+    } catch (error) {
+        print(error.name, error.code ?? null);
+    }
+}
+###
+// Retrieved RegExps retain their behavior and expose their realm through instanceof.
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany([{_id: 1, re: /abc/mi}, {_id: 2, re: BSONRegExp("a.b", "s")}]);
+for (const {re} of c.find().sort({_id: 1}).toArray()) {
+    print(re.source, re.flags, re instanceof RegExp, Object.prototype.toString.call(re));
+}
+c.insertMany([{_id: 3, text: "ABC"}, {_id: 4, text: "a\nb"}]);
+print("matches", c.find({text: /abc/im}).toArray().map(doc => doc._id));
+###
+// The change stream and an ordinary read expose the BSON type of the same stored Long.
+const d = db.getSiblingDB("__DB__");
+d.createCollection("c");
+const stream = d.c.watch([], {maxAwaitTimeMS: 100});
+try {
+    print("initial", stream.tryNext());
+    d.c.insertOne({_id: 1, value: NumberLong("5")});
+    let event;
+    for (let attempt = 0; attempt < 10 && !event; attempt++) event = stream.tryNext();
+    print("event", EJSON.stringify(event?.fullDocument ?? null, {relaxed: false}));
+    print("read", EJSON.stringify(d.c.findOne(), {relaxed: false}));
+} finally {
+    void stream.close();
+}
+###
+// changeStream modifiers still expose help even when the modifier call is rejected.
+const stream = db.getSiblingDB("__DB__").c.watch();
+try {
+    print(typeof stream.batchSize.help, typeof stream.maxTimeMS.help);
+} finally {
+    void stream.close();
+}
+###
+// Cursor mapping validates callbacks at the same stage as the reference.
+const c = db.getSiblingDB("__DB__").c;
+c.insertOne({_id: 1});
+for (const [label, cursor] of [["find", c.find()], ["aggregate", c.aggregate([])]]) {
+    try {
+        const mapped = cursor.map(7);
+        print(label, "mapped");
+        void mapped.toArray();
+    } catch (error) {
+        print(label, error.name, error.code ?? null);
+    } finally {
+        void cursor.close();
+    }
+}
+###
+// Aggregation skip is available as a cursor modifier independently of the $skip stage.
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany([{_id: 1}, {_id: 2}]);
+try {
+    print(c.aggregate([{$sort: {_id: 1}}]).skip(1).toArray().map(doc => doc._id));
+} catch (error) {
+    print(error.name, error.code ?? null);
+}
+###
+// An empty command and a non-function transaction callback expose distinct errors.
+const d = db.getSiblingDB("__DB__");
+const session = d.getMongo().startSession();
+try {
+    for (const [label, run] of [
+        ["command", () => d.runCommand({})],
+        ["transaction", () => session.withTransaction(1)]
+    ]) {
+        try {
+            print(label, run());
+        } catch (error) {
+            print(label, error.name, error.code ?? null);
+        }
+    }
+} finally {
+    void session.endSession();
+}
+###
+// Map insertion rejects the value without committing a partial write.
+const c = db.getSiblingDB("__DB__").c;
+try {
+    print("insert", c.insertOne({_id: 1, value: new Map([[1, "one"]])}).acknowledged);
+} catch (error) {
+    print("insert", error.name, error.code ?? null);
+}
+print("after", c.countDocuments());
+###
+const d = db.getSiblingDB("__DB__");
+for (const target of [d, d.getMongo()]) {
+    try {
+        print(typeof target.setSlaveOk());
+    } catch (error) {
+        print(error.name, error.code ?? null);
+    }
+}
+###
+// Adding and removing an index changes the winning plan, with the original plan restored.
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany(Array.from({length: 30}, (_, i) => ({_id: i, k: i % 3})));
+const explain = () => c.find({k: 1}).explain("executionStats");
+const usesIndex = plan => plan.stage === "IXSCAN" || (plan.inputStage && usesIndex(plan.inputStage)) || false;
+const before = explain();
+c.createIndex({k: 1}, {name: "k_1"});
+const indexed = explain();
+c.dropIndex("k_1");
+const after = explain();
+for (const plan of [before, indexed, after]) {
+    const winning = plan.queryPlanner.winningPlan;
+    print(usesIndex(winning.queryPlan ?? winning), plan.executionStats.nReturned);
+}
+print("cache key restored", before.queryPlanner.planCacheKey === after.queryPlanner.planCacheKey);

@@ -1,0 +1,5 @@
+session control 1 0
+per-operation insert TypeError
+outside before abort 0
+outside after abort []
+[exit 0]

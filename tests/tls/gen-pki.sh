@@ -12,6 +12,7 @@
 #   client-pkcs1.pem          ... with a PKCS#1 ("RSA PRIVATE KEY") key
 #   client-ec.pem             ... with a P-256 SEC1 ("EC PRIVATE KEY") key
 #   client-enc-pkcs8.pem      ... with an encrypted PKCS#8 key (password: secret)
+#   client-enc-uri.pem        ... with a key-first CRLF PEM (password: a b+c d)
 #   client-enc-aes.pem        ... with a traditional AES-256-CBC encrypted key
 #   client-enc-des3.pem       ... with a traditional DES-EDE3-CBC encrypted key
 #   client-enc-ec.pem         ... with a traditional AES-128-CBC encrypted EC key
@@ -84,6 +85,9 @@ cat client-ec.crt client-ec-sec1.key > client-ec.pem
 
 openssl pkcs8 -topk8 -v2 aes-256-cbc -in client.key -passout pass:secret -out client-enc-pkcs8.key
 cat client.crt client-enc-pkcs8.key > client-enc-pkcs8.pem
+openssl pkcs8 -topk8 -v2 aes-256-cbc -in client.key -passout 'pass:a b+c d' -out client-enc-uri.key
+# Exercise CRLF and key-first PEM parsing with the same test identity.
+sed 's/$/\r/' client-enc-uri.key client.crt > client-enc-uri.pem
 openssl rsa -in client.key -traditional -aes256 -passout pass:secret -out client-enc-aes.key 2>/dev/null
 cat client.crt client-enc-aes.key > client-enc-aes.pem
 openssl rsa -in client.key -traditional -des3 -passout pass:secret -out client-enc-des3.key 2>/dev/null

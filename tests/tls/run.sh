@@ -124,6 +124,25 @@ fails() {
     fi
 }
 
+# Accept the reference success or the currently known URI decoding difference.
+form_encoded_key_password() {
+    local output status
+    output=$("${MONGOSH}" "${REQUIRED}?tlsCertificateKeyFilePassword=a+b%2Bc+d" "${CA[@]}" \
+        --tlsCertificateKeyFile "${PKI}/client-enc-uri.pem" --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
+    status=$?
+    if [ "$status" -eq 0 ] && [ "$output" = 1 ]; then
+        passed=$((passed + 1))
+        echo -e "  ${GREEN}✓${NC} form-encoded key password in the URI"
+    elif [ "$status" -ne 0 ] && [[ "$output" == *"bad decrypt"* ]]; then
+        known=$((known + 1))
+        echo -e "  ${YELLOW}~${NC} form-encoded key password in the URI (known difference: literal plus does not decode to space)"
+    else
+        failed=$((failed + 1))
+        echo -e "  ${RED}✗${NC} form-encoded key password in the URI (exit ${status})"
+        echo "$output" | head -5
+    fi
+}
+
 # says <description> <expected text> <output>
 says() {
     if [[ "$3" == *"$2"* ]]; then
@@ -207,6 +226,9 @@ ok "traditional DES-EDE3 key" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "
 ok "traditional encrypted EC key" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-ec.pem" --tlsCertificateKeyFilePassword secret
 ok "--sslPEMKeyFile / --sslPEMKeyPassword" "${REQUIRED}" "${CA[@]}" --sslPEMKeyFile "${PKI}/client-enc-pkcs8.pem" --sslPEMKeyPassword secret
 ok "key password in the connection string" "${REQUIRED}?tlsCertificateKeyFilePassword=secret" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-aes.pem"
+ok "key-first CRLF PEM and literal password" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-uri.pem" --tlsCertificateKeyFilePassword 'a b+c d'
+ok "percent-encoded spaces and plus in a URI key password" "${REQUIRED}?tlsCertificateKeyFilePassword=a%20b%2Bc%20d" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-uri.pem"
+form_encoded_key_password
 fails "wrong key password" "bad decrypt" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-pkcs8.pem" --tlsCertificateKeyFilePassword wrong
 fails "wrong traditional key password" "bad decrypt" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-aes.pem" --tlsCertificateKeyFilePassword wrong
 says "key password is redacted in the shown connection string" "tlsCertificateKeyFilePassword=<credentials>" \

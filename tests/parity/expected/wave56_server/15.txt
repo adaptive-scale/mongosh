@@ -1,0 +1,4 @@
+initial null
+event {"_id":{"$numberInt":"1"},"value":{"$numberInt":"5"}}
+read {"_id":{"$numberInt":"1"},"value":{"$numberLong":"5"}}
+[exit 0]

@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Check wave 5/6 process behavior against mongosh 2.14.4.
+
+Usage: python3 tests/parity/process_wave56.py [shell-binary] [--strict]
+"""
+
+import argparse
+import os
+from pathlib import Path
+import resource
+import selectors
+import signal
+import subprocess
+import tempfile
+import time
+
+from terminal import DIRECTORY, environment
+
+
+def run(binary, home, *args, stdin=b""):
+    return subprocess.run(
+        [binary, "--nodb", "--quiet", *args],
+        cwd=home, env=environment(home), input=stdin, capture_output=True, timeout=20,
+    )
+
+
+def eval_code(binary, home, code):
+    return run(binary, home, "--eval", code)
+
+
+def interrupt(binary, home, signum):
+    with subprocess.Popen(
+        [binary, "--nodb", "--quiet", "--eval", "print('READY'); sleep(30000); print('DONE');"],
+        cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                if not selector.select(timeout=15):
+                    raise RuntimeError("shell did not reach sleep")
+                first = os.read(process.stdout.fileno(), 4096)
+            if first != b"READY\n":
+                raise RuntimeError(f"expected READY, got {first!r}")
+            # READY is printed immediately before entering the blocking call.
+            time.sleep(0.1)
+            process.send_signal(signum)
+            stdout, stderr = process.communicate(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    return subprocess.CompletedProcess(process.args, process.returncode, first + stdout, stderr)
+
+
+def invalid_script(binary, home, mode):
+    source = b"// invalid byte: \xff\nprint('caf\xe9');\n"
+    if mode == "rc":
+        (home / ".mongoshrc.js").write_bytes(source)
+        result = run(binary, home, stdin=b"print('INPUT')\n")
+        result.stdout = result.stdout.replace(os.fsencode(home), b"<home>")
+        return result
+    (home / "input.js").write_bytes(source)
+    if mode == "load":
+        return eval_code(binary, home, """
+try { load('./input.js'); print('LOADED'); }
+catch (error) { print(error.message.includes('EILSEQ') ? 'EILSEQ' : error.name); }
+""")
+    return run(binary, home, "--file", "input.js")
+
+
+def invalid_filename(binary, home):
+    (home / "script-\ufffd.js").write_text("print('FOUND');\n", encoding="utf-8")
+    return run(binary, home, "--file", b"script-\xff.js")
+
+
+def timer_rc(binary, home):
+    (home / ".mongoshrc.js").write_text("setTimeout(() => print('TIMER'), 50);\n", encoding="utf-8")
+    return run(binary, home, stdin=b"print('INPUT')\n")
+
+
+def piped_history(binary, home):
+    history = [
+        home / ".mongodb/mongosh/mongosh_repl_history",
+        home / ".mongodb/mongo-sh/repl_history",
+    ]
+    for path in history:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"// \xff\n")
+    result = run(binary, home, stdin=b"print('INPUT')\n")
+    if b"INPUT\n" not in result.stdout:
+        raise RuntimeError(f"shell did not execute piped input: {result.stdout!r}")
+    rewritten = any(path.exists() and b"\xff" not in path.read_bytes() for path in history)
+    result.stdout = b"rewritten" if rewritten else b"retained"
+    return result
+
+
+def outcome(result):
+    # Compare stable diagnostics and observable output without engine stacks or process IDs.
+    diagnostics = tuple(label for label, fragment in [
+        ("interrupted", b"MongoshInterruptedError"),
+        ("range error", b"RangeError: Maximum call stack size exceeded"),
+        ("stack overflow", b"stack overflow"),
+        ("UTF-8 argv panic", b"panicked"),
+        ("invalid UTF-8 file", b"EILSEQ"),
+    ] if fragment in result.stderr)
+    return result.returncode, result.stdout, diagnostics or (() if not result.stderr else (result.stderr,))
+
+
+def success(stdout):
+    return 0, stdout, ()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
+    parser.add_argument("--strict", action="store_true", help="fail on known differences too")
+    args = parser.parse_args()
+    binary = args.shell.resolve()
+    # The candidate can abort in a depth probe. Avoid creating a core file.
+    _, hard_limit = resource.getrlimit(resource.RLIMIT_CORE)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, hard_limit))
+    recursion = """
+function descend(n) { return n ? 1 + descend(n - 1) : 0; }
+let result = -1;
+try { result = descend(50000); } catch (error) { print(error.name); }
+print('DONE', result);
+"""
+    ejson = """
+let value = 1;
+for (let depth = 0; depth < 5000; depth++) value = {a: value};
+try { print(EJSON.stringify(value).length); } catch (error) { print(error.name); }
+print('DONE');
+"""
+    abort = (-signal.SIGABRT, b"", ("stack overflow",))
+    argv_panic = (101, b"", ("UTF-8 argv panic",))
+    cases = [
+        ("invalid eval bytes", lambda home: eval_code(binary, home, b"print('caf\xe9')"),
+         success(b"caf\xef\xbf\xbd\n"), argv_panic),
+        ("invalid filename bytes", lambda home: invalid_filename(binary, home),
+         success(b"FOUND\n"), argv_panic),
+        ("invalid script bytes via --file", lambda home: invalid_script(binary, home, "file"),
+         success(b"caf\xef\xbf\xbd\n"), (1, b"", ("invalid UTF-8 file",))),
+        ("invalid script bytes via load", lambda home: invalid_script(binary, home, "load"),
+         success(b"caf\xef\xbf\xbd\nLOADED\n"), success(b"EILSEQ\n")),
+        ("invalid startup script bytes", lambda home: invalid_script(binary, home, "rc"),
+         success(b"caf\xef\xbf\xbd\n> INPUT\n\n> "),
+         success(b"Error while running ~/.mongoshrc.js:\n"
+                 b"Error: EILSEQ: file is not valid UTF-8, read '<home>/.mongoshrc.js'\n> INPUT\n\n> ")),
+        ("startup timer at EOF", lambda home: timer_rc(binary, home),
+         success(b"> INPUT\n\n> TIMER\n"), success(b"> INPUT\n\n> ")),
+        ("invalid history bytes in pipe mode", lambda home: piped_history(binary, home),
+         success(b"rewritten"), success(b"retained")),
+        ("stdin without final newline", lambda home: run(binary, home, stdin=b"print(42)"),
+         success(b"> 42\n\n"), success(b"> 42\n\n> ")),
+        ("SIGINT in eval", lambda home: interrupt(binary, home, signal.SIGINT),
+         success(b"READY\nStopping execution..."), (-signal.SIGINT, b"READY\n", ())),
+        ("SIGTERM in eval", lambda home: interrupt(binary, home, signal.SIGTERM),
+         (-signal.SIGTERM, b"READY\n", ()), None),
+        ("JavaScript recursion depth", lambda home: eval_code(binary, home, recursion),
+         (1, b"DONE NaN\n", ("range error",)), abort),
+        ("EJSON depth", lambda home: eval_code(binary, home, ejson),
+         success(b"RangeError\nDONE\n"), abort),
+        ("JSON.parse depth", lambda home: eval_code(binary, home,
+         "const value = JSON.parse('['.repeat(100000) + ']'.repeat(100000)); print(value.length, Array.isArray(value[0]));"),
+         success(b"1 true\n"), None),
+    ]
+
+    failures = 0
+    for label, probe, expected, known in cases:
+        with tempfile.TemporaryDirectory() as home:
+            try:
+                actual = outcome(probe(Path(home)))
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                print(f"FAIL {label}: {error}")
+                failures += 1
+                continue
+        if actual == expected:
+            suffix = " (known difference resolved)" if known and not args.strict else ""
+            print(f"PASS {label}{suffix}")
+        elif actual == known and not args.strict:
+            print(f"KNOWN {label}: {actual!r}")
+        else:
+            failures += 1
+            print(f"FAIL {label}: expected {expected!r}, got {actual!r}")
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

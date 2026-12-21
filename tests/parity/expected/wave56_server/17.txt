@@ -1,0 +1,5 @@
+find mapped
+find TypeError null
+aggregate mapped
+aggregate TypeError null
+[exit 0]

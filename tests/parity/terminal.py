@@ -212,6 +212,31 @@ def completion_pager(terminal):
     return terminal.read(rb"[\r\n]43[\r\n]")[1]
 
 
+def completion_after_navigation(terminal):
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    terminal.send(b"db.")
+    terminal.expect(rb"db\.")
+    terminal.send(b"\t")
+    _, completed = terminal.read(rb"--More--|db\.version", seconds=1)
+    if not completed:
+        terminal.send(b"\t")
+        terminal.expect(rb"--More--|db\.version")
+    for key in [b"\x1b[B", b"\x1b[A", b"\x1b[B"]:
+        terminal.send(key)
+        time.sleep(0.07)
+    terminal.send(b"\n")
+    terminal.expect(rb"--More--|[\r\n]\| ")
+    terminal.send(b"\x1b")
+    # Allow readline to distinguish a standalone Escape from an Alt chord.
+    time.sleep(0.75)
+    terminal.send(b"\x03")
+    _, prompt = terminal.read(rb"(?:^|[\r\n])[^\r\n]*> \r?$", seconds=2)
+    if not prompt:
+        return False
+    terminal.send(b"print(44)\n")
+    return terminal.read(rb"[\r\n]44[\r\n]")[1]
+
+
 def resize_prompt(terminal):
     fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 40, 0, 0))
     _, redrawn = terminal.read(PROMPT, seconds=2)
@@ -334,6 +359,8 @@ def main():
         outcomes.append(terminal_outcome(binary, "completion pager interrupt", completion_pager, args.uri))
     with tempfile.TemporaryDirectory() as home:
         outcomes.append(("LANG and --locale", locale_environment(binary, home), None))
+    if args.uri:
+        outcomes.append(terminal_outcome(binary, "completion after navigation", completion_after_navigation, args.uri))
 
     failures = 0
     for index, (label, matched, error) in enumerate(outcomes, 1):
