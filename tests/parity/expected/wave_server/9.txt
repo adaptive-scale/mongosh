@@ -1,2 +1,5 @@
-BSONError undefined Cannot convert circular structure to BSON
+database cursor
+database BSONError undefined Cannot convert circular structure to BSON
+collection cursor
+collection BSONError undefined Cannot convert circular structure to BSON
 [exit 0]

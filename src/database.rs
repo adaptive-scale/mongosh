@@ -447,10 +447,29 @@ fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result
     }
 }
 
+pub(crate) fn metadata_command<'js>(
+    ctx: &Ctx<'js>,
+    target: impl rquickjs::IntoJs<'js>,
+    options: Value<'js>,
+) -> Result<Object<'js>> {
+    let is_database = help::shell_type(&options)?.get::<Option<String>>()?.as_deref() == Some("Database");
+    let cmd = assign(ctx, (object!(ctx; "checkMetadataConsistency" => target), options))?;
+    if is_database {
+        // The reference spreads the Database's circular connection state into
+        // the options. Report its encoding error when the cursor is opened.
+        cmd.prop(
+            "_mongo",
+            Accessor::from(|ctx: Ctx<'js>| -> Result<Value<'js>> {
+                Err(bson_bindings::bson_error(&ctx, "Cannot convert circular structure to BSON"))
+            })
+            .enumerable(),
+        )?;
+    }
+    Ok(cmd)
+}
+
 fn metadata_cursor<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let ctx = db.ctx();
-    let cmd = assign(ctx, (object!(ctx; "checkMetadataConsistency" => 1), argument(ctx, &args, 0)))?;
-    new_command_cursor(&db, cmd)
+    new_command_cursor(&db, metadata_command(db.ctx(), 1, argument(db.ctx(), &args, 0))?)
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

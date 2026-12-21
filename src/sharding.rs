@@ -305,10 +305,9 @@ fn auto_merge_collection<'js>(
     call(&config_collection(&shard, "collections")?, "updateOne", (filter, update, options))
 }
 
-fn check_metadata<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    call::<Object>(&shard, "_config", ())?;
+fn check_metadata(This(shard): This<Object<'_>>) -> Result<Value<'_>> {
     let admin: Object = call(&database(&shard)?, "getSiblingDB", ("admin",))?;
-    call(&admin, "checkMetadataConsistency", (argument(shard.ctx(), &args, 0),))
+    call(&admin, "checkMetadataConsistency", ())
 }
 
 fn config_shard_enabled<'js>(This(shard): This<Object<'js>>) -> Result<Object<'js>> {

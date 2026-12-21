@@ -12,9 +12,17 @@ for (const [label, check] of [
   ["all", () => sh.checkMetadataConsistency()],
   ["database", () => sh.checkMetadataConsistency("__DB__")],
   ["collection", () => sh.checkMetadataConsistency("__DB__", "c")],
+  ["ignored cluster options", () => sh.checkMetadataConsistency({checkIndexes: "invalid"})],
+  ["database helper", () => d.checkMetadataConsistency({checkIndexes: false})],
+  ["collection helper", () => d.c.checkMetadataConsistency({checkIndexes: false})],
+  ["database options reach server", () => d.checkMetadataConsistency({checkIndexes: "invalid"})],
+  ["collection options reach server", () => d.c.checkMetadataConsistency({checkIndexes: "invalid"})],
+  ["string is spread into command", () => d.checkMetadataConsistency("c")],
 ]) {
   try {
-    print(label, check().toArray().length);
+    const cursor = check();
+    print(label, "cursor");
+    print(label, cursor.toArray().length);
   } catch (error) {
     print(label, error.name, error.code);
   }

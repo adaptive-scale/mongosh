@@ -598,8 +598,7 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         "checkMetadataConsistency",
         1,
         positional!(|This(c): This<Object<'js>>, options: Value<'js>| {
-        let ctx = c.ctx();
-        indexes::command_cursor(&c, assign(ctx, (object!(ctx; "checkMetadataConsistency" => name(&c)?), options))?)
+            indexes::command_cursor(&c, crate::database::metadata_command(c.ctx(), name(&c)?, options)?)
     }; 0),
     )
     .map(drop)

@@ -90,8 +90,12 @@ try {
 }
 ###
 const d = db.getSiblingDB("__DB__");
-try {
-    print(d.checkMetadataConsistency(d).toArray());
-} catch (error) {
-    print(error.name, String(error.code), error.message.split("\n")[0]);
+for (const [label, target] of [["database", d], ["collection", d.c]]) {
+    try {
+        const cursor = target.checkMetadataConsistency(d);
+        print(label, "cursor");
+        print(cursor.toArray());
+    } catch (error) {
+        print(label, error.name, String(error.code), error.message.split("\n")[0]);
+    }
 }
