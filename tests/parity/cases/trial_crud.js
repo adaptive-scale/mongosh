@@ -1,12 +1,21 @@
-// Print the affected documents as well as the operation result.
-const c = db.getSiblingDB("__DB__").c;
-c.insertMany([{_id: 1}, {_id: 2}]);
-try {
-  print("modified", c.updateMany({}, {$set: {updated: true}}, {sort: {_id: -1}}).modifiedCount);
-} catch (error) {
-  print(error.name, String(error.code));
+const d = db.getSiblingDB("__DB__");
+const filter = {group: 1};
+const update = {$set: {updated: true}};
+const sort = {_id: -1};
+for (const [label, write] of [
+  ["updateMany", c => c.updateMany(filter, update, {sort})],
+  ["bulkWrite", c => c.bulkWrite([{updateMany: {filter, update, sort}}])],
+]) {
+  const c = d.getCollection(label);
+  c.insertMany([{_id: 1, group: 1}, {_id: 2, group: 1}, {_id: 3, group: 0}]);
+  if (label === "updateMany") {
+    const plan = c.updateMany(filter, {$set: {explained: true}}, {sort, explain: true});
+    print("explain sent sort", "sort" in plan.command.updates[0]);
+  }
+  const result = write(c);
+  print(label, "acknowledged", result.acknowledged, "matched", result.matchedCount, "modified", result.modifiedCount);
+  print(c.find().sort({_id: 1}).toArray());
 }
-print(c.find({updated: true}).sort({_id: 1}).toArray().map(doc => doc._id));
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertMany([{_id: 1}, {_id: 2}]);
@@ -68,13 +77,19 @@ for (const method of ["replaceOne", "findOneAndReplace"]) {
 }
 ###
 const c = db.getSiblingDB("__DB__").c;
-c.insertOne({_id: 1});
+c.insertMany([{_id: 1, group: 1}, {_id: 2, group: 1}, {_id: 3, group: 0}]);
+const options = {returnDocument: "bogus", sort: {_id: -1}, projection: {group: 0}};
+const plan = c.findOneAndDelete({group: 1}, {...options, explain: true});
+print("explained remove", plan.command.remove);
+print("deleted", c.findOneAndDelete({group: 1}, options));
+print("no match", c.findOneAndDelete({group: 2}, options));
 try {
-  print(c.findOneAndDelete({_id: 1}, {returnDocument: "bogus"}));
+  c.findOneAndUpdate({_id: 1}, {$set: {unexpected: true}}, {returnDocument: "bogus"});
+  print("update accepted");
 } catch (error) {
-  print(error.name, error.message);
+  print("update rejected", error.name, error.code);
 }
-print("count", c.countDocuments());
+print("remaining", c.find().sort({_id: 1}).toArray());
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertOne({_id: 1, original: true});

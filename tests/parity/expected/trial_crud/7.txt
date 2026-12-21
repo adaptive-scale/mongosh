@@ -1,3 +1,6 @@
-{ _id: 1 }
-count 0
+explained remove true
+deleted { _id: 2 }
+no match null
+update rejected MongoshInvalidInputError COMMON-10001
+remaining [ { _id: 1, group: 1 }, { _id: 3, group: 0 } ]
 [exit 0]

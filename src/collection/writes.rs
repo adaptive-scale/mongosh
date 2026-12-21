@@ -117,6 +117,15 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
     )
 }
 
+pub(super) fn update_statement_options<'js>(ctx: &Ctx<'js>, options: Value<'js>, multi: bool) -> Result<Object<'js>> {
+    let fields: &[&str] = if multi {
+        &["upsert", "arrayFilters", "collation", "hint"]
+    } else {
+        &["upsert", "arrayFilters", "collation", "hint", "sort"]
+    };
+    pick(ctx, options, fields)
+}
+
 pub(super) fn update_statement<'js>(
     This(collection): This<Object<'js>>,
     filter: Value<'js>,
@@ -125,14 +134,10 @@ pub(super) fn update_statement<'js>(
     multi: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "q" => filter, "u" => update),
-            pick(ctx, options, &["upsert", "arrayFilters", "collation", "hint", "sort"])?,
-        ),
-    )?;
-    if truthy(&multi)? {
+    let multi = truthy(&multi)?;
+    let command =
+        assign(ctx, (object!(ctx; "q" => filter, "u" => update), update_statement_options(ctx, options, multi)?))?;
+    if multi {
         command.set("multi", true)?;
     }
     Ok(command)
@@ -302,12 +307,11 @@ fn remove<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: 
     call(&collection, method, (query, options))
 }
 
-fn modify_options<'js>(ctx: &Ctx<'js>, options: Value<'js>) -> Result<Object<'js>> {
-    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
+fn normalize_return_document(options: &Object<'_>) -> Result<()> {
     if options.contains_key("returnDocument")? {
         let value: Value = options.get("returnDocument")?;
         if !string_equals(&value, "before")? && !string_equals(&value, "after")? {
-            return Err(invalid(ctx, "returnDocument needs to be either 'before' or 'after'"));
+            return Err(invalid(options.ctx(), "returnDocument needs to be either 'before' or 'after'"));
         }
     } else {
         let mut after = false;
@@ -321,8 +325,7 @@ fn modify_options<'js>(ctx: &Ctx<'js>, options: Value<'js>) -> Result<Object<'js
         options.remove("new")?;
     }
     options.remove("returnOriginal")?;
-    options.remove("returnNewDocument")?;
-    Ok(options)
+    options.remove("returnNewDocument")
 }
 
 fn modify_command<'js>(
@@ -409,8 +412,9 @@ fn modify_method<'js>(
     if let Some(update) = &update {
         check_update(update, replacement)?;
     }
-    let options = modify_options(ctx, options)?;
+    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
     let body = if let Some(update) = update {
+        normalize_return_document(&options)?;
         object!(ctx; "update" => update, "new" => string_equals(&options.get("returnDocument")?, "after")?)
     } else {
         object!(ctx; "remove" => true)

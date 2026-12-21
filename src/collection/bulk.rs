@@ -286,7 +286,6 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
     let key = operation.keys::<String>().next().transpose()?.filter(|key| !key.is_empty()).ok_or_else(error)?;
     let spec: Value = operation.get(key.as_str())?;
     let obj = spec.as_object().filter(|_| !spec.is_function()).ok_or_else(error)?;
-    let statement_options = pick(ctx, spec.clone(), &["upsert", "arrayFilters", "collation", "hint", "sort"])?;
     let (kind, payload) = match key.as_str() {
         "insertOne" => {
             let document: Value = obj.get("document")?;
@@ -294,10 +293,12 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
         }
         "updateOne" | "updateMany" | "replaceOne" => {
             let replacement = key == "replaceOne";
+            let multi = key == "updateMany";
+            let statement_options = writes::update_statement_options(ctx, spec.clone(), multi)?;
             let update: Value = obj.get(if replacement { "replacement" } else { "update" })?;
             writes::check_update(&update, replacement)?;
             let statement = object!(ctx; "q" => obj.get::<_, Value>("filter")?, "u" => update);
-            if key == "updateMany" {
+            if multi {
                 statement.set("multi", true)?;
             }
             (Kind::Update, assign(ctx, (statement, statement_options))?.into_value())
