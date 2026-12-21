@@ -133,11 +133,16 @@ fn count_documents<'js>(This(collection): This<Object<'js>>, query: Value<'js>, 
     }
     pipeline
         .set(pipeline.len(), object!(ctx; "$group" => object!(ctx; "_id" => 1, "n" => object!(ctx; "$sum" => 1))))?;
+    let explain: Value = get(&options, "explain")?;
     let cursor = aggregation_cursor(
         &collection,
         pipeline,
         pick(ctx, options, &["hint", "maxTimeMS", "collation", "comment", "readConcern"])?,
     )?;
+    if !crate::js::nullish(&explain) {
+        call::<Value>(&cursor, "explain", (command_explain_verbosity(explain)?,))?;
+        return Ok(0.0);
+    }
     let first: Value = call(&cursor, "next", ())?;
     call::<Value>(&cursor, "close", ())?;
     if first.is_null() {
@@ -181,7 +186,14 @@ fn distinct<'js>(
     query: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
-    run::<Object>(&collection, distinct_command(&collection, field, query, options)?, true)?.get("values")
+    let ctx = collection.ctx();
+    let explain: Value = get(&options, "explain")?;
+    let command = distinct_command(&collection, field, query, options)?;
+    if !crate::js::nullish(&explain) {
+        let verbosity = command_explain_verbosity(explain)?;
+        return run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), true);
+    }
+    run::<Object>(&collection, command, true)?.get("values")
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {

@@ -201,6 +201,19 @@ fn explain_verbosity_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
     explain_verbosity(value.ctx().clone(), value)
 }
 
+fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Value<'js>> {
+    let ctx = explain.ctx().clone();
+    if explain.is_string() || explain.is_bool() {
+        return explain_verbosity(ctx, explain);
+    }
+    let verbosity: Value = get(&explain, "verbosity")?;
+    if crate::js::nullish(&verbosity) {
+        "allPlansExecution".into_js(&ctx)
+    } else {
+        Ok(verbosity)
+    }
+}
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     internals.set(

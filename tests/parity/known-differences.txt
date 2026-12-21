@@ -11,7 +11,6 @@ values:18    mongosh's code rewriter names an anonymous function that ends a lin
 inspect:64   mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 inspect:65   mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 cursor:32    mongosh rejects top-level `for await` in --eval; mongo-sh accepts it
-collection:42  Bulk.getOperations() after execute(): mongosh reports only the last batch, mongo-sh reports every batch that was sent
 cli:4        mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
 cli:5        the "stack" of an error reported with --json is the engine's own stack trace
 cli:33       the usage text printed after a bad option lists mongo-sh's own options
@@ -20,10 +19,6 @@ cli:33       the usage text printed after a bad option lists mongo-sh's own opti
 trial_bson:3   packed Binary vectors print the zero padding argument
 trial_bson:8   btoa truncates non-Latin-1 input and atob accepts malformed base64
 trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of serializing its invalid timestamp
-trial_crud:2   countDocuments returns the real count with explain enabled
-trial_crud:8   replaceOne supports explain without executing the replacement
-trial_crud:9   distinct ignores explain and returns the distinct values
-trial_crud:10  explained writes omit some default command fields
 trial_sessions:11  change stream cursor modifiers report different errors or accept batchSize
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number

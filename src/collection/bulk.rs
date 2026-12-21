@@ -176,6 +176,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
     let mut counts = Counts::new(ctx)?;
     let write_errors = Array::new(ctx.clone())?;
     let mut failed = HashSet::new();
+    let mut attempted = HashSet::new();
     let mut concern_error = Value::new_null(ctx.clone());
     let shared = pick(ctx, options.clone(), &["bypassDocumentValidation", "comment", "let", "maxTimeMS"])?;
     let concern: Value = call(collection, "_writeConcern", (options,))?;
@@ -198,6 +199,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
             command.set("writeConcern", concern.clone())?;
         }
         let reply: Object = run_write(collection, command)?;
+        attempted.extend(batch.ops.iter().map(|op| op.index));
         counts.record(&batch, &reply)?;
         let errors: Value = reply.get("writeErrors")?;
         if let Some(errors) = errors.as_array() {
@@ -213,6 +215,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
         let error: Value = reply.get("writeConcernError")?;
         if truthy(&error)? {
             concern_error = error;
+            break;
         }
         if ordered && !failed.is_empty() {
             break;
@@ -222,22 +225,25 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
     let first_error = failed.iter().copied().min().unwrap_or(usize::MAX);
     for (position, (index, id)) in inserts.into_iter().enumerate() {
         let written = if ordered { index < first_error } else { !failed.contains(&index) };
-        if written {
+        if written && attempted.contains(&index) {
             counts.inserted_ids.set(if ordered { index as u32 } else { position as u32 }, id)?;
         }
     }
     let counts = counts.into_object()?;
-    if !write_errors.is_empty() || truthy(&concern_error)? {
-        let (error, info) = if write_errors.is_empty() {
-            (concern_error.clone(), object!(ctx; "writeConcernError" => concern_error))
-        } else {
-            (write_errors.get(0)?, object!(ctx; "writeErrors" => write_errors))
-        };
-        // The driver's field order differs from the shell's BulkWriteResult.
+    let failed_concern = truthy(&concern_error)?;
+    if failed_concern || !write_errors.is_empty() {
+        let error = if failed_concern { concern_error.clone() } else { write_errors.get(0)? };
+        let message: Value = get(&error, "errmsg")?;
         let details = object!(ctx; "code" => get::<Value>(&error, "code")?);
-        let details = assign(ctx, (details, info))?;
+        if failed_concern {
+            details.set("message", message.clone())?;
+        } else {
+            details.set("writeErrors", write_errors)?;
+        }
         let result: Object = construct(ctx, "DriverBulkWriteResult", (counts,))?;
-        return Err(throw(ctx, "MongoBulkWriteError", (get::<Value>(&error, "errmsg")?, details, result)));
+        let concerns = if failed_concern { array(ctx, [concern_error])? } else { Array::new(ctx.clone())? };
+        hide(&result, "result", object!(ctx; "writeConcernErrors" => concerns))?;
+        return Err(throw(ctx, "MongoBulkWriteError", (message, details, result)));
     }
     construct(ctx, "BulkWriteResult", (writes::concern_acknowledged(&concern)?, counts))
 }
@@ -369,6 +375,7 @@ fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'
     hide(&bulk, "_ordered", ordered)?;
     hide(&bulk, "_ops", Array::new(ctx.clone())?)?;
     hide(&bulk, "_executed", false)?;
+    hide(&bulk, "_completed", false)?;
     hide(&bulk, "_batches", Array::new(ctx)?)?;
     Ok(bulk)
 }
@@ -379,13 +386,17 @@ fn bulk_ops<'js>(bulk: &Object<'js>) -> Result<Vec<Operation<'js>>> {
 
 fn to_json<'js>(This(bulk): This<Object<'js>>) -> Result<Object<'js>> {
     let ops = bulk_ops(&bulk)?;
-    let batches = build_batches(&ops, truthy(&bulk.get("_ordered")?)?)?;
+    let batches = if bulk.get::<_, bool>("_completed")? {
+        bulk.get::<_, Array>("_batches")?.len()
+    } else {
+        build_batches(&ops, truthy(&bulk.get("_ordered")?)?)?.len()
+    };
     let mut counts = [0; 3];
     for op in &ops {
         counts[op.kind.index()] += 1;
     }
     Ok(
-        object!(bulk.ctx(); "nInsertOps" => counts[0], "nUpdateOps" => counts[1], "nRemoveOps" => counts[2], "nBatches" => batches.len()),
+        object!(bulk.ctx(); "nInsertOps" => counts[0], "nUpdateOps" => counts[1], "nRemoveOps" => counts[2], "nBatches" => batches),
     )
 }
 
@@ -426,7 +437,7 @@ fn helper_required(ctx: &Ctx<'_>, method: &str, value: &Value<'_>) -> Result<()>
     Ok(())
 }
 
-fn execute<'js>(This(bulk): This<Object<'js>>, write_concern: Value<'js>) -> Result<Object<'js>> {
+fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Result<Object<'js>> {
     let ctx = bulk.ctx();
     if truthy(&bulk.get("_executed")?)? {
         return Err(throw(
@@ -440,9 +451,20 @@ fn execute<'js>(This(bulk): This<Object<'js>>, write_concern: Value<'js>) -> Res
         return Err(argument_error(ctx, EMPTY_BATCH_ERROR));
     }
     let ordered: Value = bulk.get("_ordered")?;
-    let batches = build_batches(&ops, truthy(&ordered)?)?;
+    let ordered = truthy(&ordered)?;
+    let batches = build_batches(&ops, ordered)?;
+    // On success the driver discards dispatched batches and exposes the
+    // current batch, or the current batch of each kind for unordered writes.
+    let remaining: Vec<_> = if ordered {
+        batches.last().into_iter().collect()
+    } else {
+        [Kind::Insert, Kind::Update, Kind::Delete]
+            .into_iter()
+            .filter_map(|kind| batches.iter().rfind(|batch| batch.kind == kind))
+            .collect()
+    };
     let saved = Array::new(ctx.clone())?;
-    for (index, batch) in batches.iter().enumerate() {
+    for (index, batch) in remaining.into_iter().enumerate() {
         let operations = batch
             .ops
             .iter()
@@ -452,16 +474,14 @@ fn execute<'js>(This(bulk): This<Object<'js>>, write_concern: Value<'js>) -> Res
     }
     bulk.set("_batches", saved)?;
     bulk.set("_executed", true)?;
-    execute_bulk(
-        &bulk.get("_collection")?,
-        &ops,
-        object!(ctx; "ordered" => ordered, "writeConcern" => write_concern).into_value(),
-    )
+    let result = execute_bulk(&bulk.get("_collection")?, &ops, object!(ctx; "ordered" => ordered).into_value())?;
+    bulk.set("_completed", true)?;
+    Ok(result)
 }
 
 fn operations<'js>(This(bulk): This<Object<'js>>) -> Result<Array<'js>> {
     let ctx = bulk.ctx();
-    if !truthy(&bulk.get("_executed")?)? {
+    if !truthy(&bulk.get("_completed")?)? {
         return Err(throw(
             ctx,
             "MongoshInvalidInputError",
@@ -563,28 +583,28 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     describe(&ctor, "BulkWriteResult", None, &[], true)?;
     msh(ctx).set("BulkWriteResult", ctor)?;
+    let driver_proto = Object::new(ctx.clone())?;
+    method(&driver_proto, "getWriteConcernError", 0, |This(result): This<Object<'js>>| {
+        let raw: Object = result.get("result")?;
+        raw.get::<_, Array>("writeConcernErrors")?.get::<Value>(0)
+    })?;
     msh(ctx).set(
         "DriverBulkWriteResult",
-        class(
-            Object::new(ctx.clone())?,
-            "BulkWriteResult",
-            1,
-            |ctx: Ctx<'js>, counts: Object<'js>| -> Result<Object<'js>> {
-                let result = Object::new(ctx)?;
-                for key in [
-                    "insertedCount",
-                    "matchedCount",
-                    "modifiedCount",
-                    "deletedCount",
-                    "upsertedCount",
-                    "upsertedIds",
-                    "insertedIds",
-                ] {
-                    result.set(key, counts.get::<_, Value>(key)?)?;
-                }
-                Ok(result)
-            },
-        )?,
+        class(driver_proto, "BulkWriteResult", 1, |ctx: Ctx<'js>, counts: Object<'js>| -> Result<Object<'js>> {
+            let result = Object::new(ctx)?;
+            for key in [
+                "insertedCount",
+                "matchedCount",
+                "modifiedCount",
+                "deletedCount",
+                "upsertedCount",
+                "upsertedIds",
+                "insertedIds",
+            ] {
+                result.set(key, counts.get::<_, Value>(key)?)?;
+            }
+            Ok(result)
+        })?,
     )
 }
 

@@ -1,0 +1,12 @@
+initializeOrderedBulkOp 3
+inserted IDs {"0":1,"2":2}
+after execute 1
+operations [{"originalZeroIndex":2,"batchType":1,"operations":[{"_id":2}]}]
+[ { _id: 1, v: 1 }, { _id: 2 } ]
+initializeUnorderedBulkOp 2
+inserted IDs {"0":1,"1":2}
+after execute 2
+operations [{"originalZeroIndex":0,"batchType":1,"operations":[{"_id":1,"v":0},{"_id":2}]},{"originalZeroIndex":1,"batchType":2,"operations":[{"q":{"_id":1},"u":{"$inc":{"v":1}}}]}]
+[ { _id: 1, v: 1 }, { _id: 2 } ]
+mixed order [ [ 1, 1 ], [ 2, 0 ], [ 3, 2 ] ]
+[exit 0]

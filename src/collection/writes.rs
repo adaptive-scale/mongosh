@@ -43,9 +43,11 @@ fn single_write_error(reply: &Object<'_>) -> Result<()> {
     }
     let concern: Value = reply.get("writeConcernError")?;
     if truthy(&concern)? {
-        let details =
-            assign(ctx, (Object::new(ctx.clone())?, concern.clone(), object!(ctx; "result" => reply.clone())))?;
-        return Err(throw(ctx, "MongoWriteConcernError", (get::<Value>(&concern, "errmsg")?, details)));
+        let details = assign(ctx, (Object::new(ctx.clone())?, reply.clone(), concern.clone()))?;
+        let error =
+            crate::errors::construct(ctx, "MongoWriteConcernError", (get::<Value>(&concern, "errmsg")?, details))?;
+        error.set("result", reply.clone())?;
+        return Err(ctx.throw(error.into_value()));
     }
     Ok(())
 }
@@ -186,9 +188,19 @@ fn update<'js>(
         ),
     )?;
     let explain: Value = get(&options, "explain")?;
-    if truthy(&explain)? {
-        let verbosity = explain_verbosity_value(explain)?;
-        return run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false);
+    if !crate::js::nullish(&explain) {
+        command.set("ordered", get::<Value>(&options, "ordered")?.as_bool() != Some(false))?;
+        let show_plan = truthy(&explain)?;
+        let verbosity = command_explain_verbosity(explain)?;
+        let plan: Object = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
+        if show_plan {
+            return Ok(plan);
+        }
+        let undefined = Value::new_undefined(ctx.clone());
+        return Ok(
+            object!(ctx; "acknowledged" => false, "insertedId" => undefined.clone(), "matchedCount" => undefined.clone(),
+            "modifiedCount" => undefined.clone(), "upsertedCount" => undefined),
+        );
     }
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     single_write_error(&reply)?;
@@ -243,6 +255,9 @@ fn update_method<'js>(
         update
     };
     check_update(&update, replacement)?;
+    if replacement && !crate::js::nullish(&get(&options, "explain")?) {
+        return Err(argument_error(collection.ctx(), "Option \"explain\" is not supported on this command"));
+    }
     call(&collection, "_update", (filter, update, options, method == "updateMany"))
 }
 
@@ -307,9 +322,23 @@ fn explain_delete<'js>(
     limit: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let verbosity = explain_verbosity_value(get(&options, "explain")?)?;
-    let command = object!(ctx; "delete" => name(&collection)?, "deletes" => array(ctx, [delete_statement(filter, options, limit)?])?);
-    run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)
+    let explain: Value = get(&options, "explain")?;
+    let show_plan = truthy(&explain)?;
+    let verbosity = command_explain_verbosity(explain)?;
+    let command = assign(
+        ctx,
+        (
+            object!(ctx; "delete" => name(&collection)?, "deletes" => array(ctx, [delete_statement(filter, options.clone(), limit)?])?,
+            "ordered" => get::<Value>(&options, "ordered")?.as_bool() != Some(false)),
+            pick(ctx, options, &["let", "comment", "maxTimeMS"])?,
+        ),
+    )?;
+    let plan: Object = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
+    if show_plan {
+        Ok(plan)
+    } else {
+        Ok(object!(ctx; "acknowledged" => false, "deletedCount" => Value::new_undefined(ctx.clone())))
+    }
 }
 
 fn delete_method<'js>(
@@ -320,7 +349,7 @@ fn delete_method<'js>(
 ) -> Result<Value<'js>> {
     let method = if limit == 0 { "deleteMany" } else { "deleteOne" };
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
-    let command = if truthy(&get(&options, "explain")?)? { "_explainDelete" } else { "_delete" };
+    let command = if crate::js::nullish(&get(&options, "explain")?) { "_delete" } else { "_explainDelete" };
     call(&collection, command, (filter, options, limit))
 }
 
@@ -376,7 +405,7 @@ fn modify_command<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let fields: &[&str] = if explained {
-        &["sort", "upsert", "arrayFilters", "collation", "hint"]
+        &["sort", "upsert", "arrayFilters", "collation", "hint", "let"]
     } else {
         &[
             "sort",
@@ -417,8 +446,9 @@ fn modify<'js>(
     if !sort.is_undefined() {
         command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
     }
-    let value: Value =
-        run_write::<Object>(&collection, call(&collection, "_withWriteConcern", (command, options))?)?.get("value")?;
+    let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options))?)?;
+    single_write_error(&reply)?;
+    let value: Value = reply.get("value")?;
     Ok(if value.is_undefined() { Value::new_null(ctx.clone()) } else { value })
 }
 
@@ -429,9 +459,29 @@ fn explain_modify<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    let verbosity = explain_verbosity_value(get(&options, "explain")?)?;
-    let command = modify_command(&collection, query, body.get()?, options, true)?;
-    run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)
+    let explain: Value = get(&options, "explain")?;
+    let show_plan = truthy(&explain)?;
+    let verbosity = command_explain_verbosity(explain)?;
+    let command = modify_command(&collection, query, body.get()?, options.clone(), true)?;
+    let fields: Value = get(&options, "projection")?;
+    if !fields.is_undefined() {
+        command.set("fields", fields)?;
+    }
+    let sort: Value = command.get("sort")?;
+    if !sort.is_undefined() {
+        command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
+    }
+    for key in ["remove", "upsert", "new"] {
+        if command.get::<_, Value>(key)?.is_undefined() {
+            command.set(key, false)?;
+        }
+    }
+    let plan = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
+    if show_plan {
+        Ok(plan)
+    } else {
+        Ok(Value::new_undefined(ctx.clone()))
+    }
 }
 
 fn modify_method<'js>(
@@ -460,7 +510,7 @@ fn modify_method<'js>(
     } else {
         object!(ctx; "remove" => true)
     };
-    let command = if truthy(&options.get("explain")?)? { "_explainFindAndModify" } else { "_findAndModify" };
+    let command = if crate::js::nullish(&options.get("explain")?) { "_findAndModify" } else { "_explainFindAndModify" };
     call(&collection, command, (filter, body, options))
 }
 
