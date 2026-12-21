@@ -220,8 +220,17 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
 }
 
 fn install_interrupt_handler() {
-    native::runtime().spawn(async {
-        while tokio::signal::ctrl_c().await.is_ok() {
+    let runtime = native::runtime();
+    let _guard = runtime.enter();
+    // Install our handler before the editor saves and replaces the terminal
+    // handlers. Otherwise the editor can restore the default SIGINT action.
+    #[cfg(unix)]
+    let listener = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
+    #[cfg(windows)]
+    let listener = tokio::signal::windows::ctrl_c();
+    let Ok(mut listener) = listener else { return };
+    runtime.spawn(async move {
+        while listener.recv().await.is_some() {
             if EVALUATING.load(Ordering::SeqCst) {
                 native::request_interrupt();
             }
