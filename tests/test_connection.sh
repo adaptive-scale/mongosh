@@ -64,6 +64,18 @@ print_group "Error handling"
 output=$(run_eval "undefinedVariable.foo()" 2>&1; echo "EXIT:$?")
 assert_contains "$output" "Error" "undefined variable produces error"
 
+output=$(run_eval '
+    const secret = "parity-password:with@reserved";
+    try {
+        new Mongo("mongodb://trial-user:" + encodeURIComponent(secret) + "@/");
+        print("unexpected connection");
+    } catch (error) {
+        print("malformed URI rejected");
+        print(error.message.includes(secret) || error.message.includes(encodeURIComponent(secret)));
+    }
+')
+assert_equals "$output" $'malformed URI rejected\nfalse' "malformed URI errors redact the password"
+
 # ──────────────────────────────────────────────
 print_group "Connection made with db = connect() in a --nodb shell"
 # ──────────────────────────────────────────────

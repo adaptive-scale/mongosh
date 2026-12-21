@@ -1,0 +1,4 @@
+before insert null null
+collection insert 1 sharded watch
+database insert 1 sharded watch
+[exit 0]

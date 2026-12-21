@@ -18,9 +18,11 @@
 #   parity.sh [case ...]            compare mongo-sh with the recorded output
 #   parity.sh --record [case ...]   re-record expected/ from the real mongosh
 #   parity.sh --show case:N         print both outputs for one snippet
+#   python3 tests/parity/terminal.py [shell-binary]   run interactive PTY checks
 #
-# Cases named mongos_* require a sharded deployment. Select them explicitly
-# and point PARITY_URI (and PARITY_CONTAINER when recording) at the router.
+# Select mongos_*, secondary_*, and standalone_* cases explicitly against a
+# disposable sharded cluster, multi-member replica set, or standalone server.
+# Point PARITY_URI (and PARITY_CONTAINER when recording) at that deployment.
 #
 # Environment:
 #   MONGO_SH_BIN       mongo-sh binary              (default: target/debug/mongo-sh)
@@ -52,7 +54,10 @@ done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
     for f in "${DIR}"/cases/*.js; do
-        [[ "$f" == */mongos_* ]] || cases+=("$(basename "$f" .js)")
+        case "$f" in
+            */mongos_*|*/secondary_*|*/standalone_*) ;;
+            *) cases+=("$(basename "$f" .js)") ;;
+        esac
     done
     for f in "${DIR}"/cases/*.repl; do [ -e "$f" ] && cases+=("$(basename "$f" .repl)"); done
     for f in "${DIR}"/cases/*.cli; do [ -e "$f" ] && cases+=("$(basename "$f" .cli)"); done

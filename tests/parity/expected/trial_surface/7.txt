@@ -1,0 +1,11 @@
+DBQuery.help function
+EJSON.help function
+use function
+show function
+print function
+load function
+connect function
+bsonsize function
+sleep function
+ObjectId function
+[exit 0]

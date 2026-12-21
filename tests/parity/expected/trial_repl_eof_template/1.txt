@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> before incomplete template
+
+rs0 [direct: primary] test> | | [exit 0]

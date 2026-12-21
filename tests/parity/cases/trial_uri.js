@@ -1,0 +1,113 @@
+for (const [label, uri] of [
+  ["empty host", "mongodb://"],
+  ["nonnumeric port", "mongodb://127.0.0.1:abc/"],
+  ["out-of-range port", "mongodb://127.0.0.1:99999/"],
+  ["empty host with user", "mongodb://trial-user@/"],
+]) {
+  try {
+    new Mongo(uri);
+    print(label, "accepted");
+  } catch (error) {
+    print(label, error.name, error.message.replace(/mongodb:\/\/[^@\s]*@/g, "mongodb://<credentials>@"));
+  }
+}
+###
+for (const [label, query] of [
+  ["unknown option", "trialUnknownOption=1"],
+  ["invalid timeout", "serverSelectionTimeoutMS=abc"],
+  ["invalid pool size", "maxPoolSize=abc"],
+  ["invalid boolean", "directConnection=notbool"],
+]) {
+  try {
+    new Mongo("mongodb://127.0.0.1:1/?" + query);
+    print(label, "accepted");
+  } catch (error) {
+    print(label, error.name, error.message);
+  }
+}
+###
+for (const [label, query] of [
+  ["unknown read preference", "readPreference=bogusPref"],
+  ["unknown auth mechanism", "authMechanism=NOT_A_MECHANISM"],
+  ["incompatible load balancing", "loadBalanced=true&replicaSet=rs0"],
+]) {
+  try {
+    new Mongo("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=800&" + query);
+    print(label, "accepted");
+  } catch (error) {
+    print(label, error.name, error.message);
+  }
+}
+###
+try {
+  new Mongo("mongodb+srv://localhost:27017/");
+  print("accepted");
+} catch (error) {
+  print(error.name, error.message);
+}
+###
+try {
+  new Mongo("not-a-mongodb-uri", {serverSelectionTimeoutMS: 800});
+  print("accepted");
+} catch (error) {
+  print(error.name, error.message);
+}
+###
+try {
+  new Mongo(db.getMongo().getURI(), {serverSelectionTimeoutMS: 800});
+  print("accepted");
+} catch (error) {
+  print(error.name, /keyVaultNamespace|encrypt|FLE/i.test(error.message));
+}
+###
+const uri = db.getMongo().getURI();
+for (const [label, value] of [["majority", "majority"], ["JSON", JSON.stringify({w: "majority"})]]) {
+  try {
+    const mongo = new Mongo(uri + (uri.includes("?") ? "&" : "?") + "writeConcern=" + encodeURIComponent(value));
+    print(label, "ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
+    print("write concern", JSON.stringify(mongo.getWriteConcern()));
+    mongo.close();
+  } catch (error) {
+    print(label, error.name, error.message);
+  }
+}
+###
+const uri = db.getMongo().getURI();
+const [address, query = ""] = uri.split("?");
+const options = query.split("&").filter(option => option && !option.toLowerCase().startsWith("appname="));
+try {
+  const mongo = new Mongo(address + "?" + [...options, "appName="].join("&"));
+  print("ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
+  mongo.close();
+} catch (error) {
+  print(error.name, error.message);
+}
+###
+const uri = db.getMongo().getURI();
+const [address, query = ""] = uri.split("?");
+const options = query.split("&").filter(option => option && !option.toLowerCase().startsWith("appname="));
+const mongo = new Mongo(address + "?" + options.join("&"));
+print("ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
+print("implicit appName in getURI", /[?&]appName=/i.test(mongo.getURI()));
+mongo.close();
+###
+const uri = db.getMongo().getURI();
+const [address, query = ""] = uri.split("?");
+const options = query.split("&").filter(option => option && !/^(?:replicaSet|directConnection)=/i.test(option));
+options.push("directConnection=true", "replicaSet=" + encodeURIComponent(db.hello().setName));
+const mongo = new Mongo(address + "?" + options.join("&"));
+print("ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
+mongo.close();
+###
+const uri = db.getMongo().getURI();
+for (const [id, compressor] of [[1, "zlib"], [2, "snappy"], [3, "zstd"]]) {
+  try {
+    const mongo = new Mongo(uri + (uri.includes("?") ? "&" : "?") + "compressors=" + compressor);
+    const c = mongo.getDB("__DB__").compressed;
+    print(compressor, c.insertOne({_id: id, text: compressor.repeat(1024)}).acknowledged, c.findOne({_id: id}).text.length);
+    mongo.close();
+  } catch (error) {
+    print(compressor, error.name);
+  }
+}
+print("stored ids", db.getSiblingDB("__DB__").compressed.find().sort({_id: 1}).toArray().map(doc => doc._id));

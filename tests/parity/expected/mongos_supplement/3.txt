@@ -1,0 +1,4 @@
+before commit []
+after commit [ -1, 1 ]
+after abort [ -1, 1 ]
+[exit 0]

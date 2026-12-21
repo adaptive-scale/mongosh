@@ -1,0 +1,7 @@
+aggregate 0
+find 2
+findOne 0
+insertOne 1
+getCollection 1
+Mongo 0
+[exit 0]

@@ -1,0 +1,5 @@
+unknown option MongoParseError option trialunknownoption is not supported
+invalid timeout MongoParseError Expected serverSelectionTimeoutMS to be stringified int value, got: abc
+invalid pool size MongoParseError Expected maxPoolSize to be stringified int value, got: abc
+invalid boolean MongoParseError directConnection must be either "true" or "false"
+[exit 0]

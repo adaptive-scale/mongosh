@@ -1,0 +1,5 @@
+rs0 [direct: primary] test> | | | [Function: ratio]
+rs0 [direct: primary] test> 4
+rs0 [direct: primary] test> true
+rs0 [direct: primary] test> | value 5
+rs0 [direct: primary] test> [exit 0]

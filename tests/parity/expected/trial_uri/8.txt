@@ -1,0 +1,2 @@
+MongoAPIError URI option "appName" cannot be specified with no value
+[exit 0]

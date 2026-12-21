@@ -1,0 +1,3 @@
+create definition-only search index MongoServerError 31082
+drop search index with no name MongoServerError 31082
+[exit 0]

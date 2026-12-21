@@ -1,0 +1,4 @@
+reindexed 1 2 2
+[ '_id_', 'value_1' ]
+{ _id: 1, value: 7 }
+[exit 0]

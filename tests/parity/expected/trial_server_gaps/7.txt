@@ -1,0 +1,2 @@
+TypeError undefined
+[exit 0]

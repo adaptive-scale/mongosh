@@ -1,0 +1,2 @@
+MongoshInvalidInputError [COMMON-10001] Missing required property: "keyVaultNamespace"
+[exit 0]

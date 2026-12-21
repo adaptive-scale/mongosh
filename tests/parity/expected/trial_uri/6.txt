@@ -1,0 +1,2 @@
+MongoshInvalidInputError true
+[exit 0]

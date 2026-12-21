@@ -1,0 +1,3 @@
+config defaults object
+undefined undefined
+[exit 0]

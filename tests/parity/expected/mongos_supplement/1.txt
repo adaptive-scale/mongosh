@@ -1,0 +1,6 @@
+Mongo function
+MongoClientBulkWriteError undefined MongoServerError 40415
+Session function
+MongoClientBulkWriteError undefined MongoServerError 40415
+stored ids [ 1 ]
+[exit 0]

@@ -1,0 +1,5 @@
+zlib true 4096
+snappy MongoMissingDependencyError
+zstd MongoMissingDependencyError
+stored ids [ 1 ]
+[exit 0]

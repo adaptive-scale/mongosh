@@ -89,3 +89,46 @@ trial_inspect:5  timer handles are numbers without ref and unref methods
 mongos_trial:2  metadata consistency database and collection overloads fail on mongos
 mongos_trial:3  sh.status omits automerge and sharded data distribution
 mongos_trial:4  getShardDistribution returns a plain object instead of a printable CommandResult
+
+# Supplementary compatibility trials on MongoDB 8.0.32.
+trial_surface:1   timer and base64 functions report zero arity
+trial_surface:2   ISODate does not expose a prototype object
+trial_surface:3   ObjectId lacks cache and byte serialization APIs
+trial_surface:4   BSONRegExp.parseOptions is absent
+trial_surface:5   BSON prototypes omit shell metadata
+trial_surface:6   legacy Binary alias constructors expose a different prototype
+trial_surface:7   shell globals, DBQuery and EJSON omit help metadata
+trial_surface:8   Mongo lacks connect and platforms and nested help metadata is absent
+trial_surface:9   collection and connection methods advertise different arities
+trial_surface:10  Intl is absent and locale formatting falls back to plain numbers
+trial_surface:11  structuredClone is absent
+trial_surface:12  URL and URLSearchParams are absent
+trial_surface:13  Node web globals are absent
+trial_surface:14  hostname, pwd and cd are exposed in eval mode
+trial_surface:15  console.groupCollapsed and console.dirxml are absent
+trial_surface:19  config.defaults is absent
+trial_limits:1  depth validation throws BSONError before the document reaches the server
+trial_limits:2  depth validation of mixed arrays and objects throws BSONError locally
+trial_uri:1   malformed hosts and ports use different URI error classes or wording
+trial_uri:2   option, timeout, pool size and boolean validation use different driver errors
+trial_uri:3   invalid read preference, auth mechanism and load balancing use different driver errors
+trial_uri:4   SRV port validation uses a different driver error
+trial_uri:5   the client-side encryption stub masks two-argument constructor validation
+trial_uri:6   the client-side encryption stub preempts validation of the options document
+trial_uri:7   the writeConcern URI option is unsupported
+trial_uri:8   an empty appName is accepted
+trial_uri:9   getURI includes an implicitly generated appName
+trial_uri:11  compressor support and fallback differ between the drivers
+trial_server_gaps:4  invalid Atlas Search requests surface different error codes
+trial_server_gaps:5  Mongo.bulkWrite rejects the namespace form before reaching the server
+trial_server_gaps:6  malformed read preference hedge settings are accepted
+trial_server_gaps:7  Collection.stats ignores an invalid scale argument
+trial_more_cli:1  --locale is unimplemented
+trial_more_cli:2  --verbose is unimplemented
+secondary_trial:1  transactions on connections with secondary read preference fail to write to the primary
+mongos_supplement:1  Mongo and session bulkWrite fail at different stages on mongos
+terminal:1  unbracketed multiline paste loses lines
+terminal:2  tab completion does not complete JavaScript members
+terminal:4  password prompt suppresses echo without displaying asterisks
+trial_repl_eof_object:1  EOF in an unfinished object emits a syntax diagnostic
+trial_repl_eof_template:1  EOF in an unfinished template literal emits a syntax diagnostic

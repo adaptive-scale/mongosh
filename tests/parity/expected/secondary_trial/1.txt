@@ -1,0 +1,6 @@
+secondary read 1
+transaction read MongoTransactionError
+transaction write true
+commit undefined
+primary ids [ 1, 2 ]
+[exit 0]
