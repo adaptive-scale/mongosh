@@ -51,16 +51,53 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
     } else if call::<bool>(&views, "isView", (id.clone(),))?
         && id.as_object().is_some_and(|view| view.get::<_, u32>("byteLength").ok() == Some(12))
     {
-        call(&ctx.globals().get("Uint8Array")?, "from", (id,))?
+        call(&ctx.globals().get("Uint8Array")?, "from", (id.clone(),))?
     } else {
         return Err(bson_error(&ctx, "Argument passed in does not match the accepted types"));
     };
-    tagged(&ctx, "buffer", buffer)
+    let object = tagged(&ctx, "buffer", buffer)?;
+    if id.is_string() && oid_cache_enabled(&ctx)?.get::<Coerced<bool>>()?.0 {
+        let cache: Object = msh(&ctx).get("objectIdHexCache")?;
+        call::<Value>(&cache, "set", (object.clone(), id))?;
+    }
+    Ok(object)
+}
+
+fn oid_cache_enabled<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
+    constructor(ctx, "ObjectId")?.get("cacheHexString")
+}
+
+fn oid_buffer_hex(oid: &Object<'_>) -> Result<String> {
+    let buffer: TypedArray<u8> = oid.get("buffer")?;
+    Ok(hex::encode(unsafe { buffer.as_bytes() }.unwrap_or_default()))
 }
 
 fn oid_hex(This(oid): This<Object<'_>>) -> Result<String> {
-    let buffer: TypedArray<u8> = oid.get("buffer")?;
-    Ok(hex::encode(unsafe { buffer.as_bytes() }.unwrap_or_default()))
+    let ctx = oid.ctx();
+    if !oid_cache_enabled(ctx)?.get::<Coerced<bool>>()?.0 {
+        return oid_buffer_hex(&oid);
+    }
+    let cache: Object = msh(ctx).get("objectIdHexCache")?;
+    if let Some(hex) = call::<Option<String>>(&cache, "get", (oid.clone(),))? {
+        return Ok(hex);
+    }
+    let hex = oid_buffer_hex(&oid)?;
+    call::<Value>(&cache, "set", (oid, hex.as_str()))?;
+    Ok(hex)
+}
+
+fn oid_serialize<'js>(
+    This(oid): This<Object<'js>>,
+    destination: Object<'js>,
+    Coerced(offset): Coerced<f64>,
+) -> Result<i32> {
+    let buffer: Object = oid.get("buffer")?;
+    for index in 0..12 {
+        let position = offset + f64::from(index);
+        let key = Atom::from_value(oid.ctx().clone(), &Value::new_float(oid.ctx().clone(), position))?;
+        destination.set(key, buffer.get::<_, Value>(index)?)?;
+    }
+    Ok(12)
 }
 
 fn oid_string<'js>(This(oid): This<Object<'js>>, Opt(encoding): Opt<Value<'js>>) -> Result<String> {
@@ -122,13 +159,36 @@ fn oid_from_hex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Obje
 
 fn register_object_id<'js>(bson: &Object<'js>) -> Result<()> {
     let ctx = bson.ctx();
+    let weak_map: Constructor = ctx.globals().get("WeakMap")?;
+    msh(ctx).set("objectIdHexCache", weak_map.construct::<_, Object>(())?)?;
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "ObjectId", 1, proto.clone(), object_id)?;
     describe(&proto, "ObjectId", |This(oid): This<Object<'js>>, Rest(args)| {
         let hex: String = call(&oid, "toHexString", ())?;
         Ok::<_, Error>(format!("ObjectId({})", show(oid.ctx(), hex, &argument(oid.ctx(), &args, 1))?))
     })?;
-    proto.prop("id", Accessor::from(|This(oid): This<Object<'js>>| oid.get::<_, Value>("buffer")).configurable())?;
+    proto.prop(
+        "id",
+        Accessor::from(|This(oid): This<Object<'js>>| oid.get::<_, Value>("buffer"))
+            .set(|This(oid): This<Object<'js>>, value: Value<'js>| -> Result<()> {
+                oid.set("buffer", value)?;
+                if oid_cache_enabled(oid.ctx())?.get::<Coerced<bool>>()?.0 {
+                    let cache: Object = msh(oid.ctx()).get("objectIdHexCache")?;
+                    call::<Value>(&cache, "set", (oid.clone(), oid_buffer_hex(&oid)?))?;
+                }
+                Ok(())
+            })
+            .configurable(),
+    )?;
+    method(&proto, "isCached", 0, |This(oid): This<Object<'js>>| {
+        let enabled = oid_cache_enabled(oid.ctx())?;
+        if !enabled.get::<Coerced<bool>>()?.0 {
+            return Ok(enabled);
+        }
+        let cache: Object = msh(oid.ctx()).get("objectIdHexCache")?;
+        call(&cache, "has", (oid,))
+    })?;
+    method(&proto, "serializeInto", 2, oid_serialize)?;
     method(&proto, "toHexString", 0, oid_hex)?;
     method(&proto, "toString", 1, oid_string)?;
     method(&proto, "toJSON", 0, oid_hex)?;
@@ -141,7 +201,11 @@ fn register_object_id<'js>(bson: &Object<'js>) -> Result<()> {
     static_method(&ctor, "createFromTime", 1, oid_from_time)?;
     static_method(&ctor, "createFromHexString", 1, oid_from_hex)?;
     static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Rest(args)| {
-        let data: Value = call(&msh(&ctx).get("bytes")?, "fromBase64", (argument(&ctx, &args, 0),))?;
+        let input = argument(&ctx, &args, 0);
+        if !input.as_string().is_some_and(|text| text.to_string().is_ok_and(|text| text.encode_utf16().count() == 16)) {
+            return Err(bson_error(&ctx, "base64 string must be 16 characters"));
+        }
+        let data: Value = call(&msh(&ctx).get("bytes")?, "fromBase64", (input,))?;
         constructor(&ctx, "ObjectId")?.construct::<_, Object>((data,))
     })?;
     static_method(&ctor, "generate", 1, |ctx: Ctx<'js>, Rest(args)| {
@@ -432,7 +496,18 @@ fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
 
 fn register_regex<'js>(bson: &Object<'js>) -> Result<()> {
     let prototype = Object::new(bson.ctx().clone())?;
-    class(bson, "BSONRegExp", 2, prototype.clone(), bson_regex)?;
+    let ctor = class(bson, "BSONRegExp", 2, prototype.clone(), bson_regex)?;
+    static_method(&ctor, "parseOptions", 1, |ctx: Ctx<'js>, Rest(args)| -> Result<String> {
+        let flags = argument(&ctx, &args, 0);
+        if !flags.get::<Coerced<bool>>()?.0 {
+            return Ok(String::new());
+        }
+        let flags =
+            flags.as_string().ok_or_else(|| rquickjs::Exception::throw_type(&ctx, "e.split is not a function"))?;
+        let mut flags: Vec<_> = flags.to_string()?.chars().collect();
+        flags.sort_unstable();
+        Ok(flags.into_iter().collect::<String>())
+    })?;
     describe(&prototype, "BSONRegExp", |This(regex): This<Object<'js>>, Rest(args)| {
         let ctx = regex.ctx();
         let opts = argument(ctx, &args, 1);

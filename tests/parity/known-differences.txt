@@ -18,7 +18,6 @@ cli:33       the usage text printed after a bad option lists mongo-sh's own opti
 
 # December 2026 compatibility trial on MongoDB 8.0.32.
 trial_bson:3   packed Binary vectors print the zero padding argument
-trial_bson:4   Long lacks fromBytesLE, fromBytesBE and fromStringStrict
 trial_bson:8   btoa truncates non-Latin-1 input and atob accepts malformed base64
 trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of serializing its invalid timestamp
 trial_crud:2   countDocuments returns the real count with explain enabled
@@ -59,8 +58,6 @@ mongos_trial:3  sh.status omits automerge and sharded data distribution
 # Supplementary compatibility trials on MongoDB 8.0.32.
 trial_surface:1   timer and base64 functions report zero arity
 trial_surface:2   ISODate does not expose a prototype object
-trial_surface:3   ObjectId lacks cache and byte serialization APIs
-trial_surface:4   BSONRegExp.parseOptions is absent
 trial_surface:5   BSON prototypes omit shell metadata
 trial_surface:6   legacy Binary alias constructors expose a different prototype
 trial_surface:7   shell globals, DBQuery and EJSON omit help metadata

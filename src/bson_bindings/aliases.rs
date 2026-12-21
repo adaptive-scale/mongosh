@@ -154,7 +154,6 @@ where
 pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     let global = ctx.globals();
     for name in [
-        "ObjectId",
         "Long",
         "Int32",
         "Double",
@@ -169,6 +168,14 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     ] {
         global.set(name, types.get::<_, Function>(name)?)?;
     }
+    let oid = alias(ctx, "ObjectId", 1, Some("ObjectId"), |ctx, Rest(args)| {
+        constructor(&ctx, "ObjectId")?.construct::<_, Object>((argument(&ctx, &args, 0),))
+    })?;
+    let source = constructor(ctx, "ObjectId")?;
+    for name in ["generate", "isValid", "createFromTime", "createFromHexString", "createFromBase64"] {
+        oid.set(name, source.get::<_, Value>(name)?)?;
+    }
+    global.set("ObjectId", oid)?;
     let time = alias(ctx, "Timestamp", 2, Some("Timestamp"), timestamp)?;
     let source = constructor(ctx, "Timestamp")?;
     for name in ["fromBits", "fromInt", "fromNumber", "fromString", "MAX_VALUE"] {
@@ -202,6 +209,7 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
 
     let aliases = Object::new(ctx.clone())?;
     for (name, class) in [
+        ("ObjectId", "ObjectId"),
         ("NumberLong", "Long"),
         ("NumberInt", "Int32"),
         ("NumberDecimal", "Decimal128"),

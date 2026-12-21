@@ -191,11 +191,55 @@ fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
     ctor.construct((object.get::<_, Value>("low")?, object.get::<_, Value>("high")?, unsigned))
 }
 
+fn from_string_strict<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let input = argument(&ctx, &args, 0);
+    let Some(text) = input.as_string() else {
+        let message = if nullish(&input) {
+            let value = if input.is_null() { "null" } else { "undefined" };
+            format!("Cannot read properties of {value} (reading 'trim')")
+        } else {
+            "e.trim is not a function".into()
+        };
+        return Err(Exception::throw_type(&ctx, &message));
+    };
+    let text = text.to_string()?;
+    let option = argument(&ctx, &args, 1);
+    let (radix, unsigned) =
+        if option.is_number() { (option, false) } else { (argument(&ctx, &args, 2), option.get::<Coerced<bool>>()?.0) };
+    let radix = if nullish(&radix) { 10.0 } else { radix.get::<Coerced<f64>>()?.0 };
+    if text.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}') != text {
+        return Err(bson_error(&ctx, format!("Input: '{text}' contains leading and/or trailing whitespace")));
+    }
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
+    if digits.is_empty() || !digits.chars().all(|digit| digit.to_digit(36).is_some_and(|d| f64::from(d) < radix)) {
+        return Err(bson_error(&ctx, format!("Input: '{text}' contains invalid characters for radix: {radix}")));
+    }
+    if !(2.0..=36.0).contains(&radix) || radix.fract() != 0.0 {
+        return Err(bson_error(&ctx, "radix"));
+    }
+    let bits = if unsigned {
+        u64::from_str_radix(text.as_str(), radix as u32).ok()
+    } else {
+        i64::from_str_radix(text.as_str(), radix as u32).ok().map(|number| number as u64)
+    };
+    let Some(bits) = bits.filter(|bits| *bits != 0 || !text.starts_with('-')) else {
+        let kind = if unsigned { "an unsigned" } else { "a signed" };
+        return Err(bson_error(
+            &ctx,
+            format!("Input: {text} is not representable as {kind} 64-bit Long with radix: {radix}"),
+        ));
+    };
+    Long { bits, unsigned }.object(&ctx)
+}
+
 fn from_bytes<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let bytes = argument(&ctx, &args, 0);
-    let bytes: Object = bytes.get()?;
-    let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
     let little_endian = argument(&ctx, &args, 2).get::<Coerced<bool>>()?.0;
+    from_ordered_bytes(ctx, args, little_endian)
+}
+
+fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: bool) -> Result<Object<'js>> {
+    let bytes: Object = argument(&ctx, &args, 0).get()?;
+    let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
     // Each half uses JS's signed 32-bit bitwise operators independently.
     let mut words = [0; 2];
     for (word, bits) in words.iter_mut().enumerate() {
@@ -315,8 +359,11 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     static_method(&ctor, "fromNumber", 2, from_number)?;
     static_method(&ctor, "fromBigInt", 2, from_bigint)?;
     static_method(&ctor, "fromString", 3, from_string)?;
+    static_method(&ctor, "fromStringStrict", 3, from_string_strict)?;
     static_method(&ctor, "fromValue", 2, from_value)?;
     static_method(&ctor, "fromBytes", 3, from_bytes)?;
+    static_method(&ctor, "fromBytesLE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, true))?;
+    static_method(&ctor, "fromBytesBE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, false))?;
     for (name, op) in [
         ("add", Operation::Add),
         ("subtract", Operation::Subtract),
