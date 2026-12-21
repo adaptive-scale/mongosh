@@ -11,13 +11,15 @@ use std::{
 use tokio::sync::Notify;
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+static SIGNAL_HANDLER: OnceLock<()> = OnceLock::new();
+static EVALUATING: AtomicBool = AtomicBool::new(false);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static INTERRUPT_NOTIFY: Notify = Notify::const_new();
 
 pub fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            // Keep driver tasks and the REPL signal listener running while JS is busy.
+            // Keep driver tasks and the signal listener running while JS is busy.
             .worker_threads(1)
             .enable_all()
             .build()
@@ -25,8 +27,8 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-/// Ask the running evaluation to stop (Ctrl-C in the REPL).
-pub fn request_interrupt() {
+/// Ask the running evaluation to stop on Ctrl-C.
+fn request_interrupt() {
     INTERRUPTED.store(true, Ordering::SeqCst);
     INTERRUPT_NOTIFY.notify_waiters();
 }
@@ -37,6 +39,41 @@ pub fn clear_interrupt() {
 
 pub fn interrupt_requested() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
+}
+
+pub(crate) struct Evaluating;
+
+impl Evaluating {
+    pub(crate) fn start() -> Self {
+        clear_interrupt();
+        EVALUATING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Evaluating {
+    fn drop(&mut self) {
+        EVALUATING.store(false, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn install_interrupt_handler() {
+    SIGNAL_HANDLER.get_or_init(|| {
+        let runtime = runtime();
+        let _guard = runtime.enter();
+        #[cfg(unix)]
+        let listener = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
+        #[cfg(windows)]
+        let listener = tokio::signal::windows::ctrl_c();
+        let Ok(mut listener) = listener else { return };
+        runtime.spawn(async move {
+            while listener.recv().await.is_some() {
+                if EVALUATING.load(Ordering::SeqCst) {
+                    request_interrupt();
+                }
+            }
+        });
+    });
 }
 
 pub(crate) struct WasInterrupted;

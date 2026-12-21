@@ -30,14 +30,13 @@ pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
 
 pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     // Worded like Node's fs errors, which is what mongosh reports.
-    std::fs::read_to_string(path).map_err(|err| {
+    let bytes = std::fs::read(path).map_err(|err| {
         let reason = match err.kind() {
             std::io::ErrorKind::NotFound => "ENOENT: no such file or directory, open".to_string(),
             std::io::ErrorKind::PermissionDenied => "EACCES: permission denied, open".to_string(),
             std::io::ErrorKind::IsADirectory => {
                 return Exception::throw_message(ctx, "EISDIR: illegal operation on a directory, read");
             }
-            std::io::ErrorKind::InvalidData => "EILSEQ: file is not valid UTF-8, read".to_string(),
             _ => format!("EIO: {err}, open"),
         };
         let display = if path == "-" {
@@ -48,7 +47,8 @@ pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
             path.to_owned()
         };
         Exception::throw_message(ctx, &format!("{reason} '{display}'"))
-    })
+    })?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
 pub fn cwd() -> String {

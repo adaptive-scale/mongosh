@@ -1,11 +1,13 @@
 //! Non-interactive source execution and command-line error reporting.
 
+use std::io::Write;
+
 use rquickjs::{CatchResultExt, Ctx, Value};
 
 use crate::{
     engine::{self, thrown_value},
-    errors::format,
-    scheduler,
+    errors::{self, format},
+    native, scheduler,
 };
 
 pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
@@ -18,14 +20,35 @@ pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
     1
 }
 
-pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool) -> i32 {
-    if let Err(thrown) = evaluate(ctx, evals, files) {
-        return fail(ctx, thrown, json);
+pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool, connected: bool) -> i32 {
+    native::install_interrupt_handler();
+    let evaluating = native::Evaluating::start();
+    let mut running_file = false;
+    let result = evaluate(ctx, evals).and_then(|()| {
+        for file in files {
+            running_file = true;
+            super::load_file(ctx, file).map_err(|error| thrown_value(ctx, error))?;
+        }
+        Ok(scheduler::finish_script(ctx))
+    });
+    drop(evaluating);
+    if native::interrupt_requested() {
+        native::clear_interrupt();
+        print!("Stopping execution...");
+        let _ = std::io::stdout().flush();
+        if running_file || connected {
+            let thrown = errors::interrupted(ctx.clone())
+                .map(|error| error.into_value())
+                .unwrap_or_else(|error| thrown_value(ctx, error));
+            return fail(ctx, thrown, json);
+        }
+        return 0;
     }
-    match scheduler::finish_script(ctx) {
-        Ok(()) => 0,
-        Err(error) if json => fail(ctx, error.thrown, true),
-        Err(error) => {
+    match result {
+        Err(thrown) => fail(ctx, thrown, json),
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) if json => fail(ctx, error.thrown, true),
+        Ok(Err(error)) => {
             let diagnostic = format::script_task_error(ctx, error.thrown.clone(), error.unhandled_rejection)
                 .catch(ctx)
                 .unwrap_or_else(|_| format::describe(ctx, error.thrown));
@@ -35,7 +58,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool)
     }
 }
 
-fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String], files: &[String]) -> Result<(), Value<'js>> {
+fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String]) -> Result<(), Value<'js>> {
     scheduler::begin_script(ctx).map_err(|error| thrown_value(ctx, error))?;
     let mut last = None;
     for script in evals {
@@ -44,9 +67,6 @@ fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String], files: &[String]) -> Result<(
     }
     if let Some(value) = last {
         super::output::print_result(ctx, value)?;
-    }
-    for file in files {
-        super::load_file(ctx, file).map_err(|error| thrown_value(ctx, error))?;
     }
     Ok(())
 }

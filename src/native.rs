@@ -28,7 +28,7 @@ use handles::Slot;
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 pub(crate) use process::*;
 pub(crate) use runtime::{block_on, WasInterrupted};
-pub(crate) use runtime::{clear_interrupt, interrupt_requested, request_interrupt, runtime};
+pub(crate) use runtime::{clear_interrupt, install_interrupt_handler, interrupt_requested, runtime, Evaluating};
 pub(crate) use sessions::{
     session_advance, session_end, session_start, session_state, session_transaction, SessionTime, TransactionAction,
 };

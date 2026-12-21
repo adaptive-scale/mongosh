@@ -196,7 +196,7 @@ fn run(cli: cli::Cli) -> i32 {
         });
     }
     if !cli.evals.is_empty() || !cli.files.is_empty() {
-        code = engine.context().with(|ctx| shell::script::run(&ctx, &cli.evals, &cli.files, json));
+        code = engine.context().with(|ctx| shell::script::run(&ctx, &cli.evals, &cli.files, json, conn.is_some()));
     }
 
     if code == 0 && interactive {
@@ -209,7 +209,7 @@ fn run(cli: cli::Cli) -> i32 {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let cli = match cli::parse(&args) {
         Ok(cli) => cli,
         Err(message) => {
@@ -249,7 +249,7 @@ fn main() {
     // converter, so the shell runs on a thread with a generous stack.
     let shell = std::thread::Builder::new()
         .name("mongo-sh".into())
-        .stack_size(engine::JS_STACK_SIZE + 16 * 1024 * 1024)
+        .stack_size(64 * 1024 * 1024)
         .spawn(move || run(cli))
         .expect("failed to start the shell thread");
     let code = shell.join().unwrap_or(1);

@@ -5,7 +5,6 @@
 use std::{
     borrow::Cow,
     io::{BufRead, Write},
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use rquickjs::{object::Accessor, Array, CatchResultExt, Context, Ctx, Function, Object, Value};
@@ -42,7 +41,6 @@ pub struct Options {
 
 /// True while user code is running, so Ctrl-C interrupts it instead of being
 /// ignored between prompts.
-static EVALUATING: AtomicBool = AtomicBool::new(false);
 
 struct ShellHelper {
     context: Context,
@@ -132,26 +130,10 @@ fn update_repl_slot<'js>(ctx: &Ctx<'js>, name: &str, value: Value<'js>) -> rquic
     Ok(())
 }
 
-struct Evaluating;
-
-impl Evaluating {
-    fn start() -> Self {
-        native::clear_interrupt();
-        EVALUATING.store(true, Ordering::SeqCst);
-        Self
-    }
-}
-
-impl Drop for Evaluating {
-    fn drop(&mut self) {
-        EVALUATING.store(false, Ordering::SeqCst);
-    }
-}
-
 /// Evaluate one complete input and print its result or error. Returns false
 /// when nothing was printed.
 fn eval_and_print(engine: &Engine, input: &str) -> bool {
-    let evaluating = Evaluating::start();
+    let evaluating = native::Evaluating::start();
     let printed = engine.context().with(|ctx| {
         let outcome = engine::evaluate(&ctx, engine::Input::Repl(input)).and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
@@ -183,25 +165,6 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
     native::clear_interrupt();
     let _ = std::io::stdout().flush();
     printed
-}
-
-fn install_interrupt_handler() {
-    let runtime = native::runtime();
-    let _guard = runtime.enter();
-    // Install our handler before the editor saves and replaces the terminal
-    // handlers. Otherwise the editor can restore the default SIGINT action.
-    #[cfg(unix)]
-    let listener = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
-    #[cfg(windows)]
-    let listener = tokio::signal::windows::ctrl_c();
-    let Ok(mut listener) = listener else { return };
-    runtime.spawn(async move {
-        while listener.recv().await.is_some() {
-            if EVALUATING.load(Ordering::SeqCst) {
-                native::request_interrupt();
-            }
-        }
-    });
 }
 
 fn startup(engine: &Engine, options: &Options) {
@@ -248,7 +211,8 @@ pub fn run(engine: &Engine, options: Options) -> i32 {
 }
 
 fn run_terminal(engine: &Engine) -> i32 {
-    install_interrupt_handler();
+    // Install the handler before the editor saves and replaces it.
+    native::install_interrupt_handler();
 
     let colors = engine.context().with(|ctx| {
         engine::msh(&ctx).get::<_, Object>("config").and_then(|config| config.get::<_, bool>("colors")).unwrap_or(false)

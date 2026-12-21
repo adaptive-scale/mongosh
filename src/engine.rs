@@ -12,9 +12,9 @@ use crate::{
 mod source;
 pub(crate) use source::SourceFrame;
 
-/// JS call depth is bounded by this much native stack. The engine runs on a
-/// thread created with more room than this (see `main`).
-pub const JS_STACK_SIZE: usize = 48 * 1024 * 1024;
+// Leave space for the interpreter to unwind and for Rust bindings that
+// re-enter JavaScript on the same thread.
+const JS_STACK_SIZE: usize = if cfg!(test) { 512 * 1024 } else { 24 * 1024 * 1024 };
 
 pub struct Engine {
     // Field order matters: the context must be dropped before its runtime.
@@ -25,12 +25,17 @@ pub struct Engine {
 impl Engine {
     pub fn new() -> Result<Engine, String> {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
-        runtime.set_max_stack_size(JS_STACK_SIZE);
         runtime.set_interrupt_handler(Some(Box::new(native::interrupt_requested)));
         runtime.set_host_promise_rejection_tracker(Some(Box::new(scheduler::track_rejection)));
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
 
         context.with(|ctx| -> Result<(), String> {
+            // rquickjs disables its stack check for limits above 16 MiB. The
+            // shell owns this thread's 64 MiB stack, so it can safely give
+            // QuickJS enough room to parse deeply nested JSON as well.
+            unsafe {
+                qjs::JS_SetMaxStackSize(qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), JS_STACK_SIZE as _);
+            }
             // Bindings that depend on other classes or intrinsics are installed
             // after their dependencies.
             type Register = for<'js> fn(&Ctx<'js>) -> rquickjs::Result<()>;

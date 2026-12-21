@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check wave 5/6 process behavior against mongosh 2.14.4.
 
-Usage: python3 tests/parity/process_wave56.py [shell-binary] [--strict]
+Usage: python3 tests/parity/process_wave56.py [shell-binary] [--strict] [--uri REPLICA_SET_URI]
 """
 
 import argparse
@@ -40,14 +40,15 @@ def ready_line(process):
     return first
 
 
-def interrupt(binary, home, signum, *, script_file=False):
-    source = "print('READY'); sleep(30000); print('DONE');"
+def interrupt(binary, home, signum, *, script_file=False, uri=None, source=None):
+    if source is None:
+        source = "print('READY'); sleep(30000); print('DONE');"
     args = ["--eval", source]
     if script_file:
         (home / "interrupt.js").write_text(source, encoding="utf-8")
         args = ["--file", "interrupt.js"]
     with subprocess.Popen(
-        [binary, "--nodb", "--quiet", *args],
+        [binary, uri or "--nodb", "--quiet", *args],
         cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as process:
@@ -62,6 +63,20 @@ def interrupt(binary, home, signum, *, script_file=False):
                 process.kill()
                 process.communicate()
     return subprocess.CompletedProcess(process.args, process.returncode, first + stdout, stderr)
+
+
+def interrupt_database_wait(binary, home, uri, operation, *, script_file=False):
+    database = f"parity_interrupt_{home.name}"
+    setup = f"const d = db.getSiblingDB('{database}'); const c = d.events; c.insertOne({{_id: 1}});"
+    try:
+        return interrupt(binary, home, signal.SIGINT, script_file=script_file, uri=uri, source=setup + operation)
+    finally:
+        cleanup = subprocess.run(
+            [binary, uri, "--quiet", "--eval", f"db.getSiblingDB('{database}').dropDatabase()"],
+            cwd=home, env=environment(home), capture_output=True, timeout=10,
+        )
+        if cleanup.returncode:
+            raise RuntimeError(f"interrupt fixture cleanup failed: {cleanup.stderr!r}")
 
 
 def invalid_script(binary, home, mode):
@@ -82,6 +97,8 @@ catch (error) { print(error.message.includes('EILSEQ') ? 'EILSEQ' : error.name);
 
 def invalid_filename(binary, home):
     (home / "script-\ufffd.js").write_text("print('FOUND');\n", encoding="utf-8")
+    with open(os.fsencode(home) + b"/script-\xff.js", "wb") as raw_path:
+        raw_path.write(b"print('RAW PATH');\n")
     return run(binary, home, "--file", b"script-\xff.js")
 
 
@@ -150,6 +167,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
     parser.add_argument("--strict", action="store_true", help="fail on known differences too")
+    parser.add_argument("--uri", help="replica set URI for blocking MongoDB-operation interrupt cases")
     args = parser.parse_args()
     binary = args.shell.resolve()
     # The candidate can abort in a depth probe. Avoid creating a core file.
@@ -167,21 +185,19 @@ for (let depth = 0; depth < 5000; depth++) value = {a: value};
 try { print(EJSON.stringify(value).length); } catch (error) { print(error.name); }
 print('DONE');
 """
-    abort = (-signal.SIGABRT, b"", ("stack overflow",))
-    argv_panic = (101, b"", ("UTF-8 argv panic",))
+    stopped = b"READY\nStopping execution..."
+    interrupted = (1, stopped, ("interrupted",))
     cases = [
         ("invalid eval bytes", lambda home: eval_code(binary, home, b"print('caf\xe9')"),
-         success(b"caf\xef\xbf\xbd\n"), argv_panic),
+         success(b"caf\xef\xbf\xbd\n"), None),
         ("invalid filename bytes", lambda home: invalid_filename(binary, home),
-         success(b"FOUND\n"), argv_panic),
+         success(b"FOUND\n"), None),
         ("invalid script bytes via --file", lambda home: invalid_script(binary, home, "file"),
-         success(b"caf\xef\xbf\xbd\n"), (1, b"", ("invalid UTF-8 file",))),
+         success(b"caf\xef\xbf\xbd\n"), None),
         ("invalid script bytes via load", lambda home: invalid_script(binary, home, "load"),
-         success(b"caf\xef\xbf\xbd\nLOADED\n"), success(b"EILSEQ\n")),
+         success(b"caf\xef\xbf\xbd\nLOADED\n"), None),
         ("invalid startup script bytes", lambda home: invalid_script(binary, home, "rc"),
-         success(b"caf\xef\xbf\xbd\n> INPUT\n\n> "),
-         success(b"Error while running ~/.mongoshrc.js:\n"
-                 b"Error: EILSEQ: file is not valid UTF-8, read '<home>/.mongoshrc.js'\n> INPUT\n\n> ")),
+         success(b"caf\xef\xbf\xbd\n> INPUT\n\n> "), None),
         ("startup timer at EOF", lambda home: timer_rc(binary, home),
          [success(b"> INPUT\n\n> TIMER\n"), success(b"> INPUT\n\n> ")],
          None),
@@ -190,32 +206,49 @@ print('DONE');
         ("stdin without final newline", lambda home: run(binary, home, stdin=b"print(42)"),
          success(b"> 42\n\n"), success(b"> 42\n\n> ")),
         ("SIGINT in eval", lambda home: interrupt(binary, home, signal.SIGINT),
-         success(b"READY\nStopping execution..."), (-signal.SIGINT, b"READY\n", ())),
+         success(stopped), None),
         ("SIGINT in a script file", lambda home: interrupt(binary, home, signal.SIGINT, script_file=True),
-         (1, b"READY\nStopping execution...", ("interrupted",)), (-signal.SIGINT, b"READY\n", ())),
+         interrupted, None),
         ("SIGTERM in eval", lambda home: interrupt(binary, home, signal.SIGTERM),
          (-signal.SIGTERM, b"READY\n", ()), None),
         ("closed stdout pipe", lambda home: broken_pipe(binary, home),
          ("timeout", b"READY\n", ()), success(b"READY\n")),
-        ("JavaScript recursion depth", lambda home: eval_code(binary, home, recursion),
-         (1, b"DONE NaN\n", ("range error",)), abort),
+        ("ordinary JavaScript recursion", lambda home: eval_code(binary, home, recursion.replace("50000", "100")),
+         success(b"DONE 100\n"), None),
+        ("uncaught JavaScript recursion depth", lambda home: eval_code(binary, home,
+         "function descend(n) { if (n) descend(n - 1); } descend(50000);"),
+         (1, b"", ("range error",)), None),
+        # mongosh's async rewrite leaks a rejection past the synchronous try/catch.
+        ("caught JavaScript recursion depth", lambda home: eval_code(binary, home, recursion),
+         (1, b"DONE NaN\n", ("range error",)), success(b"RangeError\nDONE -1\n")),
         ("EJSON depth", lambda home: eval_code(binary, home, ejson),
          success(b"RangeError\nDONE\n"), None),
         ("JSON.parse depth", lambda home: eval_code(binary, home,
          "const value = JSON.parse('['.repeat(100000) + ']'.repeat(100000)); print(value.length, Array.isArray(value[0]));"),
          success(b"1 true\n"), None),
     ]
+    offline_count = len(cases)
+    if args.uri:
+        cases.extend([
+            ("SIGINT during a query", lambda home: interrupt_database_wait(binary, home, args.uri,
+             "print('READY'); c.findOne({$where: 'sleep(5000); return true'}); print('DONE');"),
+             interrupted, None),
+            ("SIGINT during change-stream next", lambda home: interrupt_database_wait(binary, home, args.uri,
+             "const stream = c.watch().disableBlockWarnings(); stream.tryNext(); print('READY'); stream.next();"
+             "print('DONE');", script_file=True), interrupted, None),
+        ])
 
     failures = 0
     results = []
-    for label, probe, expected, known in cases:
+    for index, (label, probe, expected, known) in enumerate(cases):
+        topology = "offline" if index < offline_count else "replica"
         with tempfile.TemporaryDirectory() as home:
             try:
                 actual = outcome(probe(Path(home)))
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 print(f"FAIL {label}: {error}")
                 failures += 1
-                results.append({"id": label, "outcome": "unexpected", "topology": "offline"})
+                results.append({"id": label, "outcome": "unexpected", "topology": topology})
                 continue
         if isinstance(expected, list) and actual in expected:
             status = "matched"
@@ -231,7 +264,7 @@ print('DONE');
             failures += 1
             status = "unexpected"
             print(f"FAIL {label}: expected {expected!r}, got {actual!r}")
-        results.append({"id": label, "outcome": status, "topology": "offline"})
+        results.append({"id": label, "outcome": status, "topology": topology})
     write_results(os.environ.get("PARITY_RESULTS"), "process", results)
     return int(bool(failures))
 
