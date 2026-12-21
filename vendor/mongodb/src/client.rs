@@ -423,6 +423,26 @@ impl Client {
             .map(|db_name| self.database(db_name))
     }
 
+    /// Read the topology monitor's latest classification without selecting a server.
+    /// The server type is included for a direct connection or a replica set without a primary.
+    pub fn shell_prompt_topology(&self) -> (TopologyType, Option<String>, Option<crate::ServerType>) {
+        let state = self.inner.topology.latest();
+        let description = &state.description;
+        let server = match description.topology_type {
+            TopologyType::Single => description.servers.values().next(),
+            TopologyType::ReplicaSetNoPrimary => description
+                .servers
+                .values()
+                .find(|server| server.server_type == crate::ServerType::RsSecondary),
+            _ => None,
+        };
+        let name = description
+            .set_name
+            .clone()
+            .or_else(|| server.and_then(|server| server.set_name().ok().flatten()));
+        (description.topology_type, name, server.map(|server| server.server_type))
+    }
+
     /// Append new information to the metadata of the handshake with the server.
     pub fn append_metadata(&self, driver_info: DriverInfo) -> Result<()> {
         self.inner

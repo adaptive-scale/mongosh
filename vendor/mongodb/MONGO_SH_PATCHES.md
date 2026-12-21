@@ -56,6 +56,7 @@ for submitted updates, and session cluster and snapshot times update separately.
 | Await explicit cursor close on the original server and session | `src/cursor/raw_batch.rs` | `aggregation_wire`, `wave4_wire`, and the cursor cases in `tests/parity/wire_trials.py` |
 | Preserve shell OS metadata and the handshake size limit | `src/cmap/establish/handshake.rs` | Inspect `hello.client.os` in a local wire capture and exercise authenticated topology setup with `tests/parity/replica_trials.py` |
 | Keep topology and session times monotonic | `src/client/executor.rs`, `src/sdam/topology.rs`, `src/sdam/description/topology.rs` | Replica-set causal sessions, transactions, and failover |
+| Render the prompt from the driver's monitored topology | `src/client.rs` (`shell_prompt_topology`) | Interactive prompts on standalone, replica set, and mongos connections |
 
 ## Upgrading the driver
 

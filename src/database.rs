@@ -148,18 +148,36 @@ fn write<'js>(db: &Object<'js>, command: Object<'js>, concern: Value<'js>) -> Re
     call(db, "_run", (command,))
 }
 
-fn new_command_cursor<'js>(db: &Object<'js>, command: Object<'js>) -> Result<Object<'js>> {
+fn new_command_cursor<'js>(
+    db: &Object<'js>,
+    command: Object<'js>,
+    options: Option<Object<'js>>,
+) -> Result<Object<'js>> {
     let ctor: Constructor = msh(db.ctx()).get("RunCommandCursor")?;
-    ctor.construct((mongo(db)?, db.get::<_, Value>("_proxy")?, command))
+    let mongo = mongo(db)?;
+    let proxy: Value = db.get("_proxy")?;
+    match options {
+        Some(options) => ctor.construct((mongo, proxy, command, options)),
+        None => ctor.construct((mongo, proxy, command)),
+    }
 }
 
 fn list_collections<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
     let filter = object_default(ctx, argument(ctx, &args, 0))?;
-    let command = object!(ctx; "listCollections" => 1, "filter" => filter, "cursor" => Object::new(ctx.clone())?);
+    let batch = Object::new(ctx.clone())?;
+    let command = object!(ctx; "listCollections" => 1, "filter" => filter, "cursor" => batch.clone());
     let options = pick(ctx, argument(ctx, &args, 1), &["nameOnly", "authorizedCollections", "comment"])?;
+    // Both name-listing helpers drain the cursor and get compact replies.
+    // Keep the initial batch and the driver's getMore batch size in sync.
+    let batch_options = if options.get::<_, Value>("nameOnly")?.as_bool() == Some(true) {
+        batch.set("batchSize", 1024)?;
+        Some(batch)
+    } else {
+        None
+    };
     let command = assign(ctx, (command, options))?;
-    call(&new_command_cursor(&db, command)?, "toArray", ())
+    call(&new_command_cursor(&db, command, batch_options)?, "toArray", ())
 }
 
 fn collection_names<'js>(This(db): This<Object<'js>>) -> Result<Array<'js>> {
@@ -387,7 +405,7 @@ pub(crate) fn metadata_command<'js>(
 }
 
 fn metadata_cursor<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    new_command_cursor(&db, metadata_command(db.ctx(), 1, argument(db.ctx(), &args, 0))?)
+    new_command_cursor(&db, metadata_command(db.ctx(), 1, argument(db.ctx(), &args, 0))?, None)
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

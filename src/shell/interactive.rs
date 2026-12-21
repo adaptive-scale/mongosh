@@ -33,10 +33,10 @@ fn ignored<'js, T>(ctx: &Ctx<'js>, result: Result<T>) -> Option<T> {
 }
 
 fn topology(mongo: &Object<'_>, uri: &str) -> Result<String> {
-    let hello: Option<Object> = call(mongo, "_hello", ())?;
-    let Some(hello) = hello else { return Ok(String::new()) };
+    let id: crate::native::ClientId = mongo.get("_clientId")?;
+    let Some(topology) = crate::native::prompt_topology(id) else { return Ok(String::new()) };
     let direct = direct_display(uri);
-    Ok(match Topology::from_hello(&hello)? {
+    Ok(match topology {
         Topology::Router => if direct { "[direct: mongos]" } else { "[mongos]" }.to_owned(),
         Topology::Replica { name, role } if direct => format!("{name} [direct: {role}]"),
         Topology::Replica { name, role } => format!("{name} [{}]", if role == "other" { "secondary" } else { role }),
@@ -373,6 +373,28 @@ pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
 mod tests {
     use super::*;
     use crate::{engine::Engine, js::ShellSymbol};
+
+    #[test]
+    fn prompt_does_not_call_the_connections_hello_method() {
+        Engine::new().unwrap().context().with(|ctx| {
+            let called: bool = ctx
+                .eval(
+                    r#"
+                globalThis.helloCalled = false;
+                __msh.currentDb = {_name: 'sample', _mongo: {
+                    _clientId: 1,
+                    _uri: 'mongodb://localhost/',
+                    _hello() { helloCalled = true; return {setName: 'rs0', isWritablePrimary: true}; }
+                }};
+                helloCalled
+            "#,
+                )
+                .unwrap();
+            assert!(!called);
+            assert_eq!(prompt(&ctx).unwrap(), "sample> ");
+            assert!(!ctx.globals().get::<_, bool>("helloCalled").unwrap());
+        });
+    }
 
     #[test]
     fn completion_uses_receiver_identity_and_registered_methods() {

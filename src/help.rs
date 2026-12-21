@@ -73,7 +73,50 @@ pub(crate) fn format_help(value: Object<'_>) -> Result<String> {
 fn spec_for<'js>(function: Function<'js>) -> Result<Object<'js>> {
     let specs: Object = msh(function.ctx()).get("helpSpecs")?;
     let get: Function = specs.get("get")?;
-    get.call((This(specs), function))
+    let payload: Object = get.call((This(specs), function))?;
+    if let Some(method) = payload.as_array() {
+        resolve_method_spec(method)
+    } else {
+        Ok(payload)
+    }
+}
+
+fn deferred_method_spec<'js>(
+    ctx: &Ctx<'js>,
+    prefix: &str,
+    name: &str,
+    docs: Value<'js>,
+    description: Value<'js>,
+) -> Result<Object<'js>> {
+    // Prefix, method, docs, and description precede the materialized spec.
+    let payload = Array::new(ctx.clone())?;
+    payload.as_object().set_prototype(None)?;
+    payload.set(0, prefix)?;
+    payload.set(1, name)?;
+    payload.set(2, docs)?;
+    payload.set(3, description)?;
+    Ok(payload.into_object())
+}
+
+fn resolve_method_spec<'js>(payload: &Array<'js>) -> Result<Object<'js>> {
+    if let Some(resolved) = payload.get::<Option<Object>>(4)? {
+        return Ok(resolved);
+    }
+    let ctx = payload.ctx();
+    let prefix: String = payload.get(0)?;
+    let name: String = payload.get(1)?;
+    let method_attr = Array::new(ctx.clone())?;
+    let item = Object::new(ctx.clone())?;
+    // User code may have changed the prototypes since method registration.
+    item.prop("description", Property::from(payload.get::<Value>(3)?).writable().enumerable().configurable())?;
+    method_attr.as_object().prop(0_u32, Property::from(item).writable().enumerable().configurable())?;
+    let resolved = Object::new_proto(ctx.clone(), None)?;
+    resolved.set("help", format!("{prefix}.{name}"))?;
+    resolved.set("docs", payload.get::<Value>(2)?)?;
+    resolved.set("attr", method_attr)?;
+    // The callable, printable and inspector views share the same help payload.
+    payload.set(4, resolved.clone())?;
+    Ok(resolved)
 }
 
 fn help_callback<'js>(ctx: Ctx<'js>, FuncArg(function): FuncArg<Function<'js>>) -> Result<Object<'js>> {
@@ -168,12 +211,7 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
             if let Some(function) = value.into_function() {
                 methods::record(&receiver, &name, &function)?;
                 if !has_own.call::<_, bool>((function.clone(), "help"))? {
-                    let method_attr = Array::new(ctx.clone())?;
-                    let item = Object::new(ctx.clone())?;
-                    item.set("description", description)?;
-                    method_attr.set(0, item)?;
-                    let title = rquickjs::String::from_str(ctx.clone(), &format!("{}.{name}", prefix.0))?;
-                    let help = spec(&ctx, title.into_value(), docs.clone(), method_attr)?;
+                    let help = deferred_method_spec(&ctx, &prefix.0, &name, docs.clone(), description)?;
                     function.prop("help", Property::from(help_function(help)?).configurable())?;
                 }
             }
@@ -235,4 +273,38 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     docs.set("manual", "https://mongodb.com/docs/manual/reference/method")?;
     docs.set("shell", "https://github.com/adaptive-scale/mongo-sh")?;
     internals.set("docs", docs)
+}
+
+#[cfg(test)]
+#[test]
+fn deferred_method_help_keeps_its_descriptor_and_shared_attributes() {
+    crate::engine::Engine::new().unwrap().context().with(|ctx| {
+        let unchanged: bool = ctx
+            .eval(
+                r#"
+            (() => {
+                const method = __msh.Collection.prototype.find;
+                const descriptor = Object.getOwnPropertyDescriptor(method, 'help');
+                const callable = method.help;
+                function unexpectedSetter() { throw Error('help called an inherited setter'); }
+                Object.defineProperty(Object.prototype, 'description', {set: unexpectedSetter, configurable: true});
+                Object.defineProperty(Array.prototype, 0, {set: unexpectedSetter, configurable: true});
+                let first, second;
+                try {
+                    first = callable();
+                    second = callable[__msh.symbols.asPrintable]();
+                } finally {
+                    delete Object.prototype.description;
+                    delete Array.prototype[0];
+                }
+                return descriptor.value === callable && descriptor.configurable &&
+                    !descriptor.writable && !descriptor.enumerable &&
+                    first.help === 'Collection.find' && first.attr === second.attr &&
+                    first.attr[0].description.includes('cursor') && method.help === callable;
+            })()
+        "#,
+            )
+            .unwrap();
+        assert!(unchanged);
+    });
 }

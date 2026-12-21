@@ -1,5 +1,6 @@
-//! Interpret hello replies for shell presentation and topology checks.
+//! Interpret hello replies and monitored topology for shell presentation.
 
+use mongodb::{ServerType, TopologyType};
 use rquickjs::{Coerced, Object, Result, Value};
 
 pub(crate) enum Topology {
@@ -9,6 +10,22 @@ pub(crate) enum Topology {
 }
 
 impl Topology {
+    pub(crate) fn from_monitor(kind: TopologyType, name: Option<String>, server: Option<ServerType>) -> Option<Self> {
+        let role = match (kind, server) {
+            (TopologyType::Sharded | TopologyType::LoadBalanced, _)
+            | (TopologyType::Single, Some(ServerType::Mongos)) => {
+                return Some(Self::Router);
+            }
+            (TopologyType::Single, Some(ServerType::Standalone)) => return Some(Self::Standalone),
+            (TopologyType::ReplicaSetWithPrimary, _) | (TopologyType::Single, Some(ServerType::RsPrimary)) => "primary",
+            (TopologyType::ReplicaSetNoPrimary | TopologyType::Single, Some(ServerType::RsSecondary)) => "secondary",
+            (TopologyType::Single, Some(ServerType::RsArbiter)) => "arbiter",
+            (TopologyType::Single, Some(ServerType::RsOther)) => "other",
+            _ => return None,
+        };
+        Some(Self::Replica { name: name?, role })
+    }
+
     pub(crate) fn from_hello(hello: &Object<'_>) -> Result<Self> {
         if is_mongos(hello)? {
             Ok(Self::Router)

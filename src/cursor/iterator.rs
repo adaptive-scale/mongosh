@@ -77,6 +77,17 @@ fn throw<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     Err(iterator.ctx().throw(argument(iterator.ctx(), &args, 0)))
 }
 
+fn async_completion<'js>(ctx: &Ctx<'js>, done: bool) -> Result<Function<'js>> {
+    let internals = engine::msh(ctx);
+    let key = if done { "asyncCursorDone" } else { "asyncCursorYield" };
+    if let Some(function) = internals.get::<_, Option<Function>>(key)? {
+        return Ok(function);
+    }
+    let function = Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| result(&ctx, value, done))?;
+    internals.prop(key, Property::from(function.clone()))?;
+    Ok(function)
+}
+
 fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'js>> {
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -91,8 +102,7 @@ fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'
     let done: bool = outcome.get("done")?;
     let promise: Object = ctx.globals().get("Promise")?;
     let resolved: Object = call(&promise, "resolve", (value,))?;
-    let finish = Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| result(&ctx, value, done))?;
-    call(&resolved, "then", (finish,))
+    call(&resolved, "then", (async_completion(ctx, done)?,))
 }
 
 fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool) -> Result<Object<'js>> {

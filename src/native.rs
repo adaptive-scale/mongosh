@@ -90,6 +90,14 @@ fn client_for<'js>(ctx: &Ctx<'js>, id: ClientId) -> JsResult<Client> {
         .ok_or_else(|| Exception::throw_message(ctx, "This connection has been closed"))
 }
 
+pub(crate) fn prompt_topology(id: ClientId) -> Option<crate::mongo::topology::Topology> {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let (kind, name, server) = state.clients.get(&id)?.shell_prompt_topology();
+        crate::mongo::topology::Topology::from_monitor(kind, name, server)
+    })
+}
+
 fn with_session<T>(
     ctx: &Ctx<'_>,
     id: SessionId,
