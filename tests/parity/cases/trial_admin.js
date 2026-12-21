@@ -1,7 +1,8 @@
-const result = db.hello();
-print("hello", result.isWritablePrimary);
-print("db.isMaster", String(db.isMaster().isWritablePrimary));
-print("rs.isMaster", String(rs.isMaster().isWritablePrimary));
+print("hello", db.hello().isWritablePrimary);
+for (const [label, result] of [["db.isMaster", db.isMaster()], ["rs.isMaster", rs.isMaster()]]) {
+  print(label, result.ismaster, result.isWritablePrimary, result.ok);
+}
+print("raw isMaster has alias", "isWritablePrimary" in db.runCommand({isMaster: 1}));
 ###
 try {
   const result = db.currentOp({$truncateOps: true});

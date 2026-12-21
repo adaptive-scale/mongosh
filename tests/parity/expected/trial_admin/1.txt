@@ -1,4 +1,5 @@
 hello true
-db.isMaster true
-rs.isMaster true
+db.isMaster true true 1
+rs.isMaster true true 1
+raw isMaster has alias false
 [exit 0]

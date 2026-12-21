@@ -86,6 +86,12 @@ fn build_info<'js>(db: Object<'js>, name: &str) -> Result<Value<'js>> {
     field(&db, reply, "serverBuildInfo", name)
 }
 
+fn is_master(This(db): This<Object<'_>>) -> Result<Object<'_>> {
+    let reply: Object = call(&db, "_run", (object!(db.ctx(); "isMaster" => 1),))?;
+    reply.set("isWritablePrimary", reply.get::<_, Value>("ismaster")?)?;
+    Ok(reply)
+}
+
 fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
     match call(&db, "_run", (object!(ctx; "hello" => 1),)) {
@@ -276,7 +282,7 @@ pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
         "fsyncUnlock"(0) => |This(db)| bare_command(db, true, "fsyncUnlock", 1), "Releases the lock taken by fsyncLock().";
         "version"(0) => |This(db)| build_info(db, "version"), "Returns the version of the server.";
         "serverBits"(0) => |This(db)| build_info(db, "bits"), "Returns whether the server is a 32 or 64 bit build.";
-        "isMaster"(0) => |This(db)| bare_command(db, false, "isMaster", 1), "Legacy form of hello().";
+        "isMaster"(0) => is_master, "Legacy form of hello().";
         "hello"(0) => hello, "Returns the role of the server in its deployment.";
         "serverBuildInfo"(0) => |This(db)| bare_command(db, true, "buildInfo", 1), "Returns the build details of the server.";
         "serverStatus"(1) => |This(db), args| admin_options(db, args, "serverStatus"), "Returns an overview of the state of the server process.";
