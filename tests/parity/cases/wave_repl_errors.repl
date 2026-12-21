@@ -1,0 +1,5 @@
+throw "wave string"
+print(typeof _error, typeof _error === "undefined" ? null : String(_error))
+throw 17
+print(typeof _error, typeof _error === "undefined" ? null : String(_error))
+print("recovered")

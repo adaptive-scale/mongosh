@@ -1,0 +1,7 @@
+[
+  { _id: 1, linear: 2, carried: 'a' },
+  { _id: 2, linear: 5, carried: 'a' },
+  { _id: 3, linear: 8, carried: 'b' },
+  { _id: 4, linear: null, carried: 'b' }
+]
+[exit 0]

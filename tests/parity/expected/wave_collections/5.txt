@@ -1,0 +1,3 @@
+before rename [ { _id: 1, visible: true } ]
+after rename [] { _id: 1, visible: true }
+[exit 0]

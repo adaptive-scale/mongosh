@@ -1,0 +1,7 @@
+before close { _id: 1 }
+close {}
+after close MongoNotConnectedError
+close again {}
+original connection { _id: 1 }
+reconnected { _id: 1 }
+[exit 0]

@@ -1,0 +1,3 @@
+{ _id: 1 }
+limit 1 singleBatch undefined
+[exit 0]

@@ -1,0 +1,4 @@
+"use strict"; waveStrictValue = 5; print(waveStrictValue)
+"use strict"; print((function () { return this; })() === undefined)
+"use strict"; print(010)
+print("recovered")

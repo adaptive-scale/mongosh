@@ -1,0 +1,2 @@
+{ _id: 1, buffer: {}, typed: Binary.createFromBase64('AAEC', 0) }
+[exit 0]

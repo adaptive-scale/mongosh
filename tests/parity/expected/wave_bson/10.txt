@@ -1,0 +1,6 @@
+constructed true true
+parsed true true
+binary true true
+binaryUuid true true
+retrieved true true
+[exit 0]

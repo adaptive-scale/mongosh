@@ -1,0 +1,3 @@
+timer fired true
+timer fired true
+[exit 0]

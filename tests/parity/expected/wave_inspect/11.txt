@@ -1,0 +1,3 @@
+BSONError Can only serialize maps with string keys
+{"key":"a"}
+[exit 0]

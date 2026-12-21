@@ -1,0 +1,5 @@
+MongoServerError 72 InvalidOptions
+false 2
+1
+true [ { _id: 1 }, { _id: 2 } ]
+[exit 0]

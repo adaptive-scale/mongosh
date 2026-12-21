@@ -1,0 +1,4 @@
+[ [ 'partial', false, true ], [ 'wildcard', true, false ] ]
+[ { _id: 1, value: 1, active: true } ]
+MongoServerError 2
+[exit 0]

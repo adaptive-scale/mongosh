@@ -1,0 +1,3 @@
+database and collection identity true true true false
+session database identity true false false true
+[exit 0]

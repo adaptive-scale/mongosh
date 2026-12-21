@@ -1,0 +1,9 @@
+1
+{
+  _id: 1,
+  groups: [
+    { name: 'a', entries: [ { v: 11 }, { v: 2 } ] },
+    { name: 'b', entries: [ { v: 1 } ] }
+  ]
+}
+[exit 0]

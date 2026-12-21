@@ -1,0 +1,4 @@
+BSONError Converting circular structure to EJSON:
+    (root) -> self
+       \--------/
+[exit 0]

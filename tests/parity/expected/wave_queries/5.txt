@@ -1,0 +1,6 @@
+[ 2, 3, 1 ]
+[ 2, 3 ]
+distinct 2
+group sizes [ 1, 2 ]
+MongoServerError 40415
+[exit 0]

@@ -1,0 +1,9 @@
+g inserted
+y inserted
+i inserted
+[
+  { _id: 'g', value: /a/g },
+  { _id: 'i', value: /a/i },
+  { _id: 'y', value: /a/ }
+]
+[exit 0]

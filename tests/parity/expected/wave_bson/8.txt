@@ -1,0 +1,4 @@
+TypeError argument must be a string
+TypeError argument must be a string
+[ { _id: 1, value: { '1': 'a' } } ]
+[exit 0]

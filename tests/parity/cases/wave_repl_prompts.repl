@@ -1,0 +1,4 @@
+print("start")
+
+// full-line comment
+print("end")

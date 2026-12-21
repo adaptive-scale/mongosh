@@ -1,0 +1,3 @@
+constructor(value) { this.value = value; }
+function () { [native code] }
+[exit 0]

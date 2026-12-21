@@ -155,10 +155,29 @@ ca_file_without_tls() {
     fi
 }
 
+ca_file_from_environment() {
+    local output status
+    output=$(SSL_CERT_FILE="${PKI}/ca.pem" "${MONGOSH}" "${OPTIONAL}?serverSelectionTimeoutMS=2000" \
+        --tls --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
+    status=$?
+    if [ "${status}" -eq 0 ] && [ "${output}" = "1" ]; then
+        passed=$((passed + 1))
+        echo -e "  ${GREEN}✓${NC} CA file from SSL_CERT_FILE"
+    elif [ "${status}" -ne 0 ] && [[ "${output}" == *"unable to get local issuer certificate"* ]]; then
+        known=$((known + 1))
+        echo -e "  ${YELLOW}~${NC} CA file from SSL_CERT_FILE (known difference: environment CA is ignored)"
+    else
+        failed=$((failed + 1))
+        echo -e "  ${RED}✗${NC} CA file from SSL_CERT_FILE (exit ${status})"
+        echo "${output}" | head -5
+    fi
+}
+
 echo ""
 echo "Server certificate checks"
 ok "CA file" "${OPTIONAL}" "${CA[@]}"
 fails "unknown CA is rejected" "unable to get local issuer certificate" "${OPTIONAL}" --tls
+ca_file_from_environment
 ok "tlsAllowInvalidCertificates" "${OPTIONAL}" --tls --tlsAllowInvalidCertificates
 ok "tlsInsecure in the connection string" "${OPTIONAL}?tls=true&tlsInsecure=true"
 ok "--ssl spellings" "${OPTIONAL}" --ssl --sslCAFile "${PKI}/ca.pem"

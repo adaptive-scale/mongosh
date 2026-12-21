@@ -1,0 +1,3 @@
+collection nested { batchSize: 2 } [ 1, 2, 3, 4 ]
+collection top level { batchSize: 2 } [ 1, 2, 3, 4 ]
+[exit 0]

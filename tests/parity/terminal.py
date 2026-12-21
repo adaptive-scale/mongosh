@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the opt-in terminal parity checks against a local shell binary.
 
-Usage: python3 tests/parity/terminal.py [path/to/shell] [--strict]
+Usage: python3 tests/parity/terminal.py [path/to/shell] [--strict] [--uri URI]
 """
 
 import argparse
@@ -31,8 +31,9 @@ def environment(home):
 
 
 class Terminal:
-    def __init__(self, fd):
+    def __init__(self, fd, home):
         self.fd = fd
+        self.home = Path(home)
 
     def send(self, value):
         os.write(self.fd, value)
@@ -57,22 +58,25 @@ class Terminal:
                 raise RuntimeError("shell exited before the expected terminal output")
             output.extend(chunk)
 
-    def expect(self, pattern):
-        output, matched = self.read(pattern)
+    def expect(self, pattern, seconds=4):
+        output, matched = self.read(pattern, seconds)
         if not matched:
             raise RuntimeError(f"expected terminal output {pattern!r} was absent")
         return output
 
 
 @contextmanager
-def interactive(binary, home):
+def interactive(binary, home, uri=None):
     pid, fd = pty.fork()
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-        os.execve(binary, [binary, "--nodb", "--quiet"], environment(home))
+        os.execve(binary, [binary, uri or "--nodb", "--quiet"], environment(home))
     try:
-        terminal = Terminal(fd)
-        terminal.expect(PROMPT)
+        terminal = Terminal(fd, home)
+        if uri is None:
+            terminal.expect(PROMPT)
+        else:
+            terminal.expect(rb"(?:^|[\r\n])[^\r\n]*> ", seconds=20)
         yield terminal
     finally:
         try:
@@ -116,6 +120,12 @@ def interrupt(terminal):
 def password(terminal):
     terminal.send(b"passwordPrompt() === 'test'\n")
     terminal.expect(rb"Enter password(?:: ?|[\r\n])")
+    # The prompt may be printed just before the shell disables terminal echo.
+    deadline = time.monotonic() + 2
+    while termios.tcgetattr(terminal.fd)[3] & termios.ECHO:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("password prompt did not disable terminal echo")
+        time.sleep(0.01)
     terminal.send(b"test\n")
     output = terminal.expect(rb"(?:^|[\r\n])\**true[\r\n]")
     if b"test" in output:
@@ -157,10 +167,102 @@ def repl_state(binary, home):
     )
 
 
+def history_recall(terminal):
+    terminal.send(b"6 * 7\n")
+    terminal.expect(rb"[\r\n]42[\r\n]+[ ]*> ")
+    # This fixture value is deliberately entered in a sensitive command.
+    secret = b"fixture-history-secret"
+    terminal.send(b'db.auth("wave-user", "' + secret + b'")\n')
+    terminal.expect(rb"(?:Error|not defined)[^\n]*[\r\n]+[ ]*> ")
+    terminal.send(b"\x1b[A\n")
+    recalled = terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
+    histories = terminal.home.rglob("*history*")
+    content = b"\n".join(path.read_bytes() for path in histories if path.is_file())
+    return recalled and b"6 * 7" in content and secret not in content
+
+
+def completion_pager(terminal):
+    terminal.send(b"db.")
+    terminal.expect(rb"db\.")
+    terminal.send(b"\t")
+    # Readline's first Tab may only arm the completion menu.
+    _, paged = terminal.read(rb"--More--", seconds=1)
+    if not paged:
+        terminal.send(b"\t")
+        _, paged = terminal.read(rb"--More--", seconds=2)
+    if not paged:
+        return True
+    terminal.send(b"\x03")
+    _, prompt = terminal.read(rb"(?:^|[\r\n])[^\r\n]*> $", seconds=2)
+    if not prompt:
+        return False
+    terminal.send(b"print(43)\n")
+    return terminal.read(rb"[\r\n]43[\r\n]")[1]
+
+
+def resize_prompt(terminal):
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 40, 0, 0))
+    _, redrawn = terminal.read(PROMPT, seconds=2)
+    terminal.send(b"print(44)\n")
+    terminal.expect(rb"[\r\n]44[\r\n]+[ ]*> ")
+    return redrawn
+
+
+def error_headline(binary, home):
+    # mongosh 2.14.4 escapes NUL in displayed error messages.
+    # Capture bytes so that the control character never reaches the terminal.
+    result = subprocess.run(
+        [binary, "--nodb", "--quiet", "--eval",
+         'const error = new Error("before" + String.fromCharCode(0) + "after"); '
+         'print(error.message.charCodeAt(6)); error'],
+        env=environment(home), capture_output=True, check=True, timeout=10,
+    )
+    return (
+        b"0" in result.stdout.splitlines()
+        and rb"Error: before\x00after" in result.stdout
+        and b"\x00" not in result.stdout
+    )
+
+
+def cli_arguments(binary, home):
+    options = [
+        ("explicit quiet=false banner", ["--quiet=false"], 0, rb"Using Mongosh:"),
+        ("legacy -uri option rejection", ["--quiet", "-uri", "mongodb://127.0.0.1:1"], 1,
+         rb"unrecognized option: -uri\b"),
+        ("bare dash rejection", ["--quiet", "-"], 1, rb"unrecognized option: -\r?\n"),
+        ("dash script filename", ["--quiet", "--file", "-"], 1, rb"open '/[^']*-'"),
+    ]
+    for label, args, status, pattern in options:
+        # Feed stdin to verify that "-" never runs it as a script.
+        evaluation = [] if "--file" in args else ["--eval", 'print("ran")']
+        result = subprocess.run(
+            [binary, "--nodb", *evaluation, *args], env=environment(home), input=b"print(99)\n",
+            capture_output=True, timeout=10,
+        )
+        matched = (
+            result.returncode == status
+            and re.search(pattern, result.stdout + result.stderr) is not None
+            and b"99" not in result.stdout.splitlines()
+        )
+        if status == 0:
+            matched = matched and b"ran" in result.stdout.splitlines()
+        yield label, matched, None
+
+
+def terminal_outcome(binary, label, probe, uri=None):
+    with tempfile.TemporaryDirectory() as home:
+        try:
+            with interactive(binary, home, uri) as terminal:
+                return label, probe(terminal), None
+        except RuntimeError as error:
+            return label, False, error
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
     parser.add_argument("--strict", action="store_true", help="fail on known differences too")
+    parser.add_argument("--uri", help="enable the database completion pager case against this server")
     args = parser.parse_args()
     binary = args.shell.resolve()
     cases = [
@@ -177,16 +279,17 @@ def main():
             key, reason = line.split(maxsplit=1)
             known[int(key.split(":")[1])] = reason
 
-    outcomes = []
-    for label, probe in cases:
-        with tempfile.TemporaryDirectory() as home:
-            try:
-                with interactive(binary, home) as terminal:
-                    outcomes.append((label, probe(terminal), None))
-            except RuntimeError as error:
-                outcomes.append((label, False, error))
+    outcomes = [terminal_outcome(binary, label, probe) for label, probe in cases]
     with tempfile.TemporaryDirectory() as home:
         outcomes.append(("rc loading and config persistence", repl_state(binary, home), None))
+    outcomes.append(terminal_outcome(binary, "history recall and redaction", history_recall))
+    with tempfile.TemporaryDirectory() as home:
+        outcomes.append(("error headline escaping", error_headline(binary, home), None))
+    with tempfile.TemporaryDirectory() as home:
+        outcomes.extend(cli_arguments(binary, home))
+    outcomes.append(terminal_outcome(binary, "prompt redraw on resize", resize_prompt))
+    if args.uri:
+        outcomes.append(terminal_outcome(binary, "completion pager interrupt", completion_pager, args.uri))
 
     failures = 0
     for index, (label, matched, error) in enumerate(outcomes, 1):
