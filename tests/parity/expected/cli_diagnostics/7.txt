@@ -1,0 +1,3 @@
+[stderr]
+MongoAPIError: The 'tlsInsecure' option cannot be used with the 'tlsAllowInvalidCertificates' option
+[exit 1]

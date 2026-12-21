@@ -1,0 +1,3 @@
+[stderr]
+MongoshUnimplementedError: [COMMON-10001] --browser can only be true or a string
+[exit 1]

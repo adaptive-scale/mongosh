@@ -288,6 +288,40 @@ pub(crate) struct ConnectionInfo<'js> {
 
 pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsResult<ConnectionInfo<'js>> {
     let conv = Conv::new(ctx)?;
+    if let Ok(conn) = crate::connection_string::ConnString::parse(uri) {
+        let mut tls = None;
+        for (key, value) in
+            conn.parameters().filter(|(key, _)| key.eq_ignore_ascii_case("tls") || key.eq_ignore_ascii_case("ssl"))
+        {
+            if !matches!(value, "true" | "false") {
+                return Err(crate::errors::raise(
+                    ctx,
+                    "MongoParseError",
+                    (format!("{key} must be either \"true\" or \"false\""),),
+                ));
+            }
+            if tls.is_some_and(|earlier| earlier != value) {
+                return Err(crate::errors::raise(ctx, "MongoParseError", ("All values of tls/ssl must be the same.",)));
+            }
+            tls = Some(value);
+        }
+        if conn.has("tlsInsecure") {
+            for key in [
+                "tlsAllowInvalidCertificates",
+                "tlsAllowInvalidHostnames",
+                "tlsDisableCertificateRevocationCheck",
+                "tlsDisableOCSPEndpointCheck",
+            ] {
+                if conn.has(key) {
+                    return Err(crate::errors::raise(
+                        ctx,
+                        "MongoAPIError",
+                        (format!("The 'tlsInsecure' option cannot be used with the '{key}' option"),),
+                    ));
+                }
+            }
+        }
+    }
     // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
     // rustls; they are handled with the rest of TLS in crate::tls.
     let (mut uri, tls_options) = crate::tls::take_uri_options(uri)
@@ -318,7 +352,10 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             uri = conn.to_uri();
         }
     }
-    let mut options = drive(ctx, &conv, async { ClientOptions::parse(&uri).await })?;
+    let mut options = match block_on(async { ClientOptions::parse(&uri).await }).map_err(|_| throw_interrupted(ctx))? {
+        Ok(options) => options,
+        Err(error) => return Err(uri_parse_error(ctx, &conv, &uri, error)),
+    };
     options.app_name.get_or_insert_with(|| crate::connection_string::DEFAULT_APP_NAME.to_owned());
     crate::tls::apply(&mut options, &tls_options)
         .map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
@@ -370,6 +407,64 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         id
     });
     Ok(ConnectionInfo { id, hosts, default_database, write_concern })
+}
+
+fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: MongoError) -> rquickjs::Error {
+    let mongodb::error::ErrorKind::InvalidArgument { message, .. } = error.kind.as_ref() else {
+        return throw_driver_error(ctx, conv, error);
+    };
+    let conn = crate::connection_string::ConnString::parse(uri).ok();
+    let option = |name| conn.as_ref().and_then(|conn| conn.get(name)).map(crate::connection_string::percent_decode);
+    let mut class = "MongoParseError";
+    let text = if let Some(address) =
+        message.strip_prefix("invalid server address ").and_then(|message| message.split_once(": the port"))
+    {
+        class = "MongoRuntimeError";
+        format!("Unable to parse {} with URL", address.0)
+    } else if message == "a port cannot be specified with 'mongodb+srv'" {
+        "mongodb+srv URI cannot have port number".into()
+    } else if let Some(name) = message.strip_suffix(" is an invalid option") {
+        format!("option {name} is not supported")
+    } else if let Some((key, _)) =
+        message.strip_prefix("connection string `").and_then(|message| message.split_once('`'))
+    {
+        const OPTIONS: &[&str] = &[
+            "connectTimeoutMS",
+            "serverSelectionTimeoutMS",
+            "socketTimeoutMS",
+            "heartbeatFrequencyMS",
+            "waitQueueTimeoutMS",
+            "maxPoolSize",
+            "minPoolSize",
+            "maxIdleTimeMS",
+            "maxConnecting",
+            "directConnection",
+            "loadBalanced",
+            "retryReads",
+            "retryWrites",
+            "tlsInsecure",
+            "tlsAllowInvalidCertificates",
+            "tlsAllowInvalidHostnames",
+        ];
+        let canonical = OPTIONS.iter().copied().find(|name| name.eq_ignore_ascii_case(key)).unwrap_or(key);
+        if message.ends_with("must be a boolean") {
+            format!("{canonical} must be either \"true\" or \"false\"")
+        } else if message.ends_with("integer") && option(canonical).is_some_and(|value| value.parse::<i64>().is_err()) {
+            format!("Expected {canonical} to be stringified int value, got: {}", option(canonical).unwrap_or_default())
+        } else {
+            message.clone()
+        }
+    } else if message.ends_with(" is not a valid read preference") {
+        class = "MongoInvalidArgumentError";
+        format!("Invalid read preference mode {:?}", option("readPreference").unwrap_or_default())
+    } else if let Some(mechanism) = message.strip_prefix("invalid mechanism string: ") {
+        format!("authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got {mechanism}")
+    } else if message == "cannot specify replicaSet with loadBalanced=true" {
+        "loadBalanced option not supported with a replicaSet option".into()
+    } else {
+        message.clone()
+    };
+    crate::errors::raise(ctx, class, (text,))
 }
 
 pub(crate) fn client_close(id: ClientId) {
@@ -434,6 +529,9 @@ pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Ob
             conn_string_result(ctx, &conn)
         }
         Err(message) => {
+            if message.starts_with("Protocol and host list are required in ") {
+                return Err(crate::errors::raise(ctx, "MongoParseError", (message,)));
+            }
             let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ");
             Err(crate::errors::invalid(ctx, message))
         }

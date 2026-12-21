@@ -22,7 +22,6 @@ trial_sessions:11  change stream cursor modifiers report different errors or acc
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
 trial_sharding:6  listShards and reconfigForPSASet advertise different arities
-trial_cli:10  --browser is unimplemented
 trial_cli:18  --oidcFlows is unimplemented
 trial_cli:19  --oidcRedirectUri is unimplemented
 trial_cli:20  --oidcTrustedEndpoint is unimplemented
@@ -55,18 +54,11 @@ trial_surface:15  console.groupCollapsed and console.dirxml are absent
 trial_surface:19  config.defaults is absent
 trial_limits:1  depth validation throws BSONError before the document reaches the server
 trial_limits:2  depth validation of mixed arrays and objects throws BSONError locally
-trial_uri:1   malformed hosts and ports use different URI error classes or wording
-trial_uri:2   option, timeout, pool size and boolean validation use different driver errors
-trial_uri:3   invalid read preference, auth mechanism and load balancing use different driver errors
-trial_uri:4   SRV port validation uses a different driver error
 trial_uri:11  compressor support and fallback differ between the drivers
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
-trial_more_cli:2  --verbose is unimplemented
 terminal:4  password prompt suppresses echo without displaying asterisks
 terminal:9  result-display error headlines emit a raw NUL byte
-terminal:10  --quiet=false suppresses the startup banner
-terminal:13  dash script errors display the relative filename
 terminal:14  resizing the terminal does not redraw the prompt
 
 # Waves 2 and 3

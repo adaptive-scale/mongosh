@@ -79,7 +79,7 @@ impl ConnString {
             None => (None, authority),
         };
         if hosts.is_empty() {
-            return Err(format!("Invalid connection string \"{}\"", redact_input(uri)));
+            return Err(format!("Protocol and host list are required in {:?}", redact_input(uri)));
         }
         let (username, password) = match userinfo {
             Some(info) => match info.split_once(':') {
@@ -108,6 +108,10 @@ impl ConnString {
 
     pub fn has(&self, key: &str) -> bool {
         self.params.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+    }
+
+    pub(crate) fn parameters(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.params.iter().map(|(key, value)| (key.as_str(), value.as_str()))
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {

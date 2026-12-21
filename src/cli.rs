@@ -77,6 +77,8 @@ pub struct Cli {
     pub version: bool,
     pub build_info: bool,
     pub quiet: bool,
+    pub quiet_explicit: bool,
+    pub verbose: bool,
     pub shell: bool,
     pub nodb: bool,
     pub norc: bool,
@@ -112,6 +114,7 @@ pub struct Cli {
     pub json: Option<String>,
     pub retry_writes: Option<bool>,
     pub deep_inspect: Option<bool>,
+    pub(crate) browser_missing: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -131,6 +134,8 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("build-info", Kind::Flag),
     ("buildInfo", Kind::Flag),
     ("quiet", Kind::Flag),
+    ("verbose", Kind::Flag),
+    ("browser", Kind::OptionalNext),
     ("locale", Kind::Value),
     ("shell", Kind::Flag),
     ("nodb", Kind::Flag),
@@ -304,7 +309,12 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             "help" => cli.help = flag(&text)?,
             "version" => cli.version = flag(&text)?,
             "build-info" | "buildInfo" => cli.build_info = flag(&text)?,
-            "quiet" => cli.quiet = flag(&text)?,
+            "quiet" => {
+                cli.quiet = flag(&text)?;
+                cli.quiet_explicit = true;
+            }
+            "verbose" => cli.verbose = flag(&text)?,
+            "browser" => cli.browser_missing = text.as_deref().is_none_or(str::is_empty),
             // mongosh accepts --locale without changing the JS runtime locale.
             "locale" => (),
             "shell" => cli.shell = flag(&text)?,
@@ -376,6 +386,9 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
 
 impl Cli {
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.browser_missing {
+            return Err("MongoshUnimplementedError: [COMMON-10001] --browser can only be true or a string".into());
+        }
         if self.json.is_some() && (self.evals.is_empty() || self.shell || !self.files.is_empty()) {
             return Err(
                 "MongoshRuntimeError: Cannot use --json without --eval or with --shell or with extra files".into()

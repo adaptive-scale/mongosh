@@ -1,0 +1,15 @@
+--nodb --quiet --browser=false --eval 'print("disabled browser accepted")'
+###
+--nodb --quiet --browser custom-browser --eval 'print("custom browser accepted")'
+###
+--nodb --quiet --browser --eval 'print("ran")'
+###
+--nodb --quiet --browser= --eval 'print("ran")'
+###
+--nodb --quiet --verbose --eval 'print("quiet wins")'
+###
+--quiet 'mongodb://127.0.0.1:1/?tls=true&ssl=false' --eval 1
+###
+--quiet 'mongodb://127.0.0.1:1/?tls=true&tlsInsecure=true&tlsAllowInvalidCertificates=false' --eval 1
+###
+--quiet 'mongodb://127.0.0.1:1/?tls=true&serverSelectionTimeoutMS=80' --tlsCAFile /tmp/parity-cli-missing-ca.pem --eval 1

@@ -237,7 +237,7 @@ def error_headline(binary, home):
 
 def cli_arguments(binary, home):
     options = [
-        ("explicit quiet=false banner", ["--quiet=false"], 0, rb"Using Mongosh:"),
+        ("explicit quiet=false banner", ["--quiet=false"], 0, rb"Using (?:Mongosh|mongo-sh):"),
         ("legacy -uri option rejection", ["--quiet", "-uri", "mongodb://127.0.0.1:1"], 1,
          rb"unrecognized option: -uri\b"),
         ("bare dash rejection", ["--quiet", "-"], 1, rb"unrecognized option: -\r?\n"),

@@ -152,7 +152,11 @@ fn run(cli: cli::Cli) -> i32 {
         let mut built = match cli::build_conn_string(&cli) {
             Ok(conn) => conn,
             Err(message) => {
-                eprintln!("{message}");
+                if message.starts_with("Protocol and host list are required in ") {
+                    eprintln!("MongoParseError: {message}");
+                } else {
+                    eprintln!("{message}");
+                }
                 return 1;
             }
         };
@@ -229,6 +233,13 @@ fn run(cli: cli::Cli) -> i32 {
     }
 
     let mut code = 0;
+    if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
+        engine.context().with(|ctx| {
+            if let Ok(banner) = shell::interactive::banner(&ctx) {
+                println!("{banner}");
+            }
+        });
+    }
     if !cli.evals.is_empty() || !cli.files.is_empty() {
         code = engine.context().with(|ctx| {
             // Only the result of the last --eval is printed.

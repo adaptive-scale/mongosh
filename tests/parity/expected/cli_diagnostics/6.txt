@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: All values of tls/ssl must be the same.
+[exit 1]

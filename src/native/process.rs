@@ -40,7 +40,14 @@ pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
             std::io::ErrorKind::InvalidData => "EILSEQ: file is not valid UTF-8, read".to_string(),
             _ => format!("EIO: {err}, open"),
         };
-        Exception::throw_message(ctx, &format!("{reason} '{path}'"))
+        let display = if path == "-" {
+            std::env::current_dir()
+                .map(|directory| directory.join(path).display().to_string())
+                .unwrap_or_else(|_| path.to_owned())
+        } else {
+            path.to_owned()
+        };
+        Exception::throw_message(ctx, &format!("{reason} '{display}'"))
     })
 }
 
