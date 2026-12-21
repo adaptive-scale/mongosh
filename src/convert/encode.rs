@@ -14,6 +14,25 @@ use crate::{bson_bindings::bson_error, js::instance_of};
 /// Bound the native stack even for paths without a repeated object.
 const MAX_DEPTH: usize = 200;
 
+/// mongosh walks query documents before passing them to the BSON serializer.
+/// Keep the original objects for encoding so a second lookup can supply a
+/// different value. In particular this walk does not invoke toBSON().
+pub(crate) fn prepare_query(value: &Value<'_>) -> JsResult<()> {
+    fn visit<'js>(value: &Value<'js>, ancestors: &mut HashSet<Object<'js>>) -> JsResult<()> {
+        let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(()) };
+        if ancestors.len() > MAX_DEPTH || !ancestors.insert(object.clone()) {
+            return Ok(());
+        }
+        for value in object.values::<Value>() {
+            visit(&value?, ancestors)?;
+        }
+        ancestors.remove(object);
+        Ok(())
+    }
+
+    visit(value, &mut HashSet::new())
+}
+
 pub(super) struct Encoder<'a, 'js> {
     conv: &'a Conv<'js>,
     ancestors: HashSet<Object<'js>>,

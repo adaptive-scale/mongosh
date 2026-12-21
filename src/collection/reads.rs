@@ -103,6 +103,7 @@ pub(super) fn count_command<'js>(
     options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    crate::convert::prepare_query(&query)?;
     assign(
         ctx,
         (
@@ -171,6 +172,7 @@ pub(super) fn distinct_command<'js>(
     options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    crate::convert::prepare_query(&query)?;
     assign(
         ctx,
         (

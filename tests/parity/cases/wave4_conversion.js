@@ -1,9 +1,25 @@
 // Query getters return a different value when read again during serialization.
-const c = db.getSiblingDB("__DB__").c;
-c.insertOne({_id: 1, value: {x: 42}});
+const d = db.getSiblingDB("__DB__");
+const c = d.c;
+c.insertMany([{_id: 1, value: {x: 42}}, {_id: 2, value: {x: 999}}]);
 let reads = 0;
 const filter = {value: {get x() { return ++reads === 1 ? 42 : 999; }}};
-print(c.find(filter).toArray().map(doc => doc._id), reads);
+d.setProfilingLevel(2);
+try {
+    const cursor = c.find(filter, {}, {comment: "getter filter"});
+    print("at construction", reads);
+    print("matched", cursor.toArray().map(doc => doc._id), "reads", reads);
+    const {command} = d.system.profile.findOne({"command.find": "c", "command.comment": "getter filter"});
+    print("filter on wire", command.filter);
+    let updateReads = 0;
+    let setReads = 0;
+    const updated = c.updateOne({get ["value.x"]() { return ++updateReads === 1 ? 42 : 999; }},
+        {$set: {get y() { return ++setReads; }}});
+    print("update reads", updateReads, setReads, updated.matchedCount);
+    print("updated", c.find({y: {$exists: true}}).toArray().map(doc => [doc._id, doc.y]));
+} finally {
+    void d.setProfilingLevel(0);
+}
 ###
 // Insert and update getters each contribute their first value.
 const c = db.getSiblingDB("__DB__").c;

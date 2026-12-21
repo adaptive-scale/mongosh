@@ -19,6 +19,7 @@ use crate::{
 };
 
 mod encode;
+pub(crate) use encode::prepare_query;
 
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.

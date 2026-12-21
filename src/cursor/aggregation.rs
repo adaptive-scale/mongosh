@@ -21,6 +21,7 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
             return Err(rquickjs::Exception::throw_type(&ctx, "Cannot convert undefined or null to object"));
         }
     }
+    crate::convert::prepare_query(&pipeline.clone().into_value())?;
     let options = argument(&ctx, &args, 4);
     cursor.set("_database", argument(&ctx, &args, 1))?;
     cursor.set("_collectionName", argument(&ctx, &args, 2))?;

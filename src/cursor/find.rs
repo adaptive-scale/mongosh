@@ -41,6 +41,7 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
     let collection = argument(&ctx, &args, 1);
     let filter = argument(&ctx, &args, 2);
     let filter = if filter.is_undefined() { Object::new(ctx.clone())?.into_value() } else { filter };
+    crate::convert::prepare_query(&filter)?;
     let opts = argument(&ctx, &args, 3);
     let options = Object::new(ctx.clone())?;
     let mut read_pref = Value::new_undefined(ctx.clone());

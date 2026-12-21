@@ -185,6 +185,7 @@ fn update<'js>(
         (
             object!(ctx; "update" => name(&collection)?, "updates" => array(ctx, [statement])?, "ordered" => true),
             command_options,
+    crate::convert::prepare_query(&filter)?;
         ),
     )?;
     let explain: Value = get(&options, "explain")?;
@@ -308,6 +309,7 @@ fn delete<'js>(
     )?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     single_write_error(&reply)?;
+    crate::convert::prepare_query(&filter)?;
     construct(
         ctx,
         "DeleteResult",
@@ -414,6 +416,7 @@ fn modify_command<'js>(
             "collation",
             "hint",
             "maxTimeMS",
+    crate::convert::prepare_query(&query)?;
             "bypassDocumentValidation",
             "let",
             "comment",

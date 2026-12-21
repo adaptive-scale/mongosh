@@ -184,6 +184,12 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
     let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
     let mut counts = Counts::new(ctx)?;
     let write_errors = Array::new(ctx.clone())?;
+    // Larger bulks already visit the filter while measuring their BSON payloads.
+    if let [op] = ops {
+        if op.kind != Kind::Insert {
+            crate::convert::prepare_query(&get::<Value>(&op.payload, "q")?)?;
+        }
+    }
     let mut failed = HashSet::new();
     let mut attempted = HashSet::new();
     let mut concern_error = Value::new_null(ctx.clone());

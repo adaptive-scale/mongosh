@@ -291,6 +291,17 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
     } else {
         command
     };
+    if let Some(doc) = command.as_object() {
+        let filter = match doc.keys::<String>().next().transpose()?.as_deref() {
+            Some("find") => Some("filter"),
+            Some("aggregate") => Some("pipeline"),
+            Some("count" | "distinct" | "findAndModify") => Some("query"),
+            _ => None,
+        };
+        if let Some(filter) = filter {
+            crate::convert::prepare_query(&doc.get(filter)?)?;
+        }
+    }
     if admin {
         return call(&db, "_adminRun", (command,));
     }
