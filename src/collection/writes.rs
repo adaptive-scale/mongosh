@@ -80,11 +80,22 @@ pub(super) fn ensure_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
     Ok(doc)
 }
 
-pub(super) fn copy_with_id<'js>(mut doc: Value<'js>) -> Result<Value<'js>> {
-    if internal(doc.ctx(), "isPlainObject", (doc.clone(),))? {
-        doc = assign(doc.ctx(), (Object::new(doc.ctx().clone())?, doc.clone()))?.into_value();
-    }
-    ensure_id(doc)
+pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
+    let ctx = doc.ctx().clone();
+    let copy = if let Some(text) = doc.as_string() {
+        // Object spread indexes strings by UTF-16 code unit. BSON encodes
+        // isolated surrogate halves as the UTF-8 replacement character.
+        let copy = Object::new(ctx.clone())?;
+        for (index, unit) in crate::shell_core::code_units(text.clone())?.into_iter().enumerate() {
+            let value = char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
+            copy.prop(index as u32, Property::from(value.to_string()).writable().enumerable().configurable())?;
+        }
+        copy
+    } else {
+        let source: Object = ctx.globals().get::<_, Function>("Object")?.call((doc,))?;
+        without(&source, &[])?
+    };
+    ensure_id(copy.into_value())
 }
 
 fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
@@ -99,9 +110,6 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
         ),
     )?;
     single_write_error(&run(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?, false)?)?;
-    if doc.is_null() || doc.is_undefined() {
-        return Err(Exception::throw_type(ctx, "cannot read property '_id'"));
-    }
     construct(
         ctx,
         "InsertOneResult",
@@ -172,6 +180,21 @@ fn update<'js>(
     )
 }
 
+fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'js>> {
+    if value.is_undefined() {
+        return Ok(Object::new(value.ctx().clone())?.into_value());
+    }
+    if !value.is_object() || value.is_function() {
+        let message = if method == "replaceOne" {
+            "Document must be a valid JavaScript object"
+        } else {
+            "Argument \"replacement\" must be an object"
+        };
+        return Err(argument_error(value.ctx(), message));
+    }
+    Ok(value)
+}
+
 fn update_method<'js>(
     collection: Object<'js>,
     filter: Value<'js>,
@@ -179,8 +202,10 @@ fn update_method<'js>(
     options: Value<'js>,
     method: &str,
 ) -> Result<Value<'js>> {
-    required(collection.ctx(), method, &[filter.clone(), update.clone()], 2)?;
-    check_update(&update, method == "replaceOne")?;
+    let replacement = method == "replaceOne";
+    required(collection.ctx(), method, &[filter.clone(), update.clone()], if replacement { 1 } else { 2 })?;
+    let update = if replacement { replacement_document(update, method)? } else { update };
+    check_update(&update, replacement)?;
     call(&collection, "_update", (filter, update, options, method == "updateMany"))
 }
 
@@ -378,12 +403,9 @@ fn modify_method<'js>(
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let replacement = method == "findOneAndReplace";
-    required(
-        ctx,
-        method,
-        &[filter.clone(), update.clone().unwrap_or_else(|| Value::new_undefined(ctx.clone()))],
-        if replacement { 2 } else { 1 },
-    )?;
+    required(ctx, method, std::slice::from_ref(&filter), 1)?;
+    let update =
+        if replacement { update.map(|value| replacement_document(value, method)).transpose()? } else { update };
     if let Some(update) = &update {
         check_update(update, replacement)?;
     }

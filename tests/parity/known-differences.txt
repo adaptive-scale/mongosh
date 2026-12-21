@@ -27,9 +27,6 @@ trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of seriali
 trial_crud:1   updateMany forwards sort to the server instead of ignoring it
 trial_crud:2   countDocuments returns the real count with explain enabled
 trial_crud:3   bulkWrite and insertMany accept empty batches
-trial_crud:4   insertMany rejects a null element instead of treating it as an empty document
-trial_crud:5   insertOne rejects null and string documents instead of coercing them
-trial_crud:6   replaceOne and findOneAndReplace require an explicit replacement document
 trial_crud:7   findOneAndDelete validates returnDocument instead of ignoring it
 trial_crud:8   replaceOne supports explain without executing the replacement
 trial_crud:9   distinct ignores explain and returns the distinct values

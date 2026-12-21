@@ -259,11 +259,18 @@ fn insert_many<'js>(
         None if legacy => array(ctx, [docs])?,
         None => return Err(argument_error(ctx, "Argument \"docs\" must be an array of documents")),
     };
-    let ops = docs
-        .iter::<Value>()
-        .enumerate()
-        .map(|(index, doc)| Ok(Operation { kind: Kind::Insert, payload: writes::copy_with_id(doc?)?, index }))
-        .collect::<Result<Vec<_>>>()?;
+    let mut ops = Vec::new();
+    for index in 0..docs.len() {
+        // Spreading an explicit undefined element yields an empty document.
+        // A hole survives the shell's array map and is rejected by the driver.
+        if !docs.as_object().contains_key(index as u32)? {
+            return Err(argument_error(
+                ctx,
+                "Collection.insertMany() cannot be called with an array that has null/undefined values",
+            ));
+        }
+        ops.push(Operation { kind: Kind::Insert, payload: writes::copy_with_id(docs.get(index)?)?, index });
+    }
     let result = execute_bulk(&collection, &ops, options)?;
     construct(
         ctx,

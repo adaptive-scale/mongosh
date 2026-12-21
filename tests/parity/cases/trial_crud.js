@@ -26,36 +26,45 @@ print("count", c.countDocuments());
 ###
 const c = db.getSiblingDB("__DB__").c;
 try {
-  c.insertMany([{_id: 1, marker: true}, null, {_id: 3, marker: true}]);
-  print("inserted");
+  const {insertedIds} = c.insertMany([{_id: 1}, null, undefined, "é", {_id: 5}]);
+  for (const id of Object.values(insertedIds)) {
+    print(c.findOne({_id: id}, {_id: 0}));
+  }
 } catch (error) {
   print(error.name);
 }
-print("count", c.countDocuments(), "marked", c.countDocuments({marker: true}));
+try {
+  c.insertMany([{_id: 6}, , {_id: 7}]);
+  print("sparse array accepted");
+} catch (error) {
+  print(error.name, error.message);
+}
+print("count", c.countDocuments());
 ###
 const c = db.getSiblingDB("__DB__").c;
-for (const input of [null, "str"]) {
+for (const input of [null, "str", "", "é😀", JSON.parse('{"__proto__":{"marker":1},"own":2}')]) {
   try {
-    c.insertOne(input);
-    print(JSON.stringify(input), "inserted");
+    const {insertedId} = c.insertOne(input);
+    print(JSON.stringify(input), insertedId._bsontype, JSON.stringify(c.findOne({_id: insertedId}, {_id: 0})));
   } catch (error) {
     print(JSON.stringify(input), error.name);
   }
 }
 print("count", c.countDocuments());
-print("keys", c.find().toArray().map(doc => Object.keys(doc).filter(key => key !== "_id").sort().join(",")).sort());
 ###
 const d = db.getSiblingDB("__DB__");
 for (const method of ["replaceOne", "findOneAndReplace"]) {
   const c = d.getCollection(method);
-  c.insertOne({_id: 1, marker: true});
-  try {
-    c[method]({_id: 1});
-    print(method, "accepted");
-  } catch (error) {
-    print(method, error.name);
+  for (const [label, args] of [["omitted", []], ["undefined", [undefined]], ["null", [null]]]) {
+    c.insertOne({_id: label, marker: true});
+    try {
+      c[method]({_id: label}, ...args);
+      print(method, label, "accepted");
+    } catch (error) {
+      print(method, label, error.name, error.message);
+    }
+    print(c.findOne({_id: label}));
   }
-  print(c.findOne({_id: 1}));
 }
 ###
 const c = db.getSiblingDB("__DB__").c;
