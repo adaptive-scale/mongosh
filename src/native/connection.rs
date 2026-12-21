@@ -1,9 +1,12 @@
 //! MongoDB connection preparation and handle publication.
 
+use std::sync::{Arc, Mutex};
+
 use mongodb::{
     bson,
     error::Error as MongoError,
-    options::{ClientOptions, ServerApi, ServerApiVersion},
+    event::{sdam::SdamEvent, EventHandler},
+    options::{ClientOptions, DriverInfo, ServerApi, ServerApiVersion},
     Client,
 };
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
@@ -11,7 +14,12 @@ use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 use super::{
     block_on, drive, handles::Pending, opt_object, runtime, throw_driver_error, throw_interrupted, ClientId, STATE,
 };
-use crate::{convert::Conv, js::nullish};
+use crate::{convert::Conv, js::nullish, mongo::topology::Topology};
+
+pub(super) struct ClientEntry {
+    pub(super) client: Client,
+    pub(super) prompt_topology: Arc<Mutex<Option<Topology>>>,
+}
 
 pub(crate) struct ConnectionInfo<'js> {
     pub client: Pending<ClientId>,
@@ -28,6 +36,18 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         Err(error) => return Err(uri_parse_error(ctx, &conv, &uri, error)),
     };
     options.app_name.get_or_insert_with(|| crate::connection_string::DEFAULT_APP_NAME.to_owned());
+    options.driver_info =
+        Some(DriverInfo::builder().name("mongo-sh").version(env!("CARGO_PKG_VERSION").to_owned()).build());
+    let prompt_topology = Arc::new(Mutex::new(None));
+    let monitored_topology = prompt_topology.clone();
+    options.sdam_event_handler = Some(EventHandler::callback(move |event| {
+        if let SdamEvent::TopologyDescriptionChanged(change) = event {
+            let topology = Topology::from_monitor(&change.new_description);
+            if let Ok(mut current) = monitored_topology.lock() {
+                *current = topology;
+            }
+        }
+    }));
     crate::tls::apply(&mut options, &tls_options)
         .map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
@@ -56,7 +76,6 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             conv.document_to_js(&document)
         })
         .transpose()?;
-    let uses_compression = options.compressors.as_ref().is_some_and(|compressors| !compressors.is_empty());
     let client = {
         let _guard = runtime().enter();
         Client::with_options(options)
@@ -68,21 +87,14 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     // Authenticate before publishing a handle. A failed constructor or login
     // must not change the shell's current connection or retain an unused pool.
     let admin = client.database("admin");
-    // A hello command is never compressed. Authenticate before publishing
-    // the client, while deferring optional-codec errors to the first operation.
-    let probe = if uses_compression {
-        bson::doc! { "hello": 1 }
-    } else {
-        bson::doc! { "ping": 1 }
-    };
-    if let Err(error) = drive(ctx, &conv, async { admin.run_command(probe).await }) {
+    if let Err(error) = drive(ctx, &conv, async { admin.run_command(bson::doc! { "ping": 1 }).await }) {
         shutdown_client(client);
         return Err(error);
     }
     let id = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = ClientId(s.new_id());
-        s.clients.insert(id, client);
+        s.clients.insert(id, ClientEntry { client, prompt_topology });
         id
     });
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
@@ -135,6 +147,9 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriO
                 return Err(crate::errors::raise(ctx, "MongoAPIError", (message,)));
             }
         }
+        if normalize_compressors(ctx, &mut conn)? {
+            uri = conn.to_uri();
+        }
         if let Some(value) = conn.get("writeConcern") {
             let value = crate::connection_string::percent_decode(value);
             if value != "majority" {
@@ -157,6 +172,42 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriO
     Ok((uri, tls_options))
 }
 
+fn normalize_compressors(ctx: &Ctx<'_>, conn: &mut crate::connection_string::ConnString) -> JsResult<bool> {
+    let Some(value) = conn.get("compressors") else { return Ok(false) };
+    if conn.parameters().filter(|(key, _)| key.eq_ignore_ascii_case("compressors")).count() > 1 {
+        return Err(crate::errors::raise(
+            ctx,
+            "MongoParseError",
+            ("repeated options are not allowed in the connection string",),
+        ));
+    }
+    let value = crate::connection_string::percent_decode(value);
+    let mut selected = Vec::new();
+    for name in value.split(',') {
+        match name {
+            "none" => continue,
+            "snappy" | "zlib" | "zstd" => {
+                if !selected.contains(&name) {
+                    selected.push(name);
+                }
+            }
+            _ => {
+                return Err(crate::errors::raise(
+                    ctx,
+                    "MongoInvalidArgumentError",
+                    (format!("{name} is not a valid compression mechanism. Must be one of: none,snappy,zlib,zstd."),),
+                ))
+            }
+        }
+    }
+    if selected.is_empty() {
+        conn.remove("compressors");
+    } else {
+        conn.set("compressors", &selected.join(","));
+    }
+    Ok(true)
+}
+
 fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: MongoError) -> rquickjs::Error {
     let mongodb::error::ErrorKind::InvalidArgument { message, .. } = error.kind.as_ref() else {
         return throw_driver_error(ctx, conv, error);
@@ -164,10 +215,7 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
     let conn = crate::connection_string::ConnString::parse(uri).ok();
     let option = |name| conn.as_ref().and_then(|conn| conn.get(name)).map(crate::connection_string::percent_decode);
     let mut class = "MongoParseError";
-    let text = if message.contains(" is not a valid compression mechanism. Must be one of: ") {
-        class = "MongoInvalidArgumentError";
-        message.clone()
-    } else if let Some(address) =
+    let text = if let Some(address) =
         message.strip_prefix("invalid server address ").and_then(|message| message.split_once(": the port"))
     {
         class = "MongoRuntimeError";
@@ -221,7 +269,7 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
 pub(crate) fn client_close(id: ClientId) {
     let client = STATE.with(|state| state.borrow_mut().clients.remove(&id));
     if let Some(client) = client {
-        shutdown_client(client);
+        shutdown_client(client.client);
     }
 }
 

@@ -1,8 +1,5 @@
 zlib true 4096
-snappy operation MongoMissingDependencyError snappy
-zstd operation MongoMissingDependencyError zstd
 zlib,snappy true 4096
-snappy,zlib operation MongoMissingDependencyError snappy
 none true 4096
 none,zlib true 4096
 ZLIB constructor MongoInvalidArgumentError null

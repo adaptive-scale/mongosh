@@ -1,0 +1,339 @@
+diff --git a/src/action/run_command.rs b/src/action/run_command.rs
+index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336cdd3cff6 100644
+--- a/src/action/run_command.rs
++++ b/src/action/run_command.rs
+@@ -44,6 +44,7 @@ impl Database {
+             command: RawDocumentBuf::try_from(&command),
+             options: None,
+             session: None,
++            shell_retryable_write: false,
+         }
+     }
+ 
+@@ -64,6 +65,7 @@ impl Database {
+             command: Ok(command),
+             options: None,
+             session: None,
++            shell_retryable_write: false,
+         }
+     }
+ 
+@@ -79,6 +81,7 @@ impl Database {
+             command: RawDocumentBuf::try_from(&command),
+             options: None,
+             session: ImplicitSession,
++            shell_retryable_read: false,
+         }
+     }
+ 
+@@ -94,6 +97,7 @@ impl Database {
+             command: Ok(command),
+             options: None,
+             session: ImplicitSession,
++            shell_retryable_read: false,
+         }
+     }
+ }
+@@ -158,11 +162,20 @@ pub struct RunCommand<'a> {
+     command: RawResult<RawDocumentBuf>,
+     options: Option<RunCommandOptions>,
+     session: Option<&'a mut ClientSession>,
++    shell_retryable_write: bool,
+ }
+ 
+ #[option_setters(crate::db::options::RunCommandOptions)]
+ #[export_doc(run_command)]
+ impl<'a> RunCommand<'a> {
++    /// Opt a shell-generated write command into the driver's retryable write machinery.
++    /// mongo-sh patch.
++    #[doc(hidden)]
++    pub fn shell_retryable_write(mut self, enabled: bool) -> Self {
++        self.shell_retryable_write = enabled;
++        self
++    }
++
+     /// Run the command using the provided [`ClientSession`].
+     pub fn session(mut self, value: impl Into<&'a mut ClientSession>) -> Self {
+         self.session = Some(value.into());
+@@ -201,8 +214,12 @@ impl<'a> Action for RunCommand<'a> {
+             }
+         }
+ 
+-        let operation =
+-            run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None);
++        let client = self.db.client();
++        let retryable_write = self.shell_retryable_write
++            && client.options().retry_writes != Some(false)
++            && !self.session.as_ref().is_some_and(|session| session.in_transaction());
++        let operation = run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None)
++            .with_retryable_write(retryable_write);
+         self.db
+             .client()
+             .execute_operation(operation, self.session)
+@@ -218,11 +235,20 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
+     command: RawResult<RawDocumentBuf>,
+     options: Option<RunCursorCommandOptions>,
+     session: Session,
++    shell_retryable_read: bool,
+ }
+ 
+ #[option_setters(crate::db::options::RunCursorCommandOptions)]
+ #[export_doc(run_cursor_command, extra = [session, batch])]
+-impl<Session> RunCursorCommand<'_, Session> {}
++impl<Session> RunCursorCommand<'_, Session> {
++    /// Opt a shell-generated find or read-only aggregation into the driver retry loop.
++    /// mongo-sh patch.
++    #[doc(hidden)]
++    pub fn shell_retryable_read(mut self, enabled: bool) -> Self {
++        self.shell_retryable_read = enabled;
++        self
++    }
++}
+ 
+ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+     /// Run the command using the provided [`ClientSession`].
+@@ -235,6 +261,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+             command: self.command,
+             options: self.options,
+             session: ExplicitSession(value.into()),
++            shell_retryable_read: self.shell_retryable_read,
+         }
+     }
+ }
+@@ -254,8 +281,8 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+             .options
+             .as_ref()
+             .and_then(|options| options.selection_criteria.clone());
+-        let rcc =
+-            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None);
++        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
++            .with_retryable_read(self.shell_retryable_read);
+         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
+         let client = self.db.client();
+         client.execute_cursor_operation(&mut rc_command, None).await
+@@ -282,8 +309,8 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
+             .options
+             .as_ref()
+             .and_then(|options| options.selection_criteria.clone());
+-        let rcc =
+-            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None);
++        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
++            .with_retryable_read(self.shell_retryable_read);
+         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
+         let client = self.db.client();
+         client
+diff --git a/src/coll.rs b/src/coll.rs
+index 8c7a9d9c1cf4a2b5ae2dfa18bb55ef842ee8a86e..2365ae4c68b71c55f46a4bdcd1d23ba600f0f31d 100644
+--- a/src/coll.rs
++++ b/src/coll.rs
+@@ -198,6 +198,7 @@ where
+         cursor_id: i64,
+         pinned_connection: Option<&PinnedConnectionHandle>,
+         drop_address: Option<ServerAddress>,
++        session: Option<&mut crate::ClientSession>,
+     ) -> Result<()> {
+         let ns = self.namespace();
+ 
+@@ -209,8 +210,8 @@ where
+             },
+             drop_address.map(SelectionCriteria::from_address),
+             pinned_connection,
+-        );
+-        self.client().execute_operation(op, None).await?;
++        ).with_cursor_session(session.is_some());
++        self.client().execute_operation(op, session).await?;
+         Ok(())
+     }
+ }
+diff --git a/src/cursor/common.rs b/src/cursor/common.rs
+index 7dba4c60a1697a3d6959bb0999285605edb7b7f8..0482d26a9aa0a399a3c3083e86ef94191b10ad69 100644
+--- a/src/cursor/common.rs
++++ b/src/cursor/common.rs
+@@ -131,7 +131,7 @@ impl PinnedConnection {
+         }
+     }
+ 
+-    fn is_invalid(&self) -> bool {
++    pub(super) fn is_invalid(&self) -> bool {
+         matches!(self, Self::Invalid(_))
+     }
+ 
+@@ -161,7 +161,7 @@ pub(super) fn kill_cursor(
+     drop_token.spawn(async move {
+         if !pinned_conn.is_invalid() {
+             let _ = coll
+-                .kill_cursor(cursor_id, pinned_conn.handle(), drop_address)
++                .kill_cursor(cursor_id, pinned_conn.handle(), drop_address, None)
+                 .await;
+             #[cfg(test)]
+             if let Some(tx) = kill_watcher {
+diff --git a/src/cursor/raw_batch.rs b/src/cursor/raw_batch.rs
+index 1bcddbf9b22e676d50d4af2245509994b53c1a55..5e0afd674ea7b73e337d5ad00417bb6a69da0011 100644
+--- a/src/cursor/raw_batch.rs
++++ b/src/cursor/raw_batch.rs
+@@ -159,6 +159,26 @@ impl CursorState {
+         self.pinned_connection = PinnedConnection::Unpinned;
+     }
+ 
++    async fn shell_close(&mut self, client: &Client, session: Option<&mut ClientSession>) -> Result<()> {
++        if self.exhausted {
++            return Ok(());
++        }
++        let result = if self.pinned_connection.is_invalid() {
++            Ok(())
++        } else {
++            client.database(&self.info.ns.db)
++                .collection::<crate::bson::Document>(&self.info.ns.coll)
++                .kill_cursor(
++                    self.info.id,
++                    self.pinned_connection.handle(),
++                    Some(self.info.address.clone()),
++                    session,
++                ).await
++        };
++        self.mark_exhausted();
++        result
++    }
++
+     fn has_next(&self) -> bool {
+         !self.exhausted
+             || self
+@@ -287,6 +307,13 @@ impl RawBatchCursor {
+         }
+     }
+ 
++    /// Close a live cursor on its server using the cursor's implicit session.
++    #[doc(hidden)]
++    pub async fn shell_close(&mut self) -> Result<()> {
++        let mut session = self.take_implicit_session();
++        self.state.shell_close(&self.client, session.as_mut()).await
++    }
++
+     pub(crate) fn is_exhausted(&self) -> bool {
+         self.state.exhausted
+     }
+@@ -404,6 +431,12 @@ impl SessionRawBatchCursor {
+         }
+     }
+ 
++    /// Close a live cursor with the same explicit session used to open it.
++    #[doc(hidden)]
++    pub async fn shell_close(&mut self, session: &mut ClientSession) -> Result<()> {
++        self.state.shell_close(&self.client, Some(session)).await
++    }
++
+     pub(crate) fn address(&self) -> &ServerAddress {
+         &self.state.info.address
+     }
+diff --git a/src/operation/run_command.rs b/src/operation/run_command.rs
+index 3156c373a484902095642637d5148a409527af49..5098ca0be9ec83e298f1f1340df420967a00382e 100644
+--- a/src/operation/run_command.rs
++++ b/src/operation/run_command.rs
+@@ -5,8 +5,8 @@ use crate::{
+     bson_compat::{cstr, CStr},
+     client::SESSIONS_UNSUPPORTED_COMMANDS,
+     cmap::{conn::PinnedConnectionHandle, Command, RawCommandResponse, StreamDescription},
+-    error::{Error, Result},
+-    operation::{Base, OperationImpl},
++    error::{Error, Result, RETRYABLE_READ_CODES, RETRYABLE_WRITE_ERROR},
++    operation::{Base, OperationImpl, Retryability},
+     options::ClientOptions,
+     selection_criteria::SelectionCriteria,
+     Database,
+@@ -20,6 +20,9 @@ pub(crate) struct RunCommand<'conn> {
+     command: RawDocumentBuf,
+     selection_criteria: Option<SelectionCriteria>,
+     pinned_connection: Option<&'conn PinnedConnectionHandle>,
++    retryable_write: bool,
++    retryable_read: bool,
++    force_session_support: bool,
+ }
+ 
+ impl<'conn> RunCommand<'conn> {
+@@ -34,9 +37,27 @@ impl<'conn> RunCommand<'conn> {
+             command,
+             selection_criteria,
+             pinned_connection,
++            retryable_write: false,
++            retryable_read: false,
++            force_session_support: false,
+         }
+     }
+ 
++    pub(crate) fn with_retryable_write(mut self, enabled: bool) -> Self {
++        self.retryable_write = enabled;
++        self
++    }
++
++    pub(crate) fn with_retryable_read(mut self, enabled: bool) -> Self {
++        self.retryable_read = enabled;
++        self
++    }
++
++    pub(crate) fn with_cursor_session(mut self, enabled: bool) -> Self {
++        self.force_session_support = enabled;
++        self
++    }
++
+     fn command_name(&self) -> Option<&CStr> {
+         self.command
+             .into_iter()
+@@ -53,13 +74,14 @@ impl BaseOperation for RunCommand<'_> {
+     // that should fail loudly if accidentally passed to the server.
+     const NAME: &'static CStr = cstr!("$genericRunCommand");
+ 
+-    fn build(&mut self, _description: &StreamDescription) -> Result<Command> {
++    fn build(&mut self, description: &StreamDescription) -> Result<Command> {
+         if self.command_name().is_none() {
+             return Err(Error::invalid_argument(
+                 "an empty document cannot be passed to a run_command operation",
+             ));
+         }
+ 
++        self.retryable_write &= description.supports_retryable_writes();
+         Ok(Command::from_operation(self, self.command.clone()))
+     }
+ 
+@@ -92,15 +114,40 @@ impl BaseOperation for RunCommand<'_> {
+     }
+ 
+     fn supports_sessions(&self) -> bool {
+-        self.command_name()
++        self.force_session_support || self.command_name()
+             .map(|command_name| {
+                 !SESSIONS_UNSUPPORTED_COMMANDS.contains(command_name.to_lowercase().as_str())
+             })
+             .unwrap_or(false)
+     }
+ 
++    fn retryability(&self, options: &ClientOptions) -> Retryability {
++        if self.retryable_write {
++            Retryability::Write
++        } else if self.retryable_read && options.retry_reads != Some(false) {
++            Retryability::Read
++        } else {
++            Retryability::None
++        }
++    }
++
++    fn handle_error(&self, mut error: Error) -> Result<Self::O> {
++        // mongo-sh patch: the Node driver labels eligible command failures
++        // by their code even when a server omits the label.
++        if self.retryable_write
++            && error.sdam_code().is_some_and(|code| RETRYABLE_READ_CODES.contains(&code))
++        {
++            error.add_label(RETRYABLE_WRITE_ERROR);
++        }
++        Err(error)
++    }
++
+     fn is_backpressure_retryable(&self, options: &ClientOptions) -> bool {
+-        options.retry_reads != Some(false) && options.retry_writes != Some(false)
++        if self.retryable_read {
++            options.retry_reads != Some(false)
++        } else {
++            options.retry_reads != Some(false) && options.retry_writes != Some(false)
++        }
+     }
+ 
+     fn pinned_connection(&self) -> Option<&PinnedConnectionHandle> {

@@ -57,14 +57,6 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             }
         }
         ErrorKind::ServerSelection { .. } => selection_error(ctx, error)?,
-        ErrorKind::MissingCompressor { name, .. } => {
-            let module = if *name == "zstd" { "@mongodb-js/zstd" } else { name };
-            let message =
-                format!("Optional module `{module}` not found. Please install it to enable {name} compression");
-            let object = construct(ctx, "MongoMissingDependencyError", (message,))?;
-            object.set("dependencyName", *name)?;
-            object
-        }
         ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
             construct(ctx, "MongoNetworkTimeoutError", (error.to_string(),))?
         }

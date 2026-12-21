@@ -1,8 +1,9 @@
 //! Interpret hello replies and monitored topology for shell presentation.
 
-use mongodb::{ServerType, TopologyType};
+use mongodb::{event::sdam::TopologyDescription, ServerType, TopologyType};
 use rquickjs::{Coerced, Object, Result, Value};
 
+#[derive(Clone)]
 pub(crate) enum Topology {
     Router,
     Replica { name: String, role: &'static str },
@@ -10,8 +11,16 @@ pub(crate) enum Topology {
 }
 
 impl Topology {
-    pub(crate) fn from_monitor(kind: TopologyType, name: Option<String>, server: Option<ServerType>) -> Option<Self> {
-        let role = match (kind, server) {
+    pub(crate) fn from_monitor(description: &TopologyDescription) -> Option<Self> {
+        let kind = description.topology_type();
+        let server = match kind {
+            TopologyType::Single => description.servers().into_values().next(),
+            TopologyType::ReplicaSetNoPrimary => {
+                description.servers().into_values().find(|server| server.server_type() == ServerType::RsSecondary)
+            }
+            _ => None,
+        };
+        let role = match (kind, server.as_ref().map(|server| server.server_type())) {
             (TopologyType::Sharded | TopologyType::LoadBalanced, _)
             | (TopologyType::Single, Some(ServerType::Mongos)) => {
                 return Some(Self::Router);
@@ -23,7 +32,11 @@ impl Topology {
             (TopologyType::Single, Some(ServerType::RsOther)) => "other",
             _ => return None,
         };
-        Some(Self::Replica { name: name?, role })
+        let name = description
+            .set_name()
+            .map(String::as_str)
+            .or_else(|| server.as_ref().and_then(|server| server.replica_set_name()))?;
+        Some(Self::Replica { name: name.to_owned(), role })
     }
 
     pub(crate) fn from_hello(hello: &Object<'_>) -> Result<Self> {

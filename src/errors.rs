@@ -255,7 +255,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         ("MongoParseError", "MongoDriverError", Fields::Driver),
         ("MongoNetworkError", "MongoError", Fields::Driver),
         ("MongoNetworkTimeoutError", "MongoNetworkError", Fields::Driver),
-        ("MongoMissingDependencyError", "MongoError", Fields::Driver),
         ("MongoServerSelectionError", "MongoError", Fields::Driver),
         ("MongoServerError", "MongoError", Fields::Server),
         ("MongoWriteConcernError", "MongoServerError", Fields::Server),

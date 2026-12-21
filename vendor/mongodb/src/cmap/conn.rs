@@ -231,15 +231,6 @@ impl Connection {
             )));
         }
 
-        #[cfg(any(
-            feature = "zstd-compression",
-            feature = "zlib-compression",
-            feature = "snappy-compression"
-        ))]
-        if let Some(compressor) = self.compressor.as_ref().filter(|_| message.should_compress) {
-            compressor.check_available()?;
-        }
-
         self.command_executing = true;
 
         let max_message_size = self.max_message_size_bytes();

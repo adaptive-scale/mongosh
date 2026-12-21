@@ -36,7 +36,7 @@ pub(crate) use sessions::{
 #[derive(Default)]
 struct State {
     next_id: u32,
-    clients: HashMap<ClientId, Client>,
+    clients: HashMap<ClientId, connection::ClientEntry>,
     cursors: HashMap<CursorId, Slot<CursorEntry>>,
     sessions: HashMap<SessionId, Slot<ClientSession>>,
 }
@@ -83,15 +83,15 @@ fn opt_number<'js>(obj: &Object<'js>, key: &str) -> JsResult<Option<f64>> {
 
 fn client_for<'js>(ctx: &Ctx<'js>, id: ClientId) -> JsResult<Client> {
     STATE
-        .with(|s| s.borrow().clients.get(&id).cloned())
+        .with(|s| s.borrow().clients.get(&id).map(|entry| entry.client.clone()))
         .ok_or_else(|| Exception::throw_message(ctx, "This connection has been closed"))
 }
 
 pub(crate) fn prompt_topology(id: ClientId) -> Option<crate::mongo::topology::Topology> {
     STATE.with(|state| {
         let state = state.borrow();
-        let (kind, name, server) = state.clients.get(&id)?.shell_prompt_topology();
-        crate::mongo::topology::Topology::from_monitor(kind, name, server)
+        let topology = state.clients.get(&id)?.prompt_topology.lock().ok()?.clone();
+        topology
     })
 }
 

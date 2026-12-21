@@ -114,11 +114,11 @@ const mongo = new Mongo(address + "?" + options.join("&"));
 print("ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
 mongo.close();
 ###
-// Negotiate ordered compressor lists against the fixture server, which advertises all three codecs.
+// These URI validation and compression cases work with either shell's packaged codecs.
 const uri = db.getMongo().getURI();
 for (const [id, compressors] of [
-    [1, "zlib"], [2, "snappy"], [3, "zstd"], [4, "zlib,snappy"], [5, "snappy,zlib"],
-    [6, "none"], [7, "none,zlib"], [8, "ZLIB"], [9, "bogus"], [10, ""],
+    [1, "zlib"], [4, "zlib,snappy"], [6, "none"], [7, "none,zlib"],
+    [8, "ZLIB"], [9, "bogus"], [10, ""],
 ]) {
     const label = compressors || "(empty)";
     let mongo;
@@ -130,6 +130,21 @@ for (const [id, compressors] of [
         print(label, mongo ? "operation" : "constructor", error.name, error.dependencyName ?? null);
     } finally {
         if (mongo) mongo.close();
+    }
+}
+print("stored ids", db.getSiblingDB("__DB__").compressed.find().sort({_id: 1}).toArray().map(doc => doc._id));
+###
+// This build ships Snappy and Zstandard. The reference package requires optional Node modules.
+const uri = db.getMongo().getURI();
+for (const [id, compressors] of [[2, "snappy"], [3, "zstd"], [5, "snappy,zlib"]]) {
+    const mongo = new Mongo(uri + (uri.includes("?") ? "&" : "?") + "compressors=" + compressors);
+    try {
+        const c = mongo.getDB("__DB__").compressed;
+        print(compressors, c.insertOne({_id: id, text: "data".repeat(1024)}).acknowledged, c.findOne({_id: id}).text.length);
+    } catch (error) {
+        print(compressors, "operation", error.name, error.dependencyName ?? null);
+    } finally {
+        mongo.close();
     }
 }
 print("stored ids", db.getSiblingDB("__DB__").compressed.find().sort({_id: 1}).toArray().map(doc => doc._id));

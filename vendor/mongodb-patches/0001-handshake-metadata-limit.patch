@@ -1,0 +1,25 @@
+diff --git a/src/cmap/establish/handshake.rs b/src/cmap/establish/handshake.rs
+index 93c87c0e6e859cce23bdb94acbd0b6e4a3af89d3..96a7de2a96a7c8eab5139a161f733a4449749539 100644
+--- a/src/cmap/establish/handshake.rs
++++ b/src/cmap/establish/handshake.rs
+@@ -451,12 +451,11 @@ impl Handshaker {
+         let client_first = set_speculative_auth_info(&mut command.body, credential).await?;
+ 
+         let body = &mut command.body;
+-        let body_size = body.as_bytes().len();
+         let mut metadata = self.metadata.read().unwrap().clone();
+         let mut meta_doc: RawDocumentBuf = (&metadata).into();
+-        const OVERHEAD: usize = 1 /* tag */ + 6 /* name */ + 1 /* null */;
++        // The size limit applies to the client metadata subdocument.
+         for trunc_fn in METADATA_TRUNCATIONS {
+-            if body_size + OVERHEAD + meta_doc.as_bytes().len() <= MAX_HELLO_SIZE {
++            if meta_doc.as_bytes().len() <= MAX_CLIENT_METADATA_SIZE {
+                 break;
+             }
+             trunc_fn(&mut metadata);
+@@ -613,4 +612,4 @@ async fn set_speculative_auth_info(
+     Ok(Some(client_first))
+ }
+ 
+-const MAX_HELLO_SIZE: usize = 512;
++const MAX_CLIENT_METADATA_SIZE: usize = 512;

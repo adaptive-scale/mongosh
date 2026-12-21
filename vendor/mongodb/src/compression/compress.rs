@@ -12,7 +12,6 @@ impl Compressor {
             Self::Zlib { level } => compress_zlib(level, flag_bytes, section_bytes),
             #[cfg(feature = "snappy-compression")]
             Self::Snappy => compress_snappy(flag_bytes, section_bytes),
-            Self::Unavailable { name, .. } => return Err(ErrorKind::MissingCompressor { name }.into()),
         };
 
         result.map_err(|error| {

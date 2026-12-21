@@ -52,6 +52,7 @@ trial_limits:1  depth validation throws BSONError before the document reaches th
 trial_limits:2  depth validation of mixed arrays and objects throws BSONError locally
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
+trial_uri:12     the bundled Snappy and Zstandard codecs work where the reference package reports missing optional modules
 
 # Waves 2 and 3
 wave_inspect:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result
@@ -70,6 +71,7 @@ wave_connections:7  unauthorized write errors expose a different command field o
 
 # Wave 4 (mongosh 2.14.4, MongoDB 8.0.32)
 wave4_conversion:9  mongosh forwards the nested Proxy rejection to the outer catch
+wave4_wire:4        handshake sends stock Rust-driver OS metadata instead of mongosh's OS name, version and type
 
 # Waves 5 and 6 (mongosh 2.14.4, MongoDB 8.0.32)
 wave56_bson:9   Timestamp.fromBits accepts a missing high word
@@ -91,5 +93,6 @@ wave_audit_runtime:2  global descriptors and shell-specific helpers differ
 wave_audit_runtime:3  public help availability, metadata, and callable arities differ
 wave_audit_runtime:7  UUID exposes extra static methods
 wave_audit_runtime:9  numeric ObjectId validity and legacy binary subtype coercion differ
+wave_audit_server:5   stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
 wave_audit_cli:1      edit reports a different name and the sp namespace is absent
 wave_audit_cli:2      rs and sh accessors throw without a database

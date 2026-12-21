@@ -2513,14 +2513,14 @@ impl ConnectionString {
                 feature = "snappy-compression"
             ))]
             "compressors" => {
-                let mut compressors: Vec<Compressor> = Vec::new();
-                for name in value.split(',').filter(|name| *name != "none") {
-                    let compressor = Compressor::from_str(name)?;
-                    if !compressors.iter().any(|entry| entry.name() == compressor.name()) {
-                        compressors.push(compressor);
-                    }
+                let mut compressors: Option<Vec<Compressor>> = None;
+                for compressor in value.split(',') {
+                    let compressor = Compressor::from_str(compressor)?;
+                    compressors
+                        .get_or_insert_with(Default::default)
+                        .push(compressor);
                 }
-                self.compressors = Some(compressors);
+                self.compressors = compressors;
             }
             k @ "connecttimeoutms" => {
                 self.connect_timeout = Some(Duration::from_millis(get_duration!(value, k)));
