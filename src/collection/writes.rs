@@ -1,5 +1,3 @@
-use rquickjs::Atom;
-
 use super::*;
 
 pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
@@ -129,17 +127,7 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
     let ctx = collection.ctx();
     required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
     let doc = copy_with_id(doc)?;
-    if let Some(options) = options.as_object() {
-        // A shell session must come from the collection's database. Silently
-        // dropping a session option could send this insert outside its transaction.
-        let session = Atom::from_str(ctx.clone(), "session")?;
-        for key in options.keys::<Atom>() {
-            let key = key?;
-            if key == session && !crate::js::nullish(&options.get(key)?) {
-                return Err(Exception::throw_type(ctx, "o?.inTransaction is not a function"));
-            }
-        }
-    }
+    reject_operation_session(&options)?;
     let command = assign(
         ctx,
         (
@@ -269,6 +257,7 @@ fn update_method<'js>(
 ) -> Result<Value<'js>> {
     let replacement = method == "replaceOne";
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
+    reject_operation_session(&options)?;
     require_document(&filter, "Selector must be a valid JavaScript object")?;
     let update = if replacement {
         replacement_document(update, method)?
@@ -374,6 +363,7 @@ fn delete_method<'js>(
 ) -> Result<Value<'js>> {
     let method = if limit == 0 { "deleteMany" } else { "deleteOne" };
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
+    reject_operation_session(&options)?;
     let command = if crate::js::nullish(&get(&options, "explain")?) { "_delete" } else { "_explainDelete" };
     call(&collection, command, (filter, options, limit))
 }
@@ -541,6 +531,7 @@ fn modify_method<'js>(
     } else {
         object!(ctx; "remove" => true)
     };
+    reject_operation_session(options.as_value())?;
     let command = if crate::js::nullish(&options.get("explain")?) { "_findAndModify" } else { "_explainFindAndModify" };
     call(&collection, command, (filter, body, options))
 }

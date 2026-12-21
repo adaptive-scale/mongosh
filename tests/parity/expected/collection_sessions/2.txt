@@ -1,0 +1,30 @@
+findOneAndUpdate { _id: 3, state: 'new' }
+projection { session: 'projected' }
+inside count 5
+outside before commit [
+  { _id: 1, state: 'old' },
+  { _id: 2, state: 'old' },
+  { _id: 3, state: 'old' }
+]
+after commit [
+  { _id: 1, state: 'bulk' },
+  { _id: 3, state: 'new' },
+  { _id: 6, state: 'new', session: 'projected' },
+  { _id: 7, state: 'new' },
+  { _id: 8, state: 'bulk' }
+]
+pending abort [
+  { _id: 1, state: 'aborted' },
+  { _id: 6, state: 'new', session: 'projected' },
+  { _id: 7, state: 'new' },
+  { _id: 8, state: 'bulk' },
+  { _id: 9, state: 'aborted' }
+]
+after abort [
+  { _id: 1, state: 'bulk' },
+  { _id: 3, state: 'new' },
+  { _id: 6, state: 'new', session: 'projected' },
+  { _id: 7, state: 'new' },
+  { _id: 8, state: 'bulk' }
+]
+[exit 0]

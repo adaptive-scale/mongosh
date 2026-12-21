@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{IntoArgs, Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
 use crate::{
@@ -49,6 +49,20 @@ fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize
     for index in 0..count {
         if argument(ctx, args, index).is_undefined() {
             return Err(invalid(ctx, format!("Missing required argument at position {index} (Collection.{method})")));
+        }
+    }
+    Ok(())
+}
+
+fn reject_operation_session(options: &Value<'_>) -> Result<()> {
+    let Some(options) = options.as_object() else { return Ok(()) };
+    // Shell sessions are attached through session.getDatabase(). The reference
+    // spreads options, so only own enumerable session properties are considered.
+    let session = Atom::from_str(options.ctx().clone(), "session")?;
+    for key in options.keys::<Atom>() {
+        let key = key?;
+        if key == session && !crate::js::nullish(&options.get(key)?) {
+            return Err(Exception::throw_type(options.ctx(), "o?.inTransaction is not a function"));
         }
     }
     Ok(())

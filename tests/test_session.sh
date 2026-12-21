@@ -83,4 +83,24 @@ output=$(run_eval "
 ")
 assert_equals "$output" "number:42" "synchronous transaction returns the callback value"
 
+output=$(run_eval "
+    const session = db.getMongo().startSession();
+    const scoped = session.getDatabase('${TEST_DB}').transactions;
+    const outside = db.getSiblingDB('${TEST_DB}').transactions;
+    const filter = {_id: 'nullish-session'};
+    let updated, visibleInside, visibleOutside;
+    try {
+        session.startTransaction();
+        scoped.insertMany([filter], {session: null});
+        updated = scoped.updateOne(filter, {\$set: {ok: true}}, {session: undefined}).modifiedCount;
+        visibleInside = scoped.findOne(filter, {}, {session: null}).ok;
+        visibleOutside = outside.countDocuments(filter);
+        session.abortTransaction();
+    } finally {
+        session.endSession();
+    }
+    [updated, visibleInside, visibleOutside, outside.countDocuments(filter)].join(':');
+")
+assert_equals "$output" "1:true:0:0" "nullish operation options preserve the collection's bound transaction"
+
 print_summary

@@ -1,0 +1,12 @@
+bulkWrite undefined 1
+findOne undefined { _id: 0 }
+bulkWrite null 1
+findOne null { _id: 1 }
+bulkWrite inherited 1
+findOne inherited { _id: 2 }
+bulkWrite non-enumerable 1
+findOne non-enumerable { _id: 3 }
+bulkWrite false TypeError o?.inTransaction is not a function
+findOne false TypeError o?.inTransaction is not a function
+stored [ 0, 1, 2, 3 ]
+[exit 0]

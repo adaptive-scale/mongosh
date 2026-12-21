@@ -21,6 +21,7 @@ fn make_find<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    reject_operation_session(opts.as_value())?;
     if truthy(&projection)? {
         opts.set("projection", projection)?;
     }
@@ -85,6 +86,7 @@ fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'j
     if options.contains_key("background")? {
         return Err(invalid(ctx, "the background option is not supported for aggregate"));
     }
+    reject_operation_session(options.as_value())?;
     let explain: Value = options.get("explain")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(options, &["explain"])?)?;
     if truthy(&explain)? {
@@ -119,11 +121,13 @@ fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: V
         "deprecated",
         ("Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",),
     )?;
+    reject_operation_session(&options)?;
     run::<Object>(&collection, count_command(&collection, query, options)?, true)?.get("n")
 }
 
 fn count_documents<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<f64> {
     let ctx = collection.ctx();
+    reject_operation_session(&options)?;
     let query = if query.is_undefined() { Object::new(ctx.clone())?.into_value() } else { query };
     let pipeline = array(ctx, [object!(ctx; "$match" => query)])?;
     for (field, stage) in [("skip", "$skip"), ("limit", "$limit")] {
@@ -155,6 +159,7 @@ fn count_documents<'js>(This(collection): This<Object<'js>>, query: Value<'js>, 
 
 fn estimated_count<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
+    reject_operation_session(&options)?;
     let command = assign(
         ctx,
         (
@@ -189,6 +194,7 @@ fn distinct<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
+    reject_operation_session(&options)?;
     let explain: Value = get(&options, "explain")?;
     let command = distinct_command(&collection, field, query, options)?;
     if !crate::js::nullish(&explain) {

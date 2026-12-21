@@ -287,6 +287,7 @@ fn insert_many<'js>(
         None if legacy => array(ctx, [docs])?,
         None => return Err(argument_error(ctx, "Argument \"docs\" must be an array of documents")),
     };
+    reject_operation_session(&options)?;
     let mut ops = Vec::new();
     for index in 0..docs.len() {
         // Spreading an explicit undefined element yields an empty document.
@@ -379,6 +380,7 @@ fn bulk_write<'js>(
     let Some(operations) = operations.as_array() else {
         return Err(argument_error(ctx, "Argument \"operations\" must be an array of documents"));
     };
+    reject_operation_session(&options)?;
     let ops = operations
         .iter::<Value>()
         .enumerate()
