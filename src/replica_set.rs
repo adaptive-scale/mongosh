@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Symbol, Value,
 };
 
-use crate::js::{argument, call, strict_equal};
+use crate::js::{argument, call, strict_equal, typeof_name};
 use crate::{engine::msh, errors, help, native};
 
 fn database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
@@ -34,6 +34,20 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
 fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result<()> {
     if value.is_undefined() {
         return Err(invalid_input(ctx, format!("Missing required argument at position {index} (ReplicaSet.{name})")));
+    }
+    Ok(())
+}
+
+fn require_type(ctx: &Ctx<'_>, value: &Value<'_>, expected: &str, index: usize, name: &str) -> Result<()> {
+    require(ctx, value, index, name)?;
+    let actual = typeof_name(value);
+    if actual != expected {
+        return Err(invalid_input(
+            ctx,
+            format!(
+                "Argument at position {index} must be of type {expected}, got {actual} instead (ReplicaSet.{name})"
+            ),
+        ));
     }
     Ok(())
 }
@@ -139,11 +153,15 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
     let index = argument(ctx, &args, 0);
     let config = argument(ctx, &args, 1);
     let options = argument(ctx, &args, 2);
-    require(ctx, &index, 0, "reconfigForPSASet")?;
-    require(ctx, &config, 1, "reconfigForPSASet")?;
+    require_type(ctx, &index, "number", 0, "reconfigForPSASet")?;
+    require_type(ctx, &config, "object", 1, "reconfigForPSASet")?;
+    if !options.is_undefined() {
+        require_type(ctx, &options, "object", 2, "reconfigForPSASet")?;
+    }
     let index = index.get::<Coerced<String>>()?.0;
-    let config =
-        config.into_object().ok_or_else(|| Exception::throw_type(ctx, "Expected replica set configuration"))?;
+    let config = config
+        .into_object()
+        .ok_or_else(|| Exception::throw_type(ctx, "Cannot read properties of null (reading 'members')"))?;
     let member = config
         .get::<_, Value>("members")?
         .into_object()
@@ -306,23 +324,36 @@ fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     Err(invalid_input(ctx, format!("Couldn't find {hostname} in {json}. Is {hostname} a member of this replset?")))
 }
 
-fn single_argument<'js>(receiver: Object<'js>, args: Rest<Value<'js>>, method: &str, name: &str) -> Result<Value<'js>> {
+fn freeze<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let value = argument(ctx, &args.0, 0);
-    require(ctx, &value, 0, method)?;
-    call(&receiver, "_admin", (command(ctx, name, value)?,))
+    let seconds = argument(ctx, &args, 0);
+    require_type(ctx, &seconds, "number", 0, "freeze")?;
+    call(&receiver, "_admin", (command(ctx, "replSetFreeze", seconds)?,))
 }
 
 fn step_down<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
     let seconds = argument(ctx, &args, 0);
     let period = argument(ctx, &args, 1);
-    let seconds = if seconds.is_undefined() { Value::new_int(ctx.clone(), 60) } else { seconds };
+    let seconds = if seconds.is_undefined() {
+        Value::new_int(ctx.clone(), 60)
+    } else {
+        require_type(ctx, &seconds, "number", 0, "stepDown")?;
+        seconds
+    };
     let cmd = command(ctx, "replSetStepDown", seconds)?;
     if !period.is_undefined() {
+        require_type(ctx, &period, "number", 1, "stepDown")?;
         cmd.set("secondaryCatchUpPeriodSecs", period)?;
     }
     call(&receiver, "_admin", (cmd,))
+}
+
+fn sync_from<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+    let ctx = receiver.ctx();
+    let host = argument(ctx, &args, 0);
+    require(ctx, &host, 0, "syncFrom")?;
+    call(&receiver, "_admin", (command(ctx, "replSetSyncFrom", host)?,))
 }
 
 fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
@@ -358,9 +389,9 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         "add"(2) => add, "Adds a member, given a host string or a member document.";
         "addArb"(1) => add_arbiter, "Adds an arbiter.";
         "remove"(1) => remove, "Removes the member with the given host.";
-        "freeze"(1) => |This(receiver), args| single_argument(receiver, args, "freeze", "replSetFreeze"), "Prevents this member from seeking election for the given number of seconds.";
+        "freeze"(1) => freeze, "Prevents this member from seeking election for the given number of seconds.";
         "stepDown"(2) => step_down, "Makes the primary step down and become a secondary.";
-        "syncFrom"(1) => |This(receiver), args| single_argument(receiver, args, "syncFrom", "replSetSyncFrom"), "Changes the member this server replicates from.";
+        "syncFrom"(1) => sync_from, "Changes the member this server replicates from.";
         "secondaryOk"(0) => secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
     }
     let constructor = Constructor::new_prototype(ctx, proto, new_replica_set)?
@@ -377,4 +408,40 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     description.set("methods", methods)?;
     help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
     internals.set("ReplicaSet", constructor)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn step_down_and_freeze_preserve_numeric_arguments_and_defaults() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"
+                const replicaSet = new __msh.ReplicaSet({});
+                const commands = [];
+                replicaSet._admin = command => { commands.push(command); };
+                replicaSet.stepDown();
+                replicaSet.stepDown(undefined, 0);
+                replicaSet.stepDown(30, 5);
+                replicaSet.freeze(0);
+                JSON.stringify(commands);
+                "#,
+                "<replica set command arguments>",
+            )
+            .unwrap();
+            assert_eq!(
+                result.get::<String>().unwrap(),
+                concat!(
+                    r#"[{"replSetStepDown":60},"#,
+                    r#"{"replSetStepDown":60,"secondaryCatchUpPeriodSecs":0},"#,
+                    r#"{"replSetStepDown":30,"secondaryCatchUpPeriodSecs":5},"#,
+                    r#"{"replSetFreeze":0}]"#,
+                ),
+            );
+        });
+    }
 }

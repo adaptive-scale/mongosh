@@ -59,7 +59,6 @@ trial_admin:7   SCRAM mechanism mismatch surfaces AuthenticationFailed instead o
 trial_admin:8   repeated logout succeeds instead of reporting Unauthorized
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
-trial_admin:11  reconfigForPSASet fails to validate the member index type
 trial_sharding:1  mongos warning repeats for each command on a replica set
 trial_sharding:2  metadata consistency database and collection overloads send a malformed command
 trial_sharding:3  getShardLocation can report the database primary for a missing namespace
@@ -74,7 +73,6 @@ trial_cli:5   accepts credentials under --nodb
 trial_cli:6   accepts --apiDeprecationErrors without --apiVersion
 trial_cli:7   accepts --apiStrict without --apiVersion
 trial_cli:10  --browser is unimplemented
-trial_cli:17  malformed stepDown and freeze arguments reach the server
 trial_cli:18  --oidcFlows is unimplemented
 trial_cli:19  --oidcRedirectUri is unimplemented
 trial_cli:20  --oidcTrustedEndpoint is unimplemented

@@ -1,3 +1,11 @@
 stepDown MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type number, got string instead (ReplicaSet.stepDown)
+stepDown catch-up MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 1 must be of type number, got string instead (ReplicaSet.stepDown)
+stepDown null MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type number, got object instead (ReplicaSet.stepDown)
 freeze MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type number, got string instead (ReplicaSet.freeze)
+freeze missing MongoshInvalidInputError COMMON-10001 [COMMON-10001] Missing required argument at position 0 (ReplicaSet.freeze)
+freeze wrapped number MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type number, got object instead (ReplicaSet.freeze)
+reconfigForPSASet config MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 1 must be of type object, got string instead (ReplicaSet.reconfigForPSASet)
+reconfigForPSASet missing config MongoshInvalidInputError COMMON-10001 [COMMON-10001] Missing required argument at position 1 (ReplicaSet.reconfigForPSASet)
+reconfigForPSASet null config TypeError undefined Cannot read properties of null (reading 'members')
+reconfigForPSASet options MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 2 must be of type object, got string instead (ReplicaSet.reconfigForPSASet)
 [exit 0]
