@@ -106,8 +106,8 @@ pub struct Cli {
     /// Deprecation warnings for the `--ssl*` spellings, printed at startup.
     pub warnings: Vec<String>,
     pub api_version: Option<String>,
-    pub api_strict: bool,
-    pub api_deprecation_errors: bool,
+    pub api_strict: Option<bool>,
+    pub api_deprecation_errors: Option<bool>,
     /// `canonical` or `relaxed` when --json is set.
     pub json: Option<String>,
     pub retry_writes: Option<bool>,
@@ -138,9 +138,6 @@ const OPTIONS: &[(&str, Kind)] = &[
     ("file", Kind::Value),
     ("host", Kind::Value),
     ("port", Kind::Value),
-    // Accepted for compatibility with go-mongosh 1.x; mongosh takes the
-    // connection string as a positional argument.
-    ("uri", Kind::Value),
     ("username", Kind::Value),
     ("password", Kind::OptionalNext),
     ("authenticationDatabase", Kind::Value),
@@ -314,7 +311,6 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             "file" => cli.files.push(text.unwrap_or_default()),
             "host" => cli.host = text,
             "port" => cli.port = text,
-            "uri" => cli.connection = text,
             "username" => cli.username = text,
             "password" => match text {
                 Some(p) => cli.password = Some(p),
@@ -334,25 +330,30 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             "tlsCRLFile" => cli.tls_crl_file = text,
             "tlsDisabledProtocols" => cli.tls_disabled_protocols = text,
             "tlsFIPSMode" => cli.tls_fips_mode = flag(&text)?,
-            "apiVersion" => cli.api_version = text,
-            "apiStrict" => cli.api_strict = flag(&text)?,
-            "apiDeprecationErrors" => cli.api_deprecation_errors = flag(&text)?,
+            "apiVersion" => cli.api_version = text.filter(|version| !version.is_empty()),
+            "apiStrict" => cli.api_strict = Some(flag(&text)?),
+            "apiDeprecationErrors" => cli.api_deprecation_errors = Some(flag(&text)?),
             "json" => {
                 let mode = text.unwrap_or_else(|| "canonical".into());
-                cli.json = Some(match mode.as_str() {
-                    "" | "true" | "canonical" => "canonical".to_string(),
-                    "relaxed" => "relaxed".to_string(),
+                cli.json = match mode.as_str() {
+                    "false" => None,
+                    "" | "true" | "canonical" => Some("canonical".to_string()),
+                    "relaxed" => Some("relaxed".to_string()),
                     other => {
                         return Err(format!(
                             "Error parsing command line: --json must be 'canonical' or 'relaxed', got '{other}'"
                         ))
                     }
-                });
+                };
             }
             "retryWrites" => cli.retry_writes = Some(flag(&text)?),
             "deep-inspect" | "deepInspect" => cli.deep_inspect = Some(flag(&text)?),
             _ => unreachable!("option table and match arms are kept in sync"),
         }
+    }
+
+    if positionals.iter().any(|arg| arg == "-") {
+        return Err("Error parsing command line: unrecognized option: -".into());
     }
 
     // The first positional is the db address unless it names a script.
@@ -368,6 +369,44 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
     }
     cli.files.extend(positionals);
     Ok(cli)
+}
+
+impl Cli {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.json.is_some() && (self.evals.is_empty() || self.shell || !self.files.is_empty()) {
+            return Err(
+                "MongoshRuntimeError: Cannot use --json without --eval or with --shell or with extra files".into()
+            );
+        }
+        if self.nodb
+            && (self.retry_writes.is_some()
+                || [
+                    &self.username,
+                    &self.password,
+                    &self.auth_db,
+                    &self.auth_mechanism,
+                    &self.aws_session_token,
+                    &self.gssapi_service_name,
+                ]
+                .into_iter()
+                .any(|value| value.as_ref().is_some_and(|text| !text.is_empty())))
+        {
+            return Err("MongoParseError: Invalid connection string \"\"".into());
+        }
+        match self.api_version.as_deref() {
+            Some("1") => {}
+            Some(version) => {
+                return Err(format!(
+                    "MongoParseError: Invalid server API version={version}; must be in the following enum: [\"1\"]"
+                ))
+            }
+            None if self.api_strict.is_some() || self.api_deprecation_errors.is_some() => {
+                return Err("MongoParseError: Invalid `serverApi` property; must specify a version from the following enum: [\"1\"]".into());
+            }
+            None => {}
+        }
+        Ok(())
+    }
 }
 
 fn is_connection_specifier(arg: &str) -> bool {
@@ -470,7 +509,7 @@ mod tests {
 
     #[test]
     fn go_mongosh_flag_spellings_still_work() {
-        let c = cli(&["-uri", "mongodb://h:1", "-quiet", "-eval", "1"]);
+        let c = cli(&["mongodb://h:1", "-quiet", "-eval", "1"]);
         assert_eq!(c.connection.as_deref(), Some("mongodb://h:1"));
         assert!(c.quiet);
         assert_eq!(c.evals, vec!["1"]);
@@ -480,6 +519,7 @@ mod tests {
     fn json_modes() {
         assert_eq!(cli(&["--json"]).json.as_deref(), Some("canonical"));
         assert_eq!(cli(&["--json=relaxed"]).json.as_deref(), Some("relaxed"));
+        assert!(cli(&["--json=false"]).json.is_none());
     }
 
     #[test]

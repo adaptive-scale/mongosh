@@ -57,3 +57,19 @@ mongodb://127.0.0.1:__PORT__/?directConnection=true --quiet --file __FIX__/trial
 --nodb --quiet --sspiHostnameCanonicalization none --eval 1
 ###
 --nodb --quiet --sspiRealmOverride EXAMPLE.COM --eval 1
+###
+--nodb --quiet --eval 1 --json=false
+###
+--nodb --quiet --eval 1 --retryWrites=false
+###
+--nodb --quiet --eval 1 --apiStrict=false
+###
+--nodb --quiet --eval 1 --apiVersion=2
+###
+--nodb --quiet --eval 1 --authenticationDatabase admin
+###
+--nodb --quiet --eval 1 --authenticationMechanism DEFAULT
+###
+--quiet --port __PORT__ -p test-password --eval 1
+###
+--quiet --port __PORT__ -p --eval 1

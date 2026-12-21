@@ -117,6 +117,10 @@ fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
 }
 
 fn run(cli: cli::Cli) -> i32 {
+    if let Err(message) = cli.validate() {
+        eprintln!("{message}");
+        return 1;
+    }
     let interactive = cli.shell || (cli.evals.is_empty() && cli.files.is_empty());
     let stdout_tty = std::io::stdout().is_terminal();
     let stdin_tty = std::io::stdin().is_terminal();
@@ -151,7 +155,15 @@ fn run(cli: cli::Cli) -> i32 {
                 return 1;
             }
         };
-        if cli.password_prompt || built.needs_password() {
+        if built.username.as_deref().is_none_or(str::is_empty)
+            && cli.password.as_ref().is_some_and(|password| !password.is_empty())
+        {
+            let hint = if cli.port.is_none() { " (did you mean '--port' instead of '-p'?)" } else { "" };
+            eprintln!("MongoshInvalidInputError: [COMMON-10001] Invalid connection information: Password specified but no username provided{hint}");
+            return 1;
+        }
+        let can_prompt = built.username.as_ref().is_some_and(|username| !username.is_empty());
+        if cli.password_prompt && can_prompt || built.needs_password() {
             match rpassword::prompt_password("Enter password: ") {
                 Ok(password) => built.password = Some(password),
                 Err(err) => {
@@ -196,8 +208,8 @@ fn run(cli: cli::Cli) -> i32 {
         if let Some(version) = &cli.api_version {
             let api = Object::new(ctx.clone()).map_err(|_| 1)?;
             api.set("version", version.as_str()).map_err(|_| 1)?;
-            api.set("strict", cli.api_strict).map_err(|_| 1)?;
-            api.set("deprecationErrors", cli.api_deprecation_errors).map_err(|_| 1)?;
+            api.set("strict", cli.api_strict.unwrap_or(false)).map_err(|_| 1)?;
+            api.set("deprecationErrors", cli.api_deprecation_errors.unwrap_or(false)).map_err(|_| 1)?;
             config.set("serverApi", api).map_err(|_| 1)?;
         }
         if let Err(error) = shell::config::setup(&ctx, config) {

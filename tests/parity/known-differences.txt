@@ -37,13 +37,6 @@ trial_sharding:1  mongos warning repeats for each command on a replica set
 trial_sharding:4  getShardedDataDistribution defers the server error until cursor iteration
 trial_sharding:5  sharding errors lack the mongos suffix and zone-alias errors are rewrapped
 trial_sharding:6  listShards and reconfigForPSASet advertise different arities
-trial_cli:1   accepts --json without --eval
-trial_cli:2   accepts --json together with --shell
-trial_cli:3   accepts --json together with --file
-trial_cli:4   accepts a password without a username under --nodb
-trial_cli:5   accepts credentials under --nodb
-trial_cli:6   accepts --apiDeprecationErrors without --apiVersion
-trial_cli:7   accepts --apiStrict without --apiVersion
 trial_cli:10  --browser is unimplemented
 trial_cli:18  --oidcFlows is unimplemented
 trial_cli:19  --oidcRedirectUri is unimplemented
@@ -104,8 +97,6 @@ terminal:2  tab completion does not complete JavaScript members
 terminal:4  password prompt suppresses echo without displaying asterisks
 terminal:9  result-display error headlines emit a raw NUL byte
 terminal:10  --quiet=false suppresses the startup banner
-terminal:11  the legacy -uri option is accepted
-terminal:12  a bare positional dash is accepted
 terminal:13  dash script errors display the relative filename
 terminal:14  resizing the terminal does not redraw the prompt
 terminal:15  Ctrl-C cannot dismiss a paged database completion list
@@ -140,7 +131,6 @@ wave_bson:10  UUID constructors and EJSON parsing have different instanceof beha
 wave_bson:11  a malformed UUID binary subtype is accepted by EJSON.parse
 wave_bson:12  EJSON rejects an invalid Date
 wave_bson:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Object
-wave_cli:1  --retryWrites=true is accepted with --nodb
 wave_cli:2  eval enforces the strict directive at runtime
 wave_cli:3  the strict octal syntax diagnostic differs
 wave_cli:4  accessing rs without a database throws during an equality comparison
