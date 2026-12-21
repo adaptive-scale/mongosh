@@ -1,11 +1,11 @@
 before close { _id: 1 }
-close {}
+close {} [object Promise] false function function function undefined
 after close MongoNotConnectedError
-close again {}
+close again {} [object Promise] false function function function undefined
 original connection { _id: 1 }
 reconnected { _id: 1 }
-reconnected close {}
-reconnected close again {}
+reconnected close {} [object Promise] false function function function undefined
+reconnected close again {} [object Promise] false function function function undefined
 after reconnected close MongoNotConnectedError
 original after both { _id: 1 }
 [exit 0]

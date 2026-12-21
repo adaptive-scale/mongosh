@@ -90,34 +90,42 @@ const host = db.getMongo().getURI().match(/^mongodb:\/\/(?:[^/]*@)?([^/?]+)/)[1]
 const uri = "mongodb://wave:fixture-password@" + host + "/" + d.getName();
 d.createUser({user: "wave", pwd: "fixture-password", roles: ["read"]});
 d.c.insertOne({_id: 1});
-try {
-    const mongo = new Mongo(uri);
-    const collection = mongo.getDB(d.getName()).c;
-    print("before close", collection.findOne());
-    print("close", String(JSON.stringify(mongo.close())));
-    try {
-        collection.findOne();
-    } catch (error) {
-        print("after close", error.name);
-    }
-    print("close again", String(JSON.stringify(mongo.close())));
-    print("original connection", d.c.findOne());
-    const reopened = connect(uri);
-    try {
-        print("reconnected", reopened.c.findOne());
-    } finally {
-        print("reconnected close", JSON.stringify(reopened.getMongo().close()));
-    }
-    print("reconnected close again", JSON.stringify(reopened.getMongo().close()));
-    try {
-        reopened.c.findOne();
-    } catch (error) {
-        print("after reconnected close", error.name);
-    }
-    print("original after both", d.c.findOne());
-} finally {
-    void d.dropUser("wave");
+async function reportClose(label, mongo) {
+    const result = mongo.close();
+    print(label, JSON.stringify(result), Object.prototype.toString.call(result), result instanceof Promise,
+        typeof result.then, typeof result.catch, typeof result.finally, String(await result));
 }
+async function checkConnections() {
+    try {
+        const mongo = new Mongo(uri);
+        const collection = mongo.getDB(d.getName()).c;
+        print("before close", collection.findOne());
+        await reportClose("close", mongo);
+        try {
+            collection.findOne();
+        } catch (error) {
+            print("after close", error.name);
+        }
+        await reportClose("close again", mongo);
+        print("original connection", d.c.findOne());
+        const reopened = connect(uri);
+        try {
+            print("reconnected", reopened.c.findOne());
+        } finally {
+            await reportClose("reconnected close", reopened.getMongo());
+        }
+        await reportClose("reconnected close again", reopened.getMongo());
+        try {
+            reopened.c.findOne();
+        } catch (error) {
+            print("after reconnected close", error.name);
+        }
+        print("original after both", d.c.findOne());
+    } finally {
+        void d.dropUser("wave");
+    }
+}
+checkConnections();
 ###
 const d = db.getSiblingDB("__DB__");
 const mongo = db.getMongo();

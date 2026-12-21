@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Promise, Result, Symbol, Value,
 };
 
 use crate::js::{argument, assign, call, object, truthy};
@@ -596,13 +596,24 @@ fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
     thrown(ctx, "MongoshUnimplementedError", "Client-side field level encryption is not available in mongo-sh")
 }
 
-fn close(This(mongo): This<Object<'_>>) -> Result<Object<'_>> {
-    if !mongo.get::<_, Coerced<bool>>("_closed")?.0 {
-        end_sessions(&mongo)?;
-        native::client_close(mongo.get("_clientId")?);
-        mongo.set("_closed", true)?;
+fn close(This(mongo): This<Object<'_>>) -> Result<Promise<'_>> {
+    let ctx = mongo.ctx();
+    let (promise, resolve, reject) = ctx.promise()?;
+    let prototype = msh(ctx).get::<_, Object>("closePromisePrototype")?;
+    promise.set_prototype(Some(&prototype))?;
+    let result = (|| {
+        if !mongo.get::<_, Coerced<bool>>("_closed")?.0 {
+            end_sessions(&mongo)?;
+            native::client_close(mongo.get("_clientId")?);
+            mongo.set("_closed", true)?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => resolve.call::<_, ()>(())?,
+        Err(error) => reject.call::<_, ()>((crate::engine::thrown_value(ctx, error),))?,
     }
-    Object::new(mongo.ctx().clone())
+    Ok(promise)
 }
 
 fn end_sessions(mongo: &Object<'_>) -> Result<()> {
@@ -616,6 +627,18 @@ fn end_sessions(mongo: &Object<'_>) -> Result<()> {
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
+    // mongosh exposes close()'s host-realm Promise to the script realm.
+    let close_promise_prototype: Object = ctx.eval(
+        r#"(() => {
+            const HostPromise = class Promise extends globalThis.Promise {};
+            const descriptors = Object.getOwnPropertyDescriptors(globalThis.Promise.prototype);
+            delete descriptors.constructor;
+            Object.setPrototypeOf(HostPromise.prototype, Object.prototype);
+            Object.defineProperties(HostPromise.prototype, descriptors);
+            return HostPromise.prototype;
+        })()"#,
+    )?;
+    internals.prop("closePromisePrototype", Property::from(close_promise_prototype))?;
     let pref = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, read_preference)?
         .into_inner()
         .with_name("ReadPreference")?
