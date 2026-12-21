@@ -66,12 +66,25 @@ for (const key of [1, "key"]) {
     }
 }
 ###
-let fired = false;
-setTimeout(() => { fired = true; }, 5);
-for (let i = 0; i < 2; i++) {
-    sleep(30);
-    print("timer fired", fired);
-}
+(async () => {
+    const events = [];
+    queueMicrotask(() => events.push("initial microtask"));
+    setTimeout(() => {
+        events.push("first timer");
+        queueMicrotask(() => events.push("timer microtask"));
+    }, 5);
+    sleep(35);
+    print("after first sleep", events.join(","));
+    setTimeout(() => events.push("second timer"), 5);
+    sleep(35);
+    print("after second sleep", events.join(","));
+    setTimeout(() => events.push("awaited timer"), 5);
+    queueMicrotask(() => events.push("final microtask"));
+    await Promise.resolve();
+    print("after microtask await", events.join(","));
+    await new Promise(resolve => setTimeout(resolve, 25));
+    print("after timer await", events.join(","));
+})()
 ###
 const instant = ISODate("2000-01-02T03:04:05.000Z");
 print(instant.toISOString());
