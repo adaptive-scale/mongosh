@@ -403,19 +403,40 @@ fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Re
     if digits.is_empty() {
         return make(&format!("{sign}0E{}", exponent.clamp(MIN_EXPONENT, MAX_EXPONENT)));
     }
-    let dropped = digits.len().saturating_sub(PRECISION).max(MIN_EXPONENT.saturating_sub(exponent).max(0) as usize);
-    let kept = digits.len().saturating_sub(dropped);
-    let rounded_exponent = exponent.saturating_add(dropped as i32);
-    if rounded_exponent > MAX_EXPONENT + (PRECISION - kept) as i32 {
+    let stored = digits.len().min(PRECISION);
+    if exponent > MAX_EXPONENT {
+        if exponent > MAX_EXPONENT + (PRECISION - stored) as i32 {
+            return Err(reason("overflow"));
+        }
+        return make(&format!("{sign}{digits}E{exponent}"));
+    }
+
+    // The BSON parser uses offsets into the original text to find the digits
+    // it rounds away, including a radix-point offset even before the point.
+    let raw_digits = text.as_bytes();
+    let start = sign.len() + coefficient.len() - digits.len() + usize::from(base.contains('.'));
+    let mut significant = digits.len();
+    while significant > 1 && raw_digits.get(start + significant - 1) == Some(&b'0') {
+        significant -= 1;
+    }
+    exponent += (digits.len() - stored) as i32;
+    if exponent > MAX_EXPONENT {
         return Err(reason("overflow"));
     }
+    let shift = MIN_EXPONENT.saturating_sub(exponent).max(0) as usize;
+    let kept = stored.saturating_sub(shift);
+    exponent = exponent.max(MIN_EXPONENT);
     if kept == 0 {
-        return make(&format!("{sign}{}E{MIN_EXPONENT}", &digits[..1]));
+        let coefficient = if significant < stored { "0" } else { &digits[..1] };
+        return make(&format!("{sign}{coefficient}E{exponent}"));
     }
     let mut coefficient: u128 = digits[..kept].parse().expect("at most 34 decimal digits");
-    let mut exponent = rounded_exponent;
-    if let Some((&next, tail)) = digits.as_bytes()[kept..].split_first() {
-        if next > b'5' || (next == b'5' && (coefficient % 2 == 1 || tail.iter().any(|&digit| digit != b'0'))) {
+    if kept < significant {
+        let next = raw_digits.get(start + kept).copied().filter(u8::is_ascii_digit).unwrap_or(b'0');
+        let tail = raw_digits.get((start + kept + 1)..(sign.len() + base.len())).unwrap_or_default();
+        if next > b'5'
+            || (next == b'5' && (coefficient % 2 == 1 || tail.iter().any(|digit| (b'1'..=b'9').contains(digit))))
+        {
             coefficient += 1;
             if coefficient >= 10u128.pow(kept as u32) {
                 if exponent == MAX_EXPONENT {
