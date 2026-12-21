@@ -1,6 +1,7 @@
 """Versioned parity results shared by transcript and process-based suites."""
 
 from collections import Counter
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -39,18 +40,27 @@ def write_results(destination, suite, cases):
             temporary.unlink(missing_ok=True)
 
 
-def transcript_rows(path):
+def transcript_digest(directory, case, snippet):
+    path = directory / case / f"{snippet}.txt"
+    try:
+        return sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def transcript_rows(path, expected_dir, actual_dir):
     for line in Path(path).read_text(encoding="utf-8").splitlines():
-        case, outcome, topology, expected, actual = line.split("\t")
+        case_id, outcome, topology = line.split("\t")
+        case, snippet = case_id.rsplit(":", 1)
         yield {
-            "id": case,
+            "id": case_id,
             "outcome": outcome,
             "topology": topology,
-            "expected_sha256": expected or None,
-            "actual_sha256": actual or None,
+            "expected_sha256": transcript_digest(expected_dir, case, snippet),
+            "actual_sha256": transcript_digest(actual_dir, case, snippet),
         }
 
 
 if __name__ == "__main__":
-    destination, rows = sys.argv[1:]
-    write_results(destination, "transcripts", transcript_rows(rows))
+    destination, rows, expected_dir, actual_dir = sys.argv[1:]
+    write_results(destination, "transcripts", transcript_rows(rows, Path(expected_dir), Path(actual_dir)))

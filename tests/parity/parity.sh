@@ -290,7 +290,7 @@ file_hash() {
 
 result_row() {
     if [ -n "$RESULTS" ]; then
-        printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$1" "$topology" "$(file_hash "$expected")" "$(file_hash "$actual")" >> "$tmp/rows"
+        printf '%s\t%s\t%s\n' "$id" "$1" "$topology" >> "$tmp/rows"
     fi
 }
 
@@ -348,7 +348,7 @@ if [ "$needs_server" = 1 ]; then drop_scratch_databases candidate; fi
 
 echo ""
 if [ -n "$RESULTS" ]; then
-    python3 "${DIR}/results.py" "$RESULTS" "$tmp/rows" || exit 2
+    python3 "${DIR}/results.py" "$RESULTS" "$tmp/rows" "$DIR/expected" "$tmp/actual" || exit 2
 fi
 if [ "$infrastructure" -gt 0 ]; then
     echo "parity: $infrastructure missing transcripts" >&2
