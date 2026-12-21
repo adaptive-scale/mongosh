@@ -1,11 +1,16 @@
 //! The QuickJS runtime, Rust shell bindings, and evaluation of user scripts.
 
-use rquickjs::{context::EvalOptions, qjs, CatchResultExt, Context, Ctx, Exception, Object, Promise, Runtime, Value};
+use rquickjs::{
+    context::EvalOptions, qjs, CatchResultExt, Class, Context, Ctx, Exception, Object, Promise, Runtime, Value,
+};
 
 use crate::{
     bson_bindings, cursor, database, ejson, errors, help, lexer, mongo, native, replica_set, scheduler, session,
     sharding, shell, shell_core, timers,
 };
+
+mod source;
+pub(crate) use source::SourceFrame;
 
 /// JS call depth is bounded by this much native stack. The engine runs on a
 /// thread created with more room than this (see `main`).
@@ -120,19 +125,21 @@ pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'j
         Input::File { source, filename } => (source, filename, false, false),
     };
     let internals = msh(ctx);
-    internals.set("lastSource", source).map_err(|error| thrown_value(ctx, error))?;
+    let frame =
+        Class::instance(ctx.clone(), SourceFrame::new(filename, source)).map_err(|error| thrown_value(ctx, error))?;
+    internals.set("lastSource", frame.clone()).map_err(|error| thrown_value(ctx, error))?;
     if matches!(input, Input::File { .. }) {
         internals
             .get::<_, rquickjs::Function>("rememberFileSource")
-            .and_then(|remember| remember.call::<_, ()>((filename, source)))
+            .and_then(|remember| remember.call::<_, ()>((filename, frame.clone())))
             .map_err(|error| thrown_value(ctx, error))?;
     }
-    let result = evaluate_source(ctx, source, filename, direct_commands, repl);
+    let result = evaluate_source(ctx, source, filename, direct_commands, repl, &frame);
     if let Err(thrown) = &result {
         if let Some(error) = thrown.as_object() {
             if let Err(rquickjs::Error::Exception) = msh(ctx)
                 .get::<_, rquickjs::Function>("rememberErrorSource")
-                .and_then(|remember| remember.call::<_, ()>((error.clone(), filename, source)))
+                .and_then(|remember| remember.call::<_, ()>((error.clone(), frame)))
             {
                 let _ = ctx.catch();
             }
@@ -147,6 +154,7 @@ fn evaluate_source<'js>(
     filename: &str,
     direct_commands: bool,
     repl: bool,
+    frame: &Class<'js, SourceFrame>,
 ) -> Result<Value<'js>, Value<'js>> {
     if direct_commands {
         if let Some(value) = shell::run_direct_command(ctx, source).map_err(|error| thrown_value(ctx, error))? {
@@ -164,7 +172,8 @@ fn evaluate_source<'js>(
         }
         error
     })?;
-    let promise = eval_script(ctx, &prepared, filename).map_err(|error| thrown_value(ctx, error))?;
+    frame.try_borrow_mut().map_err(|error| thrown_value(ctx, error))?.map = prepared.map;
+    let promise = eval_script(ctx, &prepared.code, filename).map_err(|error| thrown_value(ctx, error))?;
     let completion: Object = scheduler::settle(ctx, &promise)?;
     let value: Value = completion.get("value").map_err(|error| thrown_value(ctx, error))?;
 

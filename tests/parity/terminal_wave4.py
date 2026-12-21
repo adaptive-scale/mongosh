@@ -6,21 +6,16 @@ Usage: python3 tests/parity/terminal_wave4.py [path/to/shell] [--strict] [--uri 
 
 import argparse
 from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import select
-import signal
-import struct
 import subprocess
 import tempfile
-import termios
 import time
 
-from terminal import DIRECTORY, PROMPT, Terminal, environment
+from pty_fixture import spawn_terminal
+from terminal import DIRECTORY, PROMPT, environment
 
 
 CONFIG_PATHS = (".mongodb/mongosh/config", ".mongodb/mongo-sh/config.json")
@@ -30,26 +25,13 @@ KNOWN_DIFFERENCES = {}
 
 @contextmanager
 def startup_terminal(binary, home, *, prompt=PROMPT, color=False, uri=None):
-    # The prompt and typing probes need a custom startup prompt or a color-enabled PTY.
-    pid, fd = pty.fork()
-    if pid == 0:
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-        env = environment(home)
-        if color:
-            env.pop("NO_COLOR", None)
-            env["FORCE_COLOR"] = "1"
-        os.execve(binary, [binary, uri or "--nodb", "--quiet"], env)
-    try:
-        terminal = Terminal(fd, home)
+    env = environment(home)
+    if color:
+        env.pop("NO_COLOR", None)
+        env["FORCE_COLOR"] = "1"
+    with spawn_terminal([binary, uri or "--nodb", "--quiet"], env, size=(24, 120)) as terminal:
         terminal.expect(prompt, seconds=20)
         yield terminal
-    finally:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        os.close(fd)
-        os.waitpid(pid, 0)
 
 
 def reverse_history_search(terminal):
@@ -119,14 +101,8 @@ def continuation_eof(terminal):
 def typing_highlight(binary, home):
     with startup_terminal(binary, home, color=True) as terminal:
         terminal.send(b"db.c.find({age:{$gt:25}})")
-        deadline = time.monotonic() + 4
-        transcript = bytearray()
-        while not re.search(rb"25}}\)", re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", transcript)):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([terminal.fd], [], [], remaining)[0]:
-                return False
-            transcript.extend(os.read(terminal.fd, 8192))
-        return re.search(rb"\x1b\[33m", transcript) is not None
+        transcript, matched = terminal.read(rb"25}}\)", raw=True)
+        return matched and re.search(rb"\x1b\[33m", transcript) is not None
 
 
 def custom_prompt(binary, home):

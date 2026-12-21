@@ -6,23 +6,19 @@ Usage: python3 tests/parity/terminal.py [path/to/shell] [--strict] [--uri URI]
 
 import argparse
 from contextlib import contextmanager
-import errno
-import fcntl
 import os
 from pathlib import Path
-import pty
 import re
-import select
-import signal
-import struct
 import subprocess
 import tempfile
 import termios
 import time
 
 
+from pty_fixture import spawn_terminal
+
+
 DIRECTORY = Path(__file__).resolve().parent
-ANSI = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)")
 PROMPT = rb"(?:^|[\r\n])[ ]*> "
 
 
@@ -30,61 +26,14 @@ def environment(home):
     return {**os.environ, "HOME": home, "TERM": "xterm", "NO_COLOR": "1"}
 
 
-class Terminal:
-    def __init__(self, fd, home):
-        self.fd = fd
-        self.home = Path(home)
-
-    def send(self, value):
-        os.write(self.fd, value)
-
-    def read(self, pattern, seconds=4):
-        deadline = time.monotonic() + seconds
-        output = bytearray()
-        while True:
-            plain = ANSI.sub(b"", output)
-            if re.search(pattern, plain):
-                return plain, True
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
-                return plain, False
-            try:
-                chunk = os.read(self.fd, 8192)
-            except OSError as error:
-                if error.errno != errno.EIO:
-                    raise
-                chunk = b""
-            if not chunk:
-                raise RuntimeError("shell exited before the expected terminal output")
-            output.extend(chunk)
-
-    def expect(self, pattern, seconds=4):
-        output, matched = self.read(pattern, seconds)
-        if not matched:
-            raise RuntimeError(f"expected terminal output {pattern!r} was absent")
-        return output
-
-
 @contextmanager
 def interactive(binary, home, uri=None):
-    pid, fd = pty.fork()
-    if pid == 0:
-        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-        os.execve(binary, [binary, uri or "--nodb", "--quiet"], environment(home))
-    try:
-        terminal = Terminal(fd, home)
+    with spawn_terminal([binary, uri or "--nodb", "--quiet"], environment(home), size=(24, 120)) as terminal:
         if uri is None:
             terminal.expect(PROMPT)
         else:
             terminal.expect(rb"(?:^|[\r\n])[^\r\n]*> ", seconds=20)
         yield terminal
-    finally:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        os.close(fd)
-        os.waitpid(pid, 0)
 
 
 def paste(terminal):
@@ -193,7 +142,7 @@ def history_recall(terminal):
 
 
 def completion_pager(terminal):
-    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 80, 0, 0))
+    terminal.resize(5, 80)
     terminal.send(b"db.")
     terminal.expect(rb"db\.")
     terminal.send(b"\t")
@@ -213,7 +162,7 @@ def completion_pager(terminal):
 
 
 def completion_after_navigation(terminal):
-    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    terminal.resize(24, 80)
     terminal.send(b"db.")
     terminal.expect(rb"db\.")
     terminal.send(b"\t")
@@ -238,11 +187,11 @@ def completion_after_navigation(terminal):
 
 
 def resize_prompt(terminal):
-    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 40, 0, 0))
+    terminal.resize(24, 40)
     _, redrawn = terminal.read(PROMPT, seconds=2)
     terminal.send(b"print(4")
     terminal.expect(rb"print\(4")
-    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 60, 0, 0))
+    terminal.resize(24, 60)
     _, input_redrawn = terminal.read(rb"(?:^|[\r\n]) *> print\(4", seconds=2)
     terminal.send(b"4)\n")
     terminal.expect(rb"[\r\n]44[\r\n]+[ ]*> ")

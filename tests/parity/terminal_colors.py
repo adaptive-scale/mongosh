@@ -2,18 +2,14 @@
 """Compare input highlighting and value coloring for a shell on a PTY or pipe."""
 
 import argparse
-import errno
 import os
 from pathlib import Path
-import pty
 import re
-import select
-import signal
 import subprocess
 import tempfile
-import time
 
-from terminal import ANSI, PROMPT
+from pty_fixture import ANSI, spawn_terminal
+from terminal import PROMPT
 
 
 CASES = (
@@ -30,50 +26,20 @@ YELLOW = re.compile(rb"\x1b\[33m")
 TITLE = b"\x1b]0;"
 
 
-def read_terminal(fd, done):
-    output = bytearray()
-    deadline = time.monotonic() + 8
-    while not done(bytes(output)):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            raise RuntimeError(f"timed out with output {bytes(output)!r}")
-        try:
-            output.extend(os.read(fd, 8192))
-        except OSError as error:
-            if error.errno == errno.EIO:
-                break
-            raise
-    return bytes(output)
-
-
 def run_pty(args, env, interactive):
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execve(args[0], args, env)
-    try:
+    with spawn_terminal(args, env) as terminal:
         if not interactive:
-            output = read_terminal(fd, lambda _: False)
-            _, status = os.waitpid(pid, 0)
-            pid = None
+            output = terminal.read_to_end()
+            status = terminal.wait()
             if status != 0:
                 raise RuntimeError(f"PTY --eval exited with status {status}: {output!r}")
             return output
-        start = read_terminal(fd, lambda out: re.search(PROMPT, ANSI.sub(b"", out)))
-        os.write(fd, b"40 + 2")
-        typed = read_terminal(fd, lambda out: re.search(rb"(?:40 \+ 2|\+ 2)\r?$", ANSI.sub(b"", out)))
-        os.write(fd, b"\r")
-        result = read_terminal(fd, lambda out: re.search(rb"[\r\n]42[\r\n]", ANSI.sub(b"", out)))
-        if not re.search(rb"[\r\n]42[\r\n]", ANSI.sub(b"", result)):
-            raise RuntimeError(f"evaluation did not finish: {result!r}")
+        start = terminal.expect(PROMPT, seconds=8, raw=True)
+        terminal.send(b"40 + 2")
+        typed = terminal.expect(rb"(?:40 \+ 2|\+ 2)\r?$", seconds=8, raw=True)
+        terminal.send(b"\r")
+        result = terminal.expect(rb"[\r\n]42[\r\n]", seconds=8, raw=True)
         return typed, result, start
-    finally:
-        os.close(fd)
-        if pid is not None:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            os.waitpid(pid, 0)
 
 
 def main():

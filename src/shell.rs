@@ -374,8 +374,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
                 fileSource: { value: files.get.bind(files) },
                 rememberFileSource: { value: files.set.bind(files) },
                 errorSource: { value: getError },
-                rememberErrorSource: { value(error, filename, source) {
-                    if (getError(error) === undefined) setError(error, { filename, source });
+                rememberErrorSource: { value(error, frame) {
+                    if (getError(error) === undefined) setError(error, frame);
                 } }
             });
         })();
@@ -432,12 +432,13 @@ mod tests {
             );
             let error = crate::engine::evaluate(&ctx, crate::engine::Input::Eval(&parent)).unwrap_err();
             let internals = crate::engine::msh(&ctx);
-            assert_eq!(internals.get::<_, String>("lastSource").unwrap(), parent);
-            let frame: rquickjs::Object =
+            let last: rquickjs::Class<crate::engine::SourceFrame> = internals.get("lastSource").unwrap();
+            assert_eq!(last.borrow().source, parent);
+            let frame: rquickjs::Class<crate::engine::SourceFrame> =
                 internals.get::<_, rquickjs::Function>("errorSource").unwrap().call((error,)).unwrap();
-            let source: String = frame.get("source").unwrap();
-            assert_eq!(frame.get::<_, String>("filename").unwrap(), filename);
-            assert!(source.contains("throw new Error('script failure')"));
+            let frame = frame.borrow();
+            assert_eq!(frame.filename, filename);
+            assert!(frame.source.contains("throw new Error('script failure')"));
         });
     }
 

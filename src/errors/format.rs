@@ -5,10 +5,13 @@ use std::{borrow::Cow, fmt::Write};
 use rquickjs::{
     function::This,
     object::{Filter, Property},
-    Atom, CatchResultExt, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
+    Atom, CatchResultExt, Class, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
-use crate::{engine::msh, js::stack::StackBudget};
+use crate::{
+    engine::{msh, SourceFrame},
+    js::stack::StackBudget,
+};
 
 fn is_error_like<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<bool> {
     let Some(object) = value.as_object() else { return Ok(false) };
@@ -44,13 +47,9 @@ fn error_name(error: &Object<'_>) -> Result<String> {
     }
 }
 
-fn source_and_stack(error: &Object<'_>) -> Result<(String, String)> {
+fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, SourceFrame>>, String)> {
     let internals = msh(error.ctx());
-    let provenance: Option<Object> = internals.get::<_, Function>("errorSource")?.call((error.clone(),))?;
-    let (filename, source): (Option<String>, Value) = match provenance {
-        Some(frame) => (Some(frame.get("filename")?), frame.get("source")?),
-        None => (None, internals.get("lastSource")?),
-    };
+    let provenance: Option<Class<SourceFrame>> = internals.get::<_, Function>("errorSource")?.call((error.clone(),))?;
     let stack: Value = error.get("stack")?;
     let stack = if stack.get::<Coerced<bool>>()?.0 { stack.get::<Coerced<String>>()?.0 } else { String::new() };
     let frame = stack.lines().next().unwrap_or_default();
@@ -58,14 +57,22 @@ fn source_and_stack(error: &Object<'_>) -> Result<(String, String)> {
         let location = &position[1];
         // An at-frame with a function name includes the filename in parentheses.
         let location = location.split_once(" (").map_or(location, |(_, location)| location);
-        if filename.as_deref() != Some(location) {
-            let file: Value = internals.get::<_, Function>("fileSource")?.call((location,))?;
-            if let Some(file) = file.as_string() {
-                return Ok((file.to_string()?, stack));
+        let matches_provenance = match &provenance {
+            Some(source) => source.try_borrow()?.filename == location,
+            None => false,
+        };
+        if !matches_provenance {
+            let file =
+                internals.get::<_, Function>("fileSource")?.call::<_, Option<Class<SourceFrame>>>((location,))?;
+            if file.is_some() {
+                return Ok((file, stack));
             }
         }
     }
-    let source = if source.get::<Coerced<bool>>()?.0 { source.get::<Coerced<String>>()?.0 } else { String::new() };
+    let source = match provenance {
+        Some(frame) => Some(frame),
+        None => internals.get("lastSource")?,
+    };
     Ok((source, stack))
 }
 
@@ -75,11 +82,11 @@ fn source_line(source: &str, index: usize) -> Option<std::ops::Range<usize>> {
     Some(start..newlines.next().map_or(source.len(), |newline| newline.start()))
 }
 
-fn source_position(source: &str, capture: &regex::Captures<'_>) -> Option<(std::ops::Range<usize>, usize)> {
+fn source_position(frame: &SourceFrame, capture: &regex::Captures<'_>) -> Option<(std::ops::Range<usize>, usize)> {
     let line = capture[1].parse::<usize>().ok()?.checked_sub(1)?;
     let generated = capture[2].parse::<usize>().ok()?.saturating_sub(1);
-    let range = source_line(source, line)?;
-    let column = crate::lexer::original_column(source, range.clone(), generated);
+    let range = source_line(&frame.source, line)?;
+    let column = frame.map.original_column(&frame.source, range.clone(), generated);
     Some((range, column))
 }
 
@@ -87,13 +94,16 @@ fn syntax_location(error: &Object<'_>) -> Result<String> {
     let (source, stack) = source_and_stack(error)?;
     let Some(position) = regex!(r":([0-9]+):([0-9]+)").captures(&stack) else { return Ok(String::new()) };
     let fallback = position[2].parse::<usize>().unwrap_or_default().saturating_sub(1);
-    let mapped = (!source.is_empty()).then(|| source_position(&source, &position)).flatten();
+    let source = source.as_ref().map(Class::try_borrow).transpose()?;
+    let mapped = source.as_ref().and_then(|frame| {
+        let (range, column) = source_position(frame, &position)?;
+        (!frame.source.is_empty()).then_some((&frame.source[range], column))
+    });
     let column = mapped.as_ref().map_or(fallback, |(_, column)| *column);
     let line = &position[1];
     let mut result = format!(" ({line}:{column})");
-    if let Some((range, _)) = mapped {
+    if let Some((text, _)) = mapped {
         let gutter = line.len();
-        let text = &source[range];
         result.push_str(&format!("\n\n> {line} | {text}\n  {} | {}^", " ".repeat(gutter), " ".repeat(column)));
     }
     Ok(result)
@@ -248,9 +258,11 @@ fn callee_at(error: &Object<'_>) -> Result<Option<(String, bool)>> {
     else {
         return Ok(None);
     };
-    let Some((range, column)) = source_position(&source, &where_) else { return Ok(None) };
-    let offset = source[..range.start].encode_utf16().count() as isize;
-    let source: Vec<_> = source.encode_utf16().collect();
+    let Some(frame) = source else { return Ok(None) };
+    let frame = frame.try_borrow()?;
+    let Some((range, column)) = source_position(&frame, &where_) else { return Ok(None) };
+    let offset = frame.source[..range.start].encode_utf16().count() as isize;
+    let source: Vec<_> = frame.source.encode_utf16().collect();
     let column = column as isize;
     for column in [column, column + 1, column - 1] {
         let mut from = offset.saturating_add(column);
@@ -464,4 +476,33 @@ pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     msh(ctx).set("formatError", Function::new(ctx.clone(), display)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{evaluate, Engine, Input};
+
+    #[test]
+    fn a_reused_filename_keeps_the_mapping_for_an_already_thrown_error() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let filename = "reused.js";
+            let original = "const fox = '🦊'; ({example: 1}).example()";
+            let error = evaluate(&ctx, Input::File { source: original, filename }).unwrap_err();
+            evaluate(&ctx, Input::File { source: "let newContents = 1;", filename }).unwrap();
+
+            let (source, stack) = source_and_stack(error.as_object().unwrap()).unwrap();
+            let frame = source.unwrap();
+            let frame = frame.borrow();
+            assert_eq!(frame.source, original);
+            let position = regex!(r":([0-9]+):([0-9]+)").captures(&stack).unwrap();
+            let (line, column) = source_position(&frame, &position).unwrap();
+            let generated = position[2].parse::<usize>().unwrap() - 1;
+            // "const" was emitted as "var". Positions after the edit include
+            // the two removed code units, even with a supplementary character.
+            assert_eq!(line, 0..original.len());
+            assert_eq!(column, generated + 2);
+        });
+    }
 }

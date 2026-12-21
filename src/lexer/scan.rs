@@ -390,40 +390,65 @@ pub fn is_incomplete(src: &str) -> bool {
     scan(src).incomplete
 }
 
-/// Translate a zero-based generated UTF-16 column within one source line.
-pub(crate) fn original_column(src: &str, line: std::ops::Range<usize>, column: usize) -> usize {
-    let mut original_end = 0;
-    let mut generated_end = 0;
-    for edit in scan(src).edits.into_iter().filter(|edit| line.contains(&edit.start) || edit.start == line.end) {
-        let start = src[line.start..edit.start].encode_utf16().count();
-        let original_width = src[edit.start..edit.end].encode_utf16().count();
-        let generated_width = edit.text.encode_utf16().count();
-        let generated_start = generated_end + (start - original_end);
-        if column < generated_start {
-            break;
-        }
-        original_end = start + original_width;
-        generated_end = generated_start + generated_width;
-        if column < generated_end {
-            return start + (column - generated_start).min(original_width);
-        }
-    }
-    original_end + (column - generated_end)
+#[derive(Default)]
+pub(crate) struct SourceMap {
+    edits: Vec<ColumnEdit>,
 }
 
-/// Rewrite top-level lexical declarations to `var` bindings.
-pub(super) fn rewrite_toplevel(src: &str) -> std::borrow::Cow<'_, str> {
+struct ColumnEdit {
+    start: usize,
+    end: usize,
+    generated_width: usize,
+}
+
+impl SourceMap {
+    /// Translate a zero-based generated UTF-16 column within one source line.
+    pub(crate) fn original_column(&self, src: &str, line: std::ops::Range<usize>, column: usize) -> usize {
+        let first = self.edits.partition_point(|edit| edit.start < line.start);
+        let mut original_end = 0;
+        let mut generated_end = 0;
+        for edit in self.edits[first..].iter().take_while(|edit| edit.start <= line.end) {
+            let start = src[line.start..edit.start].encode_utf16().count();
+            let original_width = src[edit.start..edit.end].encode_utf16().count();
+            let generated_start = generated_end + (start - original_end);
+            if column < generated_start {
+                break;
+            }
+            original_end = start + original_width;
+            generated_end = generated_start + edit.generated_width;
+            if column < generated_end {
+                return start + (column - generated_start).min(original_width);
+            }
+        }
+        original_end + (column - generated_end)
+    }
+}
+
+pub(crate) struct PreparedSource<'a> {
+    pub code: std::borrow::Cow<'a, str>,
+    pub map: SourceMap,
+}
+
+/// Rewrite top-level lexical declarations to var bindings and keep the edits
+/// used for the rewrite alongside the emitted source.
+pub(super) fn rewrite(src: &str) -> PreparedSource<'_> {
     let edits = scan(src).edits;
     if edits.is_empty() {
-        return std::borrow::Cow::Borrowed(src);
+        return PreparedSource { code: std::borrow::Cow::Borrowed(src), map: SourceMap::default() };
     }
     let mut out = String::with_capacity(src.len() + 16);
+    let mut columns = Vec::with_capacity(edits.len());
     let mut cursor = 0;
     for edit in edits {
         out.push_str(&src[cursor..edit.start]);
         out.push_str(&edit.text);
+        columns.push(ColumnEdit {
+            start: edit.start,
+            end: edit.end,
+            generated_width: edit.text.encode_utf16().count(),
+        });
         cursor = edit.end;
     }
     out.push_str(&src[cursor..]);
-    std::borrow::Cow::Owned(out)
+    PreparedSource { code: std::borrow::Cow::Owned(out), map: SourceMap { edits: columns } }
 }

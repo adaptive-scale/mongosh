@@ -8,15 +8,14 @@ use oxc_span::SourceType;
 mod scan;
 
 pub(crate) use scan::is_incomplete;
-pub(crate) use scan::original_column;
-use scan::{is_ident_part, rewrite_toplevel};
-use std::borrow::Cow;
+use scan::{is_ident_part, rewrite};
+pub(crate) use scan::{PreparedSource, SourceMap};
 
-pub(crate) fn prepare(src: &str, repl: bool) -> Result<Cow<'_, str>, String> {
+pub(crate) fn prepare(src: &str, repl: bool) -> Result<PreparedSource<'_>, String> {
     if let Some(message) = lexical_diagnostic(src, repl).or_else(|| shell_command_syntax_diagnostic(src)) {
         return Err(message);
     }
-    Ok(rewrite_toplevel(src))
+    Ok(rewrite(src))
 }
 
 fn lexical_diagnostic(src: &str, repl: bool) -> Option<String> {
@@ -149,13 +148,17 @@ fn strict_syntax_diagnostic<'a>(
 mod tests {
     use super::*;
 
+    fn rewrite_toplevel(source: &str) -> std::borrow::Cow<'_, str> {
+        rewrite(source).code
+    }
+
     #[test]
     fn maps_generated_columns_after_a_rewrite() {
         let source = "const emoji = '🦊'; value.missing()";
-        let generated = rewrite_toplevel(source);
-        let column = generated[..generated.find("missing").unwrap()].encode_utf16().count();
+        let prepared = rewrite(source);
+        let column = prepared.code[..prepared.code.find("missing").unwrap()].encode_utf16().count();
         let original = source[..source.find("missing").unwrap()].encode_utf16().count();
-        assert_eq!(original_column(source, 0..source.len(), column), original);
+        assert_eq!(prepared.map.original_column(source, 0..source.len(), column), original);
     }
 
     #[test]
