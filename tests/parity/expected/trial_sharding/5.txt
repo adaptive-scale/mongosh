@@ -1,0 +1,6 @@
+enableSharding MongoServerError 59 no such command: 'enableSharding'. Are you connected to mongos?
+shardCollection MongoServerError 59 no such command: 'shardCollection'. Are you connected to mongos?
+Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.
+addShardTag MongoServerError 59 no such command: 'addShardToZone'. This method aliases to addShardToZone which exists only for server versions > 3.4.
+removeShardTag MongoServerError 59 no such command: 'removeShardFromZone'. This method aliases to removeShardFromZone which exists only for server versions > 3.4.
+[exit 0]

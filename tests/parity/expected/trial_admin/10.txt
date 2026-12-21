@@ -1,0 +1,2 @@
+number Number
+[exit 0]

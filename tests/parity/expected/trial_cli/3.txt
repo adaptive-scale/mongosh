@@ -1,0 +1,3 @@
+[stderr]
+MongoshRuntimeError: Cannot use --json without --eval or with --shell or with extra files
+[exit 1]

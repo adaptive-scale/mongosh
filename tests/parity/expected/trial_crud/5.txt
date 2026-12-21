@@ -1,0 +1,5 @@
+null inserted
+"str" inserted
+count 2
+keys [ '', '0,1,2' ]
+[exit 0]

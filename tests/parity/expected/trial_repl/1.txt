@@ -1,0 +1,9 @@
+rs0 [direct: primary] test> 42
+rs0 [direct: primary] test> 42
+rs0 [direct: primary] test> Uncaught <CR>Error: trial error
+rs0 [direct: primary] test> trial error
+rs0 [direct: primary] test> function
+rs0 [direct: primary] test> Cannot set option "historyLength": historyLength must be a positive integer
+rs0 [direct: primary] test> Setting "historyLength" has been changed
+rs0 [direct: primary] test> Setting "historyLength" has been reset to its default value
+rs0 [direct: primary] test> [exit 0]

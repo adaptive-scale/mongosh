@@ -1,0 +1,59 @@
+--nodb --quiet --json
+###
+--nodb --quiet --json --shell --eval "({a: NumberInt(1)})"
+###
+--nodb --quiet --json --file __FIX__/trial_print.js
+###
+--nodb --quiet -p test-password --eval 1
+###
+--nodb --quiet -u test-user -p test-password --eval 1
+###
+--nodb --quiet --apiDeprecationErrors --eval 1
+###
+--nodb --quiet --apiStrict --eval 1
+###
+--nodb --quiet --apiVersion 1 --apiDeprecationErrors --eval 1
+###
+--nodb --quiet --deepInspect=false --eval "({a:{b:{c:{d:{e:1}}}}})"
+###
+--nodb --quiet --browser=false --eval 1
+###
+--nodb --quiet --eval "exit(3)"
+###
+--nodb --quiet --eval "quit(2)"
+###
+--nodb --quiet __FIX__/trial_exit.js
+###
+--nodb --quiet --shell --eval "print('interactive', isInteractive())"
+###
+--nodb --quiet --eval "print('interactive', isInteractive())"
+###
+__CONN__ --quiet --json=relaxed --eval "({n:NumberInt(3),l:NumberLong('4'),d:ISODate('2020-01-01T00:00:00Z')})"
+###
+mongodb://127.0.0.1:__PORT__/?directConnection=true --quiet --file __FIX__/trial_replica_validation.js
+###
+--nodb --quiet --oidcFlows=auth-code --eval 1
+###
+--nodb --quiet --oidcRedirectUri=http://localhost:27097/redirect --eval 1
+###
+--nodb --quiet --oidcTrustedEndpoint --eval 1
+###
+--nodb --quiet --oidcIdTokenAsAccessToken --eval 1
+###
+--nodb --quiet --oidcDumpTokens=redacted --eval 1
+###
+--nodb --quiet --oidcNoNonce --eval 1
+###
+--nodb --quiet --kmsURL http://127.0.0.1:9/kms --eval 1
+###
+--nodb --quiet --keyVaultNamespace encryption.__keyVault --eval 1
+###
+--nodb --quiet --awsAccessKeyId test-access-key --eval 1
+###
+--nodb --quiet --awsSecretAccessKey test-secret-key --eval 1
+###
+--nodb --quiet --awsSessionToken test-session-token --eval 1
+###
+--nodb --quiet --sspiHostnameCanonicalization none --eval 1
+###
+--nodb --quiet --sspiRealmOverride EXAMPLE.COM --eval 1

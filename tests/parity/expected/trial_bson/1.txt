@@ -1,0 +1,4 @@
+fromInt8Array RangeError
+fromFloat32Array RangeError
+fromPackedBits RangeError
+[exit 0]

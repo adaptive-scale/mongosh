@@ -1,0 +1,3 @@
+Assertion failed: trial assertion
+Assertion failed
+[exit 0]

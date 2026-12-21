@@ -1,0 +1,6 @@
+find MongoInvalidArgumentError undefined
+findOne MongoInvalidArgumentError undefined
+deleteOne MongoServerError 14
+updateOne MongoInvalidArgumentError undefined
+countDocuments MongoServerError 15959
+[exit 0]

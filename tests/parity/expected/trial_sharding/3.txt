@@ -1,0 +1,3 @@
+getShardLocation MongoshRuntimeError COMMON-10004
+getShardDistribution MongoServerError 26
+[exit 0]

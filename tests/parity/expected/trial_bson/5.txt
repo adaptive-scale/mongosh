@@ -1,0 +1,3 @@
+fromString BSONError
+fromStringWithRounding 0.1234567890123456789012345678901234
+[exit 0]

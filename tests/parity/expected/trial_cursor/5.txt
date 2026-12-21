@@ -1,0 +1,3 @@
+MongoInvalidArgumentError undefined
+MongoInvalidArgumentError undefined
+[exit 0]

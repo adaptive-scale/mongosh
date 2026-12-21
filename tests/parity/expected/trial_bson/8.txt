@@ -1,0 +1,4 @@
+Latin-1 "6Q=="
+Unicode InvalidCharacterError
+invalid base64 InvalidCharacterError
+[exit 0]

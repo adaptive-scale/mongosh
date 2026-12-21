@@ -1,0 +1,5 @@
+replaceOne accepted
+{ _id: 1 }
+findOneAndReplace accepted
+{ _id: 1 }
+[exit 0]

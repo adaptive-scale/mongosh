@@ -1,0 +1,3 @@
+commitTransaction accepted
+abortTransaction MongoTransactionError undefined
+[exit 0]

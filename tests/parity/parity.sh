@@ -19,6 +19,9 @@
 #   parity.sh --record [case ...]   re-record expected/ from the real mongosh
 #   parity.sh --show case:N         print both outputs for one snippet
 #
+# Cases named mongos_* require a sharded deployment. Select them explicitly
+# and point PARITY_URI (and PARITY_CONTAINER when recording) at the router.
+#
 # Environment:
 #   MONGO_SH_BIN       mongo-sh binary              (default: target/debug/mongo-sh)
 #   PARITY_URI         server to test against       (default: mongodb://127.0.0.1:27717)
@@ -48,7 +51,9 @@ while [ $# -gt 0 ]; do
 done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
-    for f in "${DIR}"/cases/*.js; do cases+=("$(basename "$f" .js)"); done
+    for f in "${DIR}"/cases/*.js; do
+        [[ "$f" == */mongos_* ]] || cases+=("$(basename "$f" .js)")
+    done
     for f in "${DIR}"/cases/*.repl; do [ -e "$f" ] && cases+=("$(basename "$f" .repl)"); done
     for f in "${DIR}"/cases/*.cli; do [ -e "$f" ] && cases+=("$(basename "$f" .cli)"); done
 fi

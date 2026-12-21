@@ -40,14 +40,24 @@ trap cleanup EXIT
 
 echo -e "${YELLOW}Generating certificates...${NC}"
 cp "${SCRIPT_DIR}/gen-pki.sh" "${PKI}/"
+# OpenSSL writes certificate copies here from inside the generator container.
+# The host runner owns the directory so it can remove those copies on exit.
+mkdir -m 777 "${PKI}/newcerts" || exit 1
 docker run --rm --entrypoint bash -v "${PKI}:/pki" "${IMAGE}" /pki/gen-pki.sh /pki || exit 1
+
+# mongod runs as a different user inside the container. Mount just the files
+# it needs in a readable directory under the private PKI directory.
+SERVER_PKI="${PKI}/server"
+mkdir -m 755 "${SERVER_PKI}" || exit 1
+cp "${PKI}"/{ca,server,wrongname,revoked}.pem "${SERVER_PKI}/" || exit 1
+chmod 644 "${SERVER_PKI}/"*.pem || exit 1
 
 # start <offset> <name> <mongod TLS options...>
 start() {
     local port=$((BASE + $1)) name="${PREFIX}-$2"
     shift 2
     docker rm -f "${name}" > /dev/null 2>&1
-    docker run -d --name "${name}" -p "127.0.0.1:${port}:27017" -v "${PKI}:/pki:ro" "${IMAGE}" \
+    docker run -d --name "${name}" -p "127.0.0.1:${port}:27017" -v "${SERVER_PKI}:/pki:ro" "${IMAGE}" \
         mongod --bind_ip_all --tlsMode requireTLS --tlsCAFile /pki/ca.pem "$@" > /dev/null || exit 1
     containers+=("${name}")
 }
@@ -76,6 +86,7 @@ done
 
 passed=0
 failed=0
+known=0
 
 # ok <description> <args...>: the shell connects and pings.
 ok() {
@@ -125,6 +136,25 @@ says() {
     fi
 }
 
+# mongosh attempts a plaintext connection when a CA file is supplied by itself.
+ca_file_without_tls() {
+    local description="$1" output status
+    shift
+    output=$("${MONGOSH}" "$@" --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
+    status=$?
+    if [ "${status}" -ne 0 ] && [[ "${output}" == *MongoServerSelectionError* ]]; then
+        passed=$((passed + 1))
+        echo -e "  ${GREEN}✓${NC} ${description}"
+    elif [ "${status}" -eq 0 ] && [ "$(printf '%s\n' "${output}" | tail -1)" = "1" ]; then
+        known=$((known + 1))
+        echo -e "  ${YELLOW}~${NC} ${description} (known difference: CA file enables TLS)"
+    else
+        failed=$((failed + 1))
+        echo -e "  ${RED}✗${NC} ${description} (exit ${status})"
+        echo "${output}" | head -5
+    fi
+}
+
 echo ""
 echo "Server certificate checks"
 ok "CA file" "${OPTIONAL}" "${CA[@]}"
@@ -134,6 +164,10 @@ ok "tlsInsecure in the connection string" "${OPTIONAL}?tls=true&tlsInsecure=true
 ok "--ssl spellings" "${OPTIONAL}" --ssl --sslCAFile "${PKI}/ca.pem"
 says "--ssl spellings warn" "WARNING: argument --ssl is deprecated and will be removed. Use --tls instead." \
     "$("${MONGOSH}" "${OPTIONAL}" --ssl --sslCAFile "${PKI}/ca.pem" --quiet --eval 1 2>&1)"
+ca_file_without_tls "--tlsCAFile without --tls" "${OPTIONAL}?serverSelectionTimeoutMS=2000" --tlsCAFile "${PKI}/ca.pem"
+ca_file_without_tls "--sslCAFile without --ssl" "${OPTIONAL}?serverSelectionTimeoutMS=2000" --sslCAFile "${PKI}/ca.pem"
+ca_file_without_tls "tlsCAFile without tls=true in the URI" \
+    "${OPTIONAL}?serverSelectionTimeoutMS=2000&tlsCAFile=$(printf %s "${PKI}/ca.pem" | sed 's|/|%2F|g')"
 
 echo ""
 echo "Host names"
@@ -161,6 +195,8 @@ fails "wrong key password" "bad decrypt" "${REQUIRED}" "${CA[@]}" --tlsCertifica
 fails "wrong traditional key password" "bad decrypt" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-aes.pem" --tlsCertificateKeyFilePassword wrong
 says "key password is redacted in the shown connection string" "tlsCertificateKeyFilePassword=<credentials>" \
     "$("${MONGOSH}" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-aes.pem" --tlsCertificateKeyFilePassword secret --quiet --eval 'db.getMongo()' 2>&1 < /dev/null)"
+says "key password supplied in the URI is redacted" "tlsCertificateKeyFilePassword=<credentials>" \
+    "$("${MONGOSH}" "${REQUIRED}?tlsCertificateKeyFilePassword=secret" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-enc-aes.pem" --quiet --eval 'db.getMongo()' 2>&1 < /dev/null)"
 says "the key password needs to be given" "is encrypted: give its password" \
     "$("${MONGOSH}" "${REQUIRED}" "${CA[@]}" --nodb --quiet --eval "new Mongo('${REQUIRED}?tls=true&tlsCAFile=$(printf %s "${PKI}/ca.pem" | sed 's|/|%2F|g')&tlsCertificateKeyFile=$(printf %s "${PKI}/client-enc-aes.pem" | sed 's|/|%2F|g')')" 2>&1 < /dev/null)"
 fails "missing key file" "ENOENT: no such file or directory, open '/nonexistent.pem'" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile /nonexistent.pem
@@ -207,9 +243,9 @@ esac
 fails "selector without subject or thumbprint" "tlsCertificateSelector" "${OPTIONAL}" "${CA[@]}" --tlsCertificateSelector foo
 
 echo ""
-total=$((passed + failed))
+total=$((passed + failed + known))
 if [ "${failed}" -eq 0 ]; then
-    echo -e "${GREEN}All ${total} TLS tests passed.${NC}"
+    echo -e "${GREEN}${passed} of ${total} TLS tests passed.${NC} ${known} known differences."
 else
     echo -e "${RED}${failed} of ${total} TLS tests failed.${NC}"
     exit 1

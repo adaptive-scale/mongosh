@@ -77,6 +77,19 @@ output=$(run_eval "
 ")
 assert_equals "$output" "true|explain-one|true|10,20,30|1" "explain returns plans without running either update"
 
+output=$(run_eval "
+    const coll = ${COLL};
+    const before = coll.findOne({name: 'Alice'});
+    try {
+        coll.replaceOne({_id: before._id}, {name: 'Replacement'}, {explain: true});
+    } catch (error) {
+        if (error.name !== 'MongoInvalidArgumentError') throw error;
+    }
+    const after = coll.findOne({_id: before._id});
+    [after.name, after.score].join('|');
+")
+assert_equals "$output" "Alice|11" "replaceOne explain leaves the original document intact"
+
 teardown_test_db
 
 print_summary

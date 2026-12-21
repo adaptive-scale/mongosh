@@ -1,0 +1,4 @@
+all 0
+database 0
+collection 0
+[exit 0]

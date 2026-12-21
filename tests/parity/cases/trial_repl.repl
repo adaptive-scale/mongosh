@@ -1,0 +1,8 @@
+21 * 2
+_
+throw new Error("trial error")
+_error.message
+typeof history
+config.set("historyLength", -1)
+config.set("historyLength", 1000001)
+config.reset("historyLength")

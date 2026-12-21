@@ -1,0 +1,3 @@
+majority true 100
+majority true 100
+[exit 0]

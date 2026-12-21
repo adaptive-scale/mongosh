@@ -1,0 +1,5 @@
+deleteMany ordered true remove undefined upsert undefined
+findOneAndDelete ordered undefined remove true upsert false
+findOneAndUpdate ordered undefined remove false upsert false
+{ _id: 1, hits: 0 }
+[exit 0]

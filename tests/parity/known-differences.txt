@@ -1,4 +1,4 @@
-# Snippets where mongo-sh intentionally or unavoidably differs from mongosh.
+# Snippets with known differences between mongo-sh and mongosh.
 # Format: <case>:<snippet number>  <reason>
 #
 # The parity run reports these separately instead of failing on them, and
@@ -15,3 +15,87 @@ collection:42  Bulk.getOperations() after execute(): mongosh reports only the la
 cli:4        mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
 cli:5        the "stack" of an error reported with --json is the engine's own stack trace
 cli:33       the usage text printed after a bad option lists mongo-sh's own options
+
+# December 2026 compatibility trial on MongoDB 8.0.32.
+trial_bson:1   Binary vector factories accept plain arrays as empty vectors instead of throwing RangeError
+trial_bson:3   packed Binary vectors print the zero padding argument
+trial_bson:4   Long lacks fromBytesLE, fromBytesBE and fromStringStrict
+trial_bson:5   Decimal128.fromStringWithRounding rejects an inexact value instead of rounding it
+trial_bson:6   EJSON parses UUID representations as Binary rather than UUID
+trial_bson:7   EJSON strips unsupported RegExp flags instead of rejecting them
+trial_bson:8   btoa truncates non-Latin-1 input and atob accepts malformed base64
+trial_bson:10  EJSON rejects the out-of-range numeric ISODate instead of serializing its invalid timestamp
+trial_crud:1   updateMany forwards sort to the server instead of ignoring it
+trial_crud:2   countDocuments returns the real count with explain enabled
+trial_crud:3   bulkWrite and insertMany accept empty batches
+trial_crud:4   insertMany rejects a null element instead of treating it as an empty document
+trial_crud:5   insertOne rejects null and string documents instead of coercing them
+trial_crud:6   replaceOne and findOneAndReplace require an explicit replacement document
+trial_crud:7   findOneAndDelete validates returnDocument instead of ignoring it
+trial_crud:8   replaceOne supports explain without executing the replacement
+trial_crud:9   distinct ignores explain and returns the distinct values
+trial_crud:10  explained writes omit some default command fields
+trial_crud:12  malformed filters can reach the server instead of failing client-side
+trial_cursor:1  next() after close() throws instead of yielding a buffered document
+trial_cursor:2  next() after breaking out of for-of yields the next document without skipping it
+trial_cursor:3  aggregate(null) fails on iteration at the server instead of at cursor construction
+trial_cursor:4  invalid hint and collation options reach the server instead of being ignored
+trial_cursor:5  cursor readPref accepts object/tag arguments rejected by mongosh
+trial_sessions:1   Session.bulkWrite is missing
+trial_sessions:3   withTransaction returns a promise for an async callback
+trial_sessions:4   setting the connection read preference does not expire its sessions
+trial_sessions:5   getOptions echoes defaultTransactionOptions
+trial_sessions:6   advanceOperationTime and advanceClusterTime silently accept wrong argument types
+trial_sessions:7   committing a transaction twice throws
+trial_sessions:8   a transaction commit write concern failure is wrapped as MongoRuntimeError
+trial_sessions:9   tryNext returns null after invalidate instead of throwing
+trial_sessions:11  change stream cursor modifiers report different errors or accept batchSize
+trial_admin:1   db.isMaster and rs.isMaster omit isWritablePrimary
+trial_admin:2   currentOp forwards the legacy truncate option to the server
+trial_admin:3   getLastError returns an error string and getLastErrorObj flattens the error response
+trial_admin:4   setWriteConcern replaces existing options instead of merging them
+trial_admin:5   getReadConcern returns null after clearing instead of undefined
+trial_admin:6   auth and createUser report different missing-password, mechanism and external-password errors
+trial_admin:7   SCRAM mechanism mismatch surfaces AuthenticationFailed instead of MechanismUnavailable
+trial_admin:8   repeated logout succeeds instead of reporting Unauthorized
+trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
+trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
+trial_admin:11  reconfigForPSASet fails to validate the member index type
+trial_sharding:1  mongos warning repeats for each command on a replica set
+trial_sharding:2  metadata consistency database and collection overloads send a malformed command
+trial_sharding:3  getShardLocation can report the database primary for a missing namespace
+trial_sharding:4  getShardedDataDistribution defers the server error until cursor iteration
+trial_sharding:5  sharding errors lack the mongos suffix and zone-alias errors are rewrapped
+trial_sharding:6  listShards and reconfigForPSASet advertise different arities
+trial_cli:1   accepts --json without --eval
+trial_cli:2   accepts --json together with --shell
+trial_cli:3   accepts --json together with --file
+trial_cli:4   accepts a password without a username under --nodb
+trial_cli:5   accepts credentials under --nodb
+trial_cli:6   accepts --apiDeprecationErrors without --apiVersion
+trial_cli:7   accepts --apiStrict without --apiVersion
+trial_cli:10  --browser is unimplemented
+trial_cli:17  malformed stepDown and freeze arguments reach the server
+trial_cli:18  --oidcFlows is unimplemented
+trial_cli:19  --oidcRedirectUri is unimplemented
+trial_cli:20  --oidcTrustedEndpoint is unimplemented
+trial_cli:21  --oidcIdTokenAsAccessToken is unimplemented
+trial_cli:22  --oidcDumpTokens is unimplemented
+trial_cli:23  --oidcNoNonce is unimplemented
+trial_cli:24  --kmsURL is unimplemented
+trial_cli:25  --keyVaultNamespace is unimplemented
+trial_cli:26  --awsAccessKeyId is unimplemented
+trial_cli:27  --awsSecretAccessKey is unimplemented
+trial_cli:28  --awsSessionToken is unimplemented
+trial_cli:29  --sspiHostnameCanonicalization is unimplemented
+trial_cli:30  --sspiRealmOverride is unimplemented
+trial_repl:1  REPL lacks _, _error and history(), and validates historyLength differently
+trial_config:1  inspectDepth does not preserve zero, NaN or undefined settings
+trial_inspect:1  console.table prints ordinary inspected objects instead of a table
+trial_inspect:2  console.assert omits the colon before the failure message
+trial_inspect:3  console.countReset returns a boolean instead of undefined
+trial_inspect:4  console.time returns an object instead of undefined
+trial_inspect:5  timer handles are numbers without ref and unref methods
+mongos_trial:2  metadata consistency database and collection overloads fail on mongos
+mongos_trial:3  sh.status omits automerge and sharded data distribution
+mongos_trial:4  getShardDistribution returns a plain object instead of a printable CommandResult

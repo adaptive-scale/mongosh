@@ -1,0 +1,4 @@
+bulkWrite MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
+insertMany MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty
+count 0
+[exit 0]

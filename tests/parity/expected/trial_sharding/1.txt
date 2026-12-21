@@ -1,0 +1,5 @@
+Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.
+status MongoshInvalidInputError SHAPI-10003
+listShards MongoServerError 59
+balancer accepted
+[exit 0]

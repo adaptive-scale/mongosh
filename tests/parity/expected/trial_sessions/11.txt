@@ -1,0 +1,4 @@
+maxTimeMS MongoshUnimplementedError  Cannot call maxTimeMS on a change stream cursor
+batchSize MongoshUnimplementedError  Cannot call batchSize on a change stream cursor
+toArray MongoshUnimplementedError  Cannot call toArray on a change stream cursor
+[exit 0]

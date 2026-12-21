@@ -1,0 +1,3 @@
+listShards arity 1
+reconfigForPSASet arity 2
+[exit 0]

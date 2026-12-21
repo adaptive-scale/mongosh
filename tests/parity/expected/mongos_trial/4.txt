@@ -1,0 +1,5 @@
+all ids [ -2, -1, 1 ]
+result type CommandResult
+source 2 1 60B
+destination 1 1 31B
+[exit 0]

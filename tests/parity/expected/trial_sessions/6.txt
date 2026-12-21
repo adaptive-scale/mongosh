@@ -1,0 +1,4 @@
+operation time 10 20
+advanceOperationTime TypeError undefined
+advanceClusterTime MongoInvalidArgumentError undefined
+[exit 0]

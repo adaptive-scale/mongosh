@@ -1,0 +1,4 @@
+getPrevError TypeError db[method] is not a function
+resetError TypeError db[method] is not a function
+eval TypeError db[method] is not a function
+[exit 0]

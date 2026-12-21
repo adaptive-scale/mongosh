@@ -1,0 +1,4 @@
+before drop null
+events [ 'drop', 'invalidate' ]
+after invalidate MongoshRuntimeError
+[exit 0]

@@ -1,0 +1,4 @@
+missing password MongoshInvalidInputError COMMON-10001 [COMMON-10001] auth expects user document with at least 'user' and 'pwd' or 'mechanism' fields
+bad mechanism MongoParseError  authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got BOGUS
+external password MongoshInvalidInputError COMMON-10001 [COMMON-10001] Cannot set password for users on the $external database
+[exit 0]

@@ -1,0 +1,6 @@
+no arguments MongoServerError 59 no such command: 'checkMetadataConsistency'
+database MongoServerError 59 no such command: 'checkMetadataConsistency'
+collection MongoServerError 59 no such command: 'checkMetadataConsistency'
+database method MongoServerError 59 no such command: 'checkMetadataConsistency'
+collection method MongoServerError 59 no such command: 'checkMetadataConsistency'
+[exit 0]

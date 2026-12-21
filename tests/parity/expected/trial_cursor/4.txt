@@ -1,0 +1,4 @@
+maxTimeMS MongoInvalidArgumentError undefined
+hint 1
+collation 1
+[exit 0]

@@ -1,0 +1,6 @@
+before write null
+event update 1
+before { _id: 1, n: 1, remove: true }
+after { _id: 1, n: 2 }
+updated { n: 2 } removed [ 'remove' ]
+[exit 0]
