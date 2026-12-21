@@ -55,8 +55,6 @@ trial_limits:2  depth validation of mixed arrays and objects throws BSONError lo
 trial_uri:11  compressor support and fallback differ between the drivers
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument
-terminal:4  password prompt suppresses echo without displaying asterisks
-terminal:14  resizing the terminal does not redraw the prompt
 
 # Waves 2 and 3
 wave_inspect:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result

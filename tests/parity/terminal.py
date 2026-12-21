@@ -129,10 +129,11 @@ def password(terminal):
             raise RuntimeError("password prompt did not disable terminal echo")
         time.sleep(0.01)
     terminal.send(b"test\n")
-    output = terminal.expect(rb"(?:^|[\r\n])\**true[\r\n]")
+    output = terminal.expect(rb"(?:^|[\r\n])\**true[\r\n]+[ ]*> ")
     if b"test" in output:
         raise RuntimeError("password input was echoed in clear text")
-    return b"****" in output
+    terminal.send(b"print(42)\n")
+    return b"****" in output and terminal.read(rb"[\r\n]42[\r\n]")[1]
 
 
 def line_by_line(terminal):
@@ -214,9 +215,13 @@ def completion_pager(terminal):
 def resize_prompt(terminal):
     fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 40, 0, 0))
     _, redrawn = terminal.read(PROMPT, seconds=2)
-    terminal.send(b"print(44)\n")
+    terminal.send(b"print(4")
+    terminal.expect(rb"print\(4")
+    fcntl.ioctl(terminal.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 60, 0, 0))
+    _, input_redrawn = terminal.read(rb"(?:^|[\r\n]) *> print\(4", seconds=2)
+    terminal.send(b"4)\n")
     terminal.expect(rb"[\r\n]44[\r\n]+[ ]*> ")
-    return redrawn
+    return redrawn and input_redrawn
 
 
 def error_headline(binary, home):

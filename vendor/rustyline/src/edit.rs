@@ -102,17 +102,11 @@ impl<'out, 'prompt, H: Helper, P: Prompt + ?Sized> State<'out, 'prompt, H, P> {
                     }
                     Signal::Resize => {
                         debug!(target: "rustyline", "SIGWINCH");
-                        let old_cols = self.out.get_columns();
                         self.out.update_size();
-                        let new_cols = self.out.get_columns();
-                        if new_cols != old_cols
-                            && (self.layout.end.row > 0 || self.layout.end.col >= new_cols)
-                        {
-                            self.prompt_size = self
-                                .out
-                                .calculate_position(self.prompt.raw(), Position::default());
-                            self.refresh_line()?;
-                        }
+                        self.prompt_size = self
+                            .out
+                            .calculate_position(self.prompt.raw(), Position::default());
+                        self.refresh_line()?;
                         continue;
                     }
                 }

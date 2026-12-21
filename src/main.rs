@@ -167,7 +167,7 @@ fn run(cli: cli::Cli) -> i32 {
         }
         let can_prompt = built.username.as_ref().is_some_and(|username| !username.is_empty());
         if cli.password_prompt && can_prompt || built.needs_password() {
-            match rpassword::prompt_password("Enter password: ") {
+            match native::read_password("Enter password: ") {
                 Ok(password) => built.password = Some(password),
                 Err(err) => {
                     eprintln!("Error: could not read password: {err}");

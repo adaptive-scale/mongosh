@@ -813,17 +813,16 @@ impl PosixRawReader {
 impl RawReader for PosixRawReader {
     type Buffer = PosixBuffer;
 
-    #[cfg(not(feature = "signal-hook"))]
     fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
-        match self.pipe_reader {
-            Some(_) => self.select(None, single_esc_abort),
-            None => self.next_key(single_esc_abort).map(Event::KeyPress),
+        if self.tty_in.buffer().is_empty()
+            && (self.pipe_reader.is_some() || self.tty_in.get_ref().sig_fd().is_some())
+        {
+            // A signal can wake another thread instead of interrupting the
+            // tty read. Watch the signal pipe along with the terminal.
+            self.select(None, single_esc_abort)
+        } else {
+            self.next_key(single_esc_abort).map(Event::KeyPress)
         }
-    }
-
-    #[cfg(feature = "signal-hook")]
-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
-        self.select(None, single_esc_abort)
     }
 
     fn next_key(&mut self, single_esc_abort: bool) -> Result<KeyEvent> {

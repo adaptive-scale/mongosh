@@ -75,8 +75,13 @@ pub fn chdir(ctx: &Ctx<'_>, path: &str) -> JsResult<()> {
 }
 
 pub fn password_prompt(ctx: &Ctx<'_>, prompt: Option<&str>) -> JsResult<String> {
-    rpassword::prompt_password(prompt.unwrap_or("Enter password: "))
+    read_password(prompt.unwrap_or("Enter password: "))
         .map_err(|err| Exception::throw_message(ctx, &format!("could not read password: {err}")))
+}
+
+pub fn read_password(prompt: &str) -> std::io::Result<String> {
+    let config = rpassword::ConfigBuilder::new().password_feedback_mask('*').build();
+    rpassword::prompt_password_with_config(prompt, config)
 }
 
 pub fn exit_process(code: i32) -> ! {
