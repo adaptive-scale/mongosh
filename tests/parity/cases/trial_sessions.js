@@ -109,20 +109,28 @@ session.endSession();
 const c = db.getSiblingDB("__DB__").c;
 c.insertOne({_id: 1});
 const stream = c.watch([], {maxAwaitTimeMS: 100});
-print("before drop", stream.tryNext());
-c.drop();
-const types = [];
-for (let i = 0; i < 30 && types.length < 2; i++) {
-  const event = stream.tryNext();
-  if (event) types.push(event.operationType);
-}
-print("events", types);
 try {
-  print("after invalidate", stream.tryNext());
-} catch (error) {
-  print("after invalidate", error.name);
+  print("before drop", stream.tryNext(), stream.isClosed());
+  c.drop();
+  const events = [];
+  for (let i = 0; i < 30 && events.length < 2; i++) {
+    const event = stream.tryNext();
+    if (event) {
+      events.push(event);
+      print("event", event.operationType, stream.isClosed());
+    }
+  }
+  print("invalidate token preserved", EJSON.stringify(stream.getResumeToken()) === EJSON.stringify(events[1]?._id));
+  for (let i = 0; i < 2; i++) {
+    try {
+      print("after invalidate", stream.tryNext());
+    } catch (error) {
+      print("after invalidate", error.name, error.message);
+    }
+  }
+} finally {
+  stream.close();
 }
-stream.close();
 ###
 const d = db.getSiblingDB("__DB__");
 d.createCollection("c", {changeStreamPreAndPostImages: {enabled: true}});

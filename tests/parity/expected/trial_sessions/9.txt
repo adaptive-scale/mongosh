@@ -1,4 +1,7 @@
-before drop null
-events [ 'drop', 'invalidate' ]
-after invalidate MongoshRuntimeError
+before drop null false
+event drop false
+event invalidate true
+invalidate token preserved true
+after invalidate MongoshRuntimeError Cannot call tryNext on closed cursor
+after invalidate MongoshRuntimeError Cannot call tryNext on closed cursor
 [exit 0]

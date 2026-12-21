@@ -40,7 +40,6 @@ trial_sessions:5   getOptions echoes defaultTransactionOptions
 trial_sessions:6   advanceOperationTime and advanceClusterTime silently accept wrong argument types
 trial_sessions:7   committing a transaction twice throws
 trial_sessions:8   a transaction commit write concern failure is wrapped as MongoRuntimeError
-trial_sessions:9   tryNext returns null after invalidate instead of throwing
 trial_sessions:11  change stream cursor modifiers report different errors or accept batchSize
 trial_admin:1   db.isMaster and rs.isMaster omit isWritablePrimary
 trial_admin:2   currentOp forwards the legacy truncate option to the server

@@ -144,12 +144,18 @@ fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    call::<()>(&cursor, "_assertOpen", ("tryNext",))?;
+    if is_closed(This(cursor.clone()))? {
+        return Err(thrown(cursor.ctx(), "MongoshRuntimeError", "Cannot call tryNext on closed cursor"));
+    }
     super::try_next(This(cursor))
 }
 
 fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
-    super::cursor_state(cursor, "closed")
+    let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? else { return Ok(false) };
+    // The server can close its cursor in the batch that carries invalidate.
+    // Keep that batch readable until the caller consumes its final event.
+    Ok(batch.get::<_, bool>("killed")?
+        || batch.get::<_, bool>("closed")? && call::<usize>(&batch, "buffered", ())? == 0)
 }
 
 fn close(This(cursor): This<Object<'_>>) -> Result<()> {
