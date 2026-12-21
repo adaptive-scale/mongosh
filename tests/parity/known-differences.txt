@@ -30,8 +30,6 @@ trial_crud:8   replaceOne supports explain without executing the replacement
 trial_crud:9   distinct ignores explain and returns the distinct values
 trial_crud:10  explained writes omit some default command fields
 trial_crud:12  malformed filters can reach the server instead of failing client-side
-trial_cursor:1  next() after close() throws instead of yielding a buffered document
-trial_cursor:2  next() after breaking out of for-of yields the next document without skipping it
 trial_cursor:3  aggregate(null) fails on iteration at the server instead of at cursor construction
 trial_cursor:4  invalid hint and collation options reach the server instead of being ignored
 trial_cursor:5  cursor readPref accepts object/tag arguments rejected by mongosh

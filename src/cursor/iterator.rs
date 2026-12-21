@@ -22,6 +22,18 @@ fn next(This(iterator): This<Object<'_>>) -> Result<Object<'_>> {
         return result(ctx, Value::new_undefined(ctx.clone()), true);
     }
     let cursor: Object = iterator.get("cursor")?;
+    let delegated = match iterator.get::<_, Option<bool>>("delegated")? {
+        Some(delegated) => delegated,
+        None => {
+            let delegated = cursor.get::<_, Value>("_transform")?.is_null();
+            iterator.set("delegated", delegated)?;
+            delegated
+        }
+    };
+    if delegated && call::<bool>(&cursor, "_killed", ())? {
+        iterator.set("finished", true)?;
+        return result(ctx, Value::new_undefined(ctx.clone()), true);
+    }
     let next = (|| loop {
         let doc: Value = call(&cursor, "tryNext", ())?;
         if !doc.is_null() {
@@ -39,8 +51,25 @@ fn next(This(iterator): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn return_<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let ctx = iterator.ctx();
+    if !iterator.get::<_, Coerced<bool>>("finished")?.0 {
+        if let Some(delegated) = iterator.get::<_, Option<bool>>("delegated")? {
+            // mongosh's synchronous for-of adapter advances the underlying
+            // iterator after the loop body, even when the body breaks.
+            if iterator.get::<_, bool>("prefetchOnReturn")? {
+                next(This(iterator.clone()))?;
+            }
+            if delegated {
+                let cursor: Object = iterator.get("cursor")?;
+                let batch: Object = call(&cursor, "_cursor", ())?;
+                if !batch.get::<_, Coerced<bool>>("closed")?.0 {
+                    call::<()>(&batch, "close", ())?;
+                }
+            }
+        }
+    }
     iterator.set("finished", true)?;
-    result(iterator.ctx(), argument(iterator.ctx(), &args, 0), true)
+    result(ctx, argument(ctx, &args, 0), true)
 }
 
 fn throw<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -70,6 +99,8 @@ fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool) -> Result<
     let iterator = Object::new(ctx.clone())?;
     iterator.prop("cursor", Property::from(cursor))?;
     iterator.prop("finished", Property::from(false).writable())?;
+    iterator.prop("delegated", Property::from(Value::new_undefined(ctx.clone())).writable())?;
+    iterator.prop("prefetchOnReturn", Property::from(!asynchronous))?;
     macro_rules! def {
         ($name:literal, $func:expr) => {
             iterator.prop(

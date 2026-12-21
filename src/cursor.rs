@@ -440,7 +440,12 @@ fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
     let ctx = cursor.ctx();
     let out = Array::new(ctx.clone())?;
-    if !call::<bool>(&cursor, "_killed", ())? {
+    if call::<bool>(&cursor, "_killed", ())? {
+        if !cursor.get::<_, Value>("_transform")?.is_null() {
+            // Mapped cursors use the shell iterator, which reads via tryNext.
+            call::<()>(&cursor, "_assertNotKilled", ())?;
+        }
+    } else {
         let batch: Object = call(&cursor, "_cursor", ())?;
         loop {
             let doc: Value = call(&batch, "next", ())?;

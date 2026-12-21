@@ -152,6 +152,14 @@ fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
     super::cursor_state(cursor, "closed")
 }
 
+fn close(This(cursor): This<Object<'_>>) -> Result<()> {
+    let batch: Object = call(&cursor, "_cursor", ())?;
+    // Explicitly closed change streams cannot be read, even with no live
+    // server cursor.
+    batch.set("killed", true)?;
+    call(&batch, "close", ())
+}
+
 fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
         batch.get("resumeToken")
@@ -178,6 +186,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             Err(thrown(&ctx, "MongoshInvalidInputError", "Cannot call maxTimeMS on a change stream cursor"))
         };
         "hasNext"(0) => has_next;
+        "close"(0) => close;
         "next"(0) => next;
         "tryNext"(0) => try_next;
         "isClosed"(0) => is_closed;

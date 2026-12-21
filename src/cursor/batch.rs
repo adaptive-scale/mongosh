@@ -182,7 +182,11 @@ fn has_next(This(batch): This<Object<'_>>) -> Result<bool> {
 
 fn close(This(batch): This<Object<'_>>) -> Result<()> {
     batch.set("started", true)?;
-    batch.set("killed", true)?;
+    // A final batch can still contain unread documents even though the
+    // server cursor is gone. Only killing a live cursor blocks those reads.
+    if !batch.get::<_, Coerced<bool>>("closed")?.0 && !zero_id(batch.ctx(), batch.get("id")?)? {
+        batch.set("killed", true)?;
+    }
     call(&batch, "finish", ())
 }
 
