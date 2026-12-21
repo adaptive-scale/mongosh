@@ -14,7 +14,7 @@ use mongodb::{
     },
     Client, ClientSession,
 };
-use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
+use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
 
 use crate::{convert::Conv, js::nullish};
 
@@ -490,8 +490,23 @@ pub(crate) fn run_command<'js>(
     let mut command = conv.to_document(command)?;
     // The driver adds the destination database to the wire command.
     command.remove("$db");
+    let insert = command.keys().next().is_some_and(|name| name == "insert");
+    let command =
+        bson::RawDocumentBuf::try_from(&command).map_err(|error| throw_driver_error(ctx, &conv, error.into()))?;
+    // Node's BSON serializer uses a 17 MiB command buffer.
+    const INSERT_BUFFER_SIZE: usize = 17 * 1024 * 1024;
+    if insert && command.as_bytes().len() > INSERT_BUFFER_SIZE {
+        let overflow_offset = INSERT_BUFFER_SIZE + std::mem::size_of::<i32>();
+        let message = format!(
+            "The value of \"offset\" is out of range. It must be >= 0 && <= {INSERT_BUFFER_SIZE}. Received {overflow_offset}"
+        );
+        let constructor: Constructor = ctx.globals().get("RangeError")?;
+        let error: Object = constructor.construct((message,))?;
+        error.set("code", "ERR_OUT_OF_RANGE")?;
+        return Err(ctx.throw(error.into_value()));
+    }
     let options = parse_command_opts(ctx, &conv, options.as_value())?;
-    let mut action = db.run_command(command);
+    let mut action = db.run_raw_command(command);
     if let Some(criteria) = options.criteria {
         action = action.selection_criteria(criteria);
     }

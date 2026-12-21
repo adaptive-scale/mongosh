@@ -1,12 +1,18 @@
 const d = db.getSiblingDB("__DB__");
 const c = d.c;
+d.setProfilingLevel(2);
 try {
-    c.insertOne({_id: 1, value: "x".repeat(17 * 1024 * 1024)});
-    print("inserted");
-} catch (error) {
-    print(error.name, error.code);
+    try {
+        c.insertOne({_id: 1, value: "x".repeat(17 * 1024 * 1024)}, {comment: "oversized"});
+        print("inserted");
+    } catch (error) {
+        print(error.name, error.code, error.message);
+    }
+    print("profiled inserts", d.system.profile.countDocuments({"command.insert": "c", "command.comment": "oversized"}));
+    print(c.countDocuments(), d.getCollectionNames().includes("c"));
+} finally {
+    void d.setProfilingLevel(0);
 }
-print(c.countDocuments(), d.getCollectionNames().includes("c"));
 ###
 const d = db.getSiblingDB("__DB__");
 for (const [label, operation] of [
