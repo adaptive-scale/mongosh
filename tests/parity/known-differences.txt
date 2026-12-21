@@ -68,7 +68,6 @@ wave_cli:4  accessing rs without a database throws during an equality comparison
 wave_repl_strict:1  the REPL preserves JavaScript strict runtime semantics, including undeclared assignment errors
 wave_server:2  deprecated methods expose fewer own error properties
 wave_server:3  DBQuery.Option exposes legacy bit flags
-wave_server:7  findOne includes singleBatch on the wire
 wave_connections:7  unauthorized write errors expose a different command field order
 
 # Wave 4 (mongosh 2.14.4, MongoDB 8.0.32)
@@ -88,16 +87,10 @@ wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
 wave56_surface:3  config argument validation and snippet availability differ
 wave56_surface:4  help is a named function with apply and has no nested title
-wave56_server:3  find ignores the explain option and returns a cursor
-wave56_server:4  explained legacy writes omit ordered from the command
-wave56_server:5  mixed bulk errors report different insertedIds for failed inserts
-wave56_server:10 find options omit maxAwaitTimeMS on getMore for a tailable cursor
-wave56_server:11 change-stream pipeline validation and objsLeftInBatch differ
 wave56_server:12 advanceOperationTime rejects a missing argument
 wave56_server:13 convertShardKeyToHashed returns undefined
 wave56_server:15 change streams preserve the BSON Long rather than demoting it to an Int32
 wave56_server:16 change-stream modifiers lack help
-wave56_server:17 cursor map rejects an invalid callback before iteration starts
 wave56_server:19 empty commands and invalid withTransaction callbacks use different error classes
 wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
@@ -113,7 +106,6 @@ wave_audit_runtime:6  fractional Long radix formatting and sign, string, or BigI
 wave_audit_runtime:7  UUID exposes extra static methods
 wave_audit_runtime:8  Decimal128 and Long report different diagnostics
 wave_audit_runtime:9  numeric ObjectId validity and legacy binary subtype coercion differ
-wave_audit_server:3   next returns null after a change stream invalidates instead of throwing
 wave_audit_cli:1      edit reports a different name and the sp namespace is absent
 wave_audit_cli:2      rs and sh accessors throw without a database
 failpoint/wave_audit:2  shutdown write returns 11600 and leaves one stale selection error instead of retrying successfully

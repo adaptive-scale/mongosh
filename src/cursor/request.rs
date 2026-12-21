@@ -16,7 +16,7 @@ use crate::{
 
 #[derive(Clone)]
 pub(super) enum Source<'js> {
-    Find(Value<'js>),
+    Find { read_preference: Value<'js>, explain: Option<Value<'js>> },
     Aggregate { write_stage: bool, read_preference: Option<Value<'js>> },
     Command(Value<'js>),
     ChangeStream(Value<'js>),
@@ -40,7 +40,11 @@ impl<'js> Trace<'js> for CursorCommand<'js> {
         self.owner.trace(tracer);
         self.database.trace(tracer);
         match &self.source {
-            Source::Find(value) | Source::Command(value) | Source::ChangeStream(value) => value.trace(tracer),
+            Source::Find { read_preference, explain } => {
+                read_preference.trace(tracer);
+                explain.trace(tracer);
+            }
+            Source::Command(value) | Source::ChangeStream(value) => value.trace(tracer),
             Source::Aggregate { read_preference, .. } => read_preference.trace(tracer),
         }
     }
@@ -61,14 +65,26 @@ impl<'js> CursorCommand<'js> {
         Ok(Self { owner: owner.clone(), database, source, session_id })
     }
 
+    pub(super) fn explain_batch(&self) -> Result<Option<Value<'js>>> {
+        let Source::Find { explain: Some(verbosity), .. } = &self.source else { return Ok(None) };
+        let ctx = self.owner.ctx();
+        let plan: Value = call(&self.owner, "explain", (verbosity.clone(),))?;
+        let docs = rquickjs::Array::new(ctx.clone())?;
+        docs.set(0, plan)?;
+        use crate::js::object;
+        Ok(Some(object!(ctx; "cursor" => object!(ctx; "id" => 0, "firstBatch" => docs)).into_value()))
+    }
+
     pub(super) fn prepare(self, mongo: &Object<'js>, name: Value<'js>) -> Result<command::Request<'js>> {
         let session = command::Session {
             id: self.session_id,
-            in_transaction: matches!(self.source, Source::Find(_) | Source::Aggregate { .. })
+            in_transaction: matches!(self.source, Source::Find { .. } | Source::Aggregate { .. })
                 && call(&self.database, "_inTransaction", ())?,
         };
         let (operation, document, read_preference) = match self.source {
-            Source::Find(preference) => (Operation::CursorRead, call(&self.owner, "_command", ())?, Some(preference)),
+            Source::Find { read_preference, .. } => {
+                (Operation::CursorRead, call(&self.owner, "_command", ())?, Some(read_preference))
+            }
             Source::Aggregate { write_stage, read_preference } => {
                 let operation = if write_stage { Operation::WriteAggregation } else { Operation::CursorRead };
                 (operation, call(&self.owner, "_command", ())?, read_preference)

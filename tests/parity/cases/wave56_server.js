@@ -64,6 +64,11 @@ for (const explain of [true, "executionStats"]) {
     const result = c.find({_id: 1}, {}, {explain});
     print(explain, "planner", !!result.queryPlanner, "returned", result.executionStats?.nReturned);
 }
+const one = c.findOne({_id: 1}, null, {explain: true});
+print("findOne plan", one.command.limit, one.executionStats.nReturned);
+const lazy = c.find({}, {}, {explain: false}).toArray();
+print("lazy explain", lazy.length, !!lazy[0].queryPlanner, !!lazy[0].executionStats);
+print("unchanged", c.find({}, {}, {explain: null}).toArray(), c.countDocuments());
 ###
 // Explainable legacy write helpers expose ordered in the echoed command and do not write.
 const c = db.getSiblingDB("__DB__").c;
@@ -71,6 +76,8 @@ c.insertOne({_id: 1, x: 0});
 const explainable = c.explain("executionStats");
 print("update", explainable.update({_id: 1}, {$set: {x: 1}}).command.ordered);
 print("remove", explainable.remove({_id: 1}).command.ordered);
+print("unordered update", explainable.update({_id: 1}, {$set: {x: 2}}, {ordered: false}).command.ordered);
+print("unordered remove", explainable.remove({_id: 1}, {ordered: false}).command.ordered);
 print("after", c.findOne());
 ###
 // A duplicate insert in a mixed bulk reports IDs as well as successful counts and state.
@@ -90,6 +97,17 @@ for (const ordered of [true, false]) {
             error.result.insertedCount, error.result.insertedIds);
     }
     print("state", c.find().sort({_id: 1}).toArray());
+}
+for (const ordered of [true, false]) {
+    const c = d.getCollection("inserts_" + ordered);
+    c.insertOne({_id: 1});
+    try {
+        c.bulkWrite([2, 1, 3].map(_id => ({insertOne: {document: {_id}}})), {ordered});
+    } catch (error) {
+        print("inserts only", ordered, error.writeErrors.map(item => item.index),
+            error.result.insertedCount, error.result.insertedIds);
+    }
+    print("ids", c.find().sort({_id: 1}).toArray().map(doc => doc._id));
 }
 ###
 // A duplicate in the second count-based batch keeps its original operation index.
@@ -153,6 +171,18 @@ try {
     print(error.name, error.code ?? null);
 } finally {
     void cursor.close();
+}
+d.control.insertMany([{_id: 1}, {_id: 2}]);
+for (const options of [{batchSize: 1, maxAwaitTimeMS: 100}, {batchSize: 1}]) {
+    const cursor = d.control.find({}, null, {...options, sort: {_id: 1}});
+    try {
+        print("ordinary first", cursor.tryNext()?._id);
+        print("ordinary next", cursor.tryNext()?._id);
+    } catch (error) {
+        print("ordinary error", error.name, error.code);
+    } finally {
+        void cursor.close();
+    }
 }
 ###
 // Test the watch pipeline and cursor API without blocking on the stream.
@@ -247,6 +277,10 @@ for (const [label, cursor] of [["find", c.find()], ["aggregate", c.aggregate([])
         void cursor.close();
     }
 }
+const empty = c.find({_id: -1}).map(false);
+print("empty mapped", empty.tryNext());
+const unchanged = c.find().map(null);
+print("null transform", unchanged.tryNext()?._id);
 ###
 // Aggregation skip is available as a cursor modifier independently of the $skip stage.
 const c = db.getSiblingDB("__DB__").c;

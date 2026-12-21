@@ -60,6 +60,7 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
             read_pref = normalize.call((read,))?;
         }
         await_ms = opts.get("maxAwaitTimeMS")?;
+        set_defined(&options, "explain", opts.get("explain")?)?;
         set_defined(&options, "signal", opts.get("signal")?)?;
     }
     cursor.set("_collection", collection)?;
@@ -153,9 +154,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     }
     let tailable: Value = opts.get("tailable")?;
     let await_data: Value = opts.get("awaitData")?;
-    if truthy(&tailable)? && truthy(&await_data)? {
-        set_defined(&options, "maxTimeMS", cursor.get("_maxAwaitTimeMS")?)?;
-    }
+    set_defined(&options, "maxTimeMS", cursor.get("_maxAwaitTimeMS")?)?;
     set_defined(&options, "comment", opts.get("comment")?)?;
     set_defined(&options, "signal", opts.get("signal")?)?;
     if truthy(&tailable)? {
@@ -164,7 +163,17 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     if truthy(&await_data)? {
         options.set("awaitData", await_data)?;
     }
-    open_batch(&cursor, database, options, super::request::Source::Find(read_preference))
+    // Falsy, non-null explain values stay lazy. The driver presents the
+    // resulting explain response as the cursor's only document.
+    let explain: Value = opts.get("explain")?;
+    let explain = if crate::js::nullish(&explain) {
+        None
+    } else if explain.is_number() {
+        Some(Value::new_bool(ctx.clone(), true))
+    } else {
+        Some(explain)
+    };
+    open_batch(&cursor, database, options, super::request::Source::Find { read_preference, explain })
 }
 
 fn set<'js>(This(cursor): This<Object<'js>>, key: String, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

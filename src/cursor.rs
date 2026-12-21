@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{FuncArg, IntoJsFunc, Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, callback_value, object, set_defined, truthy};
@@ -260,7 +260,11 @@ fn warn_if_blocking(This(cursor): This<Object<'_>>) -> Result<()> {
 
 fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx().clone();
-    if let Some(transform) = cursor.get::<_, Option<Function>>("_transform")? {
+    let transform: Value = cursor.get("_transform")?;
+    if !transform.is_null() {
+        let transform = transform
+            .into_function()
+            .ok_or_else(|| Exception::throw_type(&ctx, "this._transform is not a function"))?;
         let transformed = callback_value(transform.call((This(cursor), doc))?)?;
         if let Some(promise) = transformed.as_promise() {
             crate::scheduler::settle(&ctx, promise).map_err(|error| ctx.throw(error))
@@ -386,18 +390,23 @@ fn itcount(This(cursor): This<Object<'_>>) -> Result<usize> {
 }
 
 fn chained_transform<'js>(FuncArg(chain): FuncArg<Function<'js>>, doc: Value<'js>) -> Result<Value<'js>> {
-    let previous: Function = chain.get("previous")?;
-    let next: Function = chain.get("next")?;
-    let transformed: Value = previous.call((doc,))?;
-    next.call((transformed,))
+    let previous: Value = chain.get("previous")?;
+    let next: Value = chain.get("next")?;
+    let transformed = call_transform(&chain, previous, doc)?;
+    call_transform(&chain, next, transformed)
+}
+
+fn call_transform<'js>(chain: &Function<'js>, callback: Value<'js>, doc: Value<'js>) -> Result<Value<'js>> {
+    let callback =
+        callback.into_function().ok_or_else(|| Exception::throw_type(chain.ctx(), "transform is not a function"))?;
+    callback.call((doc,))
 }
 
 fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let Some(next) = argument(ctx, &args, 0).into_function() else {
-        return Err(thrown(ctx, "MongoshInvalidInputError", "Missing required argument at position 0 (Cursor.map)"));
-    };
-    if let Some(previous) = cursor.get::<_, Option<Function>>("_transform")? {
+    let next = argument(ctx, &args, 0);
+    let previous: Value = cursor.get("_transform")?;
+    if !previous.is_null() {
         let chain = Function::new(ctx.clone(), chained_transform)?;
         chain.prop("previous", Property::from(previous))?;
         chain.prop("next", Property::from(next))?;

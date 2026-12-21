@@ -136,6 +136,33 @@ pub(super) fn update_statement<'js>(
     Ok(command)
 }
 
+pub(super) fn update_command<'js>(
+    collection: &Object<'js>,
+    filter: Value<'js>,
+    update: Value<'js>,
+    options: Value<'js>,
+    multi: Value<'js>,
+    mode: CommandMode,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
+    let ordered = match mode {
+        CommandMode::Execute => true,
+        CommandMode::Explain => get::<Value>(&options, "ordered")?.as_bool() != Some(false),
+    };
+    let statement: Object = call(collection, "_updateStatement", (filter, update, options.clone(), multi))?;
+    let command_options = pick(ctx, options, &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?;
+    if !command_options.get::<_, Value>("maxTimeMS")?.is_number() {
+        command_options.remove("maxTimeMS")?;
+    }
+    assign(
+        ctx,
+        (
+            object!(ctx; "update" => name(collection)?, "updates" => array(ctx, [statement])?, "ordered" => ordered),
+            command_options,
+        ),
+    )
+}
+
 fn update<'js>(
     This(collection): This<Object<'js>>,
     filter: Value<'js>,
@@ -145,21 +172,10 @@ fn update<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     crate::convert::prepare_query(&filter)?;
-    let statement: Object = call(&collection, "_updateStatement", (filter, update, options.clone(), multi))?;
-    let command_options = pick(ctx, options.clone(), &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?;
-    if !command_options.get::<_, Value>("maxTimeMS")?.is_number() {
-        command_options.remove("maxTimeMS")?;
-    }
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "update" => name(&collection)?, "updates" => array(ctx, [statement])?, "ordered" => true),
-            command_options,
-        ),
-    )?;
     let explain: Value = get(&options, "explain")?;
-    if !crate::js::nullish(&explain) {
-        command.set("ordered", get::<Value>(&options, "ordered")?.as_bool() != Some(false))?;
+    let mode = if crate::js::nullish(&explain) { CommandMode::Execute } else { CommandMode::Explain };
+    let command = update_command(&collection, filter, update, options.clone(), multi, mode)?;
+    if mode == CommandMode::Explain {
         let show_plan = truthy(&explain)?;
         let verbosity = command_explain_verbosity(explain)?;
         let plan: Object = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
@@ -262,7 +278,7 @@ pub(super) fn delete_statement<'js>(filter: Value<'js>, options: Value<'js>, lim
     assign(&ctx, (statement, options))
 }
 
-fn delete_command<'js>(
+pub(super) fn delete_command<'js>(
     collection: &Object<'js>,
     filter: Value<'js>,
     options: Value<'js>,

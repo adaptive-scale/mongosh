@@ -108,11 +108,19 @@ impl<'js> Outcome<'js> {
 
     pub(super) fn finish(self, inserts: Vec<(usize, Value<'js>)>, concern: &Value<'js>) -> Result<Object<'js>> {
         let ctx = concern.ctx();
-        let first_error = self.failed.iter().copied().min().unwrap_or(usize::MAX);
+        let first_error = self.failed.iter().copied().min();
         for (position, (index, id)) in inserts.into_iter().enumerate() {
-            let written = if self.ordered { index < first_error } else { !self.failed.contains(&index) };
-            if written && self.attempted.contains(&index) {
-                self.counts.inserted_ids.set(if self.ordered { index as u32 } else { position as u32 }, id)?;
+            let key = if self.ordered { index } else { position };
+            // The Node driver slices ordered insert IDs using the first
+            // write error's original operation index. For unordered bulks it
+            // compares that index against the dense insert ID keys.
+            let include = match first_error {
+                Some(first) if self.ordered => position < first,
+                Some(_) => !self.failed.contains(&key),
+                None => self.attempted.contains(&index),
+            };
+            if include {
+                self.counts.inserted_ids.set(key as u32, id)?;
             }
         }
         let counts = self.counts.into_object()?;

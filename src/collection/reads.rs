@@ -18,14 +18,16 @@ fn make_find<'js>(
     query: Value<'js>,
     projection: Value<'js>,
     options: Value<'js>,
-) -> Result<Object<'js>> {
+) -> Result<(Object<'js>, Value<'js>)> {
     let ctx = collection.ctx();
     let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
     reject_operation_session(opts.as_value())?;
     if truthy(&projection)? {
         opts.set("projection", projection)?;
     }
-    construct(ctx, "Cursor", (mongo(collection)?, collection.clone(), query, opts))
+    let explain: Value = opts.get("explain")?;
+    let cursor = construct(ctx, "Cursor", (mongo(collection)?, collection.clone(), query, opts))?;
+    Ok((cursor, explain))
 }
 
 fn find<'js>(
@@ -33,10 +35,13 @@ fn find<'js>(
     query: Value<'js>,
     projection: Value<'js>,
     options: Value<'js>,
-) -> Result<Object<'js>> {
-    let cursor = make_find(&collection, query, projection, options)?;
+) -> Result<Value<'js>> {
+    let (cursor, explain) = make_find(&collection, query, projection, options)?;
+    if truthy(&explain)? {
+        return call(&cursor, "explain", (explain,));
+    }
     msh(collection.ctx()).set("currentCursor", cursor.clone())?;
-    Ok(cursor)
+    Ok(cursor.into_value())
 }
 
 fn find_one<'js>(
@@ -45,12 +50,14 @@ fn find_one<'js>(
     projection: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
-    let cursor = make_find(&collection, query, projection, options)?;
-    let options: Object = cursor.get("_options")?;
-    options.set("limit", 1)?;
-    options.set("singleBatch", true)?;
-    options.remove("batchSize")?;
-    call(&cursor, "next", ())
+    let (cursor, explain) = make_find(&collection, query, projection, options)?;
+    cursor.get::<_, Object>("_options")?.set("limit", 1)?;
+    if truthy(&explain)? {
+        return call(&cursor, "explain", (explain,));
+    }
+    let result = call(&cursor, "next", ())?;
+    call::<()>(&cursor, "close", ())?;
+    Ok(result)
 }
 
 pub(super) fn pipeline_options<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Value<'js>)> {

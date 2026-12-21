@@ -77,9 +77,9 @@ const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 1});
 d.setProfilingLevel(2);
 try {
-    print(d.c.findOne({_id: 1}, {}, {comment: "findOne wire"}));
+    print(d.c.findOne({_id: 1}, {}, {comment: "findOne wire", batchSize: 2}));
     const {command} = d.system.profile.findOne({"command.find": "c", "command.comment": "findOne wire"});
-    print("limit", command.limit, "singleBatch", String(command.singleBatch));
+    print("limit", command.limit, "batchSize", command.batchSize, "singleBatch", String(command.singleBatch));
 } finally {
     void d.setProfilingLevel(0);
 }

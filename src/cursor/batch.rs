@@ -139,23 +139,30 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
     let opened = (|| {
         let request: Class<CursorCommand> = batch.get("command")?;
         let request = request.try_borrow()?.clone();
+        if let Some(reply) = request.explain_batch()? {
+            return Ok((None, reply));
+        }
         let request = request.prepare(&mongo, batch.get("dbName")?)?;
-        native::cursor_open(request, driver_options(&batch.get("options")?)?)
+        let opened = native::cursor_open(request, driver_options(&batch.get("options")?)?)?;
+        Ok((Some(opened.handle), opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone()))))
     })();
     let opening = matches!(Lifecycle::get(&batch)?, Lifecycle::Opening);
     match opened {
-        Ok(opened) if opening => {
-            Lifecycle::Live(opened.handle).set(&batch)?;
-            let result: Result<()> =
-                call(&batch, "accept", (opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone())),));
+        Ok((handle, reply)) if opening => {
+            if let Some(handle) = handle {
+                Lifecycle::Live(handle).set(&batch)?;
+            }
+            let result: Result<()> = call(&batch, "accept", (reply,));
             if result.is_err() {
                 finish(This(batch))?;
             }
             result
         }
-        Ok(opened) => {
+        Ok((handle, _)) => {
             // A timer callback can close the cursor while it is opening.
-            native::cursor_close(opened.handle);
+            if let Some(handle) = handle {
+                native::cursor_close(handle);
+            }
             Ok(())
         }
         Err(error) => {

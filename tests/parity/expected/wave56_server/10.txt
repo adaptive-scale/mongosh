@@ -1,3 +1,7 @@
 first 1
 MongoServerError 2
+ordinary first 1
+ordinary error MongoServerError 2
+ordinary first 1
+ordinary next 2
 [exit 0]

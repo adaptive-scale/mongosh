@@ -7,8 +7,7 @@ use rquickjs::{
 };
 
 use super::{
-    argument, block_warning, call, describe_cursor, error_code, new_abstract, open_batch, set_defined, subclass,
-    thrown, truthy,
+    argument, block_warning, call, describe_cursor, error_code, new_abstract, open_batch, set_defined, subclass, thrown,
 };
 use crate::engine::msh;
 use crate::js::object;
@@ -47,11 +46,14 @@ pub(crate) fn open_watch<'js, A: IntoArgs<'js>>(
 
 fn new_change_stream<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let options = argument(&ctx, &args, 4);
+    let options = match argument(&ctx, &args, 4).into_object() {
+        Some(options) => options,
+        None => Object::new(ctx.clone())?,
+    };
     cursor.set("_database", argument(&ctx, &args, 1))?;
     cursor.set("_collectionName", argument(&ctx, &args, 2))?;
     cursor.set("_pipeline", argument(&ctx, &args, 3))?;
-    cursor.set("_options", if truthy(&options)? { options } else { Object::new(ctx.clone())?.into_value() })?;
+    cursor.set("_options", options)?;
     cursor.set("_description", argument(&ctx, &args, 5))?;
     Ok(cursor)
 }
@@ -108,13 +110,6 @@ fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(result)
 }
 
-fn assert_open(This(cursor): This<Object<'_>>, method: String) -> Result<()> {
-    if call::<bool>(&cursor, "_killed", ())? {
-        return Err(thrown(cursor.ctx(), "MongoshRuntimeError", format!("Cannot call {method} on closed cursor")));
-    }
-    Ok(())
-}
-
 fn printable(This(cursor): This<Object<'_>>) -> Result<String> {
     let description: Coerced<String> = cursor.get("_description")?;
     Ok(format!("ChangeStreamCursor on {}", description.0))
@@ -128,32 +123,22 @@ fn maybe_warn(cursor: &Object<'_>, what: &str) -> Result<()> {
 }
 
 fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
-    call::<()>(&cursor, "_assertOpen", ("hasNext",))?;
     maybe_warn(&cursor, "hasNext")?;
-    loop {
-        let batch: Object = call(&cursor, "_cursor", ())?;
-        call::<()>(&batch, "start", ())?;
-        match super::batch::read_step(&batch)? {
-            super::batch::Availability::Buffered => return Ok(true),
-            super::batch::Availability::End => return Ok(false),
-            super::batch::Availability::EmptyBatch => {}
-        }
-    }
+    let batch: Object = call(&cursor, "_cursor", ())?;
+    call(&batch, "hasNext", ())
 }
 
 fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    call::<()>(&cursor, "_assertOpen", ("next",))?;
     maybe_warn(&cursor, "next")?;
-    loop {
-        let doc = super::try_next(This(cursor.clone()))?;
-        if !doc.is_null() {
-            return Ok(doc);
-        }
-        let batch: Object = cursor.get("_batch")?;
-        if super::Lifecycle::get(&batch)?.closed() {
-            return Ok(doc);
-        }
+    let batch: Object = call(&cursor, "_cursor", ())?;
+    if super::Lifecycle::get(&batch)?.killed() {
+        return Err(thrown(cursor.ctx(), "MongoAPIError", "ChangeStream is closed"));
     }
+    let doc: Value = call(&batch, "next", ())?;
+    if doc.is_null() {
+        return Err(thrown(cursor.ctx(), "MongoRuntimeError", "ChangeStream is closed"));
+    }
+    call(&cursor, "_apply", (doc,))
 }
 
 fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
@@ -198,12 +183,14 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_open"(0) => open;
         "_tailable"(0) => || true;
         "_it"(0) => page;
-        "_assertOpen"(1) => assert_open;
         "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
             Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor", ""))
         };
         "maxTimeMS"(1) => |ctx: Ctx<'js>| -> Result<()> {
             Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call maxTimeMS on a change stream cursor", ""))
+        };
+        "objsLeftInBatch"(0) => |ctx: Ctx<'js>| -> Result<()> {
+            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call objsLeftInBatch on a change stream cursor", ""))
         };
         "hasNext"(0) => has_next;
         "close"(0) => close;

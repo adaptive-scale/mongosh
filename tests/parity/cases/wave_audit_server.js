@@ -41,6 +41,15 @@ try {
             print(method, error.name, error.code ?? null);
         }
     }
+    stream.disableBlockWarnings();
+    print("hasNext after invalidate", stream.hasNext());
+    void stream.close();
+    try {
+        print("explicit next", stream.next());
+    } catch (error) {
+        print("explicit next", error.name, error.message);
+    }
+    print("hasNext after close", stream.hasNext());
 } finally {
     void stream.close();
 }

@@ -94,12 +94,9 @@ fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Val
     )?;
     let options = writes::remove_options(options)?;
     let limit = i32::from(truthy(&get(&options, "justOne")?)?).into_js(ctx)?;
-    let statement = writes::delete_statement(or_object(ctx, query)?, options, limit)?;
-    call(
-        &explain,
-        "_explain",
-        (object!(ctx; "delete" => name(&owner(&explain)?)?, "deletes" => array(ctx, [statement])?),),
-    )
+    let command =
+        writes::delete_command(&owner(&explain)?, or_object(ctx, query)?, options, limit, CommandMode::Explain)?;
+    call(&explain, "_explain", (command,))
 }
 
 fn update<'js>(
@@ -116,9 +113,9 @@ fn update<'js>(
     )?;
     let options = or_object(ctx, options)?;
     let collection = owner(&explain)?;
-    let multi = truthy(&get(&options, "multi")?)?;
-    let statement: Object = call(&collection, "_updateStatement", (filter, update, options, multi))?;
-    call(&explain, "_explain", (object!(ctx; "update" => name(&collection)?, "updates" => array(ctx, [statement])?),))
+    let multi = truthy(&get(&options, "multi")?)?.into_js(ctx)?;
+    let command = writes::update_command(&collection, filter, update, options, multi, CommandMode::Explain)?;
+    call(&explain, "_explain", (command,))
 }
 
 fn map_reduce<'js>(
