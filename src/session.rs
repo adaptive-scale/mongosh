@@ -262,7 +262,14 @@ impl<'js> Transaction<'js> {
                 Ok(()) => return Ok(true),
                 Err(Error::Exception) => {
                     let error = ctx.catch();
-                    if Instant::now() < self.deadline {
+                    if Instant::now() < self.deadline
+                        && error
+                            .as_object()
+                            .map(|error| error.get::<_, Value>("code"))
+                            .transpose()?
+                            .and_then(|code| code.as_number())
+                            != Some(50.0)
+                    {
                         if has_label(&error, "UnknownTransactionCommitResult")? {
                             continue;
                         }

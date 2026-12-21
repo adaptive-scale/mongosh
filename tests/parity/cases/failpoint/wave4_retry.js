@@ -50,26 +50,53 @@ print(c.find().sort({_id: 1}).toArray());
 ###
 const admin = db.getSiblingDB("admin");
 const database = "__DB__".replace("/", "_");
-void db.getSiblingDB(database).createCollection("c");
+const d = db.getSiblingDB(database);
+void d.createCollection("c");
 const session = db.getMongo().startSession();
+const manual = db.getMongo().startSession();
 let callbacks = 0;
-admin.runCommand({
-    configureFailPoint: "failCommand", mode: {times: 1},
-    data: {failCommands: ["commitTransaction"], errorCode: 50, errorLabels: ["UnknownTransactionCommitResult"]},
-});
-try {
-    session.withTransaction(() => {
-        callbacks++;
-        session.getDatabase(database).c.insertOne({_id: 1});
-    });
-    print("committed");
-} catch (error) {
-    print(error.name, error.code, Array.from(error.errorLabels || []).sort());
-} finally {
-    void admin.runCommand({configureFailPoint: "failCommand", mode: "off"});
-    session.endSession();
+function failCommit() {
+    return admin.runCommand({
+        configureFailPoint: "failCommand", mode: {times: 1},
+        data: {failCommands: ["commitTransaction"], errorCode: 50, errorLabels: ["UnknownTransactionCommitResult"]},
+    }).count;
 }
-print("callbacks", callbacks, "stored", db.getSiblingDB(database).c.countDocuments());
+function stopFailPoint() {
+    return admin.runCommand({configureFailPoint: "failCommand", mode: "off"}).count;
+}
+try {
+    const before = failCommit();
+    try {
+        session.withTransaction(() => {
+            callbacks++;
+            session.getDatabase(database).c.insertOne({_id: 1});
+        });
+        print("committed");
+    } catch (error) {
+        print(error.name, error.code, Array.from(error.errorLabels || []).sort());
+    } finally {
+        print("failed attempts", Number(stopFailPoint()) - Number(before));
+    }
+    print("callbacks", callbacks, "stored", d.c.countDocuments());
+
+    manual.startTransaction();
+    manual.getDatabase(database).c.insertOne({_id: 2});
+    const manualStart = failCommit();
+    try {
+        manual.commitTransaction();
+        print("manual committed");
+    } catch (error) {
+        print("manual", error.name, error.code, Array.from(error.errorLabels || []).sort());
+    } finally {
+        print("manual failed attempts", Number(stopFailPoint()) - Number(manualStart));
+    }
+    print("stored after manual commit", d.c.find().toArray());
+} finally {
+    // An injected commit failure leaves the server transaction pending.
+    void admin.runCommand({killSessions: [session.id, manual.id]});
+    session.endSession();
+    manual.endSession();
+}
 ###
 const admin = db.getSiblingDB("admin");
 const database = "__DB__".replace("/", "_");
