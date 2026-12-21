@@ -17,7 +17,8 @@ static INTERRUPT_NOTIFY: Notify = Notify::const_new();
 pub fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            // Keep driver tasks and the REPL signal listener running while JS is busy.
+            .worker_threads(1)
             .enable_all()
             .build()
             .expect("failed to start the async runtime")

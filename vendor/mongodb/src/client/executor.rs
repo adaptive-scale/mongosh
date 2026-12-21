@@ -1092,11 +1092,13 @@ impl Client {
         session: &mut Option<&mut ClientSession>,
     ) {
         if let Some(ref cluster_time) = cluster_time {
-            self.inner
-                .topology
-                .updater()
-                .advance_cluster_time(cluster_time.clone())
-                .await;
+            if self.inner.topology.watcher().should_advance_cluster_time(cluster_time) {
+                self.inner
+                    .topology
+                    .updater()
+                    .advance_cluster_time(cluster_time.clone())
+                    .await;
+            }
             if let Some(ref mut session) = session {
                 session.advance_cluster_time(cluster_time)
             }

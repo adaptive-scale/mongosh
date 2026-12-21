@@ -39,6 +39,13 @@ release, and type, with the shell's platform and architecture spellings.
 The 512-byte limit applies to the client metadata subdocument, including
 when the handshake carries speculative authentication.
 
+## Skip redundant topology cluster time updates
+
+Command replies whose cluster time is already published skip the topology
+worker. The worker also rechecks updates that raced with another reply and
+publishes only on an advance. Command execution still awaits acknowledgment
+for submitted updates, and session cluster and snapshot times update separately.
+
 ## Compatibility checks by patch
 
 | Contract | Driver code to review | Shell verification |
@@ -48,6 +55,7 @@ when the handshake carries speculative authentication.
 | Retry eligible cursor reads using the driver's read policy | `src/action/run_command.rs`, `src/operation/run_command.rs` | `failpoint/retry_reads` on a disposable replica set with test commands enabled |
 | Await explicit cursor close on the original server and session | `src/cursor/raw_batch.rs` | `aggregation_wire`, `wave4_wire`, and the cursor cases in `tests/parity/wire_trials.py` |
 | Preserve shell OS metadata and the handshake size limit | `src/cmap/establish/handshake.rs` | Inspect `hello.client.os` in a local wire capture and exercise authenticated topology setup with `tests/parity/replica_trials.py` |
+| Keep topology and session times monotonic | `src/client/executor.rs`, `src/sdam/topology.rs`, `src/sdam/description/topology.rs` | Replica-set causal sessions, transactions, and failover |
 
 ## Upgrading the driver
 

@@ -62,6 +62,9 @@ pub fn shutdown() {
         let mut s = s.borrow_mut();
         (std::mem::take(&mut s.cursors), std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
     });
+    if cursors.is_empty() && sessions.is_empty() && clients.is_empty() {
+        return;
+    }
     let _guard = runtime().enter();
     drop(cursors);
     drop(sessions);

@@ -318,10 +318,7 @@ impl TopologyWorker {
                         let (update, ack) = update.into_parts();
                         let ack = Some(ack);
                         let changed = match update {
-                            UpdateMessage::AdvanceClusterTime(to) => {
-                                self.advance_cluster_time(to);
-                                true
-                            }
+                            UpdateMessage::AdvanceClusterTime(to) => self.advance_cluster_time(to),
                             UpdateMessage::SyncHosts(hosts) => {
                                 self.sync_hosts(hosts).await
                             }
@@ -437,9 +434,14 @@ impl TopologyWorker {
         })
     }
 
-    fn advance_cluster_time(&mut self, to: ClusterTime) {
-        self.topology_description.advance_cluster_time(&to);
-        self.publish_state()
+    fn advance_cluster_time(&mut self, to: ClusterTime) -> bool {
+        // A concurrent reply may already have advanced the clock since the caller checked it.
+        if self.topology_description.advance_cluster_time(&to) {
+            self.publish_state();
+            true
+        } else {
+            false
+        }
     }
 
     async fn sync_hosts(&mut self, hosts: HashSet<ServerAddress>) -> bool {
@@ -988,6 +990,10 @@ impl TopologyWatcher {
     /// Get the topology's currently highest seen cluster time.
     pub(crate) fn cluster_time(&self) -> Option<ClusterTime> {
         self.peek_latest().description.cluster_time().cloned()
+    }
+
+    pub(crate) fn should_advance_cluster_time(&self, to: &ClusterTime) -> bool {
+        self.peek_latest().description.cluster_time() < Some(to)
     }
 
     /// Gets the latest information on whether transactions are supported or not.
