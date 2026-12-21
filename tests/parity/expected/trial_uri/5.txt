@@ -1,2 +1,4 @@
 MongoshInvalidInputError [COMMON-10001] Missing required property: "keyVaultNamespace"
+MongoshInvalidInputError [COMMON-10001] Invalid URI: http://127.0.0.1:<port>
+MongoParseError Protocol and host list are required in "mongodb://"
 [exit 0]

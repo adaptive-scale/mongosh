@@ -1,3 +1,4 @@
 ping 1
 implicit appName in getURI false
+explicit appName in getURI true
 [exit 0]

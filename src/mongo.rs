@@ -164,9 +164,6 @@ fn constructor_mongo<'js>(
     let uri = argument(&ctx, &args, 0);
     let fle = argument(&ctx, &args, 1);
     let options = argument(&ctx, &args, 2);
-    if !fle.is_undefined() && !fle.is_null() {
-        return Err(fle_unavailable(&ctx));
-    }
     let normalized =
         if uri.as_object().is_some_and(|obj| obj.get::<_, Coerced<bool>>("__normalized").is_ok_and(|value| value.0)) {
             uri.get::<Object>()?
@@ -178,6 +175,19 @@ fn constructor_mongo<'js>(
             };
             native::normalize_uri(&ctx, uri)?
         };
+    if truthy(&fle)? {
+        for key in ["keyVaultNamespace", "kmsProviders"] {
+            if fle
+                .as_object()
+                .map(|options| options.get::<_, Value>(key))
+                .transpose()?
+                .is_none_or(|value| value.is_undefined())
+            {
+                return Err(errors::invalid(&ctx, format!("Missing required property: \"{key}\"")));
+            }
+        }
+        return Err(fle_unavailable(&ctx));
+    }
     let mongo = Object::new(ctx.clone())?;
     let proto: Object = receiver
         .as_function()

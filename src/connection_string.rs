@@ -2,6 +2,8 @@
 
 use std::{fmt, fmt::Write as _};
 
+pub(crate) const DEFAULT_APP_NAME: &str = concat!("mongo-sh+", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone)]
 pub struct ConnString {
     srv: bool,

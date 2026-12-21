@@ -83,11 +83,6 @@ trial_uri:1   malformed hosts and ports use different URI error classes or wordi
 trial_uri:2   option, timeout, pool size and boolean validation use different driver errors
 trial_uri:3   invalid read preference, auth mechanism and load balancing use different driver errors
 trial_uri:4   SRV port validation uses a different driver error
-trial_uri:5   the client-side encryption stub masks two-argument constructor validation
-trial_uri:6   the client-side encryption stub preempts validation of the options document
-trial_uri:7   the writeConcern URI option is unsupported
-trial_uri:8   an empty appName is accepted
-trial_uri:9   getURI includes an implicitly generated appName
 trial_uri:11  compressor support and fallback differ between the drivers
 trial_server_gaps:4  invalid Atlas Search requests surface different error codes
 trial_server_gaps:7  Collection.stats ignores an invalid scale argument

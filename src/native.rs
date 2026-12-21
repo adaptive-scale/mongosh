@@ -293,6 +293,25 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     let (mut uri, tls_options) = crate::tls::take_uri_options(uri)
         .map_err(|message| crate::errors::raise(ctx, "MongoInvalidArgumentError", (message,)))?;
     if let Ok(mut conn) = crate::connection_string::ConnString::parse(&uri) {
+        for key in ["appName", "writeConcern"] {
+            if conn.get(key) == Some("") {
+                let message = format!("URI option \"{key}\" cannot be specified with no value");
+                return Err(crate::errors::raise(ctx, "MongoAPIError", (message,)));
+            }
+        }
+        if let Some(value) = conn.get("writeConcern") {
+            let value = crate::connection_string::percent_decode(value);
+            if value != "majority" {
+                return Err(crate::errors::raise(
+                    ctx,
+                    "MongoParseError",
+                    (format!("Invalid WriteConcern cannot parse: {value:?}"),),
+                ));
+            }
+            conn.remove("writeConcern");
+            conn.set("w", "majority");
+            uri = conn.to_uri();
+        }
         if conn.get("authMechanism").is_some_and(|mechanism| mechanism.eq_ignore_ascii_case("DEFAULT")) {
             // Omitting the mechanism uses the driver's standard negotiation.
             conn.remove("authMechanism");
@@ -300,6 +319,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         }
     }
     let mut options = drive(ctx, &conv, async { ClientOptions::parse(&uri).await })?;
+    options.app_name.get_or_insert_with(|| crate::connection_string::DEFAULT_APP_NAME.to_owned());
     crate::tls::apply(&mut options, &tls_options)
         .map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
@@ -396,10 +416,23 @@ fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::connection_string::Conn
 /// Applies the same rules as the command line to a db address or URI, for
 /// `new Mongo(...)` and `connect(...)`.
 pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Object<'js>> {
+    if address == "mongodb://" || address == "mongodb+srv://" {
+        return Err(crate::errors::raise(
+            ctx,
+            "MongoParseError",
+            (format!("Protocol and host list are required in {address:?}"),),
+        ));
+    }
+    let explicit_app_name = crate::connection_string::ConnString::parse(&address).is_ok_and(|conn| conn.has("appName"));
     let cli =
         crate::cli::Cli { connection: if address.is_empty() { None } else { Some(address) }, ..Default::default() };
     match crate::cli::build_conn_string(&cli) {
-        Ok(conn) => conn_string_result(ctx, &conn),
+        Ok(mut conn) => {
+            if !explicit_app_name {
+                conn.remove("appName");
+            }
+            conn_string_result(ctx, &conn)
+        }
         Err(message) => {
             let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ");
             Err(crate::errors::invalid(ctx, message))

@@ -52,6 +52,13 @@ try {
 } catch (error) {
   print(error.name, error.message);
 }
+for (const uri of ["http://127.0.0.1:1", "mongodb://"]) {
+  try {
+    new Mongo(uri, {});
+  } catch (error) {
+    print(error.name, error.message);
+  }
+}
 ###
 try {
   new Mongo(db.getMongo().getURI(), {serverSelectionTimeoutMS: 800});
@@ -59,9 +66,14 @@ try {
 } catch (error) {
   print(error.name, /keyVaultNamespace|encrypt|FLE/i.test(error.message));
 }
+try {
+  new Mongo(db.getMongo().getURI(), {keyVaultNamespace: "vault.keys"});
+} catch (error) {
+  print(error.name, error.message);
+}
 ###
 const uri = db.getMongo().getURI();
-for (const [label, value] of [["majority", "majority"], ["JSON", JSON.stringify({w: "majority"})]]) {
+for (const [label, value] of [["majority", "majority"], ["JSON", JSON.stringify({w: "majority"})], ["empty", ""]]) {
   try {
     const mongo = new Mongo(uri + (uri.includes("?") ? "&" : "?") + "writeConcern=" + encodeURIComponent(value));
     print(label, "ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
@@ -90,6 +102,9 @@ const mongo = new Mongo(address + "?" + options.join("&"));
 print("ping", mongo.getDB("__DB__").runCommand({ping: 1}).ok);
 print("implicit appName in getURI", /[?&]appName=/i.test(mongo.getURI()));
 mongo.close();
+const explicit = new Mongo(address + "?" + [...options, "appName=parity-client"].join("&"));
+print("explicit appName in getURI", /[?&]appName=parity-client(?:&|$)/.test(explicit.getURI()));
+explicit.close();
 ###
 const uri = db.getMongo().getURI();
 const [address, query = ""] = uri.split("?");

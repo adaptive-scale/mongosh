@@ -173,7 +173,7 @@ pub fn build_conn_string(cli: &Cli) -> Result<ConnString, String> {
         conn.set("retryWrites", if retry { "true" } else { "false" });
     }
     if !conn.has("appName") {
-        conn.set("appName", &format!("mongo-sh+{}", env!("CARGO_PKG_VERSION")));
+        conn.set("appName", crate::connection_string::DEFAULT_APP_NAME);
     }
     Ok(conn)
 }
