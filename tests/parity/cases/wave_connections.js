@@ -42,6 +42,7 @@ const d = db.getSiblingDB("__DB__");
 const host = db.getMongo().getURI().match(/^mongodb:\/\/(?:[^/]*@)?([^/?]+)/)[1];
 const uri = "mongodb://" + host + "/" + d.getName();
 d.createUser({user: "wave", pwd: "fixture-password", roles: ["read"], mechanisms: ["SCRAM-SHA-1"]});
+d.createUser({user: "wave256", pwd: "fixture-password", roles: ["read"], mechanisms: ["SCRAM-SHA-256"]});
 d.c.insertOne({_id: 1});
 try {
     for (const mechanism of ["DEFAULT", "SCRAM-SHA-1", "SCRAM-SHA-256"]) {
@@ -62,8 +63,18 @@ try {
             mongo.close();
         }
     }
+    const mongo = new Mongo(uri);
+    try {
+        const connection = mongo.getDB(d.getName());
+        connection.auth({user: "wave", pwd: "fixture-password", mechanism: "SCRAM-SHA-1"});
+        print("switch to DEFAULT", connection.auth({user: "wave256", pwd: "fixture-password", mechanism: "DEFAULT"}));
+        print("authenticated", connection.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.map(user => user.user));
+    } finally {
+        mongo.close();
+    }
 } finally {
-    void d.dropUser("wave");
+    d.dropUser("wave");
+    void d.dropUser("wave256");
 }
 ###
 const d = db.getSiblingDB("__DB__");

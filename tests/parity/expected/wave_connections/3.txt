@@ -4,4 +4,6 @@ SCRAM-SHA-1 { ok: 1 }
 read { _id: 1 }
 SCRAM-SHA-256 MongoServerError 334 MechanismUnavailable
 read MongoServerError 13
+switch to DEFAULT { ok: 1 }
+authenticated [ 'wave256' ]
 [exit 0]

@@ -223,6 +223,11 @@ says "X.509 authentication" "CN=mongo-sh client" "$("${MONGOSH}" "${REQUIRED}" "
     db.getSiblingDB("$external").runCommand({createUser: "CN=mongo-sh client", roles: []});
     const x509 = connect(db.getMongo()._uri.replace("/?", "/?authMechanism=MONGODB-X509&authSource=%24external&"));
     x509.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' 2>&1)"
+says "X.509 authentication through db.auth" "authenticated CN=mongo-sh client on \$external" "$("${MONGOSH}" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client.pem" --quiet --eval '
+    const external = db.getSiblingDB("$external");
+    external.auth({mechanism: "MONGODB-X509"});
+    const [identity] = external.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers;
+    print("authenticated", identity.user, "on", identity.db)' 2>&1)"
 
 echo ""
 echo "Protocol versions"

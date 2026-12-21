@@ -290,8 +290,15 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     let conv = Conv::new(ctx)?;
     // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
     // rustls; they are handled with the rest of TLS in crate::tls.
-    let (uri, tls_options) = crate::tls::take_uri_options(uri)
+    let (mut uri, tls_options) = crate::tls::take_uri_options(uri)
         .map_err(|message| crate::errors::raise(ctx, "MongoInvalidArgumentError", (message,)))?;
+    if let Ok(mut conn) = crate::connection_string::ConnString::parse(&uri) {
+        if conn.get("authMechanism").is_some_and(|mechanism| mechanism.eq_ignore_ascii_case("DEFAULT")) {
+            // Omitting the mechanism uses the driver's standard negotiation.
+            conn.remove("authMechanism");
+            uri = conn.to_uri();
+        }
+    }
     let mut options = drive(ctx, &conv, async { ClientOptions::parse(&uri).await })?;
     crate::tls::apply(&mut options, &tls_options)
         .map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
@@ -415,14 +422,56 @@ pub(crate) fn with_credentials<'js>(ctx: &Ctx<'js>, uri: &str, changes: &Object<
     if !password.is_undefined() {
         conn.password = credential_text(password)?;
     }
-    for key in ["authSource", "authMechanism"] {
-        let value: Value = changes.get(key)?;
-        if crate::js::truthy(&value)? {
-            let text = value.get::<rquickjs::Coerced<String>>()?.0;
-            conn.set(key, &crate::connection_string::encode_param(&text));
-        } else if key == "authSource" && conn.username.is_none() {
-            conn.remove(key);
+    let source: Value = changes.get("authSource")?;
+    if source.is_null() {
+        conn.remove("authSource");
+        conn.remove("authMechanism");
+        conn.remove("authMechanismProperties");
+        return conn_string_result(ctx, &conn);
+    }
+    if !source.is_undefined() {
+        let source = source.get::<rquickjs::Coerced<String>>()?.0;
+        conn.set("authSource", &crate::connection_string::encode_param(&source));
+    }
+
+    let mechanism: Value = changes.get("authMechanism")?;
+    if crate::js::truthy(&mechanism)? {
+        const MECHANISMS: &[&str] = &[
+            "MONGODB-AWS",
+            "DEFAULT",
+            "GSSAPI",
+            "PLAIN",
+            "SCRAM-SHA-1",
+            "SCRAM-SHA-256",
+            "MONGODB-X509",
+            "MONGODB-OIDC",
+        ];
+        let supplied = mechanism.get::<rquickjs::Coerced<String>>()?.0;
+        let name = supplied.to_ascii_uppercase();
+        if !MECHANISMS.contains(&name.as_str()) {
+            let message = format!("authMechanism one of {}, got {supplied}", MECHANISMS.join(","));
+            return Err(crate::errors::raise(ctx, "MongoParseError", (message,)));
         }
+        conn.set("authMechanism", &name);
+    }
+
+    let external = conn.get("authSource").map(crate::connection_string::percent_decode).as_deref() == Some("$external");
+    if conn.get("authMechanism").is_some_and(|name| name.eq_ignore_ascii_case("MONGODB-X509")) {
+        if !external {
+            return Err(crate::errors::raise(
+                ctx,
+                "MongoParseError",
+                ("authMechanism MONGODB-X509 requires an authSource of '$external'",),
+            ));
+        }
+        if conn.password.as_deref().is_some_and(|password| !password.is_empty()) {
+            return Err(crate::errors::raise(
+                ctx,
+                "MongoAPIError",
+                ("Password not allowed for mechanism MONGODB-X509",),
+            ));
+        }
+        conn.password = None;
     }
     conn_string_result(ctx, &conn)
 }

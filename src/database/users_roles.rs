@@ -25,11 +25,14 @@ fn create_principal<'js>(
             return Err(invalid(ctx, format!("Missing required property: \"{key}\"")));
         }
     }
-    if kind == "user"
-        && db.get::<_, String>("_name")? != "$external"
-        && principal.get::<_, Value>("pwd")?.is_undefined()
-    {
-        return Err(invalid(ctx, "Missing required property: \"pwd\""));
+    if kind == "user" {
+        if db.get::<_, String>("_name")? == "$external" {
+            if principal.contains_key("pwd")? {
+                return Err(invalid(ctx, "Cannot set password for users on the $external database"));
+            }
+        } else if principal.get::<_, Value>("pwd")?.is_undefined() {
+            return Err(invalid(ctx, "Missing required property: \"pwd\""));
+        }
     }
     if principal.get::<_, Coerced<bool>>(method)?.0 {
         return Err(invalid(ctx, format!("Cannot set {method} field in helper method")));
@@ -74,10 +77,21 @@ fn change_password<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>
 
 fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = db.ctx();
-    let credentials =
-        object!(ctx; "username" => Value::new_null(ctx.clone()), "password" => Value::new_null(ctx.clone()));
-    call::<Value>(&mongo(&db)?, "_reconnect", (credentials,))?;
-    Ok(object!(ctx; "ok" => 1))
+    let status: Object = call(&db, "_run", (object!(ctx; "connectionStatus" => 1),))?;
+    let auth_info: Object = status.get("authInfo")?;
+    let users: rquickjs::Array = auth_info.get("authenticatedUsers")?;
+    let name: String = db.get("_name")?;
+    for user in users.iter::<Object>() {
+        if user?.get::<_, String>("db")? == name {
+            // Replace the pool so no subsequent operation can use an authenticated socket.
+            let clear = Value::new_null(ctx.clone());
+            let credentials = object!(ctx; "username" => clear.clone(), "password" => clear.clone(),
+                "authSource" => clear.clone(), "authMechanism" => clear);
+            call::<()>(&mongo(&db)?, "_reconnect", (credentials,))?;
+            return Ok(object!(ctx; "ok" => 1));
+        }
+    }
+    call(&db, "_run", (object!(ctx; "logout" => 1),))
 }
 
 fn prompt(ctx: &Ctx<'_>) -> Result<String> {
@@ -88,15 +102,7 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
     let ctx = db.ctx();
     let credentials = match args.as_slice() {
         [user] if user.is_string() => object!(ctx; "user" => user.clone(), "pwd" => prompt(ctx)?),
-        [doc] => {
-            let credentials = assign(ctx, (Object::new(ctx.clone())?, doc.clone()))?;
-            if credentials.get::<_, Value>("pwd")?.is_undefined()
-                && credentials.get::<_, Value>("mechanism")?.is_undefined()
-            {
-                credentials.set("pwd", prompt(ctx)?)?;
-            }
-            credentials
-        }
+        [doc] => assign(ctx, (Object::new(ctx.clone())?, doc.clone()))?,
         [user, password] => object!(ctx; "user" => user.clone(), "pwd" => password.clone()),
         _ => {
             return Err(invalid(
@@ -106,8 +112,10 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
         }
     };
     let user: Value = credentials.get("user")?;
-    if !truthy(&user)? {
-        return Err(invalid(ctx, "auth expects user document with at least 'user' and 'pwd' fields"));
+    let password: Value = credentials.get("pwd")?;
+    let mechanism: Value = credentials.get("mechanism")?;
+    if !(truthy(&mechanism)? || truthy(&user)? && truthy(&password)?) {
+        return Err(invalid(ctx, "auth expects user document with at least 'user' and 'pwd' or 'mechanism' fields"));
     }
     if credentials.contains_key("digestPassword")? {
         return Err(thrown(
@@ -117,10 +125,10 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
             "COMMON-90002",
         ));
     }
-    let auth_db: Value = credentials.get("authDb")?;
-    let auth_source = if truthy(&auth_db)? { auth_db } else { db.get("_name")? };
-    let rewritten = object!(ctx; "username" => user, "password" => credentials.get::<_, Value>("pwd")?,
-        "authSource" => auth_source, "authMechanism" => credentials.get::<_, Value>("mechanism")?);
+    let user = if user.is_undefined() { Value::new_null(ctx.clone()) } else { user };
+    let password = if password.is_undefined() { Value::new_null(ctx.clone()) } else { password };
+    let rewritten = object!(ctx; "username" => user, "password" => password,
+        "authSource" => db.get::<_, Value>("_name")?, "authMechanism" => mechanism);
     call::<Value>(&mongo(&db)?, "_reconnect", (rewritten,))?;
     Ok(object!(ctx; "ok" => 1))
 }

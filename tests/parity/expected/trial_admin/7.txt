@@ -1,3 +1,4 @@
-MongoServerError 334 MechanismUnavailable
-original connection 1
+mechanism mismatch MongoServerError 334 MechanismUnavailable 334 Unable to use SCRAM-SHA-1 based authentication for user without any SCRAM-SHA-1 credentials registered
+incorrect password MongoServerError 18 AuthenticationFailed 18 Authentication failed.
+original connection [ 'admin' ]
 [exit 0]

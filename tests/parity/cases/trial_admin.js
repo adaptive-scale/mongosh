@@ -59,12 +59,25 @@ try {
 }
 ###
 const d = db.getSiblingDB("__DB__");
+const external = d.getSiblingDB("$external");
+try {
+  external.auth({user: "nobody", pwd: "invalid"});
+  print("external SCRAM accepted");
+} catch (error) {
+  print("external SCRAM", error.name, error.code, error.codeName);
+}
 for (const [label, attempt] of [
   ["missing password", () => d.auth({user: "nobody"})],
-  ["bad mechanism", () => d.auth({user: "nobody", pwd: "invalid", mechanism: "BOGUS"})],
-  ["external password", () => d.getSiblingDB("$external").createUser({
+  ["empty password", () => d.auth("nobody", "")],
+  ["external password", () => external.createUser({
     user: "parity-invalid-external", pwd: "invalid", roles: [],
   })],
+  ["external null password", () => external.createUser({
+    user: "parity-invalid-external", pwd: null, roles: [],
+  })],
+  ["X509 auth password", () => external.auth({user: "nobody", pwd: "invalid", mechanism: "MONGODB-X509"})],
+  ["X509 source", () => d.auth({user: "nobody", mechanism: "MONGODB-X509"})],
+  ["bad mechanism", () => d.auth({user: "nobody", pwd: "invalid", mechanism: "BOGUS"})],
 ]) {
   try {
     print(label, attempt());
@@ -75,22 +88,35 @@ for (const [label, attempt] of [
 ###
 const d = db.getSiblingDB("__DB__");
 d.createUser({user: "reader", pwd: "test-reader", roles: ["read"], mechanisms: ["SCRAM-SHA-256"]});
-try {
-  d.auth({user: "reader", pwd: "test-reader", mechanism: "SCRAM-SHA-1"});
-  print("accepted");
-} catch (error) {
-  print(error.name, String(error.code), String(error.codeName));
+for (const [label, mechanism, pwd] of [
+  ["mechanism mismatch", "SCRAM-SHA-1", "test-reader"],
+  ["incorrect password", "SCRAM-SHA-256", "incorrect"],
+]) {
+  try {
+    d.auth({user: "reader", pwd, mechanism});
+    print(label, "accepted");
+  } catch (error) {
+    print(label, error.name, error.code, error.codeName, error.errorResponse?.code, error.message);
+  }
 }
-print("original connection", db.getSiblingDB("admin").runCommand({ping: 1}).ok);
+print("original connection", d.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.map(user => user.db));
 ###
+const d = db.getSiblingDB("__DB__");
+d.createUser({user: "reader", pwd: "test-reader", roles: ["read"]});
+d.c.insertOne({_id: 1});
+d.auth("reader", "test-reader");
+print("logout on another database", d.getSiblingDB("admin").logout().ok);
+print("still authenticated", d.c.findOne());
+print("first logout", d.logout().ok);
 try {
-  const d = db.getSiblingDB("__DB__");
-  d.createUser({user: "reader", pwd: "test-reader", roles: ["read"]});
-  d.auth("reader", "test-reader");
-  print("first logout", d.logout().ok);
+  print("read after logout", d.c.findOne());
+} catch (error) {
+  print("read after logout", error.name, error.code);
+}
+try {
   print("second logout", d.logout().ok);
 } catch (error) {
-  print(error.name, String(error.code));
+  print("second logout", error.name, error.code);
 }
 ###
 for (const method of ["getPrevError", "resetError", "eval"]) {

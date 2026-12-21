@@ -1,5 +1,7 @@
 //! Translation from driver failures to mongosh's public error shapes.
 
+use std::error::Error as _;
+
 use mongodb::{
     bson::{doc, Document},
     error::{Error as MongoError, ErrorKind, WriteConcernError, WriteFailure},
@@ -24,7 +26,21 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             construct(ctx, "MongoServerError", (command.message.as_str(), response))?
         }
         ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, conv, error, concern)?,
-        ErrorKind::Authentication { .. } => authentication_error(ctx, authentication_message(&kind.to_string()))?,
+        ErrorKind::Authentication { .. } => {
+            if let Some(command_error) = error
+                .source()
+                .and_then(|source| {
+                    source
+                        .downcast_ref::<MongoError>()
+                        .or_else(|| source.downcast_ref::<Box<MongoError>>().map(Box::as_ref))
+                })
+                .filter(|source| matches!(source.kind.as_ref(), ErrorKind::Command(_)))
+            {
+                translate(ctx, conv, command_error)?
+            } else {
+                authentication_error(ctx, authentication_message(&kind.to_string()))?
+            }
+        }
         ErrorKind::ServerSelection { .. } => match describe_selection_failure(&kind.to_string()) {
             SelectionFailure::Authentication(reason) => authentication_error(ctx, reason)?,
             SelectionFailure::Network(reason) => construct(ctx, "MongoNetworkError", (reason,))?,
