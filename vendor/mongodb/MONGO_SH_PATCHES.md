@@ -30,6 +30,15 @@ For eligible shell writes, the operation also adds the Node driver's
 read-only aggregation into the driver's retry loop. It uses `retryReads`
 independently of `retryWrites`.
 
+## Explicit shell cursor close and handshake OS fields
+
+The shell's explicit raw-cursor close awaits `killCursors` on the server
+that opened the cursor, using its original session. Driver drop cleanup
+continues to run asynchronously. The handshake includes the OS name,
+release, and type, with the shell's platform and architecture spellings.
+The 512-byte limit applies to the client metadata subdocument, including
+when the handshake carries speculative authentication.
+
 ## Upgrading the driver
 
 Replace this directory with the new release's source (from

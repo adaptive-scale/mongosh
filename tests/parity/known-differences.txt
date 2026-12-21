@@ -5,7 +5,6 @@
 # flags an entry as stale once its snippet matches again.
 crud:5       printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
 crud:6       printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
-shell:19     syntax error wording and position come from the JavaScript parser (Babel in mongosh, QuickJS here)
 shell:30     mongosh rejects top-level await in --eval; mongo-sh accepts it
 values:18    mongosh's code rewriter names an anonymous function that ends a line "_cr"; mongo-sh reports it as anonymous
 inspect:64   mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
@@ -60,7 +59,6 @@ trial_server_gaps:7  Collection.stats ignores an invalid scale argument
 wave_inspect:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result
 wave_inspect:8  class and bound function string representations differ
 wave_inspect:9  print has a different function name and lacks help
-wave_inspect:10  the EJSON circular-reference error omits the object path
 wave_inspect:13  Date.toString omits the parenthesized time-zone name
 wave_inspect:14  JSON.stringify uses different wording for the BigInt TypeError
 wave_bson:6  an unsupported Timestamp method omits its name in the TypeError
@@ -74,11 +72,4 @@ wave_server:7  findOne includes singleBatch on the wire
 wave_connections:7  unauthorized write errors expose a different command field order
 
 # Wave 4 (mongosh 2.14.4, MongoDB 8.0.32)
-wave4_async:6  AbortController and AbortSignal are absent
-wave4_conversion:5  stored regular expressions hydrate as native RegExp objects
-wave4_files:7  load includes the path in its directory-read error
-wave4_files:8  the TypeError for new Symbol omits the constructor name
-wave4_files:9  script-mode syntax errors for an interactive use command have different diagnostics
-wave4_wire:1  size helpers fetch storage stats and sum them client-side
-wave4_wire:2  findAndModify omits explicit false defaults and a retryable write transaction number
-wave4_wire:4  client metadata omits OS name and version and lowercases the OS type
+wave4_conversion:9  mongosh forwards the nested Proxy rejection to the outer catch

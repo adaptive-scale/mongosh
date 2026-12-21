@@ -159,6 +159,26 @@ impl CursorState {
         self.pinned_connection = PinnedConnection::Unpinned;
     }
 
+    async fn shell_close(&mut self, client: &Client, session: Option<&mut ClientSession>) -> Result<()> {
+        if self.exhausted {
+            return Ok(());
+        }
+        let result = if self.pinned_connection.is_invalid() {
+            Ok(())
+        } else {
+            client.database(&self.info.ns.db)
+                .collection::<crate::bson::Document>(&self.info.ns.coll)
+                .kill_cursor(
+                    self.info.id,
+                    self.pinned_connection.handle(),
+                    Some(self.info.address.clone()),
+                    session,
+                ).await
+        };
+        self.mark_exhausted();
+        result
+    }
+
     fn has_next(&self) -> bool {
         !self.exhausted
             || self
@@ -287,6 +307,13 @@ impl RawBatchCursor {
         }
     }
 
+    /// Close a live cursor on its server using the cursor's implicit session.
+    #[doc(hidden)]
+    pub async fn shell_close(&mut self) -> Result<()> {
+        let mut session = self.take_implicit_session();
+        self.state.shell_close(&self.client, session.as_mut()).await
+    }
+
     pub(crate) fn is_exhausted(&self) -> bool {
         self.state.exhausted
     }
@@ -402,6 +429,12 @@ impl SessionRawBatchCursor {
             parent: self,
             provider: GetMoreRawProvider::Idle(Box::new(ExplicitClientSessionHandle(session))),
         }
+    }
+
+    /// Close a live cursor with the same explicit session used to open it.
+    #[doc(hidden)]
+    pub async fn shell_close(&mut self, session: &mut ClientSession) -> Result<()> {
+        self.state.shell_close(&self.client, Some(session)).await
     }
 
     pub(crate) fn address(&self) -> &ServerAddress {

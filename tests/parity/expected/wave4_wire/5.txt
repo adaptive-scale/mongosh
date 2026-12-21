@@ -1,0 +1,13 @@
+closed before polling true
+implicit null false
+session true true
+live before close true
+killed at return true true true true
+kill count after repeated close 1
+explicit null false
+session true true
+live before close true
+killed at return true true true true
+kill count after repeated close 1
+unpolled aggregates 0
+[exit 0]

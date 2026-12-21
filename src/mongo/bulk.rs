@@ -311,7 +311,9 @@ fn execute_batch<'js>(
             result.record_reply(&first)?;
             result.record_batch(&first, &batch.ops, offset)?;
         }
-        while let Some(reply) = native::cursor_more(ctx, opened.handle).map_err(|error| command_error(result, error))? {
+        while let Some(reply) = native::cursor_more(ctx, opened.handle, Value::new_undefined(ctx.clone()))
+            .map_err(|error| command_error(result, error))?
+        {
             result.record_batch(&reply.get()?, &batch.ops, offset)?;
         }
         Ok(())

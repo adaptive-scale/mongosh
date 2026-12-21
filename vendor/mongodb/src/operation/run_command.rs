@@ -22,6 +22,7 @@ pub(crate) struct RunCommand<'conn> {
     pinned_connection: Option<&'conn PinnedConnectionHandle>,
     retryable_write: bool,
     retryable_read: bool,
+    force_session_support: bool,
 }
 
 impl<'conn> RunCommand<'conn> {
@@ -38,6 +39,7 @@ impl<'conn> RunCommand<'conn> {
             pinned_connection,
             retryable_write: false,
             retryable_read: false,
+            force_session_support: false,
         }
     }
 
@@ -48,6 +50,11 @@ impl<'conn> RunCommand<'conn> {
 
     pub(crate) fn with_retryable_read(mut self, enabled: bool) -> Self {
         self.retryable_read = enabled;
+        self
+    }
+
+    pub(crate) fn with_cursor_session(mut self, enabled: bool) -> Self {
+        self.force_session_support = enabled;
         self
     }
 
@@ -107,7 +114,7 @@ impl BaseOperation for RunCommand<'_> {
     }
 
     fn supports_sessions(&self) -> bool {
-        self.command_name()
+        self.force_session_support || self.command_name()
             .map(|command_name| {
                 !SESSIONS_UNSUPPORTED_COMMANDS.contains(command_name.to_lowercase().as_str())
             })

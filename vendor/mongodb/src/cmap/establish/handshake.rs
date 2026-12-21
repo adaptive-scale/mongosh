@@ -311,6 +311,30 @@ impl FaasEnvironmentName {
     }
 }
 
+fn os_release() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(release) = std::fs::read_to_string("/proc/sys/kernel/osrelease") {
+        return Some(release.trim().to_owned());
+    }
+    #[cfg(unix)]
+    let (program, args) = ("/usr/bin/uname", &["-r"][..]);
+    #[cfg(windows)]
+    let (program, args) = (std::path::Path::new(&std::env::var_os("SystemRoot")?).join("System32/cmd.exe"), &["/d", "/c", "ver"][..]);
+    #[cfg(any(unix, windows))]
+    {
+        let output = std::process::Command::new(program).args(args).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let release = String::from_utf8_lossy(&output.stdout);
+        #[cfg(windows)]
+        let release = release.trim().rsplit_once(' ')?.1.trim_end_matches(']');
+        Some(release.trim().to_owned())
+    }
+    #[cfg(not(any(unix, windows)))]
+    None
+}
+
 /// Contains the basic handshake information that can be statically determined. This document
 /// (potentially with additional fields added) can be cloned and put in the `client` field of
 /// the `hello` or legacy hello command.
@@ -322,10 +346,25 @@ pub(crate) static BASE_CLIENT_METADATA: LazyLock<ClientMetadata> =
             version: env!("CARGO_PKG_VERSION").into(),
         },
         os: OsMetadata {
-            os_type: std::env::consts::OS.into(),
-            architecture: Some(std::env::consts::ARCH.into()),
-            name: None,
-            version: None,
+            os_type: match std::env::consts::OS {
+                "linux" => "Linux",
+                "macos" => "Darwin",
+                "windows" => "Windows_NT",
+                "freebsd" => "FreeBSD",
+                other => other,
+            }.into(),
+            architecture: Some(match std::env::consts::ARCH {
+                "x86_64" => "x64",
+                "aarch64" => "arm64",
+                "x86" => "ia32",
+                other => other,
+            }.into()),
+            name: Some(match std::env::consts::OS {
+                "macos" => "darwin",
+                "windows" => "win32",
+                other => other,
+            }.into()),
+            version: os_release(),
         },
         platform: format!(
             "{} with {} / bson-{}",
@@ -451,12 +490,11 @@ impl Handshaker {
         let client_first = set_speculative_auth_info(&mut command.body, credential).await?;
 
         let body = &mut command.body;
-        let body_size = body.as_bytes().len();
         let mut metadata = self.metadata.read().unwrap().clone();
         let mut meta_doc: RawDocumentBuf = (&metadata).into();
-        const OVERHEAD: usize = 1 /* tag */ + 6 /* name */ + 1 /* null */;
+        // The size limit applies to the client metadata subdocument.
         for trunc_fn in METADATA_TRUNCATIONS {
-            if body_size + OVERHEAD + meta_doc.as_bytes().len() <= MAX_HELLO_SIZE {
+            if meta_doc.as_bytes().len() <= MAX_CLIENT_METADATA_SIZE {
                 break;
             }
             trunc_fn(&mut metadata);
@@ -613,4 +651,4 @@ async fn set_speculative_auth_info(
     Ok(Some(client_first))
 }
 
-const MAX_HELLO_SIZE: usize = 512;
+const MAX_CLIENT_METADATA_SIZE: usize = 512;

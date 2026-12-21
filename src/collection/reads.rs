@@ -138,7 +138,7 @@ fn count_documents<'js>(This(collection): This<Object<'js>>, query: Value<'js>, 
     let cursor = aggregation_cursor(
         &collection,
         pipeline,
-        pick(ctx, options, &["hint", "maxTimeMS", "collation", "comment", "readConcern"])?,
+        pick(ctx, options, &["hint", "maxTimeMS", "collation", "comment", "readConcern", "signal"])?,
     )?;
     if !crate::js::nullish(&explain) {
         call::<Value>(&cursor, "explain", (command_explain_verbosity(explain)?,))?;

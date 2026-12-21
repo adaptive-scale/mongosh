@@ -56,6 +56,9 @@ fn queue<'js>(ctx: &Ctx<'js>) -> Result<Class<'js, Timers<'js>>> {
 }
 
 pub(crate) fn has_referenced(ctx: &Ctx<'_>) -> Result<bool> {
+    if crate::runtime_globals::has_next_ticks(ctx)? {
+        return Ok(true);
+    }
     for timer in queue(ctx)?.try_borrow()?.pending.values() {
         if timer.receiver.get::<_, bool>("_timerReferenced")? {
             return Ok(true);
@@ -175,6 +178,9 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
 /// Run the timers due at the start of this tick. Timers scheduled by a
 /// callback wait for the next tick, and a callback can cancel a later timer.
 pub fn tick(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
+    if crate::runtime_globals::run_next_ticks(ctx)? {
+        return Ok(Some(Duration::ZERO));
+    }
     let queue = queue(ctx)?;
     let now = Instant::now();
     let mut due: Vec<_> = queue

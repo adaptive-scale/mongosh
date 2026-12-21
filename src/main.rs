@@ -19,10 +19,12 @@ mod mongo;
 mod native;
 mod repl;
 mod replica_set;
+mod runtime_globals;
 mod session;
 mod sharding;
 mod shell;
 mod shell_core;
+mod terminal_color;
 mod timers;
 mod tls;
 
@@ -56,6 +58,10 @@ pub fn home_dir() -> Option<std::path::PathBuf> {
 /// Where the shell keeps its history and settings: ~/.mongodb/mongo-sh.
 pub fn state_dir() -> Option<std::path::PathBuf> {
     Some(home_dir()?.join(".mongodb").join("mongo-sh"))
+}
+
+fn mongosh_state_dir() -> Option<std::path::PathBuf> {
+    Some(home_dir()?.join(".mongodb").join("mongosh"))
 }
 
 fn build_info() -> String {
@@ -123,7 +129,7 @@ fn run(cli: cli::Cli) -> i32 {
     let interactive = cli.shell || (cli.evals.is_empty() && cli.files.is_empty());
     let stdout_tty = std::io::stdout().is_terminal();
     let stdin_tty = std::io::stdin().is_terminal();
-    let colors = interactive && stdout_tty && std::env::var_os("NO_COLOR").is_none();
+    let colors = terminal_color::enabled(stdout_tty);
 
     // The command line's TLS options that hold for every connection. A
     // certificate selector is looked up now, so a bad one fails at startup.
@@ -230,6 +236,7 @@ fn run(cli: cli::Cli) -> i32 {
         return code;
     }
 
+    let _title = terminal_color::Title::set(stdout_tty);
     let mut code = 0;
     if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
         engine.context().with(|ctx| {

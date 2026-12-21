@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Object, Result, Value,
+    Array, CatchResultExt, Coerced, Constructor, Ctx, Object, Result, Value,
 };
 
 use super::{argument, call, truthy};
@@ -111,6 +111,7 @@ fn finish(This(batch): This<Object<'_>>) -> Result<()> {
 
 fn start(This(batch): This<Object<'_>>) -> Result<()> {
     let ctx = batch.ctx();
+    check_signal(&batch)?;
     if batch.get::<_, Coerced<bool>>("started")?.0 {
         return Ok(());
     }
@@ -128,6 +129,19 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
     call(&batch, "accept", (opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone())),))
 }
 
+fn check_signal(batch: &Object<'_>) -> Result<()> {
+    let options: Object = batch.get("options")?;
+    let signal: Value = options.get("signal")?;
+    if let Some(signal) = signal.as_object() {
+        if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
+            let reason: Value = signal.get("reason")?;
+            let _ = close(This(batch.clone())).catch(batch.ctx());
+            return Err(batch.ctx().throw(reason));
+        }
+    }
+    Ok(())
+}
+
 fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     let ctx = batch.ctx();
     if batch.get::<_, Coerced<bool>>("closed")?.0 {
@@ -137,7 +151,8 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
         return Ok(true);
     }
     let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? else { return Ok(false) };
-    let reply = match native::cursor_more(ctx, handle) {
+    let options: Object = batch.get("options")?;
+    let reply = match native::cursor_more(ctx, handle, options.get("signal")?) {
         Ok(Some(reply)) => reply,
         result => {
             call::<()>(&batch, "finish", ())?;
@@ -188,6 +203,11 @@ fn close(This(batch): This<Object<'_>>) -> Result<()> {
     // server cursor is gone. Only killing a live cursor blocks those reads.
     if !batch.get::<_, Coerced<bool>>("closed")?.0 && !zero_id(batch.ctx(), batch.get("id")?)? {
         batch.set("killed", true)?;
+        batch.set("closed", true)?;
+        if let Some(handle) = batch.get::<_, Option<native::CursorId>>("handle")? {
+            batch.set("handle", Value::new_null(batch.ctx().clone()))?;
+            native::cursor_kill(batch.ctx(), handle)?;
+        }
     }
     call(&batch, "finish", ())
 }

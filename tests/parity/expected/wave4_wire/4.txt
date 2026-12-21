@@ -1,3 +1,3 @@
 application agrees true
-OS fields string string Linux
+OS fields linux true Linux
 [exit 0]

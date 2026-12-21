@@ -1,0 +1,2 @@
+nextTick order sync,promise,tick,nested tick
+[exit 0]

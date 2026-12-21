@@ -25,7 +25,7 @@ mod runtime;
 mod sessions;
 
 use cursors::CursorEntry;
-pub(crate) use cursors::{cursor_close, cursor_more, cursor_open};
+pub(crate) use cursors::{cursor_close, cursor_kill, cursor_more, cursor_open};
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 pub(crate) use process::*;
 use runtime::{block_on, WasInterrupted};

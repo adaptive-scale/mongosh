@@ -131,6 +131,7 @@ impl Engine {
                 ("sharding helpers", sharding::register),
                 ("shell commands", shell::register),
                 ("timers", timers::register),
+                ("runtime globals", crate::runtime_globals::register),
             ];
             for (name, register) in bindings {
                 register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize {name}: {e}"))?;
@@ -199,7 +200,8 @@ fn eval_script<'js>(ctx: &Ctx<'js>, code: String, filename: &str) -> rquickjs::R
 pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
     let diagnostic = lexer::duplicate_top_level_binding(source)
         .map(|(name, offset)| errors::format::duplicate_binding_message(source, &name, offset))
-        .or_else(|| lexer::strict_syntax_diagnostic(source, filename == "REPL"));
+        .or_else(|| lexer::strict_syntax_diagnostic(source, filename == "REPL"))
+        .or_else(|| lexer::shell_command_syntax_diagnostic(source));
     if let Some(message) = diagnostic {
         Exception::throw_syntax(ctx, "");
         let error = ctx.catch();

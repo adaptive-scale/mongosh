@@ -89,3 +89,65 @@ void Promise.reject("primitive rejection");
     }, 5));
     print("continued");
 })()
+###
+(async () => {
+    const controller = new AbortController();
+    const events = [];
+    controller.signal.addEventListener("abort", event => events.push(event.type, event.target === controller.signal), {once: true});
+    controller.signal.onabort = () => events.push("onabort");
+    const combined = AbortSignal.any([controller.signal, new AbortController().signal]);
+    const reason = new Error("custom reason");
+    controller.abort(reason);
+    controller.abort("ignored");
+    let thrown;
+    try { combined.throwIfAborted(); } catch (error) { thrown = error; }
+    print("abort", controller.signal.aborted, combined.aborted, thrown === reason, events.join(","));
+    const defaultSignal = AbortSignal.abort();
+    print(defaultSignal.aborted, defaultSignal.reason.name, defaultSignal.reason.code);
+    const timeout = AbortSignal.timeout(10);
+    print("before timeout", timeout.aborted);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    print("after timeout", timeout.aborted, timeout.reason.name, timeout.reason.code);
+})()
+###
+const events = [];
+process.nextTick(arg => {
+    events.push(arg);
+    process.nextTick(() => events.push("nested tick"));
+}, "tick");
+Promise.resolve().then(() => events.push("promise"));
+events.push("sync");
+setTimeout(() => print("nextTick order", events.join(",")), 20);
+void 0;
+###
+const c = db.getSiblingDB("__DB__").c;
+c.insertOne({_id: 1});
+const signal = AbortSignal.abort("pre-aborted");
+for (const [label, read] of [
+    ["find", () => c.find({}, {}, {signal}).toArray()],
+    ["findOne", () => c.findOne({}, {}, {signal})],
+    ["aggregate", () => c.aggregate([], {signal}).toArray()],
+    ["countDocuments", () => c.countDocuments({}, {signal})],
+]) {
+    try { print(label, read()); }
+    catch (error) { print(label, error === signal.reason); }
+}
+const controller = new AbortController();
+const cursor = c.find({}, {}, {signal: controller.signal});
+print("before abort", cursor.hasNext());
+controller.abort(new Error("after read"));
+try { print(cursor.next()); }
+catch (error) { print("after abort", error === controller.signal.reason, error.message); }
+print("without signal", c.find().toArray().map(doc => doc._id));
+###
+const c = db.getSiblingDB("__DB__").c;
+c.insertOne({_id: 1});
+const controller = new AbortController();
+const reason = new Error("cancel pending read");
+setTimeout(() => controller.abort(reason), 150);
+try {
+    print(c.find({$where: "sleep(1000); return true"}, {}, {signal: controller.signal}).toArray());
+} catch (error) {
+    print("cancelled", controller.signal.aborted, error === reason);
+}
+print("next read", c.findOne({_id: 1})._id);

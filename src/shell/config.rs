@@ -130,7 +130,15 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
         return Ok(());
     }
     let path = dir.join("config.json");
-    let Ok(contents) = std::fs::read_to_string(path) else { return Ok(()) };
+    let (contents, import) = match std::fs::read_to_string(path) {
+        Ok(contents) => (contents, false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let Some(dir) = crate::mongosh_state_dir() else { return Ok(()) };
+            let Ok(contents) = std::fs::read_to_string(dir.join("config")) else { return Ok(()) };
+            (contents, true)
+        }
+        Err(_) => return Ok(()),
+    };
     let json: Object = ctx.globals().get("JSON")?;
     let saved: Value = match call(&json, "parse", (contents,)) {
         Ok(saved) => saved,
@@ -144,9 +152,25 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let user = user(ctx)?;
     for entry in saved.props::<Atom, Value>() {
         let (key, value) = entry?;
+        if import && !compatible_setting(&key.to_string()?, &value) {
+            continue;
+        }
         user.prop(key, Property::from(value).writable().enumerable().configurable())?;
     }
     Ok(())
+}
+
+// Copy settings whose behavior and value types are shared by both shells.
+fn compatible_setting(key: &str, value: &Value<'_>) -> bool {
+    let nonnegative_int = || value.as_number().is_some_and(|number| number >= 0.0 && number.fract() == 0.0);
+    match key {
+        "displayBatchSize" => nonnegative_int() && value.as_number() != Some(0.0),
+        "inspectDepth" | "historyLength" => nonnegative_int(),
+        "maxTimeMS" => value.is_null() || nonnegative_int(),
+        "inspectCompact" => value.is_bool() || nonnegative_int(),
+        "showStackTraces" => value.is_bool(),
+        _ => false,
+    }
 }
 
 fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {

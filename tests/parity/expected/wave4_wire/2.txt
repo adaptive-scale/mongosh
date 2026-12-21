@@ -1,4 +1,9 @@
 { _id: 1, values: [ 5, 2 ] }
-defaults false false txnNumber true
+{ _id: 1, values: [ 5, 2 ] }
+{ _id: 1, values: [ 3 ] }
+defaults false false true
 [ { small: { '$lt': 2 } } ]
+defaults false true false
+defaults true false false
+remaining 0
 [exit 0]

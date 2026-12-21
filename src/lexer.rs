@@ -430,6 +430,27 @@ pub fn duplicate_top_level_binding(src: &str) -> Option<(String, usize)> {
         .map(|(name, offset)| (name.to_owned(), offset))
 }
 
+/// Script files parse bare use/show statements as JavaScript. Match the
+/// semicolon diagnostic that mongosh emits for these invalid statements.
+pub fn shell_command_syntax_diagnostic(src: &str) -> Option<String> {
+    if !src.contains("use") && !src.contains("show") {
+        return None;
+    }
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, src, SourceType::cjs()).parse();
+    parsed.errors.iter().find_map(|error| {
+        if !error.message.starts_with("Expected a semicolon") {
+            return None;
+        }
+        let label = error.labels.as_ref()?.first()?;
+        let offset = label.offset();
+        let before = src.get(..offset)?.trim_end();
+        let previous = before.rsplit(|c| !is_ident_part(c)).next()?;
+        matches!(previous, "use" | "show")
+            .then(|| crate::errors::format::syntax_frame(src, "Missing semicolon.", before.len()))
+    })
+}
+
 pub fn strict_syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
     if !src.contains("use strict") {
         return None;

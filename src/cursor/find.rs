@@ -60,6 +60,7 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
             read_pref = normalize.call((read,))?;
         }
         await_ms = opts.get("maxAwaitTimeMS")?;
+        set_defined(&options, "signal", opts.get("signal")?)?;
     }
     cursor.set("_collection", collection)?;
     cursor.set("_filter", filter)?;
@@ -163,6 +164,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         set_defined(&options, "maxTimeMS", cursor.get("_maxAwaitTimeMS")?)?;
     }
     set_defined(&options, "comment", opts.get("comment")?)?;
+    set_defined(&options, "signal", opts.get("signal")?)?;
     if truthy(&tailable)? {
         options.set("tailable", tailable)?;
     }

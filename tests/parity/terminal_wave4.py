@@ -25,10 +25,7 @@ from terminal import DIRECTORY, PROMPT, Terminal, environment
 
 CONFIG_PATHS = (".mongodb/mongosh/config", ".mongodb/mongo-sh/config.json")
 HISTORY_PATHS = (".mongodb/mongosh/mongosh_repl_history", ".mongodb/mongo-sh/repl_history")
-KNOWN_DIFFERENCES = {
-    "syntax highlighting while typing": "typed JavaScript tokens are echoed without syntax highlighting",
-    "exit from startup script": "the process global is unavailable in the startup script",
-}
+KNOWN_DIFFERENCES = {}
 
 
 @contextmanager
@@ -124,7 +121,7 @@ def typing_highlight(binary, home):
         terminal.send(b"db.c.find({age:{$gt:25}})")
         deadline = time.monotonic() + 4
         transcript = bytearray()
-        while b"}})" not in transcript:
+        while not re.search(rb"25}}\)", re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", transcript)):
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([terminal.fd], [], [], remaining)[0]:
                 return False
@@ -254,6 +251,41 @@ def rc_process_exit(binary, home):
     return result.returncode == 3 and b"rc started" in result.stdout and b"42" not in result.stdout
 
 
+def import_reference_settings_and_history(binary, home):
+    source = Path(home) / ".mongodb" / "mongosh"
+    source.mkdir(parents=True)
+    reference_config = {"inspectDepth": 2, "historyLength": 4, "enableTelemetry": True, "unknown": 456}
+    config = source / "config"
+    config.write_text(json.dumps(reference_config), encoding="utf-8")
+    history = source / "mongosh_repl_history"
+    reference_history = (
+        "print('import-newest')\n"
+        "db.auth('test-user', 'do-not-copy')\n"
+        "'mongodb://test-user:embedded-password@example.test/'\n"
+        "print('import-oldest')\n"
+    )
+    history.write_text(reference_history, encoding="utf-8")
+    with startup_terminal(binary, home) as terminal:
+        terminal.send(b"\x1b[A")
+        terminal.expect(rb"print\('import-newest'\)")
+        terminal.send(b"\r")
+        terminal.expect(rb"[\r\n]import-newest[\r\n]+[ ]*> ")
+        terminal.send(b"print(JSON.stringify(history()))\r")
+        terminal.expect(rb"""\["print\('import-oldest'\)","print\('import-newest'\)"\][\r\n]""")
+        terminal.send(b"print(config.get('inspectDepth'), config.get('enableTelemetry'), typeof config.get('unknown'))\r")
+        terminal.expect(rb"[\r\n]2 false undefined[\r\n]")
+        terminal.send(b"config.set('inspectDepth', 3)\r")
+        terminal.expect(rb"has been changed")
+    imported = (Path(home) / ".mongodb/mongo-sh/repl_history").read_text(encoding="utf-8")
+    assert "do-not-copy" not in imported and "embedded-password" not in imported
+    assert history.read_text(encoding="utf-8") == reference_history
+    assert json.loads(config.read_text(encoding="utf-8")) == reference_config
+    history.write_text("'import-later'\n", encoding="utf-8")
+    with startup_terminal(binary, home) as terminal:
+        terminal.send(b"""print(config.get('inspectDepth'), history().includes("'import-later'"))\r""")
+        return terminal.read(rb"[\r\n]3 false[\r\n]")[1]
+
+
 def fractional_timezone(binary, home):
     result = subprocess.run(
         [binary, "--nodb", "--quiet", "--eval",
@@ -291,6 +323,7 @@ def wave4_terminal_outcomes(binary, uri=None):
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),
+        ("import reference settings and history", import_reference_settings_and_history),
     ]
     if uri:
         probes.append(("Ctrl-W on db.version()", lambda binary, home: delete_version_word(binary, home, uri)))

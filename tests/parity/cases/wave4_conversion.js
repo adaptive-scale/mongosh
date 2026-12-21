@@ -60,8 +60,12 @@ print("after proxy", c.countDocuments());
 ###
 const c = db.getSiblingDB("__DB__").c;
 c.insertOne({_id: 1, value: /sample/im});
-const stored = c.findOne({_id: 1}).value;
-print(stored instanceof RegExp, EJSON.stringify(stored));
+const values = [c.findOne({_id: 1}).value, c.aggregate([{$match: {_id: 1}}]).next().value];
+for (const value of values) {
+    print(value instanceof RegExp, value.constructor === RegExp, value.test("SAMPLE"), EJSON.stringify(value));
+}
+print("BSON regex count", c.countDocuments({value: {$type: "regex"}}));
+print("reinserted", c.insertOne({_id: 2, value: values[0]}).acknowledged, c.countDocuments({value: {$type: "regex"}}));
 ###
 const c = db.getSiblingDB("__DB__").c;
 const bytes = new Uint8Array([0, 1, 2, 3, 4, 5]);
@@ -81,5 +85,44 @@ try {
     c.insertOne({_id: 1, value});
 } catch (error) {
     print("caught", error.name, error.message);
+}
+print("stored", c.countDocuments());
+###
+const c = db.getSiblingDB("__DB__").c;
+function probe(label, callback) {
+    try {
+        callback();
+    } catch (error) {
+        print(label, "outer catch", error.name, error.message);
+    }
+}
+probe("throwing Proxy", function () {
+    const value = new Proxy({x: 1}, {get() { throw new TypeError("proxy trap failure"); }});
+    try {
+        const result = c.insertOne({_id: 1, value});
+        print("acknowledged", result.acknowledged);
+    } catch (error) {
+        print("inner catch", error.name, error.message);
+    }
+    print("continued", c.countDocuments());
+});
+print("stored", c.countDocuments());
+###
+const c = db.getSiblingDB("__DB__").c;
+const root = {};
+const list = root.items = [];
+list.push({link: list});
+for (const formatter of [JSON, EJSON]) {
+    try {
+        formatter.stringify(root);
+    } catch (error) {
+        print(error.name);
+        print(error.message);
+    }
+}
+try {
+    c.insertOne(root);
+} catch (error) {
+    print(error.name, error.message);
 }
 print("stored", c.countDocuments());

@@ -110,6 +110,7 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         options.set("batchSize", size)?;
     }
     set_defined(&options, "comment", opts.get("comment")?)?;
+    set_defined(&options, "signal", opts.get("signal")?)?;
     open_batch(&cursor, database, options, None)
 }
 

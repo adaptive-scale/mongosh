@@ -15,3 +15,9 @@
 --nodb --quiet --eval 'new Symbol("value")'
 ###
 --nodb --quiet --file __FIX__/wave4_repl_command.js
+###
+--nodb --quiet --file __FIX__/wave4_show_command.js
+###
+--nodb --quiet --eval 'print("before"); show dbs'
+###
+--nodb --quiet --eval 'print("before"); process.exit(3); print("after")'

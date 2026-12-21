@@ -131,7 +131,7 @@ impl PinnedConnection {
         }
     }
 
-    fn is_invalid(&self) -> bool {
+    pub(super) fn is_invalid(&self) -> bool {
         matches!(self, Self::Invalid(_))
     }
 
@@ -161,7 +161,7 @@ pub(super) fn kill_cursor(
     drop_token.spawn(async move {
         if !pinned_conn.is_invalid() {
             let _ = coll
-                .kill_cursor(cursor_id, pinned_conn.handle(), drop_address)
+                .kill_cursor(cursor_id, pinned_conn.handle(), drop_address, None)
                 .await;
             #[cfg(test)]
             if let Some(tx) = kill_watcher {

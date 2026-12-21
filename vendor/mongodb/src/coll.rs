@@ -198,6 +198,7 @@ where
         cursor_id: i64,
         pinned_connection: Option<&PinnedConnectionHandle>,
         drop_address: Option<ServerAddress>,
+        session: Option<&mut crate::ClientSession>,
     ) -> Result<()> {
         let ns = self.namespace();
 
@@ -209,8 +210,8 @@ where
             },
             drop_address.map(SelectionCriteria::from_address),
             pinned_connection,
-        );
-        self.client().execute_operation(op, None).await?;
+        ).with_cursor_session(session.is_some());
+        self.client().execute_operation(op, session).await?;
         Ok(())
     }
 }

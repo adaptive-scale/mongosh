@@ -2,4 +2,5 @@ positive sizes true
 [{"$collStats":{"storageStats":{}}},{"$group":{"_id":null,"value":{"$sum":"$storageStats.size"}}}]
 [{"$collStats":{"storageStats":{}}},{"$group":{"_id":null,"value":{"$sum":"$storageStats.storageSize"}}}]
 [{"$collStats":{"storageStats":{}}},{"$group":{"_id":null,"value":{"$sum":"$storageStats.totalSize"}}}]
+[{"$collStats":{"storageStats":{}}},{"$group":{"_id":null,"value":{"$sum":"$storageStats.totalIndexSize"}}}]
 [exit 0]

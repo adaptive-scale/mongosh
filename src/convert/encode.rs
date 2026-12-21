@@ -148,7 +148,9 @@ impl<'a, 'js> Encoder<'a, 'js> {
             let ms = if ms.is_nan() { 0.0 } else { ms };
             return Ok(Bson::DateTime(DateTime::from_millis(ms as i64)));
         }
-        if instance_of(obj, self.conv.regexp_ctor.as_inner())? {
+        if instance_of(obj, self.conv.regexp_ctor.as_inner())?
+            || instance_of(obj, self.conv.server_regexp_ctor.as_inner())?
+        {
             let pattern: String = obj.get("source")?;
             let flags: String = obj.get("flags")?;
             // Same mapping the Node driver uses: `g` is stored as `s`.

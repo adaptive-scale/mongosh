@@ -3,6 +3,7 @@
 //! piped input instead.
 
 use std::{
+    borrow::Cow,
     io::{BufRead, Write},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -12,12 +13,12 @@ use rquickjs::{object::Accessor, Array, CatchResultExt, Context, Ctx, Function, 
 use rustyline::{
     completion::Completer,
     error::ReadlineError,
-    highlight::Highlighter,
+    highlight::{CmdKind, Highlighter},
     hint::Hinter,
     history::{DefaultHistory, History, SearchDirection},
     validate::Validator,
-    Cmd, CompletionType, ConditionalEventHandler, Config, Editor, Event, EventContext, EventHandler, Helper, KeyEvent,
-    Movement, RepeatCount, Word,
+    Cmd, ColorMode, CompletionType, ConditionalEventHandler, Config, Editor, Event, EventContext, EventHandler, Helper,
+    KeyEvent, Movement, RepeatCount, Word,
 };
 
 use crate::{
@@ -41,6 +42,7 @@ static EVALUATING: AtomicBool = AtomicBool::new(false);
 
 struct ShellHelper {
     context: Context,
+    colors: bool,
 }
 
 impl Completer for ShellHelper {
@@ -60,7 +62,19 @@ impl Completer for ShellHelper {
 impl Hinter for ShellHelper {
     type Hint = String;
 }
-impl Highlighter for ShellHelper {}
+impl Highlighter for ShellHelper {
+    fn highlight<'a>(&self, line: &'a str, _: usize) -> Cow<'a, str> {
+        if self.colors {
+            crate::terminal_color::highlight(line)
+        } else {
+            Cow::Borrowed(line)
+        }
+    }
+
+    fn highlight_char(&self, _: &str, _: usize, _: CmdKind) -> bool {
+        self.colors
+    }
+}
 impl Validator for ShellHelper {}
 impl Helper for ShellHelper {}
 
@@ -93,6 +107,16 @@ fn usable_history_path() -> Option<PathBuf> {
 fn is_sensitive(input: &str) -> bool {
     const WORDS: &[&str] =
         &["createUser", "auth", "updateUser", "changeUserPassword", "connect", "Mongo", "passwordPrompt"];
+    if ["mongodb://", "mongodb+srv://"].into_iter().any(|scheme| {
+        input.match_indices(scheme).any(|(index, _)| {
+            input[index + scheme.len()..]
+                .split(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '\'' | '"'))
+                .next()
+                .is_some_and(|authority| authority.contains('@'))
+        })
+    }) {
+        return true;
+    }
     WORDS.iter().any(|word| {
         input.match_indices(word).any(|(at, _)| {
             let before = input[..at].chars().next_back();
@@ -101,6 +125,26 @@ fn is_sensitive(input: &str) -> bool {
             boundary(before) && boundary(after)
         })
     })
+}
+
+fn import_mongosh_history(
+    editor: &mut Editor<ShellHelper, DefaultHistory>,
+    path: &std::path::Path,
+) -> rustyline::Result<()> {
+    let Some(dir) = crate::mongosh_state_dir() else { return Ok(()) };
+    let source = dir.join("mongosh_repl_history");
+    if !source.is_file() {
+        return Ok(());
+    }
+    let contents = std::fs::read(&source)?;
+    // Mongosh stores a newest-first plain-text list. Rustyline inserts
+    // oldest-first and applies the configured limit as it goes.
+    for entry in String::from_utf8_lossy(&contents).lines().rev() {
+        if !is_sensitive(entry) {
+            editor.add_history_entry(entry)?;
+        }
+    }
+    editor.save_history(path)
 }
 
 fn prompt(engine: &Engine) -> String {
@@ -190,7 +234,16 @@ fn eval_and_print(engine: &Engine, input: &str) -> bool {
     let printed = engine.context().with(|ctx| {
         let outcome = engine::eval_input(&ctx, input, "REPL").and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
-            print_result_or_nothing(&ctx, value)
+            let printed = print_result_or_nothing(&ctx, value)?;
+            loop {
+                while ctx.execute_pending_job() {}
+                match crate::runtime_globals::run_next_ticks(&ctx) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(error) => return Err(engine::thrown_value(&ctx, error)),
+                }
+            }
+            Ok(printed)
         });
         EVALUATING.store(false, Ordering::SeqCst);
         let printed = match outcome {
@@ -284,7 +337,11 @@ pub fn run(engine: &Engine, options: Options) -> i32 {
 fn run_terminal(engine: &Engine) -> i32 {
     install_interrupt_handler();
 
+    let colors = engine.context().with(|ctx| {
+        engine::msh(&ctx).get::<_, Object>("config").and_then(|config| config.get::<_, bool>("colors")).unwrap_or(false)
+    });
     let config = match Config::builder()
+        .color_mode(if colors { ColorMode::Forced } else { ColorMode::Disabled })
         .completion_type(CompletionType::List)
         .history_ignore_dups(true)
         .and_then(|b| b.max_history_size(configured_history_length(engine)))
@@ -299,13 +356,18 @@ fn run_terminal(engine: &Engine) -> i32 {
             return 1;
         }
     };
-    editor.set_helper(Some(ShellHelper { context: engine.context().clone() }));
+    editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
     editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
     let mut history = usable_history_path();
     if let Some(path) = &history {
         match editor.load_history(path) {
             Ok(()) => {}
-            Err(ReadlineError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(ReadlineError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                if import_mongosh_history(&mut editor, path).is_err() {
+                    warn_history();
+                    history = None;
+                }
+            }
             Err(_) => {
                 warn_history();
                 history = None;

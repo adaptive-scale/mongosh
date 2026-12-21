@@ -448,6 +448,11 @@ fn modify<'js>(
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let command = modify_command(&collection, query, body.get()?, options.clone(), false)?;
+    for key in ["remove", "upsert", "new"] {
+        if command.get::<_, Value>(key)?.is_undefined() {
+            command.set(key, false)?;
+        }
+    }
     let mut fields: Value = get(&options, "projection")?;
     if fields.is_undefined() {
         fields = get(&options, "fields")?;

@@ -290,6 +290,7 @@ fn register_config<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    ctx.eval::<(), _>(include_str!("script_intrinsics.js"))?;
     let global = ctx.globals();
     let internals = Object::new(ctx.clone())?;
     global.prop("__msh", Property::from(internals.clone()))?;
@@ -300,6 +301,23 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         intrinsics.set(name, global.get::<_, Value>(name)?)?;
     }
     intrinsics.set("mapEntries", Function::new(ctx.clone(), map_entries)?)?;
+    // BSON regexes behave like RegExp objects from the driver's realm. Keep
+    // native regex slots and methods while giving decoded values their own prototype.
+    let server_regexp: Function = ctx.eval(
+        r#"
+        ((NativeRegExp) => {
+            function RegExp(pattern, flags) {
+                return Reflect.construct(NativeRegExp, [pattern, flags], new.target || RegExp);
+            }
+            const descriptors = Object.getOwnPropertyDescriptors(NativeRegExp.prototype);
+            delete descriptors.constructor;
+            Object.defineProperties(RegExp.prototype, descriptors);
+            return RegExp;
+        })(RegExp)
+    "#,
+    )?;
+    intrinsics.set("serverRegExp", server_regexp)?;
+
     internals.set("intrinsics", intrinsics)?;
 
     let symbol: Function = global.get("Symbol")?;

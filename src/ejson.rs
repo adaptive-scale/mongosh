@@ -91,7 +91,8 @@ fn serialize_value<'js>(
     ctx: &Ctx<'js>,
     value: Value<'js>,
     opts: &Object<'js>,
-    seen: &mut Vec<Value<'js>>,
+    seen: &mut Vec<(Value<'js>, String)>,
+    key: String,
 ) -> Result<Value<'js>> {
     if value.is_undefined() {
         return Ok(Value::new_null(ctx.clone()));
@@ -117,14 +118,17 @@ fn serialize_value<'js>(
     }
     let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(value) };
     if object.is_array() {
-        check_cycle(ctx, &value, seen)?;
+        check_cycle(ctx, &value, seen, &key)?;
         let out = Array::new(ctx.clone())?;
         let length: u32 = object.get("length")?;
         out.as_object().set("length", length)?;
-        seen.push(value.clone());
+        seen.push((value.clone(), key));
         for index in 0..length {
             if object.contains_key(index)? {
-                out.set(index as usize, serialize_value(ctx, object.get(index)?, opts, seen)?)?;
+                out.set(
+                    index as usize,
+                    serialize_value(ctx, object.get(index)?, opts, seen, format!("index {index}"))?,
+                )?;
             }
         }
         seen.pop();
@@ -135,7 +139,8 @@ fn serialize_value<'js>(
         return serialize_date(object, opts);
     }
     let regexp: Object = ctx.globals().get("RegExp")?;
-    if instance_of(object, &regexp)? {
+    let intrinsics: Object = msh(ctx).get("intrinsics")?;
+    if instance_of(object, &regexp)? || instance_of(object, &intrinsics.get("serverRegExp")?)? {
         let flags: String = object.get("flags")?;
         let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, flags))?;
         return call(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", (opts.clone(),));
@@ -143,13 +148,13 @@ fn serialize_value<'js>(
     if let Some(kind) = object.get::<_, Value>("_bsontype")?.as_string() {
         let to_extended: Value = object.get("toExtendedJSON")?;
         if let Some(to_extended) = to_extended.into_function() {
-            check_cycle(ctx, &value, seen)?;
-            seen.push(value.clone());
+            check_cycle(ctx, &value, seen, &key)?;
+            seen.push((value.clone(), key));
             let result = match kind.to_string()?.as_str() {
                 "Code" if object.get::<_, Coerced<bool>>("scope")?.0 => {
                     let out = Object::new(ctx.clone())?;
                     out.set("$code", object.get::<_, Value>("code")?)?;
-                    out.set("$scope", serialize_value(ctx, object.get("scope")?, opts, seen)?)?;
+                    out.set("$scope", serialize_value(ctx, object.get("scope")?, opts, seen, "scope".into())?)?;
                     Ok(out.into_value())
                 }
                 "DBRef" => serialize_dbref(object, opts, seen),
@@ -159,10 +164,9 @@ fn serialize_value<'js>(
             return result;
         }
     }
-    check_cycle(ctx, &value, seen)?;
+    check_cycle(ctx, &value, seen, &key)?;
     let out = Object::new(ctx.clone())?;
-    seen.push(value.clone());
-    let intrinsics: Object = msh(ctx).get("intrinsics")?;
+    seen.push((value.clone(), key));
     if instance_of(object, &intrinsics.get("Map")?)? {
         let entries: Array = intrinsics.get::<_, Function>("mapEntries")?.call((object.clone(),))?;
         for pair in entries.iter::<Array>() {
@@ -171,14 +175,15 @@ fn serialize_value<'js>(
             if !key.is_string() {
                 return Err(bson_error(ctx, "Can only serialize maps with string keys"));
             }
+            let label = key.get::<Coerced<String>>()?.0;
             let key = Atom::from_value(ctx.clone(), &key)?;
-            let value = serialize_value(ctx, pair.get(1)?, opts, seen)?;
+            let value = serialize_value(ctx, pair.get(1)?, opts, seen, label)?;
             out.prop(key, Property::from(value).writable().enumerable().configurable())?;
         }
     } else {
         for key in object.keys::<Atom>() {
             let key = key?;
-            let value = serialize_value(ctx, object.get(key.clone())?, opts, seen)?;
+            let value = serialize_value(ctx, object.get(key.clone())?, opts, seen, key.to_string()?)?;
             out.prop(key, Property::from(value).writable().enumerable().configurable())?;
         }
     }
@@ -186,19 +191,36 @@ fn serialize_value<'js>(
     Ok(out.into_value())
 }
 
-fn check_cycle<'js>(ctx: &Ctx<'js>, value: &Value<'js>, seen: &[Value<'js>]) -> Result<()> {
-    if seen.contains(value) {
-        Err(bson_error(ctx, "Converting circular structure to EJSON"))
-    } else {
-        Ok(())
+fn check_cycle<'js>(ctx: &Ctx<'js>, value: &Value<'js>, seen: &[(Value<'js>, String)], key: &str) -> Result<()> {
+    let Some(cycle_start) = seen.iter().position(|(ancestor, _)| ancestor == value) else { return Ok(()) };
+    let mut path = String::new();
+    let mut start = 0;
+    let mut end = 0;
+    for (index, label) in seen.iter().map(|(_, label)| label.as_str()).chain(std::iter::once(key)).enumerate() {
+        let center = 2 * path.encode_utf16().count() + label.encode_utf16().count();
+        if index == cycle_start {
+            start = center;
+        }
+        end = center;
+        path.push_str(label);
+        if index < seen.len() {
+            path.push_str(" -> ");
+        }
     }
+    let indent = " ".repeat(start / 2);
+    let link = "-".repeat((end.saturating_sub(start) / 2).saturating_sub(1));
+    Err(bson_error(ctx, &format!("Converting circular structure to EJSON:\n    {path}\n    {indent}\\{link}/")))
 }
 
-fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Vec<Value<'js>>) -> Result<Value<'js>> {
+fn serialize_dbref<'js>(
+    object: &Object<'js>,
+    opts: &Object<'js>,
+    seen: &mut Vec<(Value<'js>, String)>,
+) -> Result<Value<'js>> {
     let ctx = object.ctx();
     let out = Object::new(ctx.clone())?;
     out.set("$ref", object.get::<_, Value>("collection")?)?;
-    out.set("$id", serialize_value(ctx, object.get("oid")?, opts, seen)?)?;
+    out.set("$id", serialize_value(ctx, object.get("oid")?, opts, seen, "oid".into())?)?;
     let db: Value = object.get("db")?;
     if truthy(&db)? {
         out.set("$db", db)?;
@@ -206,7 +228,8 @@ fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Vec
     if let Some(fields) = object.get::<_, Value>("fields")?.into_object() {
         for entry in fields.props::<Atom, Value>() {
             let (key, value) = entry?;
-            out.set(key, serialize_value(ctx, value, opts, seen)?)?;
+            let label = key.to_string()?;
+            out.set(key, serialize_value(ctx, value, opts, seen, label)?)?;
         }
     }
     Ok(out.into_value())
@@ -214,7 +237,7 @@ fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Vec
 
 fn serialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let opts = assign_options(&ctx, undefined(&ctx, args.get(1)), false, false)?;
-    serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new())
+    serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new(), "(root)".into())
 }
 
 fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> {
@@ -458,7 +481,7 @@ fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'
         space = Value::new_int(ctx.clone(), 0);
     }
     let opts = assign_options(&ctx, options, false, true)?;
-    let value = serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new())?;
+    let value = serialize_value(&ctx, undefined(&ctx, args.first()), &opts, &mut Vec::new(), "(root)".into())?;
     let json: Object = ctx.globals().get("JSON")?;
     json.get::<_, Function>("stringify")?.call((This(json), value, replacer, space))
 }
@@ -513,7 +536,10 @@ mod tests {
                 eval_user(&ctx, "const cycle = []; cycle.push(cycle); EJSON.serialize(cycle)", "<test>").unwrap_err();
             let error = error.as_object().unwrap();
             assert_eq!(error.get::<_, String>("name").unwrap(), "BSONError");
-            assert_eq!(error.get::<_, String>("message").unwrap(), "Converting circular structure to EJSON");
+            assert_eq!(
+                error.get::<_, String>("message").unwrap(),
+                "Converting circular structure to EJSON:\n    (root) -> index 0\n       \\---------/"
+            );
         });
     }
 }

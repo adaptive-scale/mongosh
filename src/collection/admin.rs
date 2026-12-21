@@ -282,13 +282,21 @@ fn stats<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Resul
     Ok(result)
 }
 
-fn total_size(This(collection): This<Object<'_>>) -> Result<f64> {
-    let stats: Object = call(&collection, "stats", ())?;
-    let get_size = |key| -> Result<f64> {
-        let size = stats.get::<_, Value>(key)?.get::<Coerced<f64>>()?.0;
-        Ok(if size.is_nan() { 0.0 } else { size })
-    };
-    Ok(get_size("storageSize")? + get_size("totalIndexSize")?)
+pub(super) fn size_stat<'js>(collection: &Object<'js>, key: &str) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    let pipeline = array(
+        ctx,
+        [
+            object!(ctx; "$collStats" => object!(ctx; "storageStats" => Object::new(ctx.clone())?)),
+            object!(ctx; "$group" => object!(ctx; "_id" => Value::new_null(ctx.clone()),
+            "value" => object!(ctx; "$sum" => format!("$storageStats.{key}")))),
+        ],
+    )?;
+    let results = aggregate(collection, pipeline)?;
+    match results.get::<Option<Object>>(0)? {
+        Some(result) => result.get("value"),
+        None => Ok(Value::new_int(ctx.clone(), 0)),
+    }
 }
 
 fn latency_stats<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Array<'js>> {
@@ -566,12 +574,9 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
     })?;
     method(proto, "_aggregatedStats", 1, positional!(aggregated_stats; 0))?;
     method(proto, "stats", 1, positional!(stats; 0))?;
-    for (method_name, key) in [("dataSize", "size"), ("storageSize", "storageSize")] {
-        method(proto, method_name, 0, move |This(c): This<Object<'js>>| {
-            call::<Object>(&c, "stats", ())?.get::<_, Value>(key)
-        })?;
+    for (method_name, key) in [("dataSize", "size"), ("storageSize", "storageSize"), ("totalSize", "totalSize")] {
+        method(proto, method_name, 0, move |This(c): This<Object<'js>>| size_stat(&c, key))?;
     }
-    method(proto, "totalSize", 0, total_size)?;
     method(proto, "latencyStats", 1, positional!(latency_stats; 0))?;
     method(proto, "mapReduce", 3, positional!(map_reduce; 0, 1, 2))?;
     method(proto, "watch", 2, positional!(watch; 0, 1))?;

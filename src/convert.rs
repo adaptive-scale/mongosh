@@ -27,6 +27,7 @@ pub struct Conv<'js> {
     ctx: Ctx<'js>,
     date_ctor: Constructor<'js>,
     regexp_ctor: Constructor<'js>,
+    server_regexp_ctor: Constructor<'js>,
     map_ctor: Object<'js>,
     map_entries: Function<'js>,
 }
@@ -38,6 +39,7 @@ impl<'js> Conv<'js> {
             ctx: ctx.clone(),
             date_ctor: intrinsics.get("Date")?,
             regexp_ctor: intrinsics.get("RegExp")?,
+            server_regexp_ctor: intrinsics.get("serverRegExp")?,
             map_ctor: intrinsics.get("Map")?,
             map_entries: intrinsics.get("mapEntries")?,
         })
@@ -136,7 +138,7 @@ impl<'js> Conv<'js> {
                     }
                     seen.push(flag);
                 }
-                self.regexp_ctor.construct((re.pattern.as_str(), options))?
+                self.server_regexp_ctor.construct((re.pattern.as_str(), options))?
             }
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {

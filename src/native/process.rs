@@ -50,7 +50,9 @@ pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
         let reason = match err.kind() {
             std::io::ErrorKind::NotFound => "ENOENT: no such file or directory, open".to_string(),
             std::io::ErrorKind::PermissionDenied => "EACCES: permission denied, open".to_string(),
-            std::io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_string(),
+            std::io::ErrorKind::IsADirectory => {
+                return Exception::throw_message(ctx, "EISDIR: illegal operation on a directory, read");
+            }
             std::io::ErrorKind::InvalidData => "EILSEQ: file is not valid UTF-8, read".to_string(),
             _ => format!("EIO: {err}, open"),
         };
@@ -85,6 +87,7 @@ pub fn read_password(prompt: &str) -> std::io::Result<String> {
 }
 
 pub fn exit_process(code: i32) -> ! {
+    crate::terminal_color::reset_title();
     let _ = std::io::stdout().flush();
     shutdown();
     std::process::exit(code);
