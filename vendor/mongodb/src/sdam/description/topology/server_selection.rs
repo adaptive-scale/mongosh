@@ -2,7 +2,7 @@
 mod test;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     fmt,
     ops::Deref,
     sync::Arc,
@@ -59,7 +59,7 @@ impl Drop for SelectedServer {
 pub(crate) fn attempt_to_select_server<'a>(
     criteria: &'a SelectionCriteria,
     topology_description: &'a TopologyDescription,
-    servers: &'a HashMap<ServerAddress, Arc<Server>>,
+    server_for: impl Fn(&ServerAddress) -> Option<Arc<Server>>,
     deprioritized: Option<&HashSet<ServerAddress>>,
 ) -> Result<Option<SelectedServer>> {
     if let Some(message) = topology_description.compatibility_error() {
@@ -80,7 +80,7 @@ pub(crate) fn attempt_to_select_server<'a>(
     topology_description.retain_servers_within_latency_window(&mut servers_matching_criteria);
     let in_window_servers = servers_matching_criteria
         .into_iter()
-        .flat_map(|description| servers.get(&description.address))
+        .filter_map(|description| server_for(&description.address))
         .collect::<Vec<_>>();
 
     let selected_server = if in_window_servers.len() < 2 {
@@ -89,7 +89,7 @@ pub(crate) fn attempt_to_select_server<'a>(
         super::choose_n(&in_window_servers, 2).min_by_key(|s| s.operation_count())
     }
     .cloned();
-    Ok(selected_server.map(|s| SelectedServer::new(s.clone())))
+    Ok(selected_server.map(SelectedServer::new))
 }
 
 impl TopologyDescription {

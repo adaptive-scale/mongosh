@@ -4,7 +4,7 @@ use rquickjs::object::Accessor;
 
 use super::*;
 
-use crate::write_batch;
+use crate::{convert::Conv, write_batch};
 // Leave room for the command envelope in the server's BSON document limit.
 const MAX_BATCH_BYTES: usize = write_batch::MAX_BSON_BYTES - 16 * 1024;
 const EMPTY_BATCH_ERROR: &str = "Invalid BulkOperation, Batch cannot be empty";
@@ -96,17 +96,22 @@ impl<'a, 'js> Batch<'a, 'js> {
 fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -> Result<Vec<Batch<'a, 'js>>> {
     let mut batches: Vec<Batch<'a, 'js>> = Vec::new();
     let mut open: [Option<Batch<'a, 'js>>; 3] = Default::default();
+    let sizing = match ops {
+        [first, _, ..] => Some(Conv::new(first.payload.ctx())?),
+        _ => None,
+    };
     for op in ops {
-        let ctx = op.payload.ctx();
-        let size = if ops.len() <= 1 {
-            0
-        } else {
+        // Keep the sizing visit separate from execution. Hooks and getters can
+        // supply a different document when the command is sent.
+        let size = if let Some(sizing) = &sizing {
             let payload = if op.kind == Kind::Insert {
                 op.payload.clone()
             } else {
-                object!(ctx; "d" => op.payload.clone()).into_value()
+                object!(op.payload.ctx(); "d" => op.payload.clone()).into_value()
             };
-            crate::convert::encoded_size(&payload)?
+            sizing.measure_bulk_document(&payload)?
+        } else {
+            0
         };
         let batch = if ordered {
             if !batches.last().is_some_and(|batch| batch.can_fit(op.kind, size)) {

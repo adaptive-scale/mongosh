@@ -543,7 +543,7 @@ impl Client {
             let result = server_selection::attempt_to_select_server(
                 effective_criteria,
                 &state.description,
-                &state.servers(),
+                |address| state.server(address),
                 deprioritized,
             );
             match result {
@@ -683,7 +683,7 @@ impl Client {
             let Ok(Some(_)) = attempt_to_select_server(
                 &selection_criteria,
                 &state.description,
-                &state.servers(),
+                |address| state.server(address),
                 None,
             ) else {
                 // If a suitable server is not available, do not proceed with the operation to avoid

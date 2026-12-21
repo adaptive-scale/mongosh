@@ -57,6 +57,7 @@ for submitted updates, and session cluster and snapshot times update separately.
 | Preserve shell OS metadata and the handshake size limit | `src/cmap/establish/handshake.rs` | Inspect `hello.client.os` in a local wire capture and exercise authenticated topology setup with `tests/parity/replica_trials.py` |
 | Keep topology and session times monotonic | `src/client/executor.rs`, `src/sdam/topology.rs`, `src/sdam/description/topology.rs` | Replica-set causal sessions, transactions, and failover |
 | Render the prompt from the driver's monitored topology | `src/client.rs` (`shell_prompt_topology`) | Interactive prompts on standalone, replica set, and mongos connections |
+| Share immutable topology snapshots and look up only eligible server handles during selection | `src/sdam/topology.rs`, `src/sdam/description/topology/server_selection.rs`, `src/client.rs` | Multi-member replica-set reads, retry routing, and failover |
 
 ## Upgrading the driver
 

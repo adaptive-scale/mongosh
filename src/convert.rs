@@ -19,6 +19,7 @@ use crate::{
 };
 
 mod encode;
+mod size;
 pub(crate) use encode::prepare_query;
 
 /// Handles to the intrinsics captured at startup, so user code that
@@ -47,6 +48,14 @@ impl<'js> Conv<'js> {
 
     pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
         encode::Encoder::new(self).document(value, 0)
+    }
+
+    pub(crate) fn measure_bulk_document(&self, value: &Value<'js>) -> JsResult<usize> {
+        let document = self.to_document(value)?;
+        match size::document_size(&document) {
+            Some(size) => Ok(size),
+            None => encoded_document_size(&self.ctx, &document),
+        }
     }
 
     pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
@@ -151,8 +160,11 @@ impl<'js> Conv<'js> {
 /// Measure the exact ordered document produced by the wire encoder.
 pub(crate) fn encoded_size(value: &Value<'_>) -> JsResult<usize> {
     let ctx = value.ctx();
-    let document = Conv::new(ctx)?.to_document(value)?;
-    mongodb::bson::to_vec(&document)
+    encoded_document_size(ctx, &Conv::new(ctx)?.to_document(value)?)
+}
+
+fn encoded_document_size(ctx: &Ctx<'_>, document: &Document) -> JsResult<usize> {
+    mongodb::bson::to_vec(document)
         .map(|bytes| bytes.len())
         .map_err(|error| Exception::throw_message(ctx, &error.to_string()))
 }

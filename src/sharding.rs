@@ -110,8 +110,9 @@ fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     let ctx = shard.ctx();
     let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
     let db = argument(ctx, &args, 1);
-    let config = if db.get::<Coerced<bool>>()?.0 { db.get::<Object>()? } else { call(&shard, "_config", ())? };
-    let result = status::printable_status(config, verbose)?;
+    let supplied_database = db.get::<Coerced<bool>>()?.0;
+    let config = if supplied_database { db.get::<Object>()? } else { call(&shard, "_config", ())? };
+    let result = status::printable_status(config, verbose, !supplied_database)?;
     let command_result: Constructor = msh(ctx).get("CommandResult")?;
     command_result.construct(("StatsResult", result))
 }
@@ -574,7 +575,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     internals.set(
         "getPrintableShardStatus",
         Function::new(ctx.clone(), |config, Opt(verbose): Opt<Coerced<bool>>| {
-            status::printable_status(config, verbose.is_some_and(|verbose| verbose.0))
+            status::printable_status(config, verbose.is_some_and(|verbose| verbose.0), false)
         })?,
     )
 }

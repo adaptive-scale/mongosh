@@ -249,7 +249,8 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
     if let Some(concern) = concern.filter(|_| !session.in_transaction) {
         command.set("writeConcern", WriteConcern::ClientBulk.normalize(&concern)?)?;
     }
-    let base_size = crate::convert::encoded_size(command.as_value())? + 32;
+    let sizing = crate::convert::Conv::new(ctx)?;
+    let base_size = sizing.measure_bulk_document(command.as_value())? + 32;
     let mut batch = BulkBatch::new(ctx, base_size)?;
     let mut offset = 0;
     let ordered = truthy(&ordered)?;
@@ -261,7 +262,7 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
             entry.set("ns", namespace.clone())?;
         }
         let op = operation(&model)?;
-        let op_size = crate::convert::encoded_size(op.as_value())?;
+        let op_size = sizing.measure_bulk_document(op.as_value())?;
         if op_size > MAX_BSON_BYTES {
             let name: Coerced<String> = model.get("name")?;
             return Err(errors::raise(ctx, "MongoInvalidArgumentError", (format!(
@@ -269,7 +270,7 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
             ),)));
         }
         // Account for both array keys and the namespace, even if it is reused.
-        let size = op_size + crate::convert::encoded_size(entry.as_value())? + 16;
+        let size = op_size + sizing.measure_bulk_document(entry.as_value())? + 16;
         if !batch.ops.is_empty() && !write_batch::fits(batch.ops.len(), batch.size, size, MAX_COMMAND_BYTES) {
             execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
             if ordered && result.has_write_errors()? {
