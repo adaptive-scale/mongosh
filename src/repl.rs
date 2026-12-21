@@ -269,7 +269,7 @@ fn run_terminal(engine: &Engine) -> i32 {
     }
 
     let mut interrupted_once = false;
-    loop {
+    'repl: loop {
         let mut input = match editor.readline(&prompt(engine)) {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => {
@@ -293,22 +293,19 @@ fn run_terminal(engine: &Engine) -> i32 {
         }
 
         // Keep reading while brackets, templates or comments are open.
-        let mut aborted = false;
         while !shell::is_direct_command(&input) && lexer::is_incomplete(&input) {
             match editor.readline(CONTINUATION_PROMPT) {
                 Ok(more) => {
                     input.push('\n');
                     input.push_str(&more);
                 }
-                Err(ReadlineError::Interrupted) => {
-                    aborted = true;
-                    break;
+                Err(ReadlineError::Interrupted) => continue 'repl,
+                Err(ReadlineError::Eof) => break 'repl,
+                Err(err) => {
+                    eprintln!("mongo-sh: {err}");
+                    break 'repl;
                 }
-                Err(_) => break,
             }
-        }
-        if aborted {
-            continue;
         }
 
         let limit = configured_history_length(engine);
@@ -362,10 +359,10 @@ fn run_piped(engine: &Engine) -> i32 {
         let input = std::mem::take(&mut pending);
         run(&input, std::mem::take(&mut continuation_lines));
     }
-    if !pending.trim().is_empty() {
-        run(&pending, continuation_lines);
-    }
     print!("{}", prompt(engine));
+    if !pending.is_empty() {
+        print!("{}", CONTINUATION_PROMPT.repeat(continuation_lines + 1));
+    }
     let _ = std::io::stdout().flush();
     0
 }

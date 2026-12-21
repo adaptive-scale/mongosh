@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> before incomplete function
+
+rs0 [direct: primary] test> | | [exit 0]

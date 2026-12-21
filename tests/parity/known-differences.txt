@@ -94,8 +94,6 @@ terminal:10  --quiet=false suppresses the startup banner
 terminal:13  dash script errors display the relative filename
 terminal:14  resizing the terminal does not redraw the prompt
 terminal:15  Ctrl-C cannot dismiss a paged database completion list
-trial_repl_eof_object:1  EOF in an unfinished object emits a syntax diagnostic
-trial_repl_eof_template:1  EOF in an unfinished template literal emits a syntax diagnostic
 
 # Waves 2 and 3
 mongos_wave:1  a rejected split without an error code loses the server diagnostic
@@ -129,7 +127,6 @@ wave_cli:2  eval enforces the strict directive at runtime
 wave_cli:3  the strict octal syntax diagnostic differs
 wave_cli:4  accessing rs without a database throws during an equality comparison
 wave_repl_strict:1  REPL strict directives and strict syntax diagnostics differ
-wave_repl_eof_parenthesis:1  EOF in an unfinished parenthesized expression emits a syntax diagnostic
 wave_server:1  an oversized BSON document reaches the server instead of failing local encoding
 wave_server:2  deprecated methods expose fewer own error properties
 wave_server:3  DBQuery.Option exposes legacy bit flags

@@ -146,6 +146,7 @@ fn scan(src: &str) -> Scan {
     let mut last_punctuation = None;
     // Name of a top-level class/function declaration whose body is next.
     let mut pending_decl = None;
+    let mut incomplete_header = false;
     let mut after_async = false;
     let mut unterminated = false;
     let mut i = 0;
@@ -264,8 +265,12 @@ fn scan(src: &str) -> Scan {
                             skip_trivia(at, n, &mut k);
                         }
                         if is_ident_start(at(k)) {
-                            pending_decl = Some(name_at(k));
+                            let name = name_at(k);
+                            pending_decl = Some(name);
+                            k += name.chars().count();
+                            skip_trivia(at, n, &mut k);
                         }
+                        incomplete_header = k == n;
                     }
                     _ => {}
                 }
@@ -315,6 +320,11 @@ fn scan(src: &str) -> Scan {
             }
             ')' | ']' => {
                 stack.pop();
+                if c == ')' && stack.is_empty() && pending_decl.is_some() {
+                    let mut next = i + 1;
+                    skip_trivia(at, n, &mut next);
+                    incomplete_header = next == n;
+                }
                 prev = Prev::Value;
             }
             '}' => match stack.pop() {
@@ -352,7 +362,7 @@ fn scan(src: &str) -> Scan {
             last_punctuation,
             Some('.' | ',' | '=' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?' | ':' | '!' | '~')
         );
-    Scan { edits, incomplete: unterminated || !stack.is_empty() || dangling_operator }
+    Scan { edits, incomplete: unterminated || incomplete_header || !stack.is_empty() || dangling_operator }
 }
 
 /// Scan the body of a template literal starting just after its opening
@@ -522,6 +532,8 @@ mod tests {
     fn detects_incomplete_input() {
         assert!(is_incomplete("db.coll.find({"));
         assert!(is_incomplete("function f() {"));
+        assert!(is_incomplete("function f"));
+        assert!(is_incomplete("function f() // body follows"));
         assert!(is_incomplete("[1, 2,"));
         assert!(is_incomplete("`abc"));
         assert!(is_incomplete("/* comment"));
@@ -539,6 +551,7 @@ mod tests {
         assert!(!is_incomplete("i++"));
         assert!(!is_incomplete("`a ${ {b: 1}.b } c`"));
         assert!(!is_incomplete("show dbs"));
+        assert!(!is_incomplete("function f();"));
         assert!(!is_incomplete("x = 1e-5"));
     }
 }
