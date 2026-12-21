@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check Wave 4 terminal, startup, and environment parity with mongosh 2.14.4.
 
-Usage: python3 tests/parity/terminal_wave4.py [path/to/shell] [--strict]
+Usage: python3 tests/parity/terminal_wave4.py [path/to/shell] [--strict] [--uri URI]
 """
 
 import argparse
@@ -26,14 +26,13 @@ from terminal import DIRECTORY, PROMPT, Terminal, environment
 CONFIG_PATHS = (".mongodb/mongosh/config", ".mongodb/mongo-sh/config.json")
 HISTORY_PATHS = (".mongodb/mongosh/mongosh_repl_history", ".mongodb/mongo-sh/repl_history")
 KNOWN_DIFFERENCES = {
-    "Ctrl-D during continuation": "Ctrl-D terminates an unfinished input buffer",
     "syntax highlighting while typing": "typed JavaScript tokens are echoed without syntax highlighting",
     "exit from startup script": "the process global is unavailable in the startup script",
 }
 
 
 @contextmanager
-def startup_terminal(binary, home, *, prompt=PROMPT, color=False):
+def startup_terminal(binary, home, *, prompt=PROMPT, color=False, uri=None):
     # The prompt and typing probes need a custom startup prompt or a color-enabled PTY.
     pid, fd = pty.fork()
     if pid == 0:
@@ -42,7 +41,7 @@ def startup_terminal(binary, home, *, prompt=PROMPT, color=False):
         if color:
             env.pop("NO_COLOR", None)
             env["FORCE_COLOR"] = "1"
-        os.execve(binary, [binary, "--nodb", "--quiet"], env)
+        os.execve(binary, [binary, uri or "--nodb", "--quiet"], env)
     try:
         terminal = Terminal(fd, home)
         terminal.expect(prompt, seconds=20)
@@ -70,8 +69,33 @@ def reverse_history_search(terminal):
 def delete_word(terminal):
     terminal.send(b"Math.max()")
     terminal.expect(rb"Math\.max\(\)")
-    terminal.send(b"\x17(41, 42)\r")
+    terminal.send(b"\x17(42, 41)\r")
     return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
+
+
+def delete_version_word(binary, home, uri):
+    prompt = rb"(?:^|[\r\n])[^\r\n]*> "
+    with startup_terminal(binary, home, prompt=prompt, uri=uri) as terminal:
+        terminal.send(b"db.version()")
+        terminal.expect(rb"db\.version\(\)")
+        terminal.send(b"\x17()\r")
+        return terminal.read(rb"[\r\n]['\"]?\d+\.\d+\.\d+[^\r\n]*[\r\n]+[^\r\n]+> ")[1]
+
+
+def delete_character(terminal):
+    terminal.send(b"print(4x2)")
+    terminal.expect(rb"print\(4x2\)")
+    terminal.send(b"\x1b[D" * 3 + b"\x04\r")
+    return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
+
+
+def empty_prompt_eof(terminal):
+    terminal.send(b"\x04")
+    try:
+        terminal.read(rb"[\r\n]> ", seconds=2)
+    except RuntimeError as error:
+        return "shell exited" in str(error)
+    return False
 
 
 def continuation_eof(terminal):
@@ -238,17 +262,19 @@ def fractional_timezone(binary, home):
     ]
 
 
-def wave4_terminal_outcomes(binary):
+def wave4_terminal_outcomes(binary, uri=None):
     def run_in_terminal(probe):
         def run(binary, home):
             with startup_terminal(binary, home) as terminal:
                 return probe(terminal)
         return run
 
-    for label, probe in [
+    probes = [
         ("reverse history search", run_in_terminal(reverse_history_search)),
         ("Ctrl-W word deletion", run_in_terminal(delete_word)),
         ("Ctrl-D during continuation", run_in_terminal(continuation_eof)),
+        ("Ctrl-D deletes mid-line", run_in_terminal(delete_character)),
+        ("Ctrl-D exits at an empty prompt", run_in_terminal(empty_prompt_eof)),
         ("syntax highlighting while typing", typing_highlight),
         ("custom prompt", custom_prompt),
         ("rc directory diagnostic", rc_directory),
@@ -259,7 +285,10 @@ def wave4_terminal_outcomes(binary):
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),
-    ]:
+    ]
+    if uri:
+        probes.append(("Ctrl-W on db.version()", lambda binary, home: delete_version_word(binary, home, uri)))
+    for label, probe in probes:
         with tempfile.TemporaryDirectory() as home:
             try:
                 yield label, probe(binary, home), None
@@ -271,10 +300,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
     parser.add_argument("--strict", action="store_true", help="fail on known differences too")
+    parser.add_argument("--uri", help="enable the connected db.version() editing case")
     args = parser.parse_args()
     binary = args.shell.resolve()
     failures = 0
-    for label, matched, error in wave4_terminal_outcomes(binary):
+    for label, matched, error in wave4_terminal_outcomes(binary, args.uri):
         reason = KNOWN_DIFFERENCES.get(label)
         if error is not None:
             print(f"FAIL {label}: {error}")

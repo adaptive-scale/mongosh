@@ -16,7 +16,8 @@ use rustyline::{
     hint::Hinter,
     history::{DefaultHistory, History, SearchDirection},
     validate::Validator,
-    CompletionType, Config, Editor, Helper,
+    Cmd, CompletionType, ConditionalEventHandler, Config, Editor, Event, EventContext, EventHandler, Helper, KeyEvent,
+    Movement, RepeatCount, Word,
 };
 
 use crate::{
@@ -62,6 +63,14 @@ impl Hinter for ShellHelper {
 impl Highlighter for ShellHelper {}
 impl Validator for ShellHelper {}
 impl Helper for ShellHelper {}
+
+struct ContinuationEof;
+
+impl ConditionalEventHandler for ContinuationEof {
+    fn handle(&self, _: &Event, _: RepeatCount, _: bool, ctx: &EventContext<'_>) -> Option<Cmd> {
+        ctx.line().is_empty().then_some(Cmd::Noop)
+    }
+}
 
 fn history_path() -> Option<PathBuf> {
     Some(crate::state_dir()?.join("repl_history"))
@@ -282,6 +291,7 @@ fn run_terminal(engine: &Engine) -> i32 {
         }
     };
     editor.set_helper(Some(ShellHelper { context: engine.context().clone() }));
+    editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
     let mut history = usable_history_path();
     if let Some(path) = &history {
         match editor.load_history(path) {
@@ -320,7 +330,11 @@ fn run_terminal(engine: &Engine) -> i32 {
 
         // Keep reading while brackets, templates or comments are open.
         while !shell::is_direct_command(&input) && lexer::is_incomplete(&input) {
-            match editor.readline(CONTINUATION_PROMPT) {
+            let eof = KeyEvent::ctrl('D');
+            editor.bind_sequence(eof, EventHandler::Conditional(Box::new(ContinuationEof)));
+            let continuation = editor.readline(CONTINUATION_PROMPT);
+            editor.unbind_sequence(eof);
+            match continuation {
                 Ok(more) => {
                     input.push('\n');
                     input.push_str(&more);
