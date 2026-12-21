@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
 use super::{
@@ -65,24 +65,13 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
-    let ctx = cursor.ctx();
-    let internals = msh(ctx);
-    let result: Object = internals.get::<_, Constructor>("CursorIterationResult")?.construct(())?;
-    cursor.set("_currentIterationResult", result.clone())?;
+    let internals = msh(cursor.ctx());
+    let result = super::new_page(&cursor)?;
     let docs: Array = result.get("documents")?;
-    let mut index = 0;
-    loop {
+    super::append_page(&cursor, &docs, |index| {
         let configured: Coerced<f64> = internals.get::<_, Function>("displayBatchSize")?.call(())?;
-        if (index as f64).partial_cmp(&configured.0) != Some(std::cmp::Ordering::Less) {
-            break;
-        }
-        let doc: Value = call(&cursor, "tryNext", ())?;
-        if doc.is_null() {
-            break;
-        }
-        docs.set(index, doc)?;
-        index += 1;
-    }
+        Ok((index as f64) < configured.0)
+    })?;
     result.set("cursorHasMore", true)?;
     Ok(result)
 }
@@ -112,11 +101,10 @@ fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
     loop {
         let batch: Object = call(&cursor, "_cursor", ())?;
         call::<()>(&batch, "start", ())?;
-        if call::<usize>(&batch, "buffered", ())? != 0 {
-            return Ok(true);
-        }
-        if !call::<bool>(&batch, "fetch", ())? {
-            return Ok(false);
+        match super::batch::read_step(&batch)? {
+            super::batch::Availability::Buffered => return Ok(true),
+            super::batch::Availability::End => return Ok(false),
+            super::batch::Availability::EmptyBatch => {}
         }
     }
 }

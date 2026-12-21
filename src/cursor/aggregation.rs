@@ -173,24 +173,24 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
         "sort"(2) => sort;
     }
     let methods = object!(ctx;
-        "batchSize" => "Sets how many documents the server returns per batch, and how many the shell prints per iteration.",
-        "close" => "Closes the cursor and frees its server resources.",
+        "batchSize" => super::documentation::BATCH_SIZE,
+        "close" => super::documentation::CLOSE,
         "explain" => "Returns the execution plan of the aggregation pipeline.",
-        "forEach" => "Calls a function for each document. Returning false stops the iteration.",
-        "hasNext" => "Returns true when another document is available.",
-        "isClosed" => "Returns true once the server-side cursor is closed.",
-        "isExhausted" => "Returns true when the cursor is closed and no buffered documents remain.",
-        "itcount" => "Iterates the cursor and returns how many documents it yielded.",
-        "map" => "Applies a function to each document as it is returned.",
+        "forEach" => super::documentation::FOR_EACH,
+        "hasNext" => super::documentation::HAS_NEXT,
+        "isClosed" => super::documentation::IS_CLOSED,
+        "isExhausted" => super::documentation::IS_EXHAUSTED,
+        "itcount" => super::documentation::ITCOUNT,
+        "map" => super::documentation::MAP,
         "maxTimeMS" => "Sets a time limit in milliseconds for the pipeline on the server.",
-        "next" => "Returns the next document, or null when the cursor is exhausted.",
-        "objsLeftInBatch" => "Returns how many documents remain in the current batch.",
-        "pretty" => "Kept for compatibility. Results are always pretty-printed.",
+        "next" => super::documentation::NEXT,
+        "objsLeftInBatch" => super::documentation::OBJS_LEFT_IN_BATCH,
+        "pretty" => super::documentation::PRETTY,
         "projection" => "Appends a $project stage to the pipeline.",
         "skip" => "Appends a $skip stage to the pipeline.",
         "sort" => "Appends a $sort stage to the pipeline.",
-        "toArray" => "Returns all remaining documents as an array.",
-        "tryNext" => "Returns the next document if one is ready.",
+        "toArray" => super::documentation::TO_ARRAY,
+        "tryNext" => super::documentation::TRY_NEXT,
     );
     describe_cursor(parent, proto, "AggregationCursor", "Aggregation Cursor", 5, aggregation, methods)
 }
@@ -215,17 +215,17 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
     )?;
     let methods = object!(ctx;
         "batchSize" => "Sets how many documents the server returns per batch.",
-        "close" => "Closes the cursor and frees its server resources.",
+        "close" => super::documentation::CLOSE,
         "forEach" => "Calls a function for each document.",
-        "hasNext" => "Returns true when another document is available.",
-        "isClosed" => "Returns true once the server-side cursor is closed.",
-        "isExhausted" => "Returns true when the cursor is closed and no buffered documents remain.",
-        "itcount" => "Iterates the cursor and returns how many documents it yielded.",
+        "hasNext" => super::documentation::HAS_NEXT,
+        "isClosed" => super::documentation::IS_CLOSED,
+        "isExhausted" => super::documentation::IS_EXHAUSTED,
+        "itcount" => super::documentation::ITCOUNT,
         "maxTimeMS" => "Sets a time limit in milliseconds for each getMore.",
-        "next" => "Returns the next document, or null when the cursor is exhausted.",
-        "objsLeftInBatch" => "Returns how many documents remain in the current batch.",
-        "toArray" => "Returns all remaining documents as an array.",
-        "tryNext" => "Returns the next document if one is ready.",
+        "next" => super::documentation::NEXT,
+        "objsLeftInBatch" => super::documentation::OBJS_LEFT_IN_BATCH,
+        "toArray" => super::documentation::TO_ARRAY,
+        "tryNext" => super::documentation::TRY_NEXT,
     );
     describe_cursor(parent, proto, "RunCommandCursor", "Command Cursor", 4, run_command, methods)
 }

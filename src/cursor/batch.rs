@@ -203,38 +203,57 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     Ok(true)
 }
 
-fn next(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
+#[derive(PartialEq, Eq)]
+pub(super) enum Availability {
+    Buffered,
+    EmptyBatch,
+    End,
+}
+
+pub(super) fn read_step(batch: &Object<'_>) -> Result<Availability> {
+    if call::<usize>(batch, "buffered", ())? != 0 {
+        return Ok(Availability::Buffered);
+    }
+    if !call::<bool>(batch, "fetch", ())? {
+        return Ok(Availability::End);
+    }
+    if call::<usize>(batch, "buffered", ())? != 0 {
+        Ok(Availability::Buffered)
+    } else {
+        Ok(Availability::EmptyBatch)
+    }
+}
+
+fn wait_for_item(batch: &Object<'_>) -> Result<bool> {
     call::<()>(&batch, "start", ())?;
     loop {
-        if call::<usize>(&batch, "buffered", ())? != 0 {
-            return call(&batch, "take", ());
+        match read_step(batch)? {
+            Availability::Buffered => return Ok(true),
+            Availability::End => return Ok(false),
+            Availability::EmptyBatch => {}
         }
-        if !call::<bool>(&batch, "fetch", ())? {
-            return Ok(Value::new_null(batch.ctx().clone()));
-        }
+    }
+}
+
+fn next(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
+    if wait_for_item(&batch)? {
+        call(&batch, "take", ())
+    } else {
+        Ok(Value::new_null(batch.ctx().clone()))
     }
 }
 
 fn try_next(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
     call::<()>(&batch, "start", ())?;
-    if call::<usize>(&batch, "buffered", ())? != 0
-        || call::<bool>(&batch, "fetch", ())? && call::<usize>(&batch, "buffered", ())? != 0
-    {
-        return call(&batch, "take", ());
+    if read_step(&batch)? == Availability::Buffered {
+        call(&batch, "take", ())
+    } else {
+        Ok(Value::new_null(batch.ctx().clone()))
     }
-    Ok(Value::new_null(batch.ctx().clone()))
 }
 
 fn has_next(This(batch): This<Object<'_>>) -> Result<bool> {
-    call::<()>(&batch, "start", ())?;
-    loop {
-        if call::<usize>(&batch, "buffered", ())? != 0 {
-            return Ok(true);
-        }
-        if !call::<bool>(&batch, "fetch", ())? {
-            return Ok(false);
-        }
-    }
+    wait_for_item(&batch)
 }
 
 fn close(This(batch): This<Object<'_>>) -> Result<()> {

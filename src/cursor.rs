@@ -12,6 +12,7 @@ use crate::{engine::msh, errors, help};
 mod aggregation;
 mod batch;
 mod change_stream;
+mod documentation;
 mod find;
 mod iterator;
 mod lifecycle;
@@ -281,25 +282,35 @@ fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<
     }
 }
 
-fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
-    let ctx = cursor.ctx();
-    let internals = msh(ctx);
-    let constructor: Constructor = internals.get("CursorIterationResult")?;
-    let output: Object = constructor.construct(())?;
+fn new_page<'js>(cursor: &Object<'js>) -> Result<Object<'js>> {
+    let output: Object = msh(cursor.ctx()).get::<_, Constructor>("CursorIterationResult")?.construct(())?;
     cursor.set("_currentIterationResult", output.clone())?;
-    let size: Coerced<f64> = internals.get::<_, Function>("displayBatchSize")?.call(())?;
-    let docs: Array = output.get("documents")?;
-    if !call::<bool>(&cursor, "_killed", ())? {
-        let mut index = 0;
-        while (index as f64) < size.0 {
-            let doc: Value = call(&cursor, "tryNext", ())?;
-            if doc.is_null() {
-                output.set("cursorHasMore", false)?;
-                break;
-            }
-            docs.set(index, doc)?;
-            index += 1;
+    Ok(output)
+}
+
+fn append_page<'js>(
+    cursor: &Object<'js>,
+    docs: &Array<'js>,
+    mut within_limit: impl FnMut(usize) -> Result<bool>,
+) -> Result<bool> {
+    let mut index = 0;
+    while within_limit(index)? {
+        let doc: Value = call(cursor, "tryNext", ())?;
+        if doc.is_null() {
+            return Ok(false);
         }
+        docs.set(index, doc)?;
+        index += 1;
+    }
+    Ok(true)
+}
+
+fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
+    let output = new_page(&cursor)?;
+    let size: Coerced<f64> = msh(cursor.ctx()).get::<_, Function>("displayBatchSize")?.call(())?;
+    let docs: Array = output.get("documents")?;
+    if !call::<bool>(&cursor, "_killed", ())? && !append_page(&cursor, &docs, |index| Ok((index as f64) < size.0))? {
+        output.set("cursorHasMore", false)?;
     }
     let exhausted: bool = call(&cursor, "isExhausted", ())?;
     output.set("cursorHasMore", !exhausted)?;
@@ -425,25 +436,35 @@ pub(crate) fn read_command_option(key: &str, value: &Value<'_>) -> bool {
     }
 }
 
-fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    call::<()>(&cursor, "_assertNotKilled", ())?;
-    call::<()>(&cursor, "_warnIfBlocking", ())?;
-    let doc: Value = call(&call(&cursor, "_cursor", ())?, "next", ())?;
+#[derive(Clone, Copy)]
+enum ReadMode {
+    Wait,
+    Poll,
+}
+
+fn read_mapped<'js>(cursor: &Object<'js>, mode: ReadMode) -> Result<Value<'js>> {
+    call::<()>(cursor, "_assertNotKilled", ())?;
+    let method = match mode {
+        ReadMode::Wait => {
+            call::<()>(cursor, "_warnIfBlocking", ())?;
+            "next"
+        }
+        ReadMode::Poll => "tryNext",
+    };
+    let doc: Value = call(&call(cursor, "_cursor", ())?, method, ())?;
     if doc.is_null() {
         Ok(doc)
     } else {
-        call(&cursor, "_apply", (doc,))
+        call(cursor, "_apply", (doc,))
     }
 }
 
+fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
+    read_mapped(&cursor, ReadMode::Wait)
+}
+
 fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    call::<()>(&cursor, "_assertNotKilled", ())?;
-    let doc: Value = call(&call(&cursor, "_cursor", ())?, "tryNext", ())?;
-    if doc.is_null() {
-        Ok(doc)
-    } else {
-        call(&cursor, "_apply", (doc,))
-    }
+    read_mapped(&cursor, ReadMode::Poll)
 }
 
 fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
