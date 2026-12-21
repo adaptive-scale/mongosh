@@ -4,7 +4,7 @@ use std::{future::Future, time::Duration};
 
 use futures_util::StreamExt;
 use mongodb::{
-    bson::Document,
+    bson::{Bson, Document},
     error::Error as MongoError,
     options::CursorType,
     raw_batch_cursor::{RawBatch, RawBatchCursor, SessionRawBatchCursor},
@@ -18,9 +18,14 @@ use super::{
 };
 use crate::{command::Request, convert::Conv};
 
-pub(super) enum CursorEntry {
+enum DriverCursor {
     Implicit(RawBatchCursor),
     WithSession { cursor: SessionRawBatchCursor, session: SessionId },
+}
+
+pub(super) struct CursorEntry {
+    driver: DriverCursor,
+    promote_longs: bool,
 }
 
 pub(crate) struct OpenedCursor<'js> {
@@ -28,10 +33,34 @@ pub(crate) struct OpenedCursor<'js> {
     pub first_batch: Option<Value<'js>>,
 }
 
-fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch) -> JsResult<Value<'js>> {
-    match Document::try_from(batch.as_raw_document()) {
-        Ok(doc) => conv.document_to_js(&doc),
-        Err(err) => Err(Exception::throw_message(ctx, &format!("invalid server reply: {err}"))),
+fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch, promote_longs: bool) -> JsResult<Value<'js>> {
+    let mut doc = Document::try_from(batch.as_raw_document())
+        .map_err(|error| Exception::throw_message(ctx, &format!("invalid server reply: {error}")))?;
+    if promote_longs {
+        if let Ok(cursor) = doc.get_document_mut("cursor") {
+            for field in ["firstBatch", "nextBatch"] {
+                if let Ok(events) = cursor.get_array_mut(field) {
+                    events.iter_mut().for_each(promote_event_longs);
+                }
+            }
+        }
+    }
+    conv.document_to_js(&doc)
+}
+
+fn promote_event_longs(value: &mut Bson) {
+    // All integers in the inclusive range [-2^53, 2^53] convert exactly.
+    const EXACT_LIMIT: i64 = 1 << 53;
+    match value {
+        Bson::Int64(number) if (-EXACT_LIMIT..=EXACT_LIMIT).contains(number) => {
+            *value = Bson::Double(*number as f64);
+        }
+        Bson::Document(doc) => doc.iter_mut().for_each(|(_, value)| promote_event_longs(value)),
+        Bson::Array(items) => items.iter_mut().for_each(promote_event_longs),
+        Bson::JavaScriptCodeWithScope(value) => {
+            value.scope.iter_mut().for_each(|(_, value)| promote_event_longs(value))
+        }
+        _ => {}
     }
 }
 
@@ -64,7 +93,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     let ctx = document.ctx();
     let conv = Conv::new(ctx)?;
     let db = client_for(ctx, client)?.database(&database);
-    let command = conv.to_document(&document)?;
+    let command = conv.to_raw_document(&document)?;
     let criteria = selection_criteria(ctx, &conv, selection)?;
     let CursorOptions { cursor_type, batch_size, max_time, comment, signal } = options;
     let comment = comment.as_ref().map(|value| conv.to_bson_value(value)).transpose()?;
@@ -92,30 +121,33 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         }};
     }
 
-    let (entry, first) = match session {
+    let (driver, first) = match session {
         Some(sid) => {
             let (cursor, first) = with_session(ctx, sid, |session| {
                 drive_with_signal(ctx, &conv, &signal, async {
-                    let mut cursor = configure!(db.run_cursor_command(command)).session(&mut *session).batch().await?;
+                    let mut cursor =
+                        configure!(db.run_raw_cursor_command(command)).session(&mut *session).batch().await?;
                     let first = cursor.stream(session).next().await.transpose()?;
                     Ok((cursor, first))
                 })
             })?;
-            (CursorEntry::WithSession { cursor, session: sid }, first)
+            (DriverCursor::WithSession { cursor, session: sid }, first)
         }
         None => {
             let (cursor, first) = drive_with_signal(ctx, &conv, &signal, async {
-                let mut cursor = configure!(db.run_cursor_command(command)).batch().await?;
+                let mut cursor = configure!(db.run_raw_cursor_command(command)).batch().await?;
                 let first = cursor.next().await.transpose()?;
                 Ok((cursor, first))
             })?;
-            (CursorEntry::Implicit(cursor), first)
+            (DriverCursor::Implicit(cursor), first)
         }
     };
 
+    let promote_longs = matches!(operation, crate::command::Operation::ChangeStream);
+    let entry = CursorEntry { driver, promote_longs };
     // Keep driver resources in the Tokio context if decoding the first
     // batch fails and the cursor must be dropped here.
-    let first_batch = match first.as_ref().map(|batch| batch_to_js(ctx, &conv, batch)).transpose() {
+    let first_batch = match first.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, promote_longs)).transpose() {
         Ok(first_batch) => first_batch,
         Err(error) => {
             drop_cursor(entry);
@@ -138,15 +170,16 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
     let Some(mut entry) = STATE.with(|s| s.borrow_mut().cursors.get_mut(&handle).and_then(Slot::checkout)) else {
         return Ok(None);
     };
-    let result = match &mut entry {
-        CursorEntry::Implicit(cursor) => {
+    let result = match &mut entry.driver {
+        DriverCursor::Implicit(cursor) => {
             drive_with_signal(ctx, &conv, &signal, async { cursor.next().await.transpose() })
         }
-        CursorEntry::WithSession { cursor, session } => with_session(ctx, *session, |session| {
+        DriverCursor::WithSession { cursor, session } => with_session(ctx, *session, |session| {
             drive_with_signal(ctx, &conv, &signal, async { cursor.stream(session).next().await.transpose() })
         }),
     };
-    let reply = result.and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch)).transpose());
+    let reply = result
+        .and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, entry.promote_longs)).transpose());
     let keep = matches!(reply, Ok(Some(_)));
     if let Some(entry) = STATE.with(|state| handles::complete(&mut state.borrow_mut().cursors, &handle, entry, keep)) {
         drop_cursor(entry);
@@ -166,9 +199,9 @@ pub(crate) fn cursor_kill(ctx: &Ctx<'_>, handle: CursorId) -> JsResult<()> {
     let Some(mut entry) = STATE.with(|state| handles::close(&mut state.borrow_mut().cursors, &handle)) else {
         return Ok(());
     };
-    let result = match &mut entry {
-        CursorEntry::Implicit(cursor) => drive(ctx, &conv, cursor.shell_close()),
-        CursorEntry::WithSession { cursor, session } => {
+    let result = match &mut entry.driver {
+        DriverCursor::Implicit(cursor) => drive(ctx, &conv, cursor.shell_close()),
+        DriverCursor::WithSession { cursor, session } => {
             with_session(ctx, *session, |session| drive(ctx, &conv, cursor.shell_close(session)))
         }
     };

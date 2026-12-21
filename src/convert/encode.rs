@@ -2,7 +2,11 @@
 
 use std::collections::HashSet;
 
-use mongodb::bson::{spec::BinarySubtype, Binary, Bson, DateTime, Document, JavaScriptCodeWithScope, Regex};
+use mongodb::bson::{
+    raw::{RawArrayBuf, RawBson, RawDocumentBuf},
+    spec::BinarySubtype,
+    Binary, DateTime, RawJavaScriptCodeWithScope, Regex,
+};
 use rquickjs::{
     function::This, Array, Atom, Error, Exception, Function, Object, Result as JsResult, String as JsString, Type,
     Value,
@@ -65,14 +69,14 @@ impl<'a, 'js> Encoder<'a, 'js> {
     // JS -> BSON
     // ----------------------------------------------------------------
 
-    pub(super) fn document(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Document> {
+    pub(super) fn document(&mut self, value: &Value<'js>, depth: usize) -> JsResult<RawDocumentBuf> {
         match self.value(value, depth)? {
-            Some(Bson::Document(document)) => Ok(document),
+            Some(RawBson::Document(document)) => Ok(document),
             _ => self.type_error("expected a document (plain object)"),
         }
     }
 
-    pub(super) fn value(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Option<Bson>> {
+    pub(super) fn value(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Option<RawBson>> {
         if depth > MAX_DEPTH {
             return self.bson_error("Cannot convert circular structure to BSON");
         }
@@ -86,17 +90,17 @@ impl<'a, 'js> Encoder<'a, 'js> {
     }
 
     /// Returns `None` for values that are left out of documents (symbols).
-    fn encode_value(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Option<Bson>> {
+    fn encode_value(&mut self, value: &Value<'js>, depth: usize) -> JsResult<Option<RawBson>> {
         Ok(Some(match value.type_of() {
-            Type::Uninitialized | Type::Undefined | Type::Null => Bson::Null,
-            Type::Bool => Bson::Boolean(value.as_bool().unwrap_or(false)),
-            Type::Int => Bson::Int32(value.as_int().unwrap_or(0)),
+            Type::Uninitialized | Type::Undefined | Type::Null => RawBson::Null,
+            Type::Bool => RawBson::Boolean(value.as_bool().unwrap_or(false)),
+            Type::Int => RawBson::Int32(value.as_int().unwrap_or(0)),
             Type::Float => number_to_bson(value.as_float().unwrap_or(f64::NAN)),
-            Type::String => Bson::String(bson_string(value.as_string().expect("type checked"))?),
+            Type::String => RawBson::String(bson_string(value.as_string().expect("type checked"))?),
             Type::BigInt => {
                 let big = value.as_big_int().cloned().expect("type checked");
                 match big.to_i64() {
-                    Ok(v) => Bson::Int64(v),
+                    Ok(v) => RawBson::Int64(v),
                     Err(_) => return self.bson_error("BigInt is too large to be stored as a 64-bit integer"),
                 }
             }
@@ -104,12 +108,12 @@ impl<'a, 'js> Encoder<'a, 'js> {
             Type::Array => {
                 let arr = value.as_array().expect("type checked");
                 let len = arr.len();
-                let mut out = Vec::with_capacity(len);
+                let mut out = RawArrayBuf::new();
                 for i in 0..len {
                     let item: Value = arr.get(i)?;
-                    out.push(self.value(&item, depth + 1)?.unwrap_or(Bson::Null));
+                    out.push(self.value(&item, depth + 1)?.unwrap_or(RawBson::Null));
                 }
-                Bson::Array(out)
+                RawBson::Array(out)
             }
             Type::Function | Type::Constructor => {
                 // `{ a: MinKey }` passes the constructor itself; it knows how
@@ -124,16 +128,16 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 // serializeFunctions: true -- functions are stored as Code.
                 let to_string: Function = self.conv.ctx.globals().get("String")?;
                 let code: String = to_string.call((value.clone(),))?;
-                Bson::JavaScriptCode(code)
+                RawBson::JavaScriptCode(code)
             }
             _ => match value.as_object() {
                 Some(obj) => return self.object_to_bson(obj, depth).map(Some),
-                None => Bson::Null,
+                None => RawBson::Null,
             },
         }))
     }
 
-    fn object_to_bson(&mut self, obj: &Object<'js>, depth: usize) -> JsResult<Bson> {
+    fn object_to_bson(&mut self, obj: &Object<'js>, depth: usize) -> JsResult<RawBson> {
         let tag: Value = obj.get("_bsontype")?;
         if let Some(tag) = tag.as_string() {
             let tag = tag.to_string()?;
@@ -147,7 +151,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
             let ms: f64 = get_time.call((This(obj.clone()),))?;
             // An invalid Date is stored as the epoch, as the Node driver does.
             let ms = if ms.is_nan() { 0.0 } else { ms };
-            return Ok(Bson::DateTime(DateTime::from_millis(ms as i64)));
+            return Ok(RawBson::DateTime(DateTime::from_millis(ms as i64)));
         }
         if instance_of(obj, self.conv.regexp_ctor.as_inner())?
             || instance_of(obj, self.conv.server_regexp_ctor.as_inner())?
@@ -165,18 +169,18 @@ impl<'a, 'js> Encoder<'a, 'js> {
             if flags.contains('g') {
                 options.push('s');
             }
-            return Ok(Bson::RegularExpression(Regex { pattern, options }));
+            return Ok(self.regex(pattern, options)?);
         }
         if let Some(bytes) = uint8_bytes(obj) {
-            return Ok(Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
+            return Ok(RawBson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
         }
         let to_bson: Value = obj.get("toBSON")?;
         if let Some(f) = to_bson.as_function() {
             let replaced: Value = f.call((This(obj.clone()),))?;
-            return Ok(self.value(&replaced, depth + 1)?.unwrap_or(Bson::Null));
+            return Ok(self.value(&replaced, depth + 1)?.unwrap_or(RawBson::Null));
         }
 
-        let mut doc = Document::new();
+        let mut doc = RawDocumentBuf::new();
         if instance_of(obj, &self.conv.map_ctor)? {
             let entries: Array = self.conv.map_entries.call((obj.clone(),))?;
             for i in 0..entries.len() {
@@ -195,10 +199,10 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 }
                 let value: Value = pair.get(1)?;
                 if let Some(bson) = self.value(&value, depth + 1)? {
-                    doc.insert(key, bson);
+                    doc.append(key, bson);
                 }
             }
-            return Ok(Bson::Document(doc));
+            return Ok(RawBson::Document(doc));
         }
         for key in obj.keys::<Atom>() {
             let key = key?;
@@ -207,10 +211,19 @@ impl<'a, 'js> Encoder<'a, 'js> {
             if let Some(bson) = self.value(&value, depth + 1)? {
                 let key = bson_string(&key.to_js_string()?)?;
                 self.check_key(&key)?;
-                doc.insert(key, bson);
+                doc.append(key, bson);
             }
         }
-        Ok(Bson::Document(doc))
+        Ok(RawBson::Document(doc))
+    }
+
+    fn regex(&self, pattern: String, options: String) -> JsResult<RawBson> {
+        // Both components are C strings on the wire. The raw writer requires
+        // callers to validate them before appending the value.
+        if pattern.contains('\0') || options.contains('\0') {
+            return self.bson_error("BSON regular expressions cannot contain null bytes");
+        }
+        Ok(RawBson::RegularExpression(Regex { pattern, options }))
     }
 
     fn check_key(&self, key: &str) -> JsResult<()> {
@@ -220,53 +233,55 @@ impl<'a, 'js> Encoder<'a, 'js> {
         Ok(())
     }
 
-    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str, depth: usize) -> JsResult<Option<Bson>> {
+    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str, depth: usize) -> JsResult<Option<RawBson>> {
         let Some(kind) = Kind::from_tag(tag) else { return Ok(None) };
         Ok(Some(match kind {
-            Kind::ObjectId => Bson::ObjectId(object_id::to_bson(obj)?),
-            Kind::Long => Bson::Int64(long::to_bson(obj)?),
-            Kind::Timestamp => Bson::Timestamp(timestamp::to_bson(obj)?),
-            Kind::Int32 => Bson::Int32(number::value::<f64>(obj)? as i32),
-            Kind::Double => Bson::Double(number::value(obj)?),
-            Kind::Decimal128 => Bson::Decimal128(decimal::to_bson(obj)?),
-            Kind::Binary | Kind::UUID => Bson::Binary(binary::to_bson(obj)?),
-            Kind::MinKey => Bson::MinKey,
-            Kind::MaxKey => Bson::MaxKey,
+            Kind::ObjectId => RawBson::ObjectId(object_id::to_bson(obj)?),
+            Kind::Long => RawBson::Int64(long::to_bson(obj)?),
+            Kind::Timestamp => RawBson::Timestamp(timestamp::to_bson(obj)?),
+            Kind::Int32 => RawBson::Int32(number::value::<f64>(obj)? as i32),
+            Kind::Double => RawBson::Double(number::value(obj)?),
+            Kind::Decimal128 => RawBson::Decimal128(decimal::to_bson(obj)?),
+            Kind::Binary | Kind::UUID => RawBson::Binary(binary::to_bson(obj)?),
+            Kind::MinKey => RawBson::MinKey,
+            Kind::MaxKey => RawBson::MaxKey,
             Kind::BSONRegExp => {
                 let pattern: String = obj.get("pattern")?;
                 let options: String = obj.get("options")?;
-                Bson::RegularExpression(Regex { pattern, options })
+                self.regex(pattern, options)?
             }
-            Kind::BSONSymbol => Bson::Symbol(obj.get("value")?),
+            Kind::BSONSymbol => RawBson::Symbol(obj.get("value")?),
             Kind::Code => {
                 let code: rquickjs::Coerced<String> = obj.get("code")?;
                 let scope: Value = obj.get("scope")?;
                 if scope.is_object() {
-                    Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
+                    RawBson::JavaScriptCodeWithScope(RawJavaScriptCodeWithScope {
                         code: code.0,
                         scope: self.document(&scope, depth + 1)?,
                     })
                 } else {
-                    Bson::JavaScriptCode(code.0)
+                    RawBson::JavaScriptCode(code.0)
                 }
             }
             Kind::DBRef => {
-                let mut doc = Document::new();
+                let mut doc = RawDocumentBuf::new();
                 let collection: String = obj.get("collection")?;
-                doc.insert("$ref", collection);
+                doc.append("$ref", collection);
                 let oid: Value = obj.get("oid")?;
-                doc.insert("$id", self.value(&oid, depth + 1)?.unwrap_or(Bson::Null));
+                doc.append("$id", self.value(&oid, depth + 1)?.unwrap_or(RawBson::Null));
                 let db: Value = obj.get("db")?;
                 if let Some(db) = db.as_string() {
-                    doc.insert("$db", db.to_string()?);
+                    doc.append("$db", db.to_string()?);
                 }
                 let fields: Value = obj.get("fields")?;
                 if fields.is_object() {
-                    for (k, v) in self.document(&fields, depth + 1)? {
-                        doc.insert(k, v);
+                    for field in &self.document(&fields, depth + 1)? {
+                        let (key, value) =
+                            field.map_err(|error| Exception::throw_message(&self.conv.ctx, &error.to_string()))?;
+                        doc.append_ref(key, value);
                     }
                 }
-                Bson::Document(doc)
+                RawBson::Document(doc)
             }
         }))
     }
@@ -279,11 +294,11 @@ fn bson_string(text: &JsString<'_>) -> JsResult<String> {
     }
 }
 
-fn number_to_bson(v: f64) -> Bson {
+fn number_to_bson(v: f64) -> RawBson {
     let is_negative_zero = v == 0.0 && v.is_sign_negative();
     if !is_negative_zero && v.fract() == 0.0 && v >= i32::MIN as f64 && v <= i32::MAX as f64 {
-        Bson::Int32(v as i32)
+        RawBson::Int32(v as i32)
     } else {
-        Bson::Double(v)
+        RawBson::Double(v)
     }
 }

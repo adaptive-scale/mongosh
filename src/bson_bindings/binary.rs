@@ -67,7 +67,8 @@ fn binary<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js
     };
     let position = if empty { 0 } else { data.len() };
     let binary = tagged(&ctx, "buffer", data)?;
-    binary.set("sub_type", if nullish(&subtype) { ctor.get("BSON_BINARY_SUBTYPE_DEFAULT")? } else { subtype })?;
+    let subtype = if nullish(&subtype) { ctor.get("BSON_BINARY_SUBTYPE_DEFAULT")? } else { subtype };
+    binary.set("sub_type", subtype.get::<Coerced<i32>>()?.0 as u8)?;
     binary.set("position", position)?;
     Ok(binary)
 }
@@ -113,8 +114,11 @@ fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'j
                 options.set("breakLength", f64::INFINITY)?;
                 let text: String = msh(ctx).get::<_, Function>("inspect")?.call((list, options))?;
                 let text = if method == "toPackedBits" {
-                    let padding = data.get(1).map(u8::to_string).unwrap_or_else(|| "undefined".to_owned());
-                    format!("Binary.fromPackedBits(new {ctor}({text}), {padding})")
+                    match data.get(1).copied() {
+                        Some(0) => format!("Binary.fromPackedBits(new {ctor}({text}))"),
+                        Some(padding) => format!("Binary.fromPackedBits(new {ctor}({text}), {padding})"),
+                        None => format!("Binary.fromPackedBits(new {ctor}({text}), undefined)"),
+                    }
                 } else {
                     format!("Binary.from{ctor}(new {ctor}({text}))")
                 };
@@ -183,17 +187,29 @@ fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let sequence = argument(ctx, &args, 0);
     let position = binary.get::<_, Coerced<f64>>("position")?.0;
     let offset = argument(ctx, &args, 1).as_number().unwrap_or(position);
-    let data = if let Some(text) = sequence.as_string() {
-        TypedArray::new(ctx.clone(), shell_core::latin1(text.clone())?)?
-    } else {
-        to_buffer(ctx, sequence)?
-    };
+    if sequence.is_string() {
+        return Err(bson_error(ctx, "input cannot be string"));
+    }
+    if nullish(&sequence) {
+        let name = if sequence.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {name} (reading 'length')")));
+    }
+    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((sequence,))?;
+    let input_length = input.get::<_, Coerced<f64>>("length")?.0;
     let buffer = buffer(&binary)?;
     let length: usize = buffer.get("byteLength")?;
-    let end = offset + data.len() as f64;
-    let target = if (length as f64) < end { grow(&binary, length.saturating_add(data.len()))? } else { buffer };
-    call::<Value>(&target, "set", (data, offset))?;
-    binary.set("position", if end > position { end } else { position })
+    let end = offset + input_length;
+    let target =
+        if (length as f64) < end { grow(&binary, length.saturating_add(input_length as usize))? } else { buffer };
+    let buffers: Object = ctx.globals().get("ArrayBuffer")?;
+    if call::<bool>(&buffers, "isView", (input.clone(),))? {
+        let data = as_view(ctx, &input)?;
+        call::<Value>(&target, "set", (data, offset))?;
+        if end > position {
+            binary.set("position", end)?;
+        }
+    }
+    Ok(())
 }
 
 fn read<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

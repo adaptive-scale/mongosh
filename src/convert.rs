@@ -8,7 +8,11 @@
 //! * Int64 comes back as a `Long` object, Int32/Double as plain numbers.
 //! * The shell's BSON wrapper classes expose a `_bsontype` tag.
 
-use mongodb::bson::{oid::ObjectId, Bson, Document};
+use mongodb::bson::{
+    oid::ObjectId,
+    raw::{RawBson, RawDocumentBuf},
+    Bson, Document,
+};
 use rquickjs::{
     object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, TypedArray, Value,
 };
@@ -19,7 +23,6 @@ use crate::{
 };
 
 mod encode;
-mod size;
 pub(crate) use encode::prepare_query;
 
 /// Handles to the intrinsics captured at startup, so user code that
@@ -46,20 +49,27 @@ impl<'js> Conv<'js> {
         })
     }
 
-    pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
+    /// Keep field order and repeated keys after UTF-16 names normalize to UTF-8.
+    pub fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
         encode::Encoder::new(self).document(value, 0)
     }
 
+    pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
+        self.to_raw_document(value)?
+            .to_document()
+            .map_err(|error| Exception::throw_message(&self.ctx, &error.to_string()))
+    }
+
     pub(crate) fn measure_bulk_document(&self, value: &Value<'js>) -> JsResult<usize> {
-        let document = self.to_document(value)?;
-        match size::document_size(&document) {
-            Some(size) => Ok(size),
-            None => encoded_document_size(&self.ctx, &document),
-        }
+        Ok(self.to_raw_document(value)?.as_bytes().len())
     }
 
     pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
-        Ok(encode::Encoder::new(self).value(value, 0)?.unwrap_or(Bson::Null))
+        encode::Encoder::new(self)
+            .value(value, 0)?
+            .unwrap_or(RawBson::Null)
+            .try_into()
+            .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))
     }
 
     // ----------------------------------------------------------------
@@ -159,14 +169,7 @@ impl<'js> Conv<'js> {
 
 /// Measure the exact ordered document produced by the wire encoder.
 pub(crate) fn encoded_size(value: &Value<'_>) -> JsResult<usize> {
-    let ctx = value.ctx();
-    encoded_document_size(ctx, &Conv::new(ctx)?.to_document(value)?)
-}
-
-fn encoded_document_size(ctx: &Ctx<'_>, document: &Document) -> JsResult<usize> {
-    mongodb::bson::to_vec(document)
-        .map(|bytes| bytes.len())
-        .map_err(|error| Exception::throw_message(ctx, &error.to_string()))
+    Conv::new(value.ctx())?.measure_bulk_document(value)
 }
 
 /// Mirrors the BSON library's check for documents that deserialize to DBRef.
@@ -207,6 +210,20 @@ mod tests {
             let valid = ctx.eval::<Value, _>("const shared = {n: 2}; ({a: shared, b: shared})").unwrap();
             let document = conv.to_document(&valid).unwrap();
             assert_eq!(document.get_document("a").unwrap(), document.get_document("b").unwrap());
+        });
+    }
+
+    #[test]
+    fn wire_encoding_keeps_each_normalized_key_in_order() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let value: Value = ctx.eval(r#"({"\ud800x":7, "\ufffdx":8})"#).unwrap();
+            let conv = Conv::new(&ctx).unwrap();
+            let raw = conv.to_raw_document(&value).unwrap();
+            let values: Vec<_> = raw.iter().map(|field| field.unwrap()).collect();
+            use mongodb::bson::RawBsonRef;
+            assert_eq!(values, [("�x", RawBsonRef::Int32(7)), ("�x", RawBsonRef::Int32(8))]);
+            assert_eq!(encoded_size(&value).unwrap(), raw.as_bytes().len());
         });
     }
 

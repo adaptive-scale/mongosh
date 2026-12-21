@@ -15,7 +15,6 @@ cli:5        the "stack" of an error reported with --json is the engine's own st
 cli:33       the usage text printed after a bad option lists mongo-sh's own options
 
 # December 2026 compatibility trial on MongoDB 8.0.32.
-trial_bson:3   packed Binary vectors print the zero padding argument
 trial_admin:9   QuickJS TypeErrors omit the name of the absent database method
 trial_admin:10  show dbs exposes sizeOnDisk as Long instead of a number
 trial_sharding:6  listShards and reconfigForPSASet advertise different arities
@@ -74,14 +73,6 @@ wave_connections:7  unauthorized write errors expose a different command field o
 wave4_conversion:9  mongosh forwards the nested Proxy rejection to the outer catch
 
 # Waves 5 and 6 (mongosh 2.14.4, MongoDB 8.0.32)
-wave56_bson:1   Long byte factories reject scalars and strings before coercion
-wave56_bson:2   Long.fromString parses whitespace and radix prefixes differently
-wave56_bson:3   Long radix errors and BigInt or null operand coercion differ
-wave56_bson:4   Decimal128.fromString accepts inputs that lack a coefficient
-wave56_bson:5   Binary.fromBits rejects scalar arguments and uses a different error for strings
-wave56_bson:6   Binary subtypes are stored without coercion to an unsigned byte
-wave56_bson:7   Binary.write handles plain arrays, strings, and numeric inputs differently
-wave56_bson:8   Binary.fromPackedBits accepts padding outside the supported range
 wave56_bson:9   Timestamp.fromBits accepts a missing high word
 wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
@@ -89,12 +80,10 @@ wave56_surface:3  config argument validation and snippet availability differ
 wave56_surface:4  help is a named function with apply and has no nested title
 wave56_server:12 advanceOperationTime rejects a missing argument
 wave56_server:13 convertShardKeyToHashed returns undefined
-wave56_server:15 change streams preserve the BSON Long rather than demoting it to an Int32
 wave56_server:16 change-stream modifiers lack help
 wave56_server:19 empty commands and invalid withTransaction callbacks use different error classes
 wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
-wave56_server:23 field names that normalize to the same BSON key collapse to one field
 wave56_cli:1    the driver rejects socketTimeoutMS in connection strings
 terminal:17     Enter keeps paging after completion navigation, and Escape then Ctrl-C cannot restore the prompt
 
@@ -102,9 +91,7 @@ terminal:17     Enter keeps paging after completion navigation, and Escape then 
 wave_audit_runtime:1  web and standard global availability differs
 wave_audit_runtime:2  global descriptors and shell-specific helpers differ
 wave_audit_runtime:3  public help availability, metadata, and callable arities differ
-wave_audit_runtime:6  fractional Long radix formatting and sign, string, or BigInt coercion differ
 wave_audit_runtime:7  UUID exposes extra static methods
-wave_audit_runtime:8  Decimal128 and Long report different diagnostics
 wave_audit_runtime:9  numeric ObjectId validity and legacy binary subtype coercion differ
 wave_audit_cli:1      edit reports a different name and the sp namespace is absent
 wave_audit_cli:2      rs and sh accessors throw without a database

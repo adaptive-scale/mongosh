@@ -7,8 +7,7 @@ use rquickjs::{
 };
 
 use super::{
-    argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
-    tagged,
+    argument, bson_error, call, class, constructor, describe, method, nullish, option, show, static_method, tagged,
 };
 
 #[derive(Clone, Copy)]
@@ -129,8 +128,10 @@ fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
 fn from_bigint<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let value = argument(&ctx, &args, 0);
     let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
-    let value: BigInt = ctx.globals().get::<_, Function>("BigInt")?.call((value,))?;
-    Long { bits: value.to_i64()? as u64, unsigned }.object(&ctx)
+    let Some(value) = value.as_big_int() else {
+        return Err(Exception::throw_type(&ctx, "Cannot mix BigInt and other types, use explicit conversions"));
+    };
+    Long { bits: value.clone().to_i64()? as u64, unsigned }.object(&ctx)
 }
 
 fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -141,50 +142,56 @@ fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     } else {
         (argument(&ctx, &args, 2), unsigned.get::<Coerced<bool>>()?.0)
     };
-    let radix = if radix.get::<Coerced<bool>>()?.0 { radix.get::<Coerced<f64>>()?.0 } else { 10.0 };
-    if !(2.0..=36.0).contains(&radix) {
+    let radix = if nullish(&radix) { 10.0 } else { radix.get::<Coerced<f64>>()?.0 };
+    if radix < 2.0 || radix > 36.0 {
         return Err(bson_error(&ctx, "radix"));
     }
-    let text = js_string(&ctx, text)?;
-    if text.is_empty() {
+    let Some(text) = text.as_string() else {
+        let message = if nullish(&text) {
+            let name = if text.is_null() { "null" } else { "undefined" };
+            format!("Cannot read properties of {name} (reading 'length')")
+        } else {
+            "e.indexOf is not a function".into()
+        };
+        return Err(Exception::throw_type(&ctx, &message));
+    };
+    let units = crate::shell_core::code_units(text.clone())?;
+    let first_digit = units.iter().take_while(|&&unit| unit == u16::from(b'-')).count();
+    let digits = &units[first_digit..];
+    if digits.is_empty() {
         return Err(bson_error(&ctx, "empty string"));
     }
-    if matches!(text.as_str(), "NaN" | "Infinity" | "+Infinity" | "-Infinity") {
+    if matches!(String::from_utf16_lossy(digits).as_str(), "NaN" | "Infinity" | "+Infinity") {
         return constructor(&ctx, "Long")?.get(if unsigned { "UZERO" } else { "ZERO" });
     }
-    if text.find('-').is_some_and(|index| index > 0) {
+    if digits.contains(&u16::from(b'-')) {
         return Err(bson_error(&ctx, "interior hyphen"));
     }
-    if radix.fract() != 0.0 {
-        ctx.globals().get::<_, Function>("BigInt")?.call::<_, Value>((radix,))?;
-    }
-    let negative = text.starts_with('-');
-    let digits = text.strip_prefix(['-', '+']).unwrap_or(&text);
-    let radix = radix as u32;
+    // BSON accumulates eight-code-unit parseInt chunks with 64-bit arithmetic.
+    let parse_int: Function = ctx.globals().get("parseInt")?;
+    let slice: Function = ctx.globals().get::<_, Object>("String")?.get::<_, Object>("prototype")?.get("slice")?;
     let mut bits = 0u64;
-    for digit in digits.chars() {
-        let Some(digit) = digit.to_digit(radix) else { break };
-        bits = bits.wrapping_mul(u64::from(radix)).wrapping_add(u64::from(digit));
+    for start in (first_digit..units.len()).step_by(8) {
+        let end = (start + 8).min(units.len());
+        let chunk: Value = slice.call((This(text.clone()), start, end))?;
+        let parsed: f64 = parse_int.call((chunk, radix))?;
+        let power = radix.powi((end - start) as i32) as u64;
+        bits = bits.wrapping_mul(power).wrapping_add(parsed as u64);
     }
-    Long { bits: if negative { bits.wrapping_neg() } else { bits }, unsigned }.object(&ctx)
+    Long { bits: if first_digit % 2 != 0 { bits.wrapping_neg() } else { bits }, unsigned }.object(&ctx)
 }
 
 fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let value = argument(&ctx, &args, 0);
     let unsigned = argument(&ctx, &args, 1);
     let ctor = constructor(&ctx, "Long")?;
-    if value.is_number() || value.is_big_int() || value.is_string() {
-        let method = if value.is_number() {
-            "fromNumber"
-        } else if value.is_big_int() {
-            "fromBigInt"
-        } else {
-            "fromString"
-        };
+    if value.is_number() || value.is_string() {
+        let method = if value.is_number() { "fromNumber" } else { "fromString" };
         return call(ctor.as_inner().as_inner(), method, (value, unsigned));
     }
     if nullish(&value) {
-        return Err(Exception::throw_type(&ctx, "Cannot read properties of null or undefined"));
+        let name = if value.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading 'low')")));
     }
     let object: Object = ctx.globals().get::<_, Function>("Object")?.call((value,))?;
     let unsigned = if unsigned.is_bool() { unsigned } else { object.get("unsigned")? };
@@ -238,27 +245,66 @@ fn from_bytes<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
 }
 
 fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: bool) -> Result<Object<'js>> {
-    let bytes: Object = argument(&ctx, &args, 0).get()?;
+    let input = argument(&ctx, &args, 0);
+    if nullish(&input) {
+        let name = if input.is_null() { "null" } else { "undefined" };
+        let index = if little_endian { 0 } else { 4 };
+        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading '{index}')")));
+    }
+    let bytes: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
     let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
     // Each half uses JS's signed 32-bit bitwise operators independently.
     let mut words = [0; 2];
     for (word, bits) in words.iter_mut().enumerate() {
         for byte in 0..4 {
-            let value = bytes.get::<_, Coerced<i32>>((word * 4 + byte) as u32)?.0;
+            let start = if little_endian { word } else { 1 - word } * 4;
+            let value = bytes.get::<_, Coerced<i32>>((start + byte) as u32)?.0;
             *bits |= value << (if little_endian { byte } else { 3 - byte } * 8);
         }
     }
-    let (low, high) = if little_endian { (words[0], words[1]) } else { (words[1], words[0]) };
-    Long::new(low, high, unsigned).object(&ctx)
+    Long::new(words[0], words[1], unsigned).object(&ctx)
 }
 
 fn long_string<'js>(This(value): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let ctx = value.ctx();
     let radix = argument(ctx, &args, 0);
-    let radix = if radix.get::<Coerced<bool>>()?.0 { radix } else { Value::new_int(ctx.clone(), 10) };
+    let radix = if radix.get::<Coerced<bool>>()?.0 { radix.get::<Coerced<f64>>()?.0 } else { 10.0 };
+    if !(2.0..=36.0).contains(&radix) {
+        return Err(bson_error(ctx, "radix"));
+    }
     let prototype: Object = ctx.globals().get::<_, Object>("BigInt")?.get("prototype")?;
     let to_string: Function = prototype.get("toString")?;
-    to_string.call((This(Long::read(&value)?.bigint(ctx.clone())?), radix))
+    let number = Long::read(&value)?;
+    if radix.fract() == 0.0 {
+        return to_string.call((This(number.bigint(ctx.clone())?), radix));
+    }
+
+    // The BSON Long formatter divides the magnitude into six-digit groups
+    // using the fractional power, then renders each group in the integer radix.
+    let integer_radix = radix as u64;
+    let group_radix = radix.powi(6) as u64;
+    let integer = number.integer();
+    let mut magnitude = integer.unsigned_abs() as u64;
+    let mut pieces = Vec::new();
+    if integer == i128::from(i64::MIN) {
+        let digit: String =
+            to_string.call((This(BigInt::from_u64(ctx.clone(), magnitude % integer_radix)?), integer_radix))?;
+        pieces.push(digit);
+        magnitude /= integer_radix;
+    }
+    loop {
+        let digits: String =
+            to_string.call((This(BigInt::from_u64(ctx.clone(), magnitude % group_radix)?), integer_radix))?;
+        magnitude /= group_radix;
+        if magnitude == 0 {
+            pieces.push(digits);
+            break;
+        }
+        pieces.push(format!("{digits:0>6}"));
+    }
+    let mut text = if integer.is_negative() { "-".to_owned() } else { String::new() };
+    text.extend(pieces.into_iter().rev());
+    Ok(text)
 }
 
 fn bytes<'js>(object: Object<'js>, little_endian: bool) -> Result<Vec<u8>> {
@@ -287,6 +333,9 @@ fn operand<'js>(value: &Object<'js>, args: &[Value<'js>], left: Long) -> Result<
 
 fn arithmetic<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, op: Operation) -> Result<Object<'js>> {
     let left = Long::read(&value)?;
+    if matches!(op, Operation::Multiply) && left.bits == 0 {
+        return constructor(value.ctx(), "Long")?.get(if left.unsigned { "UZERO" } else { "ZERO" });
+    }
     let right = operand(&value, &args, left)?.integer();
     let number = left.integer();
     if right == 0 && matches!(op, Operation::Divide | Operation::Modulo) {

@@ -2,4 +2,6 @@
 0 100080
 7 100780
 8 BSONError
+empty 0 1000
+empty 1 BSONError
 [exit 0]

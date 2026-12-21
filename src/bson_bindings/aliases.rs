@@ -48,10 +48,14 @@ fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Ob
     assert_arg(&ctx, &value, &["string", "number", "bson:Long", "bson:Int32", "bson:Decimal128"], 0, "NumberDecimal")?;
     let ctor = constructor(&ctx, "Decimal128")?;
     let ctor = ctor.as_inner().as_inner();
-    if value.is_number() {
+    let text: Value = if value.is_number() {
         number_warning("NumberDecimal");
-    }
-    let text: Value = if let Some(object) = value.as_object() { call(object, "toString", ())? } else { value };
+        ctx.globals().get::<_, Function>("String")?.call((value,))?
+    } else if let Some(object) = value.as_object() {
+        call(object, "toString", ())?
+    } else {
+        value
+    };
     call(ctor, "fromString", (text,))
 }
 

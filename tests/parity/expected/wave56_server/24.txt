@@ -1,0 +1,5 @@
+inserted true
+hex [ '000506', '1005a0', '100780' ]
+subtypes [ 255, 9, 9 ]
+EJSON true
+[exit 0]

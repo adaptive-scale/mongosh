@@ -152,13 +152,20 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
     let ctx = document.ctx();
     let conv = Conv::new(ctx)?;
     let db = client_for(ctx, client)?.database(&database);
-    let mut command = conv.to_document(&document)?;
+    let mut command = conv.to_raw_document(&document)?;
     // The driver adds the destination database to the wire command.
-    command.remove("$db");
-    let insert = command.keys().next().is_some_and(|name| name == "insert");
+    if command.get("$db").ok().flatten().is_some() {
+        let mut without_db = bson::RawDocumentBuf::new();
+        for field in &command {
+            let (key, value) = field.map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+            if key != "$db" {
+                without_db.append_ref(key, value);
+            }
+        }
+        command = without_db;
+    }
+    let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
     let retryable = operation.retries_write(&command);
-    let command =
-        bson::RawDocumentBuf::try_from(&command).map_err(|error| throw_driver_error(ctx, &conv, error.into()))?;
     // Node's BSON serializer uses a 17 MiB command buffer.
     const INSERT_BUFFER_SIZE: usize = 17 * 1024 * 1024;
     if insert && command.as_bytes().len() > INSERT_BUFFER_SIZE {

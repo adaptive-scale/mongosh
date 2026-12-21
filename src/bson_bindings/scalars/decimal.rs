@@ -1,10 +1,10 @@
 use std::{str::FromStr, sync::LazyLock};
 
-use mongodb::bson::Decimal128;
+use mongodb::bson::{decimal128::ParseError, Decimal128};
 use regex::Regex;
 use rquickjs::{
     function::{Rest, This},
-    Ctx, Error, Object, Result, TypedArray, Value,
+    Ctx, Error, Exception, Object, Result, TypedArray, Value,
 };
 
 use super::super::{
@@ -12,8 +12,42 @@ use super::super::{
 };
 
 fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
-    let parsed =
-        Decimal128::from_str(input).map_err(|_| bson_error(ctx, format!("{input} not a valid Decimal128 string")))?;
+    let invalid = || bson_error(ctx, format!("{input} not a valid Decimal128 string"));
+    let reason = |reason| bson_error(ctx, format!("\"{input}\" is not a valid Decimal128 string - {reason}"));
+    let (base, exponent) = match input.split_once(['e', 'E']) {
+        Some((base, power)) => {
+            let coefficient = base.trim_start_matches(['+', '-']);
+            if !coefficient.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+                return Err(invalid());
+            }
+            if power.is_empty() || matches!(power, "+" | "-") {
+                return Err(reason("missing exponent power"));
+            }
+            if coefficient.is_empty() {
+                return Err(reason("missing exponent base"));
+            }
+            (base, power.parse::<i32>().ok())
+        }
+        None => (input, Some(0)),
+    };
+    if input.is_empty() || base.trim_start_matches(['+', '-']) == "." {
+        return Err(invalid());
+    }
+    let parsed = Decimal128::from_str(input).map_err(|error| {
+        let coefficient: String = base.chars().filter(char::is_ascii_digit).collect();
+        let digits = coefficient.trim_start_matches('0').len() as i32;
+        let fractional = base.split_once('.').map_or(0, |(_, digits)| digits.len()) as i32;
+        let below_minimum = digits <= 34
+            && exponent.is_some_and(|power| power.saturating_sub(fractional).saturating_add(digits) <= -6176);
+        match error {
+            ParseError::EmptyExponent => reason("missing exponent power"),
+            ParseError::Overflow => reason("overflow"),
+            ParseError::Underflow => reason("exponent underflow"),
+            ParseError::InexactRounding if below_minimum => reason("exponent underflow"),
+            ParseError::InexactRounding => reason("inexact rounding"),
+            _ => invalid(),
+        }
+    })?;
     TypedArray::new_copy(ctx.clone(), parsed.bytes())
 }
 
@@ -33,8 +67,17 @@ fn decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
 }
 
 fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let text = js_string(&ctx, argument(&ctx, &args, 0))?;
-    constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text)?,))
+    let input = argument(&ctx, &args, 0);
+    let Some(text) = input.as_string() else {
+        let message = if input.is_null() || input.is_undefined() {
+            let name = if input.is_null() { "null" } else { "undefined" };
+            format!("Cannot read properties of {name} (reading 'length')")
+        } else {
+            "e.match is not a function".into()
+        };
+        return Err(Exception::throw_type(&ctx, &message));
+    };
+    constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text.to_string()?)?,))
 }
 
 fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

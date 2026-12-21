@@ -1,4 +1,7 @@
 insert true
 read 8
 matching 1 0
+normalized key count 2
+nested read 10
+nested matching 1 0
 [exit 0]

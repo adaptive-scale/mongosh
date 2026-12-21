@@ -56,15 +56,34 @@ fn make_vector<'js>(ctx: &Ctx<'js>, kind: u8, padding: u8, data: Vec<u8>) -> Res
 }
 
 pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Result<Object<'js>> {
-    let input: Object = argument(&ctx, &args, 0).get()?;
-    let padding = if kind == PACKED { argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u8 } else { 0 };
+    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((argument(&ctx, &args, 0),))?;
     let input = as_view(&ctx, &input)?;
+    let padding = if kind == PACKED {
+        let padding = argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u8;
+        if padding > 7 {
+            return Err(bson_error(
+                &ctx,
+                format!("Invalid Vector: padding must be a value between 0 and 7. found: {padding}"),
+            ));
+        }
+        if input.is_empty() && padding != 0 {
+            return Err(bson_error(&ctx, "Invalid Vector: padding must be zero for packed bit vectors that are empty"));
+        }
+        padding
+    } else {
+        0
+    };
     make_vector(&ctx, kind, padding, bytes(&input))
 }
 
 pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let bits: Object = argument(&ctx, &args, 0).get()?;
-    let length: u32 = bits.get("length")?;
+    let input = argument(&ctx, &args, 0);
+    if nullish(&input) {
+        let name = if input.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading 'length')")));
+    }
+    let bits: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
+    let length = bits.get::<_, Coerced<f64>>("length")?.0 as u32;
     let mut packed = vec![0; (length as usize).div_ceil(8)];
     for index in 0..length {
         let bit: Value = bits.get(index)?;

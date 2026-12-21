@@ -1,6 +1,6 @@
 //! Routing and execution policy shared by shell commands and cursors.
 
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{RawBsonRef, RawDocument};
 use rquickjs::{Coerced, Exception, Object, Result, Value};
 
 use crate::{
@@ -33,26 +33,33 @@ impl Operation {
         matches!(self, Self::CursorRead)
     }
 
-    pub(crate) fn retries_write(self, command: &Document) -> bool {
+    pub(crate) fn retries_write(self, command: &RawDocument) -> bool {
         if !matches!(self, Self::CollectionWrite)
             || matches!(
-                command.get_document("writeConcern").ok().and_then(|concern| concern.get("w")),
-                Some(Bson::Int32(0) | Bson::Int64(0) | Bson::Double(0.0))
+                command.get_document("writeConcern").ok().and_then(|concern| concern.get("w").ok().flatten()),
+                Some(RawBsonRef::Int32(0) | RawBsonRef::Int64(0) | RawBsonRef::Double(0.0))
             )
         {
             return false;
         }
-        match command.keys().next().map(String::as_str) {
+        let name = command.iter().next().and_then(|entry| entry.ok()).map(|(name, _)| name);
+        match name {
             Some("insert" | "findAndModify") => true,
             Some("update") => command.get_array("updates").is_ok_and(|updates| {
-                updates
-                    .iter()
-                    .all(|update| update.as_document().is_some_and(|doc| doc.get_bool("multi").ok() != Some(true)))
+                updates.into_iter().all(|update| {
+                    update
+                        .ok()
+                        .and_then(|value| value.as_document())
+                        .is_some_and(|doc| doc.get_bool("multi").ok() != Some(true))
+                })
             }),
             Some("delete") => command.get_array("deletes").is_ok_and(|deletes| {
-                deletes
-                    .iter()
-                    .all(|delete| delete.as_document().is_some_and(|doc| doc.get_i32("limit").ok() == Some(1)))
+                deletes.into_iter().all(|delete| {
+                    delete
+                        .ok()
+                        .and_then(|value| value.as_document())
+                        .is_some_and(|doc| doc.get_i32("limit").ok() == Some(1))
+                })
             }),
             _ => false,
         }

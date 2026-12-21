@@ -246,11 +246,17 @@ d.createCollection("c");
 const stream = d.c.watch([], {maxAwaitTimeMS: 100});
 try {
     print("initial", stream.tryNext());
-    d.c.insertOne({_id: 1, value: NumberLong("5")});
+    const values = ["-9007199254740993", "-9007199254740992", "9007199254740992", "9007199254740993"];
+    d.c.insertOne({_id: 1, value: NumberLong("5"), nested: {values: values.map(v => Long(v))}});
     let event;
     for (let attempt = 0; attempt < 10 && !event; attempt++) event = stream.tryNext();
-    print("event", EJSON.stringify(event?.fullDocument ?? null, {relaxed: false}));
-    print("read", EJSON.stringify(d.c.findOne(), {relaxed: false}));
+    const delivered = event?.fullDocument;
+    const stored = d.c.findOne();
+    print("event value", typeof delivered.value, EJSON.stringify(delivered.value, {relaxed: false}));
+    print("stored value", typeof stored.value, EJSON.stringify(stored.value, {relaxed: false}));
+    const types = doc => doc.nested.values.map(value => [typeof value, String(value)]);
+    print("event boundaries", types(delivered));
+    print("stored boundaries", types(stored));
 } finally {
     void stream.close();
 }
@@ -345,7 +351,28 @@ print("cache key restored", before.queryPlanner.planCacheKey === after.queryPlan
 ###
 // Two distinct JS field names can encode to the same BSON field name.
 const c = db.getSiblingDB("__DB__").c;
+const source = "\ud800x";
 const replacement = "\ufffdx";
-print("insert", c.insertOne({_id: 1, ["\ud800x"]: 7, [replacement]: 8}).acknowledged);
+print("insert", c.insertOne({_id: 1, [source]: 7, [replacement]: 8}).acknowledged);
 print("read", c.findOne({_id: 1})[replacement]);
 print("matching", c.countDocuments({[replacement]: 7}), c.countDocuments({[replacement]: 8}));
+const ordered = c.aggregate([{$project: {fields: {$objectToArray: "$$ROOT"}}}]).next().fields;
+print("normalized key count", ordered.filter(item => item.k === replacement).length);
+const map = new Map([[source, 9], [replacement, 10]]);
+c.insertOne({_id: 2, nested: map});
+print("nested read", c.findOne({_id: 2}).nested[replacement]);
+print("nested matching", c.countDocuments({["nested." + replacement]: 9}),
+    c.countDocuments({["nested." + replacement]: 10}));
+###
+// Binary constructors and writes preserve their bytes and subtype across storage.
+const c = db.getSiblingDB("__DB__").c;
+const bytes = Binary.createFromHexString("000000", -1);
+bytes.write(new Int8Array([5, 6]), 1);
+const bits = Binary.fromBits([1, 0, 1]);
+const packed = Binary.fromPackedBits(new Uint8Array([128]), 7);
+const fields = [bytes, bits, packed];
+print("inserted", c.insertOne({_id: 1, fields}).acknowledged);
+const read = c.findOne({_id: 1});
+print("hex", read.fields.map(binary => binary.toString("hex")));
+print("subtypes", read.fields.map(binary => binary.sub_type));
+print("EJSON", EJSON.stringify(read.fields) === EJSON.stringify(fields));
