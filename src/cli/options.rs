@@ -1,6 +1,15 @@
 //! Recognized CLI spellings and token consumption rules.
 
-use super::Kind;
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    Flag,
+    /// Takes a value, from `--opt=value` or the next argument.
+    Value,
+    /// Value is optional and only read from `--opt=value`.
+    OptionalValue,
+    /// Value is optional; the next argument is used unless it is an option.
+    OptionalNext,
+}
 
 macro_rules! options {
     ($($id:ident: $name:literal, $kind:ident, $alias:expr, $short:expr, $deprecated:expr;)*) => {
@@ -33,13 +42,35 @@ impl OptionSpec {
     }
 }
 
-pub(super) fn lookup(name: &str, single_dash: bool) -> Option<&'static OptionSpec> {
+fn lookup(name: &str, single_dash: bool) -> Option<&'static OptionSpec> {
     OPTIONS.iter().find(|spec| {
         spec.name == name
             || spec.alias == Some(name)
             || spec.deprecated == Some(name)
             || (single_dash && spec.short == Some(name))
     })
+}
+
+pub(super) struct OptionToken<'a> {
+    pub spec: &'static OptionSpec,
+    pub spelling: &'a str,
+    pub inline: Option<&'a str>,
+}
+
+impl<'a> OptionToken<'a> {
+    pub(super) fn parse(argument: &'a str) -> Result<Option<Self>, String> {
+        let (body, single_dash) = match argument.strip_prefix("--") {
+            Some(body) => (body, false),
+            None => match argument.strip_prefix('-') {
+                Some(body) if !body.is_empty() => (body, true),
+                _ => return Ok(None),
+            },
+        };
+        let (spelling, inline) = body.split_once('=').map_or((body, None), |(name, value)| (name, Some(value)));
+        let spec = lookup(spelling, single_dash)
+            .ok_or_else(|| format!("Error parsing command line: unrecognized option: {argument}"))?;
+        Ok(Some(Self { spec, spelling, inline }))
+    }
 }
 
 options! {

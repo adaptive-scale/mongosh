@@ -71,7 +71,7 @@ pub const USAGE: &str = r#"
   For more information on usage: https://github.com/adaptive-scale/mongo-sh
 "#;
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default)]
 pub struct Cli {
     pub help: bool,
     pub version: bool,
@@ -117,19 +117,8 @@ pub struct Cli {
     pub(crate) browser_missing: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Flag,
-    /// Takes a value, from `--opt=value` or the next argument.
-    Value,
-    /// Value is optional and only read from `--opt=value`.
-    OptionalValue,
-    /// Value is optional; the next argument is used unless it is an option.
-    OptionalNext,
-}
-
 mod options;
-use options::{lookup, OptionId};
+use options::{Kind, OptionId, OptionToken};
 
 /// mongosh's argument parser drops one pair of matching outer quotes from
 /// string values, which is what makes `--eval 'db.c.find()'` work from shells
@@ -159,114 +148,104 @@ fn parse_bool(name: &str, value: &str) -> Result<bool, String> {
 
 pub fn parse(args: &[String]) -> Result<Cli, String> {
     let mut cli = Cli::default();
-    let mut positionals: Vec<String> = Vec::new();
-    let mut i = 0;
+    let mut positionals = Vec::new();
+    let mut arguments = args.iter().map(String::as_str).peekable();
 
-    while i < args.len() {
-        let arg = &args[i];
-        i += 1;
-
-        if arg == "--" {
-            positionals.extend(args[i..].iter().cloned());
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            positionals.extend(arguments);
             break;
         }
-
-        let (spelling, single_dash) = match arg.strip_prefix("--") {
-            Some(spelling) => (spelling, false),
-            None => match arg.strip_prefix('-') {
-                Some(spelling) if !spelling.is_empty() => (spelling, true),
-                _ => {
-                    positionals.push(arg.clone());
-                    continue;
-                }
-            },
+        let Some(token) = OptionToken::parse(argument)? else {
+            positionals.push(argument);
+            continue;
         };
-        let (spelling, inline) = match spelling.split_once('=') {
-            Some((name, value)) => (name, Some(value.to_owned())),
-            None => (spelling, None),
-        };
-        let Some(option) = lookup(spelling, single_dash) else {
-            return Err(format!("Error parsing command line: unrecognized option: {arg}"));
-        };
-        let (name, kind) = (option.diagnostic_name(spelling), option.kind);
-        if option.deprecated == Some(spelling) {
+        let name = token.spec.diagnostic_name(token.spelling);
+        if token.spec.deprecated == Some(token.spelling) {
             cli.warnings.push(format!(
-                "WARNING: argument --{spelling} is deprecated and will be removed. Use --{name} instead."
+                "WARNING: argument --{} is deprecated and will be removed. Use --{name} instead.",
+                token.spelling,
             ));
         }
 
-        let value: Option<String> = match kind {
-            Kind::Flag => inline,
-            Kind::OptionalValue => inline,
-            Kind::Value => match inline {
-                Some(v) => Some(v),
-                // An option left without a value is ignored, as mongosh does.
-                None => match args.get(i) {
-                    Some(next) => {
-                        i += 1;
-                        Some(next.clone())
-                    }
-                    None => continue,
-                },
-            },
-            Kind::OptionalNext => match inline {
-                Some(v) => Some(v),
-                None => match args.get(i) {
-                    Some(next) if !next.starts_with('-') => {
-                        i += 1;
-                        Some(next.clone())
-                    }
-                    _ => None,
-                },
-            },
-        };
-        let text = value.as_deref().map(strip_outer_quotes);
-        let flag = |v: &Option<String>| parse_bool(name, v.as_deref().unwrap_or(""));
-
-        match option.id {
-            OptionId::Help => cli.help = flag(&text)?,
-            OptionId::Version => cli.version = flag(&text)?,
-            OptionId::BuildInfo => cli.build_info = flag(&text)?,
-            OptionId::Quiet => {
-                cli.quiet = flag(&text)?;
-                cli.quiet_explicit = true;
+        let value = match (token.inline, token.spec.kind) {
+            (Some(value), _) => Some(value),
+            (None, Kind::Flag | Kind::OptionalValue) => None,
+            (None, Kind::Value) => {
+                // A required value missing at EOF leaves the option unapplied.
+                let Some(next) = arguments.next() else { continue };
+                Some(next)
             }
-            OptionId::Verbose => cli.verbose = flag(&text)?,
-            OptionId::Browser => cli.browser_missing = text.as_deref().is_none_or(str::is_empty),
+            (None, Kind::OptionalNext) => arguments.next_if(|next| !next.starts_with('-')),
+        };
+        cli.apply_option(token.spec.id, name, value.map(strip_outer_quotes))?;
+    }
+
+    if positionals.contains(&"-") {
+        return Err("Error parsing command line: unrecognized option: -".into());
+    }
+
+    // The first positional is the db address unless it names a script.
+    let mut positionals = positionals.into_iter();
+    if !cli.nodb && cli.connection.is_none() {
+        if let Some(first) = positionals.next() {
+            if is_connection_specifier(first) {
+                cli.connection = Some(first.to_owned());
+            } else {
+                cli.files.push(first.to_owned());
+            }
+        }
+    }
+    cli.files.extend(positionals.map(str::to_owned));
+    Ok(cli)
+}
+
+impl Cli {
+    fn apply_option(&mut self, id: OptionId, name: &str, text: Option<String>) -> Result<(), String> {
+        let flag = |value: &Option<String>| parse_bool(name, value.as_deref().unwrap_or(""));
+        match id {
+            OptionId::Help => self.help = flag(&text)?,
+            OptionId::Version => self.version = flag(&text)?,
+            OptionId::BuildInfo => self.build_info = flag(&text)?,
+            OptionId::Quiet => {
+                self.quiet = flag(&text)?;
+                self.quiet_explicit = true;
+            }
+            OptionId::Verbose => self.verbose = flag(&text)?,
+            OptionId::Browser => self.browser_missing = text.as_deref().is_none_or(str::is_empty),
             // mongosh accepts --locale without changing the JS runtime locale.
             OptionId::Locale => (),
-            OptionId::Shell => cli.shell = flag(&text)?,
-            OptionId::Nodb => cli.nodb = flag(&text)?,
-            OptionId::Norc => cli.norc = flag(&text)?,
-            OptionId::Eval => cli.evals.push(text.unwrap_or_default()),
-            OptionId::File => cli.files.push(text.unwrap_or_default()),
-            OptionId::Host => cli.host = text,
-            OptionId::Port => cli.port = text,
-            OptionId::Username => cli.username = text,
+            OptionId::Shell => self.shell = flag(&text)?,
+            OptionId::Nodb => self.nodb = flag(&text)?,
+            OptionId::Norc => self.norc = flag(&text)?,
+            OptionId::Eval => self.evals.push(text.unwrap_or_default()),
+            OptionId::File => self.files.push(text.unwrap_or_default()),
+            OptionId::Host => self.host = text,
+            OptionId::Port => self.port = text,
+            OptionId::Username => self.username = text,
             OptionId::Password => match text {
-                Some(p) => cli.password = Some(p),
-                None => cli.password_prompt = true,
+                Some(p) => self.password = Some(p),
+                None => self.password_prompt = true,
             },
-            OptionId::AuthenticationDatabase => cli.auth_db = text,
-            OptionId::AuthenticationMechanism => cli.auth_mechanism = text,
-            OptionId::AwsIamSessionToken => cli.aws_session_token = text,
-            OptionId::GssapiServiceName => cli.gssapi_service_name = text,
-            OptionId::Tls => cli.tls = flag(&text)?,
-            OptionId::TlsCertificateKeyFile => cli.tls_cert_key_file = text,
-            OptionId::TlsCertificateKeyFilePassword => cli.tls_cert_key_password = text,
-            OptionId::TlsCAFile => cli.tls_ca_file = text,
-            OptionId::TlsAllowInvalidHostnames => cli.tls_allow_invalid_hostnames = flag(&text)?,
-            OptionId::TlsAllowInvalidCertificates => cli.tls_allow_invalid_certificates = flag(&text)?,
-            OptionId::TlsCertificateSelector => cli.tls_certificate_selector = text,
-            OptionId::TlsCRLFile => cli.tls_crl_file = text,
-            OptionId::TlsDisabledProtocols => cli.tls_disabled_protocols = text,
-            OptionId::TlsFIPSMode => cli.tls_fips_mode = flag(&text)?,
-            OptionId::ApiVersion => cli.api_version = text.filter(|version| !version.is_empty()),
-            OptionId::ApiStrict => cli.api_strict = Some(flag(&text)?),
-            OptionId::ApiDeprecationErrors => cli.api_deprecation_errors = Some(flag(&text)?),
+            OptionId::AuthenticationDatabase => self.auth_db = text,
+            OptionId::AuthenticationMechanism => self.auth_mechanism = text,
+            OptionId::AwsIamSessionToken => self.aws_session_token = text,
+            OptionId::GssapiServiceName => self.gssapi_service_name = text,
+            OptionId::Tls => self.tls = flag(&text)?,
+            OptionId::TlsCertificateKeyFile => self.tls_cert_key_file = text,
+            OptionId::TlsCertificateKeyFilePassword => self.tls_cert_key_password = text,
+            OptionId::TlsCAFile => self.tls_ca_file = text,
+            OptionId::TlsAllowInvalidHostnames => self.tls_allow_invalid_hostnames = flag(&text)?,
+            OptionId::TlsAllowInvalidCertificates => self.tls_allow_invalid_certificates = flag(&text)?,
+            OptionId::TlsCertificateSelector => self.tls_certificate_selector = text,
+            OptionId::TlsCRLFile => self.tls_crl_file = text,
+            OptionId::TlsDisabledProtocols => self.tls_disabled_protocols = text,
+            OptionId::TlsFIPSMode => self.tls_fips_mode = flag(&text)?,
+            OptionId::ApiVersion => self.api_version = text.filter(|version| !version.is_empty()),
+            OptionId::ApiStrict => self.api_strict = Some(flag(&text)?),
+            OptionId::ApiDeprecationErrors => self.api_deprecation_errors = Some(flag(&text)?),
             OptionId::Json => {
-                let mode = text.unwrap_or_else(|| "canonical".into());
-                cli.json = match mode.as_str() {
+                self.json = match text.as_deref().unwrap_or("canonical") {
                     "false" => None,
                     "" | "true" | "canonical" => Some(JsonMode::Canonical),
                     "relaxed" => Some(JsonMode::Relaxed),
@@ -277,28 +256,11 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
                     }
                 };
             }
-            OptionId::RetryWrites => cli.retry_writes = Some(flag(&text)?),
-            OptionId::DeepInspect => cli.deep_inspect = Some(flag(&text)?),
+            OptionId::RetryWrites => self.retry_writes = Some(flag(&text)?),
+            OptionId::DeepInspect => self.deep_inspect = Some(flag(&text)?),
         }
+        Ok(())
     }
-
-    if positionals.iter().any(|arg| arg == "-") {
-        return Err("Error parsing command line: unrecognized option: -".into());
-    }
-
-    // The first positional is the db address unless it names a script.
-    let mut positionals = positionals.into_iter();
-    if !cli.nodb && cli.connection.is_none() {
-        if let Some(first) = positionals.next() {
-            if is_connection_specifier(&first) {
-                cli.connection = Some(first);
-            } else {
-                cli.files.push(first);
-            }
-        }
-    }
-    cli.files.extend(positionals);
-    Ok(cli)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
