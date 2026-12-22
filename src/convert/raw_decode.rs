@@ -1,37 +1,69 @@
-//! Decode driver cursor replies from borrowed BSON.
+//! Validate and decode cursor replies directly from borrowed BSON.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use mongodb::bson::{Document, RawBsonRef, RawDocument};
+use mongodb::bson::{raw, RawBsonRef, RawDocument};
 use rquickjs::{object::Property, Array, Exception, Object, Result as JsResult, Value};
 
-use super::Conv;
+use super::{Conv, DbRefFields};
 use crate::{
     bson_bindings::{binary, constructor},
     js::stack::StackBudget,
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum CursorReply {
+    Documents,
+    FullCommand,
+    ChangeStream,
+}
+
+#[derive(Clone, Copy)]
+enum Content {
+    Ordinary,
+    ChangeStreamReply,
+    ChangeStreamCursor,
+    Event,
+}
+
+impl Content {
+    fn field(self, key: &str, value: RawBsonRef<'_>) -> Self {
+        match (self, key, value) {
+            (Self::ChangeStreamReply, "cursor", RawBsonRef::Document(_)) => Self::ChangeStreamCursor,
+            (Self::ChangeStreamCursor, "firstBatch" | "nextBatch", RawBsonRef::Array(_)) | (Self::Event, _, _) => {
+                Self::Event
+            }
+            _ => Self::Ordinary,
+        }
+    }
+}
+
 impl<'js> Conv<'js> {
-    pub(crate) fn decode_cursor_batch(&self, reply: &RawDocument) -> JsResult<Value<'js>> {
+    pub(crate) fn decode_cursor_reply(&self, reply: &RawDocument, kind: CursorReply) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
-        // Validate the entire reply before invoking JavaScript constructors.
-        // Fall back to the Document decoder for duplicate keys, which keeps
-        // their first position and decodes only the final value.
-        if self.validate_raw_document(reply, &mut Vec::new())? {
+        // Validate even fields that a later duplicate overwrites before
+        // invoking any JavaScript constructors.
+        let unique = self.validate_raw_document(reply, &mut Vec::new())?;
+        if unique && matches!(kind, CursorReply::Documents) {
             if let Ok(cursor) = reply.get_document("cursor") {
-                // The driver consumes the command metadata. The shell's batch
-                // cursor only uses the cursor subdocument.
+                // Ordinary batch consumers use only the cursor subdocument.
                 let result = Object::new(self.ctx.clone())?;
                 result.prop(
                     "cursor",
-                    Property::from(self.raw_document(cursor)?).writable().enumerable().configurable(),
+                    Property::from(self.raw_document(cursor, true, Content::Ordinary)?)
+                        .writable()
+                        .enumerable()
+                        .configurable(),
                 )?;
                 return Ok(result.into_value());
             }
         }
-        let document = Document::try_from(reply).map_err(|error| self.raw_error(error))?;
-        self.document_to_js(&document)
+        let content = match kind {
+            CursorReply::ChangeStream => Content::ChangeStreamReply,
+            CursorReply::Documents | CursorReply::FullCommand => Content::Ordinary,
+        };
+        self.raw_document(reply, unique, content)
     }
 
     fn validate_raw_document<'bson>(
@@ -41,18 +73,18 @@ impl<'js> Conv<'js> {
     ) -> JsResult<bool> {
         StackBudget::check(&self.ctx)?;
         let mut keys = buffers.pop().unwrap_or_default();
+        let mut unique = true;
         for element in document {
             let (key, value) = element.map_err(|error| self.raw_error(error))?;
-            if !keys.insert(key) || !self.validate_raw_value(value, buffers)? {
-                return Ok(false);
-            }
+            unique &= keys.insert(key);
+            unique &= self.validate_raw_value(value, buffers)?;
         }
         // Avoid retaining a large table from one unusually wide document.
         if keys.capacity() <= 512 {
             keys.clear();
             buffers.push(keys);
         }
-        Ok(true)
+        Ok(unique)
     }
 
     fn validate_raw_value<'bson>(
@@ -65,12 +97,11 @@ impl<'js> Conv<'js> {
             RawBsonRef::JavaScriptCodeWithScope(code) => self.validate_raw_document(code.scope, buffers),
             RawBsonRef::Array(items) => {
                 StackBudget::check(&self.ctx)?;
+                let mut unique = true;
                 for item in items {
-                    if !self.validate_raw_value(item.map_err(|error| self.raw_error(error))?, buffers)? {
-                        return Ok(false);
-                    }
+                    unique &= self.validate_raw_value(item.map_err(|error| self.raw_error(error))?, buffers)?;
                 }
-                Ok(true)
+                Ok(unique)
             }
             _ => Ok(true),
         }
@@ -80,44 +111,65 @@ impl<'js> Conv<'js> {
         Exception::throw_message(&self.ctx, &format!("invalid server reply: {error}"))
     }
 
-    fn raw_document(&self, doc: &RawDocument) -> JsResult<Value<'js>> {
+    fn raw_document(&self, doc: &RawDocument, unique: bool, content: Content) -> JsResult<Value<'js>> {
         StackBudget::check(&self.ctx)?;
-        let obj = Object::new(self.ctx.clone())?;
-        let mut has_ref_string = false;
-        let mut has_id = false;
-        let mut valid_db = true;
-        let mut extra_dollar = false;
+        if unique {
+            return self.raw_fields(doc.iter(), unique, content);
+        }
+
+        // Match Document's first-position/last-value semantics without
+        // creating an owned BSON tree or converting overwritten values to JS.
+        let mut fields = Vec::new();
+        let mut positions = HashMap::new();
         for entry in doc {
             let (key, value) = entry.map_err(|error| self.raw_error(error))?;
-            if key.starts_with('$') {
-                match key {
-                    "$ref" => has_ref_string = matches!(value, RawBsonRef::String(_)),
-                    "$id" => has_id = !matches!(value, RawBsonRef::Null | RawBsonRef::Undefined),
-                    "$db" => valid_db = matches!(value, RawBsonRef::Null | RawBsonRef::String(_)),
-                    _ => extra_dollar = true,
-                }
+            let position = *positions.entry(key).or_insert(fields.len());
+            if position == fields.len() {
+                fields.push((key, value));
+            } else {
+                fields[position] = (key, value);
             }
-            let value = self.raw_value(value)?;
-            obj.prop(key, Property::from(value).writable().enumerable().configurable())?;
         }
-        if has_ref_string && has_id && valid_db && !extra_dollar {
-            return self.decode_db_ref(obj);
-        }
-        Ok(obj.into_value())
+        self.raw_fields(fields.into_iter().map(Ok), unique, content)
     }
 
-    fn raw_value(&self, value: RawBsonRef<'_>) -> JsResult<Value<'js>> {
+    fn raw_fields<'bson>(
+        &self,
+        fields: impl Iterator<Item = raw::Result<(&'bson str, RawBsonRef<'bson>)>>,
+        unique: bool,
+        content: Content,
+    ) -> JsResult<Value<'js>> {
+        let obj = Object::new(self.ctx.clone())?;
+        let mut reference = DbRefFields::default();
+        for entry in fields {
+            let (key, value) = entry.map_err(|error| self.raw_error(error))?;
+            if key.starts_with('$') {
+                reference.observe(key, value.element_type());
+            }
+            let value = self.raw_value(value, unique, content.field(key, value))?;
+            obj.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        }
+        if reference.complete() {
+            self.decode_db_ref(obj)
+        } else {
+            Ok(obj.into_value())
+        }
+    }
+
+    fn raw_value(&self, value: RawBsonRef<'_>, unique: bool, content: Content) -> JsResult<Value<'js>> {
+        // All integers in the inclusive range [-2^53, 2^53] convert exactly.
+        const EXACT_LIMIT: i64 = 1 << 53;
         let ctx = &self.ctx;
         Ok(match value {
             RawBsonRef::Double(v) => Value::new_float(ctx.clone(), v),
             RawBsonRef::String(s) | RawBsonRef::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
-            RawBsonRef::Document(doc) => self.raw_document(doc)?,
+            RawBsonRef::Document(doc) => self.raw_document(doc, unique, content)?,
             RawBsonRef::Array(items) => {
                 StackBudget::check(ctx)?;
                 let arr = Array::new(ctx.clone())?;
                 for (i, item) in items.into_iter().enumerate() {
                     let item = item.map_err(|error| self.raw_error(error))?;
-                    arr.set(i, self.raw_value(item)?)?;
+                    arr.set(i, self.raw_value(item, unique, content)?)?;
                 }
                 arr.into_value()
             }
@@ -126,8 +178,11 @@ impl<'js> Conv<'js> {
             RawBsonRef::Null => Value::new_null(ctx.clone()),
             RawBsonRef::Undefined => Value::new_undefined(ctx.clone()),
             RawBsonRef::Int32(v) => Value::new_int(ctx.clone(), v),
+            RawBsonRef::Int64(v) if matches!(content, Content::Event) && (-EXACT_LIMIT..=EXACT_LIMIT).contains(&v) => {
+                Value::new_float(ctx.clone(), v as f64)
+            }
             RawBsonRef::JavaScriptCodeWithScope(cws) => {
-                let scope = self.raw_document(cws.scope)?;
+                let scope = self.raw_document(cws.scope, unique, content)?;
                 constructor(ctx, "Code")?.construct((cws.code, scope))?
             }
             other => self.to_js(&other.try_into().map_err(|error| self.raw_error(error))?)?,
@@ -140,6 +195,7 @@ mod tests {
     use mongodb::bson::{rawdoc, RawArrayBuf, RawDocumentBuf};
     use rquickjs::{Array, Object};
 
+    use super::CursorReply;
     use crate::{convert::Conv, engine::Engine};
 
     fn reply(rows: RawArrayBuf) -> RawDocumentBuf {
@@ -155,13 +211,40 @@ mod tests {
             let mut rows = RawArrayBuf::new();
             rows.push(row);
             let conv = Conv::new(&ctx).unwrap();
-            let decoded = conv.decode_cursor_batch(&reply(rows)).unwrap().get::<Object>().unwrap();
+            let decoded =
+                conv.decode_cursor_reply(&reply(rows), CursorReply::Documents).unwrap().get::<Object>().unwrap();
             let cursor: Object = decoded.get("cursor").unwrap();
             let rows: Array = cursor.get("firstBatch").unwrap();
             let row: Object = rows.get(0).unwrap();
             assert_eq!(row.keys::<String>().collect::<Result<Vec<_>, _>>().unwrap(), ["x", "literal"]);
             assert_eq!(row.get::<_, i32>("x").unwrap(), 3);
             assert!(row.get::<_, Object>("literal").unwrap().get::<_, String>("$oid").is_ok());
+        });
+    }
+
+    #[test]
+    fn change_streams_promote_exact_longs_only_within_events() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let input = rawdoc! {
+                "ok": 1, "nInserted": 3i64,
+                "cursor": {"id": 0i64, "ns": "test.data", "nextBatch": [
+                    {"exact": -(1i64 << 53), "nested": {"inexact": (1i64 << 53) + 1}}
+                ]}
+            };
+            let conv = Conv::new(&ctx).unwrap();
+            let reply: Object = conv.decode_cursor_reply(&input, CursorReply::ChangeStream).unwrap().get().unwrap();
+            let count: rquickjs::Value = reply.get("nInserted").unwrap();
+            assert!(count.is_object());
+            let cursor: Object = reply.get("cursor").unwrap();
+            let id: rquickjs::Value = cursor.get("id").unwrap();
+            assert!(id.is_object());
+            let events: Array = cursor.get("nextBatch").unwrap();
+            let event: Object = events.get(0).unwrap();
+            assert_eq!(event.get::<_, f64>("exact").unwrap(), -(1i64 << 53) as f64);
+            let nested: Object = event.get("nested").unwrap();
+            let inexact: rquickjs::Value = nested.get("inexact").unwrap();
+            assert!(inexact.is_object());
         });
     }
 
@@ -183,7 +266,10 @@ mod tests {
 
             let mut rows = RawArrayBuf::new();
             rows.push(rawdoc! { "decimal": "42".parse::<mongodb::bson::Decimal128>().unwrap() });
-            rows.push(rawdoc! { "inner": {"name": "invalid-value-marker"} });
+            let mut row = rawdoc! { "duplicate": 1 };
+            row.append("duplicate", 2);
+            row.append("inner", rawdoc! { "name": "invalid-value-marker" });
+            rows.push(row);
             let mut raw = reply(rows).into_bytes();
             let offset = raw
                 .windows(b"invalid-value-marker".len())
@@ -192,7 +278,7 @@ mod tests {
             raw[offset] = 0xff;
             let raw = RawDocumentBuf::from_bytes(raw).unwrap();
             let conv = Conv::new(&ctx).unwrap();
-            assert!(matches!(conv.decode_cursor_batch(&raw), Err(rquickjs::Error::Exception)));
+            assert!(matches!(conv.decode_cursor_reply(&raw, CursorReply::Documents), Err(rquickjs::Error::Exception)));
             let error: Object = ctx.catch().get().unwrap();
             assert!(error.get::<_, String>("message").unwrap().starts_with("invalid server reply:"));
             assert_eq!(ctx.eval::<i32, _>("constructed").unwrap(), 0);

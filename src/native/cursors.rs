@@ -4,12 +4,11 @@ use std::{future::Future, time::Duration};
 
 use futures_util::StreamExt;
 use mongodb::{
-    bson::{Bson, Document},
     error::Error as MongoError,
     options::CursorType,
-    raw_batch_cursor::{RawBatch, RawBatchCursor, SessionRawBatchCursor},
+    raw_batch_cursor::{RawBatchCursor, SessionRawBatchCursor},
 };
-use rquickjs::{Ctx, Exception, Result as JsResult, Value};
+use rquickjs::{Ctx, Result as JsResult, Value};
 
 use super::{
     client_for, drive,
@@ -18,7 +17,7 @@ use super::{
 };
 use crate::{
     command::{Operation, Request},
-    convert::Conv,
+    convert::{Conv, CursorReply},
 };
 
 enum DriverCursor {
@@ -26,57 +25,14 @@ enum DriverCursor {
     WithSession { cursor: SessionRawBatchCursor, session: SessionId },
 }
 
-#[derive(Clone, Copy)]
-enum ReplyKind {
-    Cursor,
-    ClientBulkWrite,
-    ChangeStream,
-}
-
 pub(super) struct CursorEntry {
     driver: DriverCursor,
-    reply_kind: ReplyKind,
+    reply_kind: CursorReply,
 }
 
 pub(crate) struct OpenedCursor<'js> {
     pub handle: Pending<CursorId>,
     pub first_batch: Option<Value<'js>>,
-}
-
-fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch, kind: ReplyKind) -> JsResult<Value<'js>> {
-    if matches!(kind, ReplyKind::Cursor) {
-        return conv.decode_cursor_batch(batch.as_raw_document());
-    }
-    // Client bulkWrite reads summary counts and errors from the full command
-    // reply. Change streams apply their own promotion policy to the batch.
-    let mut doc = Document::try_from(batch.as_raw_document())
-        .map_err(|error| Exception::throw_message(ctx, &format!("invalid server reply: {error}")))?;
-    if matches!(kind, ReplyKind::ChangeStream) {
-        if let Ok(cursor) = doc.get_document_mut("cursor") {
-            for field in ["firstBatch", "nextBatch"] {
-                if let Ok(events) = cursor.get_array_mut(field) {
-                    events.iter_mut().for_each(promote_event_longs);
-                }
-            }
-        }
-    }
-    conv.document_to_js(&doc)
-}
-
-fn promote_event_longs(value: &mut Bson) {
-    // All integers in the inclusive range [-2^53, 2^53] convert exactly.
-    const EXACT_LIMIT: i64 = 1 << 53;
-    match value {
-        Bson::Int64(number) if (-EXACT_LIMIT..=EXACT_LIMIT).contains(number) => {
-            *value = Bson::Double(*number as f64);
-        }
-        Bson::Document(doc) => doc.iter_mut().for_each(|(_, value)| promote_event_longs(value)),
-        Bson::Array(items) => items.iter_mut().for_each(promote_event_longs),
-        Bson::JavaScriptCodeWithScope(value) => {
-            value.scope.iter_mut().for_each(|(_, value)| promote_event_longs(value))
-        }
-        _ => {}
-    }
 }
 
 fn drive_with_signal<'js, T>(
@@ -159,20 +115,21 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     };
 
     let reply_kind = match operation {
-        Operation::ClientBulkWrite => ReplyKind::ClientBulkWrite,
-        Operation::ChangeStream => ReplyKind::ChangeStream,
-        _ => ReplyKind::Cursor,
+        Operation::ClientBulkWrite => CursorReply::FullCommand,
+        Operation::ChangeStream => CursorReply::ChangeStream,
+        _ => CursorReply::Documents,
     };
     let entry = CursorEntry { driver, reply_kind };
     // Keep driver resources in the Tokio context if decoding the first
     // batch fails and the cursor must be dropped here.
-    let first_batch = match first.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, reply_kind)).transpose() {
-        Ok(first_batch) => first_batch,
-        Err(error) => {
-            drop_cursor(entry);
-            return Err(error);
-        }
-    };
+    let first_batch =
+        match first.as_ref().map(|batch| conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)).transpose() {
+            Ok(first_batch) => first_batch,
+            Err(error) => {
+                drop_cursor(entry);
+                return Err(error);
+            }
+        };
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId(state.new_id());
@@ -197,8 +154,9 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
             drive_with_signal(ctx, &conv, &signal, async { cursor.stream(session).next().await.transpose() })
         }),
     };
-    let reply = result
-        .and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, entry.reply_kind)).transpose());
+    let reply = result.and_then(|batch| {
+        batch.as_ref().map(|batch| conv.decode_cursor_reply(batch.as_raw_document(), entry.reply_kind)).transpose()
+    });
     let completion = if matches!(reply, Ok(Some(_))) { Completion::Restore } else { Completion::Release };
     if let Some(entry) = STATE.with(|state| state.borrow_mut().cursors.complete(handle, entry, completion)) {
         drop_cursor(entry);

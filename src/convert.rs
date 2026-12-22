@@ -11,6 +11,7 @@
 use mongodb::bson::{
     oid::ObjectId,
     raw::{RawBson, RawDocumentBuf},
+    spec::ElementType,
     Bson, Document,
 };
 use rquickjs::{
@@ -26,6 +27,7 @@ mod encode;
 mod output;
 mod raw_decode;
 pub(crate) use encode::prepare_query;
+pub(crate) use raw_decode::CursorReply;
 
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
@@ -86,12 +88,16 @@ impl<'js> Conv<'js> {
 
     pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
         let obj = Object::new(self.ctx.clone())?;
+        let mut reference = DbRefFields::default();
         for (key, value) in doc {
+            if key.starts_with('$') {
+                reference.observe(key, value.element_type());
+            }
             let value = self.to_js(value)?;
             // Define an own field without invoking a setter on the prototype.
             obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
         }
-        if is_db_ref(doc) {
+        if reference.complete() {
             self.decode_db_ref(obj)
         } else {
             Ok(obj.into_value())
@@ -185,20 +191,28 @@ pub(crate) fn encoded_size(value: &Value<'_>) -> JsResult<usize> {
     Conv::new(value.ctx())?.measure_bulk_document(value)
 }
 
-/// Mirrors the BSON library's check for documents that deserialize to DBRef.
-fn is_db_ref(doc: &Document) -> bool {
-    if !matches!(doc.get("$ref"), Some(Bson::String(_))) {
-        return false;
+/// The field rules shared by owned command documents and borrowed batches.
+#[derive(Default)]
+struct DbRefFields {
+    has_namespace: bool,
+    has_id: bool,
+    invalid_database: bool,
+    other_special_field: bool,
+}
+
+impl DbRefFields {
+    fn observe(&mut self, key: &str, kind: ElementType) {
+        match key {
+            "$ref" => self.has_namespace = kind == ElementType::String,
+            "$id" => self.has_id = !matches!(kind, ElementType::Null | ElementType::Undefined),
+            "$db" => self.invalid_database = !matches!(kind, ElementType::Null | ElementType::String),
+            _ => self.other_special_field = true,
+        }
     }
-    match doc.get("$id") {
-        None | Some(Bson::Null) | Some(Bson::Undefined) => return false,
-        _ => {}
+
+    fn complete(&self) -> bool {
+        self.has_namespace && self.has_id && !self.invalid_database && !self.other_special_field
     }
-    match doc.get("$db") {
-        None | Some(Bson::Null) | Some(Bson::String(_)) => {}
-        _ => return false,
-    }
-    doc.keys().filter(|k| k.starts_with('$')).all(|k| matches!(k.as_str(), "$ref" | "$id" | "$db"))
 }
 
 #[cfg(test)]
