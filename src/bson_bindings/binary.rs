@@ -259,7 +259,7 @@ fn binary_to_uuid(This(binary): This<Object<'_>>) -> Result<Object<'_>> {
 fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = binary.ctx();
     let opts = argument(ctx, &args, 0);
-    let base64 = STANDARD.encode(bytes(&content(&binary)?));
+    let base64 = STANDARD.encode(bytes(&binary.get("buffer")?));
     let number: Function = ctx.globals().get("Number")?;
     let value: f64 = number.call((binary.get::<_, Value>("sub_type")?,))?;
     let proto: Object = number.get("prototype")?;
@@ -279,10 +279,46 @@ fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js
 }
 
 fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedArray<'js, u8>> {
-    let string: Function = ctx.globals().get("String")?;
-    let text: rquickjs::String = string.call((input,))?;
-    let bytes = if base64 { shell_core::from_base64(text)? } else { shell_core::from_hex(text)? };
-    TypedArray::new(ctx.clone(), bytes)
+    if let Some(text) = input.as_string() {
+        let bytes = if base64 { shell_core::from_base64(text.clone())? } else { shell_core::from_hex(text.clone())? };
+        return TypedArray::new(ctx.clone(), bytes);
+    }
+    let buffer = constructor(ctx, "Buffer")?;
+    if let Some(object) = input.as_object() {
+        let arrays: Object = ctx.globals().get("ArrayBuffer")?;
+        if object.is_instance_of(arrays.clone()) {
+            return buffer.construct((input,));
+        }
+        let length: Value = object.get("length")?;
+        if !length.is_undefined() || call::<bool>(&arrays, "isView", (input.clone(),))? {
+            return if length.is_number() { call(&buffer, "from", (input,)) } else { buffer.construct((0,)) };
+        }
+        let kind: Value = object.get("type")?;
+        if kind.as_string().is_some_and(|kind| kind.to_string().is_ok_and(|kind| kind == "Buffer")) {
+            let data: Value = object.get("data")?;
+            if data.is_array() {
+                return call(&buffer, "from", (data,));
+            }
+        }
+    }
+    let received = if nullish(&input) {
+        js_string(ctx, input)?
+    } else if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
+        let name = object
+            .get::<_, Option<Object>>("constructor")?
+            .map(|constructor| constructor.get::<_, Option<String>>("name"))
+            .transpose()?
+            .flatten()
+            .unwrap_or_else(|| "Object".to_owned());
+        format!("an instance of {name}")
+    } else {
+        format!("type {} ({})", typeof_name(&input), js_string(ctx, input)?)
+    };
+    let error = ctx.globals().get::<_, Constructor>("TypeError")?.construct::<_, Object>((format!(
+        "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received {received}"
+    ),))?;
+    error.set("code", "ERR_INVALID_ARG_TYPE")?;
+    Err(ctx.throw(error.into_value()))
 }
 
 pub fn decoded_binary<'js>(ctx: &Ctx<'js>, input: Value<'js>, kind: Value<'js>, base64: bool) -> Result<Object<'js>> {

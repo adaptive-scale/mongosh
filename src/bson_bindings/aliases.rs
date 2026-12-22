@@ -187,10 +187,6 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     }
     global.set("Timestamp", time)?;
     let uuid = alias(ctx, "UUID", 1, Some("Binary"), uuid)?;
-    let source = constructor(ctx, "UUID")?;
-    for name in ["generate", "isValid", "createFromHexString", "createFromBase64"] {
-        uuid.set(name, source.get::<_, Value>(name)?)?;
-    }
     global.set("UUID", uuid)?;
     global.set("NumberLong", alias(ctx, "NumberLong", 0, Some("Long"), number_long)?)?;
     global.set("NumberInt", alias(ctx, "NumberInt", 0, Some("Int32"), number_int)?)?;
