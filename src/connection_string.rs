@@ -10,7 +10,7 @@ pub(crate) use address::AddressError;
 
 pub(crate) const DEFAULT_APP_NAME: &str = concat!("mongo-sh+", env!("CARGO_PKG_VERSION"));
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ConnString {
     srv: bool,
     pub username: Option<String>,

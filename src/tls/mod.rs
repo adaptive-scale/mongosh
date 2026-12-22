@@ -40,6 +40,8 @@ use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme, SupportedProtocolVersion,
 };
 
+use crate::connection_string::{percent_decode, ConnString};
+
 pub use keys::has_encrypted_key;
 
 // --------------------------------------------------------------------
@@ -239,37 +241,18 @@ fn uri_bool(key: &str, value: &str) -> Result<bool, String> {
 }
 
 /// Take tlsAllowInvalidHostnames and tlsCRLFile out of a connection string.
-/// Returns the string for the driver and the options removed from it.
-pub fn take_uri_options(uri: &str) -> Result<(String, UriOptions), String> {
-    let (base, query) = crate::connection_string::split_query(uri);
-    let Some(query) = query else {
-        return Ok((uri.to_string(), UriOptions::default()));
-    };
+/// The driver does not support them with rustls.
+pub fn take_uri_options(uri: &mut ConnString) -> Result<UriOptions, String> {
     let mut options = UriOptions::default();
-    let mut insecure = false;
-    let mut hostnames_set = false;
-    let mut kept: Vec<&str> = Vec::new();
-    for param in crate::connection_string::parameters(query) {
-        match param.name.to_ascii_lowercase().as_str() {
-            "tlsallowinvalidhostnames" => {
-                options.allow_invalid_hostnames = uri_bool(param.name, param.value)?;
-                hostnames_set = true;
-            }
-            "tlscrlfile" => {
-                options.crl_file = Some(PathBuf::from(crate::connection_string::percent_decode(param.value)))
-            }
-            "tlsinsecure" => {
-                insecure = true;
-                kept.push(param.raw);
-            }
-            _ => kept.push(param.raw),
-        }
+    if let Some(value) = uri.get("tlsAllowInvalidHostnames") {
+        options.allow_invalid_hostnames = uri_bool("tlsAllowInvalidHostnames", value)?;
+        uri.remove("tlsAllowInvalidHostnames");
     }
-    if insecure && hostnames_set {
-        return Err("cannot set both tlsInsecure and tlsAllowInvalidHostnames in the connection string".to_string());
+    if let Some(path) = uri.get("tlsCRLFile") {
+        options.crl_file = Some(PathBuf::from(percent_decode(path)));
+        uri.remove("tlsCRLFile");
     }
-    let uri = if kept.iter().all(|p| p.is_empty()) { base.to_string() } else { format!("{base}?{}", kept.join("&")) };
-    Ok((uri, options))
+    Ok(options)
 }
 
 /// Give a client its TLS configuration, when it uses TLS: the driver's TLS
@@ -492,20 +475,22 @@ mod tests {
 
     #[test]
     fn uri_options_are_taken_out() {
-        let (uri, options) = take_uri_options(
-            "mongodb://h:1/db?tls=true&tlsAllowInvalidHostnames=true&tlsCRLFile=%2Ftmp%2Fa%20b.pem&appName=x",
-        )
-        .unwrap();
+        let take = |uri: &str| {
+            let mut uri = ConnString::parse(uri).unwrap();
+            take_uri_options(&mut uri).map(|options| (uri.to_uri(), options))
+        };
+        let (uri, options) =
+            take("mongodb://h:1/db?tls=true&tlsAllowInvalidHostnames=true&tlsCRLFile=%2Ftmp%2Fa%20b.pem&appName=x")
+                .unwrap();
         assert_eq!(uri, "mongodb://h:1/db?tls=true&appName=x");
         assert!(options.allow_invalid_hostnames);
         assert_eq!(options.crl_file, Some(PathBuf::from("/tmp/a b.pem")));
 
-        let (uri, options) = take_uri_options("mongodb://h:1/?tlsAllowInvalidHostnames=false").unwrap();
+        let (uri, options) = take("mongodb://h:1/?tlsAllowInvalidHostnames=false").unwrap();
         assert_eq!(uri, "mongodb://h:1/");
         assert_eq!(options, UriOptions::default());
 
-        assert_eq!(take_uri_options("mongodb://h:1").unwrap().0, "mongodb://h:1");
-        assert!(take_uri_options("mongodb://h/?tlsInsecure=true&tlsAllowInvalidHostnames=true").is_err());
-        assert!(take_uri_options("mongodb://h/?tlsAllowInvalidHostnames=yes").is_err());
+        assert_eq!(take("mongodb://h:1/").unwrap().0, "mongodb://h:1/");
+        assert!(take("mongodb://h/?tlsAllowInvalidHostnames=yes").is_err());
     }
 }
