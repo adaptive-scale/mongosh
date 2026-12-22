@@ -18,7 +18,32 @@ fn vector_payload(data: &Object<'_>, kind: u8) -> Result<Vec<u8>> {
         };
         return Err(bson_error(data.ctx(), format!("Binary datatype field is not {kind}")));
     }
-    Ok(payload.get(2..).unwrap_or_default().to_vec())
+    let padding = payload.get(1).copied();
+    let values = payload.get(2..).unwrap_or_default();
+    if kind == PACKED {
+        validate_packed_padding(data.ctx(), padding, values.is_empty())?;
+    } else {
+        if padding != Some(0) {
+            return Err(bson_error(data.ctx(), "Invalid Vector: padding must be zero for int8 and float32 vectors"));
+        }
+        if kind == FLOAT32 && values.len() % size_of::<f32>() != 0 {
+            return Err(bson_error(data.ctx(), "Invalid Vector: Float32 vector must contain a multiple of 4 bytes"));
+        }
+    }
+    Ok(values.to_vec())
+}
+
+fn validate_packed_padding(ctx: &Ctx<'_>, padding: Option<u8>, empty: bool) -> Result<()> {
+    if empty && padding != Some(0) {
+        return Err(bson_error(ctx, "Invalid Vector: padding must be zero for packed bit vectors that are empty"));
+    }
+    if let Some(padding) = padding.filter(|&padding| padding > 7) {
+        return Err(bson_error(
+            ctx,
+            format!("Invalid Vector: padding must be a value between 0 and 7. found: {padding}"),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn vector_array<'js>(binary: Object<'js>, kind: u8) -> Result<Value<'js>> {
@@ -56,19 +81,16 @@ fn make_vector<'js>(ctx: &Ctx<'js>, kind: u8, padding: u8, data: Vec<u8>) -> Res
 }
 
 pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Result<Object<'js>> {
-    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((argument(&ctx, &args, 0),))?;
+    let input = argument(&ctx, &args, 0);
+    if nullish(&input) {
+        let name = if input.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading 'byteLength')")));
+    }
+    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
     let input = as_view(&ctx, &input)?;
     let padding = if kind == PACKED {
         let padding = argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u8;
-        if padding > 7 {
-            return Err(bson_error(
-                &ctx,
-                format!("Invalid Vector: padding must be a value between 0 and 7. found: {padding}"),
-            ));
-        }
-        if input.is_empty() && padding != 0 {
-            return Err(bson_error(&ctx, "Invalid Vector: padding must be zero for packed bit vectors that are empty"));
-        }
+        validate_packed_padding(&ctx, Some(padding), input.is_empty())?;
         padding
     } else {
         0

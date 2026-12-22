@@ -8,7 +8,7 @@ use rquickjs::{
 };
 
 use super::super::{
-    argument, bson_error, call, class, constructor, describe, js_string, method, show, static_method, tagged,
+    argument, bson_error, buffer, call, class, constructor, describe, js_string, method, show, static_method, tagged,
 };
 
 fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
@@ -73,7 +73,7 @@ fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>
             _ => invalid(),
         }
     })?;
-    TypedArray::new_copy(ctx.clone(), parsed.bytes())
+    buffer::from_bytes(ctx, &parsed.bytes())
 }
 
 fn decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

@@ -11,6 +11,7 @@ use crate::{engine::msh, errors::invalid as invalid_input};
 
 mod aliases;
 pub(crate) mod binary;
+mod buffer;
 mod kind;
 pub(crate) mod long;
 pub(crate) mod scalars;
@@ -154,6 +155,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let bson = Object::new(ctx.clone())?;
     let internals = msh(ctx);
     internals.set("bson", bson.clone())?;
+    buffer::register(&bson)?;
     let error: Object = ctx.globals().get("Error")?;
     let prototype = Object::new_proto(ctx.clone(), Some(&error.get("prototype")?))?;
     prototype.prop("name", Accessor::from(|| "BSONError").configurable())?;

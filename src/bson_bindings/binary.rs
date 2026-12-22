@@ -10,7 +10,7 @@ use rquickjs::{
 
 use super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
-    tagged,
+    tagged, typeof_name,
 };
 use crate::{engine::msh, shell_core};
 
@@ -21,7 +21,7 @@ const VECTOR: i32 = 9;
 const UUID_SUBTYPE: i32 = 4;
 
 fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedArray<'js, u8>> {
-    let ctor: Constructor = ctx.globals().get("Uint8Array")?;
+    let ctor = constructor(ctx, "Buffer")?;
     let buffer: Value = input.get("buffer")?;
     let offset: Value = input.get("byteOffset")?;
     let length: Value = input.get("byteLength")?;
@@ -38,21 +38,27 @@ fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedArray<'js, u
 
 fn to_buffer<'js>(ctx: &Ctx<'js>, input: Value<'js>) -> Result<TypedArray<'js, u8>> {
     if let Some(object) = input.as_object() {
-        if let Some(bytes) = object.as_typed_array::<u8>() {
-            return Ok(bytes.clone());
+        let ctor = constructor(ctx, "Buffer")?;
+        if object.is_instance_of(ctor.clone()) {
+            return input.get();
         }
         let buffers: Object = ctx.globals().get("ArrayBuffer")?;
         if object.is_instance_of(buffers.clone()) {
-            return ctx.globals().get::<_, Constructor>("Uint8Array")?.construct((input,));
+            return ctor.construct((input,));
         }
         if call::<bool>(&buffers, "isView", (input.clone(),))? {
             return as_view(ctx, object);
         }
         if input.is_array() {
-            return call(&ctx.globals().get("Uint8Array")?, "from", (input,));
+            return call(&ctor, "from", (input,));
         }
     }
-    Err(bson_error(ctx, "Binary can only be constructed from Uint8Array or number[]"))
+    let message = if input.is_string() {
+        "Binary can only be constructed from Uint8Array or number[]"
+    } else {
+        "Cannot create Buffer from the passed potentialBuffer."
+    };
+    Err(bson_error(ctx, message))
 }
 
 fn binary<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -61,7 +67,7 @@ fn binary<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js
     let ctor = constructor(&ctx, "Binary")?;
     let empty = nullish(&input);
     let data: TypedArray<u8> = if empty {
-        ctx.globals().get::<_, Constructor>("Uint8Array")?.construct((ctor.get::<_, Value>("BUFFER_SIZE")?,))?
+        constructor(&ctx, "Buffer")?.construct((ctor.get::<_, Value>("BUFFER_SIZE")?,))?
     } else {
         to_buffer(&ctx, input)?
     };
@@ -100,20 +106,19 @@ fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'j
     let data = bytes(&content(&binary)?);
     match subtype(&binary)? {
         Some(VECTOR) => {
-            let rendered = (|| -> Result<Option<String>> {
-                let (method, ctor) = match data.first().copied() {
-                    Some(INT8) => ("toInt8Array", "Int8Array"),
-                    Some(FLOAT32) => ("toFloat32Array", "Float32Array"),
-                    Some(PACKED) => ("toPackedBits", "Uint8Array"),
-                    _ => return Ok(None),
-                };
+            if let Some((method, ctor)) = match data.first().copied() {
+                Some(INT8) => Some(("toInt8Array", "Int8Array")),
+                Some(FLOAT32) => Some(("toFloat32Array", "Float32Array")),
+                Some(PACKED) => Some(("toPackedBits", "Uint8Array")),
+                _ => None,
+            } {
                 let list: Value = call(&binary, method, ())?;
                 let array: Object = ctx.globals().get("Array")?;
                 let list: Value = call(&array, "from", (list,))?;
                 let options = tagged(ctx, "maxArrayLength", f64::INFINITY)?;
                 options.set("breakLength", f64::INFINITY)?;
                 let text: String = msh(ctx).get::<_, Function>("inspect")?.call((list, options))?;
-                let text = if method == "toPackedBits" {
+                return Ok(if method == "toPackedBits" {
                     match data.get(1).copied() {
                         Some(0) => format!("Binary.fromPackedBits(new {ctor}({text}))"),
                         Some(padding) => format!("Binary.fromPackedBits(new {ctor}({text}), {padding})"),
@@ -121,15 +126,7 @@ fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'j
                     }
                 } else {
                     format!("Binary.from{ctor}(new {ctor}({text}))")
-                };
-                Ok(Some(text))
-            })();
-            match rendered {
-                Ok(Some(text)) => return Ok(text),
-                Err(Error::Exception) => {
-                    let _ = ctx.catch();
-                }
-                _ => {}
+                });
             }
         }
         Some(5) => return Ok(format!("MD5({})", show(ctx, hex::encode(data), &opts)?)),
@@ -145,7 +142,7 @@ fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'j
 
 fn grow<'js>(binary: &Object<'js>, amount: usize) -> Result<Object<'js>> {
     let ctx = binary.ctx();
-    let grown: Object = ctx.globals().get::<_, Constructor>("Uint8Array")?.construct((amount,))?;
+    let grown: Object = constructor(ctx, "Buffer")?.construct((amount,))?;
     call::<Value>(&grown, "set", (buffer(binary)?, 0))?;
     binary.set("buffer", grown.clone())?;
     Ok(grown)
@@ -251,8 +248,10 @@ fn binary_json(This(binary): This<Object<'_>>) -> Result<String> {
 fn binary_to_uuid(This(binary): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = binary.ctx();
     if subtype(&binary)? != Some(UUID_SUBTYPE) {
-        let subtype = binary.get::<_, Coerced<String>>("sub_type")?.0;
-        return Err(bson_error(ctx, format!("Binary sub_type \"{subtype}\" is not supported for converting to UUID. Only \"4\" is currently supported.")));
+        let subtype: Value = binary.get("sub_type")?;
+        let kind = typeof_name(&subtype);
+        let subtype = js_string(ctx, subtype)?;
+        return Err(bson_error(ctx, format!("Binary sub_type \"{subtype}\" ({kind}) is not supported for converting to UUID. Only 0x04 is currently supported.")));
     }
     constructor(ctx, "UUID")?.construct((content(&binary)?,))
 }
