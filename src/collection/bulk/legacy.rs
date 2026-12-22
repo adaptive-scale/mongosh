@@ -99,7 +99,13 @@ fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Re
     }
     bulk.set("_batches", saved)?;
     bulk.set("_executed", true)?;
-    let result = execute_bulk(&bulk.get("_collection")?, &ops, object!(ctx; "ordered" => ordered).into_value())?;
+    let result = execute_batches(
+        &bulk.get("_collection")?,
+        &ops,
+        batches,
+        object!(ctx; "ordered" => ordered).into_value(),
+        ordered,
+    )?;
     bulk.set("_completed", true)?;
     Ok(result)
 }

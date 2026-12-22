@@ -149,6 +149,29 @@ output=$(run_eval "
 ")
 assert_equals "$output" "MongoInvalidArgumentError,false" "A used bulk finder cannot enqueue a second update"
 
+print_group "BSON batch limits"
+output=$(run_eval "
+    const c = ${COLL};
+    const payload = 'x'.repeat(430);
+    const documents = Array.from({length: 40000}, (_, i) => ({_id: i, p: payload}));
+    const result = c.insertMany(documents);
+    [Object.keys(result.insertedIds).length, c.countDocuments({p: payload})].join(',');
+")
+assert_equals "$output" "40000,40000" "Insert batches include each BSON array element key in the size limit"
+
+output=$(run_eval "
+    const c = ${COLL};
+    const oversized = {_id: 'too-large', p: 'x'.repeat(16 * 1024 * 1024)};
+    const errors = [];
+    for (const ordered of [true, false]) {
+        try { c.insertMany([{_id: 'before-oversized'}, oversized], {ordered}); }
+        catch (error) { errors.push(error.name); }
+    }
+    [...errors, c.countDocuments({_id: 'before-oversized'})].join(',');
+")
+assert_equals "$output" "MongoInvalidArgumentError,MongoInvalidArgumentError,0" \
+    "An oversized insert is rejected before earlier documents are sent"
+
 teardown_test_db
 
 print_summary

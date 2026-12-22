@@ -28,6 +28,7 @@ mod encode;
 mod output;
 mod raw_decode;
 pub(crate) use encode::prepare_query;
+pub(crate) use output::array_entry_size;
 pub(crate) use raw_decode::CursorReply;
 
 // Integers in this inclusive range convert exactly to JavaScript numbers.

@@ -178,8 +178,13 @@ impl Output for Measure {
     }
 
     fn push(array: &mut ContainerSize, index: usize, value: MeasuredValue) {
-        array.0 += 3 + index.checked_ilog10().unwrap_or(0) as usize + value.len();
+        array.0 += array_entry_size(index, value.len());
     }
+}
+
+pub(crate) fn array_entry_size(index: usize, value_bytes: usize) -> usize {
+    // The element type byte and the decimal index as a NUL-terminated key.
+    value_bytes + 3 + index.checked_ilog10().unwrap_or(0) as usize
 }
 
 pub(super) fn check_key(ctx: &Ctx<'_>, key: &str) -> Result<()> {

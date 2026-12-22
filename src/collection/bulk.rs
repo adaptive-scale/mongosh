@@ -65,17 +65,21 @@ impl<'js> Operation<'js> {
 }
 
 fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: Value<'js>) -> Result<Object<'js>> {
-    let ctx = collection.ctx();
     if ops.is_empty() {
-        return Err(argument_error(ctx, EMPTY_BATCH_ERROR));
-    }
-    // Larger bulks already visit the filter while measuring their BSON payloads.
-    if let [op] = ops {
-        if op.kind != Kind::Insert {
-            crate::convert::prepare_query(&get::<Value>(&op.payload, "q")?)?;
-        }
+        return Err(argument_error(collection.ctx(), EMPTY_BATCH_ERROR));
     }
     let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
+    execute_batches(collection, ops, build_batches(ops, ordered)?, options, ordered)
+}
+
+fn execute_batches<'js>(
+    collection: &Object<'js>,
+    ops: &[Operation<'js>],
+    batches: Vec<plan::Batch<'_, 'js>>,
+    options: Value<'js>,
+    ordered: bool,
+) -> Result<Object<'js>> {
+    let ctx = collection.ctx();
     let mut outcome = Outcome::new(ctx, ordered)?;
     let shared = pick(ctx, options.clone(), &["bypassDocumentValidation", "comment", "let", "maxTimeMS"])?;
     let concern: Value = call(collection, "_writeConcern", (options,))?;
@@ -85,7 +89,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
         .map(|op| Ok((op.index, get::<Value>(&op.payload, "_id")?)))
         .collect::<Result<Vec<_>>>()?;
 
-    for batch in build_batches(ops, ordered)? {
+    for batch in batches {
         let command = assign(
             ctx,
             (
