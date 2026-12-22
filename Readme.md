@@ -69,7 +69,7 @@ The [compatibility check](tests/compatibility/legacy.sh) covers authenticated re
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
 - **No Node.js APIs.** `require()`, npm packages, `fs`, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available, and `process` only has `exitCode`. Use `load()` for local scripts.
-- **Not included:** client-side field level encryption, OIDC and Kerberos authentication, the `edit` command, telemetry and the `log` global.
+- **Not included:** client-side field level encryption, OIDC authentication, the `edit` command, telemetry and the `log` global.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
 - **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it.
@@ -121,7 +121,7 @@ docker build -t mongo-sh .
 docker run --rm -it mongo-sh "mongodb://host.docker.internal:27017"
 ```
 
-The default image holds only the static binary, on distroless. `docker build --target alpine -t mongo-sh:alpine .` builds an Alpine image with `sh`, `openssl` and a `mongosh` link to the binary.
+The default image holds only the static binary, on distroless. `docker build --target alpine -t mongo-sh:alpine .` builds an Alpine image with `sh`, `openssl`, Kerberos support and a `mongosh` link to the binary.
 
 ## Usage
 
@@ -160,13 +160,19 @@ Settings and command history are stored in `~/.mongodb/mongo-sh`. `~/.mongoshrc.
 
 ## Authentication
 
-SCRAM (user name and password), X.509 and AWS IAM are supported. For X.509, pass a client certificate as described under [TLS](#tls).
+SCRAM (user name and password), X.509 and AWS IAM are supported in every default build. Kerberos is a build option. For X.509, pass a client certificate as described under [TLS](#tls).
 
 ### AWS IAM
 
 Set `authMechanism=MONGODB-AWS&authSource=%24external` in the connection string. Credentials come from the AWS SDK credential chain: the workload's environment or a shared credentials profile.
 
 To pass temporary credentials explicitly, put the access key and secret in the URI userinfo, and the session token in `--awsIamSessionToken` or as `AWS_SESSION_TOKEN` in `authMechanismProperties`. Builds with `--no-default-features` leave out AWS IAM.
+
+### Kerberos
+
+Kerberos needs a build with the `kerberos` feature; the Alpine image includes it. To build it locally, install Clang and your platform's GSSAPI development package, then run `cargo build --release --locked --features kerberos`.
+
+On Unix, get a ticket with `kinit` or point `KRB5CCNAME` at a credential cache. Put the principal in the URI userinfo, set `authMechanism=GSSAPI&authSource=%24external`, and connect using the host name in the server's service principal. If the service name is not `mongodb`, set `SERVICE_NAME` in `authMechanismProperties` or pass `--gssapiServiceName`.
 
 ## TLS
 

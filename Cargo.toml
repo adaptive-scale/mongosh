@@ -67,6 +67,7 @@ rustls-cng = { version = "0.8", default-features = false }
 [features]
 default = ["aws-auth"]
 aws-auth = ["mongodb/aws-auth"]
+kerberos = ["mongodb/gssapi-auth"]
 # FIPS-validated cryptography (aws-lc FIPS) for --tlsFIPSMode. Building it needs
 # CMake, Go and a C compiler; builds without it reject --tlsFIPSMode.
 fips = ["rustls/fips"]
