@@ -1,17 +1,15 @@
 //! MongoDB client sessions and shell transaction callbacks.
 
-use std::time::{Duration, Instant};
-
 use rquickjs::{
     function::{Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, call, callback_value, pick};
+use crate::js::{argument, call, pick};
 use crate::{engine::msh, errors, help, native};
 
-const RETRY_WINDOW: Duration = Duration::from_secs(120);
+mod transaction;
 
 fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     let message = message.into();
@@ -132,139 +130,6 @@ fn advance<'js>(session: Object<'js>, Rest(args): Rest<Value<'js>>, field: nativ
     native::session_advance(ctx, session.get("_handle")?, field, &time)
 }
 
-fn txn_action<'js>(session: &Object<'js>, action: native::TransactionAction, options: Value<'js>) -> Result<()> {
-    native::session_transaction(session.ctx(), session.get("_handle")?, action, &options)
-}
-
-fn start_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let ctx = session.ctx();
-    call::<()>(&session, "_assertActive", ())?;
-    if session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
-        return Err(thrown(ctx, "MongoTransactionError", "Transaction already in progress"));
-    }
-    let opts = argument(ctx, &args, 0);
-    let opts = if opts.get::<Coerced<bool>>()?.0 { opts } else { Value::new_null(ctx.clone()) };
-    txn_action(&session, native::TransactionAction::Start, opts)?;
-    session.set("_inTransaction", true)
-}
-
-fn finish_transaction(session: Object<'_>, operation: native::TransactionAction) -> Result<()> {
-    let ctx = session.ctx();
-    call::<()>(&session, "_assertActive", ())?;
-    // The driver retains the committed or aborted state after the transaction
-    // stops being active, including when a commit returns a write concern error.
-    let result = txn_action(&session, operation, Value::new_null(ctx.clone()));
-    let exception = matches!(result, Err(Error::Exception)).then(|| ctx.catch());
-    session.set("_inTransaction", false)?;
-    match exception {
-        Some(exception) => Err(ctx.throw(exception)),
-        None => result.map(|_| ()),
-    }
-}
-
-fn has_label(error: &Value<'_>, label: &str) -> Result<bool> {
-    if let Some(error) = error.as_object() {
-        if let Some(method) = error.get::<_, Value>("hasErrorLabel")?.into_function() {
-            return Ok(method.call::<_, Coerced<bool>>((This(error.clone()), label))?.0);
-        }
-    }
-    Ok(false)
-}
-
-struct Transaction<'js> {
-    session: Object<'js>,
-    callback: Function<'js>,
-    options: Value<'js>,
-    deadline: Instant,
-}
-
-impl<'js> Transaction<'js> {
-    fn run(&self) -> Result<Value<'js>> {
-        let ctx = self.session.ctx();
-        loop {
-            call::<()>(&self.session, "startTransaction", (self.options.clone(),))?;
-            let result = self.callback.call((self.session.clone(),)).and_then(callback_value);
-            let result = match result {
-                Ok(result) => match result.as_promise() {
-                    Some(promise) => crate::scheduler::settle(ctx, promise),
-                    None => Ok(result),
-                },
-                Err(Error::Exception) => Err(ctx.catch()),
-                Err(error) => return Err(error),
-            };
-            let result = match result {
-                Ok(value) => value,
-                Err(error) => {
-                    self.on_rejection(error)?;
-                    continue;
-                }
-            };
-            if self.commit()? {
-                return Ok(result);
-            }
-        }
-    }
-
-    /// Abort a failed callback. Return successfully only if it can be retried.
-    fn on_rejection(&self, error: Value<'js>) -> Result<()> {
-        if self.session.get::<_, bool>("_inTransaction")? {
-            call::<()>(&self.session, "abortTransaction", ())?;
-        }
-        if Instant::now() < self.deadline && has_label(&error, "TransientTransactionError")? {
-            Ok(())
-        } else {
-            Err(self.session.ctx().throw(error))
-        }
-    }
-
-    /// Return false when the server requires retrying the whole transaction.
-    fn commit(&self) -> Result<bool> {
-        if !self.session.get::<_, bool>("_inTransaction")? {
-            return Ok(true);
-        }
-        let ctx = self.session.ctx();
-        loop {
-            match call::<()>(&self.session, "commitTransaction", ()) {
-                Ok(()) => return Ok(true),
-                Err(Error::Exception) => {
-                    let error = ctx.catch();
-                    if Instant::now() < self.deadline
-                        && error
-                            .as_object()
-                            .map(|error| error.get::<_, Value>("code"))
-                            .transpose()?
-                            .and_then(|code| code.as_number())
-                            != Some(50.0)
-                    {
-                        if has_label(&error, "UnknownTransactionCommitResult")? {
-                            continue;
-                        }
-                        if has_label(&error, "TransientTransactionError")? {
-                            return Ok(false);
-                        }
-                    }
-                    return Err(ctx.throw(error));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
-
-fn with_transaction<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = session.ctx();
-    let callback = argument(ctx, &args, 0);
-    let kind = crate::js::typeof_name(&callback);
-    let callback = if callback.is_undefined() {
-        return Err(errors::invalid(ctx, "Missing required argument at position 0"));
-    } else {
-        callback.into_function().ok_or_else(|| {
-            errors::invalid(ctx, format!("Argument at position 0 must be of type function, got {kind} instead"))
-        })?
-    };
-    Transaction { callback, options: argument(ctx, &args, 1), deadline: Instant::now() + RETRY_WINDOW, session }.run()
-}
-
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
@@ -288,10 +153,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getClusterTime"(0) => |This(session)| session_time(session, native::SessionTime::Cluster), "Returns the latest cluster time seen by the session.";
         "getOperationTime"(0) => |This(session)| session_time(session, native::SessionTime::Operation), "Returns the time of the last acknowledged operation in the session.";
         "getOptions"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_options"), "Returns the options the session was started with.";
-        "startTransaction"(1) => start_transaction, "Starts a multi-document transaction in the session.";
-        "commitTransaction"(0) => |This(session)| finish_transaction(session, native::TransactionAction::Commit), "Commits the open transaction.";
-        "abortTransaction"(0) => |This(session)| finish_transaction(session, native::TransactionAction::Abort), "Rolls the open transaction back.";
-        "withTransaction"(2) => with_transaction, "Runs a function in a transaction, retrying on transient errors.";
+        "startTransaction"(1) => transaction::start, "Starts a multi-document transaction in the session.";
+        "commitTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionAction::Commit), "Commits the open transaction.";
+        "abortTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionAction::Abort), "Rolls the open transaction back.";
+        "withTransaction"(2) => transaction::with_transaction, "Runs a function in a transaction, retrying on transient errors.";
     }
     let ctor =
         Constructor::new_prototype(ctx, proto, new_session)?.into_inner().with_name("Session")?.with_length(2)?;
