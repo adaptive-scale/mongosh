@@ -452,6 +452,7 @@ fn read_mapped<'js>(cursor: &Object<'js>, mode: ReadMode) -> Result<Value<'js>> 
     };
     let doc: Value = call(&call(cursor, "_cursor", ())?, method, ())?;
     if doc.is_null() {
+        assert_not_killed(This(cursor.clone()))?;
         Ok(doc)
     } else {
         call(cursor, "_apply", (doc,))

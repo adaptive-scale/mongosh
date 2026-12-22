@@ -13,7 +13,7 @@ use rquickjs::{Ctx, Result as JsResult, Value};
 use super::{
     client_for, drive,
     handles::{Completion, Pending},
-    runtime, selection_criteria, with_session, CursorId, SessionId, STATE,
+    runtime, selection_criteria, with_session, ClientId, CursorId, SessionId, STATE,
 };
 use crate::{
     command::{Operation, Request},
@@ -35,16 +35,58 @@ pub(crate) struct OpenedCursor<'js> {
     pub first_batch: Option<Value<'js>>,
 }
 
+struct CursorOperation(ClientId);
+
+impl CursorOperation {
+    fn begin(client: ClientId) -> Option<Self> {
+        STATE.with(|state| {
+            state.borrow_mut().clients.get_mut(&client)?.cursor_operations += 1;
+            Some(Self(client))
+        })
+    }
+
+    fn check_connection(&self, ctx: &Ctx<'_>) -> JsResult<()> {
+        if client_is_open(self.0) {
+            Ok(())
+        } else {
+            Err(closed_connection(ctx))
+        }
+    }
+}
+
+impl Drop for CursorOperation {
+    fn drop(&mut self) {
+        STATE.with(|state| {
+            if let Some(client) = state.borrow_mut().clients.get_mut(&self.0) {
+                client.cursor_operations -= 1;
+            }
+        });
+    }
+}
+
+fn client_is_open(client: ClientId) -> bool {
+    STATE.with(|state| state.borrow().clients.contains_key(&client))
+}
+
+fn closed_connection(ctx: &Ctx<'_>) -> rquickjs::Error {
+    crate::errors::raise(ctx, "MongoClientClosedError", ("Operation interrupted because client was closed",))
+}
+
+pub(crate) fn cursor_client_is_open(handle: CursorId) -> bool {
+    client_is_open(handle.client)
+}
+
 fn drive_with_signal<'js, T>(
     ctx: &Ctx<'js>,
     conv: &Conv<'js>,
     signal: &Value<'js>,
+    operation: &CursorOperation,
     future: impl Future<Output = Result<T, MongoError>>,
 ) -> JsResult<T> {
     let Some(signal) = signal.as_object() else { return drive(ctx, conv, future) };
     // A cancelled cursor-producing future needs the driver runtime during drop.
     let _runtime = runtime().enter();
-    crate::scheduler::wait_with_signal(ctx, signal, future)?
+    crate::scheduler::wait_with_signal(ctx, signal, || operation.check_connection(ctx), future)?
         .map_err(|error| super::throw_driver_error(ctx, conv, error))
 }
 
@@ -69,6 +111,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     let CursorOptions { cursor_type, batch_size, max_time, comment, signal } = options;
     let comment = comment.as_ref().map(|value| conv.to_bson_value(value)).transpose()?;
     let signal = signal.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    let active = CursorOperation::begin(client).ok_or_else(|| closed_connection(ctx))?;
 
     macro_rules! configure {
         ($action:expr) => {{
@@ -95,7 +138,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     let (driver, first) = match session {
         Some(sid) => {
             let (cursor, first) = with_session(ctx, sid, |session| {
-                drive_with_signal(ctx, &conv, &signal, async {
+                drive_with_signal(ctx, &conv, &signal, &active, async {
                     let mut cursor =
                         configure!(db.run_raw_cursor_command(command)).session(&mut *session).batch().await?;
                     let first = cursor.stream(session).next().await.transpose()?;
@@ -105,7 +148,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
             (DriverCursor::WithSession { cursor, session: sid }, first)
         }
         None => {
-            let (cursor, first) = drive_with_signal(ctx, &conv, &signal, async {
+            let (cursor, first) = drive_with_signal(ctx, &conv, &signal, &active, async {
                 let mut cursor = configure!(db.run_raw_cursor_command(command)).batch().await?;
                 let first = cursor.next().await.transpose()?;
                 Ok((cursor, first))
@@ -130,10 +173,15 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
                 return Err(error);
             }
         };
+    if let Err(error) = active.check_connection(ctx) {
+        drop_cursor(entry);
+        return Err(error);
+    }
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let id = CursorId(state.new_id());
-        state.cursors.insert(id, entry);
+        let id = CursorId { client, id: state.new_id() };
+        let client = state.clients.get_mut(&client).expect("connection checked before registering cursor");
+        client.cursors.insert(id, entry);
         id
     });
     Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
@@ -143,29 +191,40 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
 /// is represented by a reply with zero documents.
 pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'js>) -> JsResult<Option<Value<'js>>> {
     let conv = Conv::new(ctx)?;
-    let Some(mut entry) = STATE.with(|s| s.borrow_mut().cursors.checkout(handle)) else {
+    let Some(active) = CursorOperation::begin(handle.client) else { return Ok(None) };
+    let Some(mut entry) =
+        STATE.with(|state| state.borrow_mut().clients.get_mut(&handle.client)?.cursors.checkout(handle))
+    else {
         return Ok(None);
     };
     let result = match &mut entry.driver {
         DriverCursor::Implicit(cursor) => {
-            drive_with_signal(ctx, &conv, &signal, async { cursor.next().await.transpose() })
+            drive_with_signal(ctx, &conv, &signal, &active, async { cursor.next().await.transpose() })
         }
         DriverCursor::WithSession { cursor, session } => with_session(ctx, *session, |session| {
-            drive_with_signal(ctx, &conv, &signal, async { cursor.stream(session).next().await.transpose() })
+            drive_with_signal(ctx, &conv, &signal, &active, async { cursor.stream(session).next().await.transpose() })
         }),
     };
     let reply = result.and_then(|batch| {
         batch.as_ref().map(|batch| conv.decode_cursor_reply(batch.as_raw_document(), entry.reply_kind)).transpose()
     });
     let completion = if matches!(reply, Ok(Some(_))) { Completion::Restore } else { Completion::Release };
-    if let Some(entry) = STATE.with(|state| state.borrow_mut().cursors.complete(handle, entry, completion)) {
+    let released = STATE.with(|state| match state.borrow_mut().clients.get_mut(&handle.client) {
+        Some(client) => client.cursors.complete(handle, entry, completion),
+        None => Some(entry),
+    });
+    if let Some(entry) = released {
         drop_cursor(entry);
     }
     reply
 }
 
+fn remove_cursor(handle: CursorId) -> Option<CursorEntry> {
+    STATE.with(|state| state.borrow_mut().clients.get_mut(&handle.client)?.cursors.close(handle))
+}
+
 pub(crate) fn cursor_close(handle: CursorId) {
-    if let Some(entry) = STATE.with(|state| state.borrow_mut().cursors.close(handle)) {
+    if let Some(entry) = remove_cursor(handle) {
         drop_cursor(entry);
     }
 }
@@ -173,9 +232,8 @@ pub(crate) fn cursor_close(handle: CursorId) {
 /// Close an opened cursor before returning to the shell.
 pub(crate) fn cursor_kill(ctx: &Ctx<'_>, handle: CursorId) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let Some(mut entry) = STATE.with(|state| state.borrow_mut().cursors.close(handle)) else {
-        return Ok(());
-    };
+    let Some(_active) = CursorOperation::begin(handle.client) else { return Ok(()) };
+    let Some(mut entry) = remove_cursor(handle) else { return Ok(()) };
     let result = match &mut entry.driver {
         DriverCursor::Implicit(cursor) => drive(ctx, &conv, cursor.shell_close()),
         DriverCursor::WithSession { cursor, session } => {

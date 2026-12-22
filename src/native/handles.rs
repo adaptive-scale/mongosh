@@ -33,8 +33,20 @@ macro_rules! handle {
 }
 
 handle!(ClientId, "client");
-handle!(CursorId, "cursor");
 handle!(SessionId, "session");
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct CursorId {
+    pub(super) client: ClientId,
+    pub(super) id: u32,
+}
+
+#[cfg(test)]
+impl CursorId {
+    pub(crate) fn unregistered() -> Self {
+        Self { client: ClientId(1), id: 1 }
+    }
+}
 
 // Holds a registered handle until its JavaScript owner has been installed.
 pub(crate) struct Pending<T: Copy> {

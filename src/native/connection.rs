@@ -12,13 +12,16 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    block_on, drive, handles::Pending, opt_object, runtime, throw_driver_error, throw_interrupted, ClientId, STATE,
+    block_on, cursors::CursorEntry, drive, handles::Pending, opt_object, runtime, throw_driver_error,
+    throw_interrupted, ClientId, CursorId, Registry, STATE,
 };
 use crate::{convert::Conv, js::nullish, mongo::topology::Topology};
 
 pub(super) struct ClientEntry {
     pub(super) client: Client,
     pub(super) prompt_topology: Arc<Mutex<Option<Topology>>>,
+    pub(super) cursors: Registry<CursorId, CursorEntry>,
+    pub(super) cursor_operations: usize,
 }
 
 pub(crate) struct ConnectionInfo<'js> {
@@ -94,7 +97,8 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     let id = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = ClientId(s.new_id());
-        s.clients.insert(id, ClientEntry { client, prompt_topology });
+        s.clients
+            .insert(id, ClientEntry { client, prompt_topology, cursors: Registry::default(), cursor_operations: 0 });
         id
     });
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
@@ -267,9 +271,21 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
 }
 
 pub(crate) fn client_close(id: ClientId) {
-    let client = STATE.with(|state| state.borrow_mut().clients.remove(&id));
-    if let Some(client) = client {
-        shutdown_client(client.client);
+    let Some(ClientEntry { client, cursors, cursor_operations, .. }) =
+        STATE.with(|state| state.borrow_mut().clients.remove(&id))
+    else {
+        return;
+    };
+    {
+        let _guard = runtime().enter();
+        drop(cursors);
+    }
+    if cursor_operations == 0 {
+        shutdown_client(client);
+    } else {
+        // A callback invoked by a cursor operation can close its own client.
+        // The driver can finish closing once that operation releases its handle.
+        runtime().spawn(async move { client.shutdown().await });
     }
 }
 

@@ -118,7 +118,7 @@ fn accept_reply<'js>(batch: &Object<'js>, reply: Value<'js>) -> Result<()> {
     let token: Value = cursor.get("postBatchResumeToken")?;
     let exhausted = zero_id(ctx, id)?;
     // Reply processing can call JavaScript that closes the cursor.
-    if Lifecycle::get(batch)? != state {
+    if Lifecycle::get(batch)? != state || finish_if_client_closed(batch)? {
         return Ok(());
     }
     // A getMore is issued only after the previous batch is exhausted.
@@ -144,6 +144,17 @@ fn finish(This(batch): This<Object<'_>>) -> Result<()> {
         native::cursor_close(handle);
     }
     Ok(())
+}
+
+fn finish_if_client_closed(batch: &Object<'_>) -> Result<bool> {
+    let Some(handle) = Lifecycle::get(batch)?.handle() else { return Ok(false) };
+    if native::cursor_client_is_open(handle) {
+        return Ok(false);
+    }
+    batch.set("buffer", Array::new(batch.ctx().clone())?)?;
+    batch.set("position", 0)?;
+    Lifecycle::Killed.set(batch)?;
+    Ok(true)
 }
 
 fn start(This(batch): This<Object<'_>>) -> Result<()> {
@@ -235,6 +246,9 @@ pub(super) enum Availability {
 }
 
 pub(super) fn read_step(batch: &Object<'_>) -> Result<Availability> {
+    if finish_if_client_closed(batch)? {
+        return Ok(Availability::End);
+    }
     if buffered(This(batch.clone()))? != 0 {
         return Ok(Availability::Buffered);
     }
@@ -336,7 +350,7 @@ mod tests {
                     })()"#,
                 )
                 .unwrap();
-            let handle = rquickjs::Value::new_int(ctx.clone(), 1).get().unwrap();
+            let handle = crate::native::CursorId::unregistered();
             super::Lifecycle::Live(handle).set(&batch).unwrap();
             assert!(!super::fetch(rquickjs::function::This(batch.clone())).unwrap());
             assert!(super::Lifecycle::get(&batch).unwrap().killed());
@@ -348,7 +362,7 @@ mod tests {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
             let batch: rquickjs::Object = ctx.eval("new __msh.BatchCursor(null, 'test', null, {})").unwrap();
-            let handle = rquickjs::Value::new_int(ctx.clone(), 1).get().unwrap();
+            let handle = crate::native::CursorId::unregistered();
             super::Lifecycle::Fetching(handle).set(&batch).unwrap();
             ctx.globals().set("batch", batch.clone()).unwrap();
             ctx.eval::<(), _>(

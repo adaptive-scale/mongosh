@@ -22,8 +22,7 @@ mod runtime;
 mod sessions;
 
 pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
-use cursors::CursorEntry;
-pub(crate) use cursors::{cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
+pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 use handles::{Completion, Registry};
 pub(crate) use process::*;
@@ -37,7 +36,6 @@ pub(crate) use sessions::{
 struct State {
     next_id: u32,
     clients: HashMap<ClientId, connection::ClientEntry>,
-    cursors: Registry<CursorId, CursorEntry>,
     sessions: Registry<SessionId, ClientSession>,
 }
 
@@ -63,17 +61,16 @@ impl Drop for DriverScope {
 
 /// Drop driver handles while the runtime is still alive.
 fn shutdown() {
-    let (cursors, sessions, clients) = STATE.with(|s| {
+    let (sessions, clients) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        (std::mem::take(&mut s.cursors), std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
+        (std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
     });
-    if cursors.is_empty() && sessions.is_empty() && clients.is_empty() {
+    if sessions.is_empty() && clients.is_empty() {
         return;
     }
     let _guard = runtime().enter();
-    drop(cursors);
-    drop(sessions);
     drop(clients);
+    drop(sessions);
 }
 
 // --------------------------------------------------------------------

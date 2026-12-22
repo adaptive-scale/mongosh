@@ -20,6 +20,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import traceback
 
 from results import write_results
@@ -78,6 +79,8 @@ def request_fields(data):
             size = length + 4
         elif kind in (3, 4):
             size = struct.unpack_from("<i", data, offset)[0]
+            if kind == 4 and key == "cursors":
+                value = list(request_fields(data[offset:offset + size]).values())
         elif kind == 5:
             size = struct.unpack_from("<i", data, offset)[0] + 5
         elif kind == 18:
@@ -91,6 +94,7 @@ def request_fields(data):
 
 
 REJECTED_BATCHES = ("first-batch-rejected", "next-batch-rejected")
+CLIENT_CLOSE_CASES = ("client-close-with-live-cursor", "client-close-during-getmore", "client-close-after-final-batch")
 
 CURSOR_BATCHES = {
     "empty-first": [(777, [], "test.c"), (0, [5], "test.c")],
@@ -99,6 +103,9 @@ CURSOR_BATCHES = {
     "changed-id": [(777, [1], "test.c"), (888, [2], "test.c"), (0, [3], "test.c")],
     "duplicate-ids": [(777, [1, 1], "test.c"), (0, [1], "test.c")],
     **dict.fromkeys(REJECTED_BATCHES, [(777, [1], "test.c"), (777, [2], "test.c"), (0, [3], "test.c")]),
+    "client-close-with-live-cursor": [(777, [1, 2], "test.c"), (0, [3], "test.c")],
+    "client-close-during-getmore": [(777, [1], "test.c"), (0, [2], "test.c")],
+    "client-close-after-final-batch": [(0, [1, 2], "test.c")],
 }
 
 
@@ -201,6 +208,8 @@ class Handler(socketserver.StreamRequestHandler):
         if command in ("find", "getmore", "aggregate"):
             if command == "find" and variant == "connection-closed":
                 return None
+            if command == "getmore" and variant == "client-close-during-getmore":
+                time.sleep(0.7)
             initial = command != "getmore"
             if command == "find":
                 self.cursor_step = 0
@@ -253,6 +262,29 @@ db.c.find({_id: 1}).toArray();
 db.c.updateOne({_id: 1}, {$set: {value: 2}});
 print("done");
 """,
+    "client-close": """
+(async () => {
+    const child = new Mongo(db.getMongo().getURI());
+    const cursor = child.getDB('test').c.find().batchSize(2);
+    print('first', cursor.next()._id);
+    print('close', String(await child.close()));
+    print('state', cursor.isClosed(), cursor.isExhausted());
+    try { print('post', cursor.next()._id); }
+    catch (error) { print('error', error.name, error.message); }
+    print('ping', db.runCommand({ping: 1}).ok);
+})();
+""",
+    "client-close-during-getmore": """
+const child = new Mongo(db.getMongo().getURI());
+const session = child.startSession();
+const cursor = session.getDatabase('test').c.find({}, {}, {signal: new AbortController().signal}).batchSize(1);
+print('first', cursor.next()._id);
+setTimeout(() => { child.close(); print('close returned'); }, 100);
+try { print('post', cursor.next()._id); }
+catch (error) { print('error', error.name, error.message); }
+print('closed', cursor.isClosed(), cursor.isExhausted(), session.hasEnded());
+print('ping', db.runCommand({ping: 1}).ok);
+""",
 }
 SCENARIOS = {
     "empty-command": "empty-command",
@@ -264,6 +296,8 @@ SCENARIOS = {
     "string-nmodified": "update",
     **dict.fromkeys(["standalone", "mongos", "secondary", "no-primary", "hello-without-primary"], "topology"),
     "capture": "capture",
+    **dict.fromkeys(CLIENT_CLOSE_CASES, "client-close"),
+    "client-close-during-getmore": "client-close-during-getmore",
 }
 
 BATCH_REJECTION = """
@@ -316,8 +350,9 @@ def run(binary, variant):
                 [command, values.get("getMore"), "batchSize" in values]
                 for command, values in server.requests if command in ("find", "getmore")
             ])
-        if variant in REJECTED_BATCHES:
-            outcome.append([[fields["$db"], fields["killCursors"]] for command, fields in server.requests
+        if variant in REJECTED_BATCHES or variant in CLIENT_CLOSE_CASES:
+            outcome.append([[fields["$db"], fields["killCursors"], fields["cursors"]]
+                            for command, fields in server.requests
                             if command == "killcursors"])
         if variant == "capture":
             outcome.append([[command, list(values)] for command, values in server.requests

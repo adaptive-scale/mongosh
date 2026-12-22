@@ -41,6 +41,7 @@ pub(crate) fn abort_reason<'js>(signal: &Object<'js>) -> JsResult<Option<Value<'
 pub(crate) fn wait_with_signal<'js, T>(
     ctx: &Ctx<'js>,
     signal: &Object<'js>,
+    check_connection: impl Fn() -> JsResult<()>,
     future: impl Future<Output = T>,
 ) -> JsResult<T> {
     let mut future = std::pin::pin!(future);
@@ -53,6 +54,7 @@ pub(crate) fn wait_with_signal<'js, T>(
         if let Some(reason) = abort_reason(signal)? {
             return Err(ctx.throw(reason));
         }
+        check_connection()?;
         let result = native::block_on(async {
             match delay {
                 Some(delay) => tokio::select! {
