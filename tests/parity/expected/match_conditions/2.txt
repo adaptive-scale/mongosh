@@ -1,0 +1,19 @@
+{
+  acknowledged: true,
+  insertedCount: 0,
+  matchedCount: 0,
+  modifiedCount: 0,
+  deletedCount: 1,
+  upsertedCount: 1,
+  insertResults: Map(0) {},
+  updateResults: Map(1) {
+    0 => {
+      matchedCount: 1,
+      modifiedCount: 0,
+      didUpsert: true,
+      upsertedId: 9
+    }
+  },
+  deleteResults: Map(1) { 1 => { deletedCount: 1 } }
+}
+[exit 0]

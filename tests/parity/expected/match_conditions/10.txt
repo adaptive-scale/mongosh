@@ -1,0 +1,5 @@
+{
+  _id: 1,
+  r: DBRef('a', ObjectId('<oid>'), 'd', { f: 1 })
+}
+[exit 0]

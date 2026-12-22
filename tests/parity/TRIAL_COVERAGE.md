@@ -75,6 +75,7 @@ that no earlier transcript contained.
 | Shell API methods and CRUD options, called with many argument types | `match_shell_methods`, `match_options` |
 | Results and errors of collection, cursor, index, session and admin calls | `match_crud`, `match_bulk`, `match_aggregation`, `match_cursors`, `match_indexes`, `match_collections`, `match_sessions`, `match_admin` |
 | JavaScript syntax, builtins, inspection, shell globals and config | `match_language`, `match_display`, `match_shell`, `match_config` |
+| Other snippets that catch flipped source conditions | `match_conditions` |
 | Realistic scripts, piped sessions and startup options | `match_scripts`, `match_repl_*`, `match_cli` |
 
 ### Parity lanes and result files
