@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Coerced, Ctx, Object, Result, Value,
 };
 
-use super::{argument, block_warning, call, new_abstract, open_batch, set_defined};
+use super::{argument, batch_cursor, block_warning, call, new_abstract, open_batch, opened_batch, set_defined};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields},
@@ -92,8 +92,7 @@ impl<'js> WatchArguments<'js> {
         let constructor = ShellClass::ChangeStreamCursor.constructor(&ctx);
         let cursor: Object =
             constructor.construct((mongo, database, collection, self.pipeline, options, description))?;
-        let batch: Object = call(&cursor, "_cursor", ())?;
-        call::<()>(&batch, "start", ())?;
+        batch_cursor(This(cursor.clone()))?.borrow().start()?;
         if current {
             crate::active::set_cursor(&cursor);
         }
@@ -115,7 +114,7 @@ fn new_change_stream<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result
     Ok(cursor)
 }
 
-fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
+fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
     let opts: Object = cursor.get("_options")?;
     let stage = Object::new(ctx.clone())?;
@@ -175,8 +174,7 @@ fn maybe_warn(cursor: &Object<'_>, what: &str) -> Result<()> {
 
 fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
     maybe_warn(&cursor, "hasNext")?;
-    let batch: Object = call(&cursor, "_cursor", ())?;
-    call(&batch, "hasNext", ())
+    batch_cursor(This(cursor))?.borrow().has_next()
 }
 
 fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
@@ -185,11 +183,11 @@ fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 fn wait_for_event(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    let batch: Object = call(&cursor, "_cursor", ())?;
-    if super::Lifecycle::get(&batch)?.killed() {
+    let batch = batch_cursor(This(cursor.clone()))?;
+    if batch.borrow().state().killed() {
         return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoAPIError, "ChangeStream is closed"));
     }
-    let doc: Value = call(&batch, "next", ())?;
+    let doc = batch.borrow().next()?;
     if doc.is_null() {
         return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoRuntimeError, "ChangeStream is closed"));
     }
@@ -208,26 +206,24 @@ fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
-    let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? else { return Ok(false) };
+    let Some(batch) = opened_batch(&cursor)? else { return Ok(false) };
+    let batch = batch.borrow();
     // The server can close its cursor in the batch that carries invalidate.
     // Keep that batch readable until the caller consumes its final event.
-    let state = super::Lifecycle::get(&batch)?;
-    Ok(state.killed() || state.closed() && call::<usize>(&batch, "buffered", ())? == 0)
+    Ok(batch.state().killed() || batch.finished())
 }
 
 fn close(This(cursor): This<Object<'_>>) -> Result<()> {
-    let batch: Object = call(&cursor, "_cursor", ())?;
     // Explicitly closed change streams cannot be read, even with no live
     // server cursor.
-    super::batch::close_cursor(&batch, true)
+    batch_cursor(This(cursor))?.borrow().kill()
 }
 
 fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        batch.get("resumeToken")
-    } else {
-        Ok(Value::new_undefined(cursor.ctx().clone()))
-    }
+    Ok(match opened_batch(&cursor)? {
+        Some(batch) => batch.borrow().resume_token(),
+        None => Value::new_undefined(cursor.ctx().clone()),
+    })
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

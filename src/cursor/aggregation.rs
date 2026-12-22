@@ -96,7 +96,7 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(cmd)
 }
 
-fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
+fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
     let database: Object = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;
@@ -112,7 +112,7 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     open_batch(&cursor, database, options, super::request::Source::Aggregate { write_stage, read_preference })
 }
 
-fn open_command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
+fn open_command(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
     let database: Object = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;

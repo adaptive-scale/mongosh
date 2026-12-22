@@ -36,7 +36,6 @@ macro_rules! shell_classes {
 shell_classes! {
     AbstractCursor,
     AggregationCursor,
-    BatchCursor,
     Bulk,
     BulkFindOp,
     BulkWriteResult,

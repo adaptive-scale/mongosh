@@ -140,7 +140,7 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(command)
 }
 
-fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
+fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
     let collection: Object = cursor.get("_collection")?;
     let database = collection.get("_database")?;

@@ -1,6 +1,6 @@
 //! Cursor state, iteration, and sort option normalization.
 
-use batch::new as open_batch;
+use batch::{open_batch, Batch};
 use lifecycle::Lifecycle;
 use rquickjs::{
     function::{FuncArg, Rest, This},
@@ -185,21 +185,22 @@ fn new_abstract<'js>(ctx: Ctx<'js>, mongo: Value<'js>) -> Result<Object<'js>> {
         "_blockWarningsDisabled" => false, "_currentIterationResult" => null))
 }
 
-fn batch_cursor(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
-    if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
+/// The driver side of a cursor, once something has been read from it.
+fn opened_batch<'js>(cursor: &Object<'js>) -> Result<Option<Batch<'js>>> {
+    cursor.get("_batch")
+}
+
+fn batch_cursor(This(cursor): This<Object<'_>>) -> Result<Batch<'_>> {
+    if let Some(batch) = opened_batch(&cursor)? {
         return Ok(batch);
     }
-    let batch: Object = call(&cursor, "_open", ())?;
+    let batch: Batch = call(&cursor, "_open", ())?;
     cursor.set("_batch", batch.clone())?;
     Ok(batch)
 }
 
 fn cursor_state(cursor: Object<'_>, flag: fn(Lifecycle) -> bool) -> Result<bool> {
-    if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        Ok(flag(Lifecycle::get(&batch)?))
-    } else {
-        Ok(false)
-    }
+    Ok(opened_batch(&cursor)?.is_some_and(|batch| flag(batch.borrow().state())))
 }
 
 fn assert_not_started(This(cursor): This<Object<'_>>) -> Result<()> {
@@ -297,7 +298,7 @@ fn batch_size<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
 }
 
 fn close(This(cursor): This<Object<'_>>) -> Result<()> {
-    call(&call(&cursor, "_cursor", ())?, "close", ())
+    batch_cursor(This(cursor))?.borrow().close()
 }
 
 fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -349,15 +350,11 @@ fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
         return Ok(false);
     }
     call::<()>(&cursor, "_warnIfBlocking", ())?;
-    call(&call(&cursor, "_cursor", ())?, "hasNext", ())
+    batch_cursor(This(cursor))?.borrow().has_next()
 }
 
 fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
-    if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        Ok(Lifecycle::get(&batch)?.closed() && call::<usize>(&batch, "buffered", ())? == 0)
-    } else {
-        Ok(false)
-    }
+    Ok(opened_batch(&cursor)?.is_some_and(|batch| batch.borrow().finished()))
 }
 
 fn is_exhausted(This(cursor): This<Object<'_>>) -> Result<bool> {
@@ -433,14 +430,14 @@ enum ReadMode {
 
 fn read_mapped<'js>(cursor: &Object<'js>, mode: ReadMode) -> Result<Value<'js>> {
     call::<()>(cursor, "_assertNotKilled", ())?;
-    let method = match mode {
-        ReadMode::Wait => {
-            call::<()>(cursor, "_warnIfBlocking", ())?;
-            "next"
-        }
-        ReadMode::Poll => "tryNext",
+    if let ReadMode::Wait = mode {
+        call::<()>(cursor, "_warnIfBlocking", ())?;
+    }
+    let batch = batch_cursor(This(cursor.clone()))?;
+    let doc = match mode {
+        ReadMode::Wait => batch.borrow().next()?,
+        ReadMode::Poll => batch.borrow().try_next()?,
     };
-    let doc: Value = call(&call(cursor, "_cursor", ())?, method, ())?;
     if doc.is_null() {
         assert_not_killed(This(cursor.clone()))?;
         Ok(doc)
@@ -466,9 +463,9 @@ fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
             call::<()>(&cursor, "_assertNotKilled", ())?;
         }
     } else {
-        let batch: Object = call(&cursor, "_cursor", ())?;
+        let batch = batch_cursor(This(cursor.clone()))?;
         loop {
-            let doc = batch::next(This(batch.clone()))?;
+            let doc = batch.borrow().next()?;
             if doc.is_null() {
                 if !cursor.get::<_, Value>("_transform")?.is_null() {
                     call::<()>(&cursor, "_assertNotKilled", ())?;
@@ -482,11 +479,7 @@ fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
 }
 
 fn remaining(This(cursor): This<Object<'_>>) -> Result<usize> {
-    if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        call(&batch, "buffered", ())
-    } else {
-        Ok(0)
-    }
+    Ok(opened_batch(&cursor)?.map_or(0, |batch| batch.borrow().buffered()))
 }
 
 fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
@@ -544,7 +537,6 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    batch::register(ctx)?;
     iterator::register_completions(ctx)?;
     ClassBuilder::new(ctx, ShellClass::CursorIterationResult, "CursorIterationResult")?.finish(0, iteration_result)?;
     register_abstract(ctx)?;

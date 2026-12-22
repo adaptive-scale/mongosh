@@ -46,9 +46,9 @@ pub(super) fn stop(iterator: &Object<'_>) -> Result<()> {
     let delegated = iterator.get::<_, Option<bool>>("delegated")? == Some(true);
     if delegated && !iterator.get::<_, Coerced<bool>>("finished")?.0 {
         let cursor: Object = iterator.get("cursor")?;
-        let batch: Object = call(&cursor, "_cursor", ())?;
-        if !super::Lifecycle::get(&batch)?.closed() {
-            call::<()>(&batch, "close", ())?;
+        let batch = super::batch_cursor(This(cursor))?;
+        if !batch.borrow().state().closed() {
+            batch.borrow().close()?;
         }
     }
     iterator.set("finished", true)

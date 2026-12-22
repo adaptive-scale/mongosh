@@ -90,7 +90,7 @@ impl Engine {
             .with(|ctx| {
                 let internals = crate::js::object!(ctx; "bson" => bson_bindings::library(&ctx), "inspect" => crate::inspect::function(&ctx));
                 for class in
-                    [ShellClass::BatchCursor, ShellClass::Collection, ShellClass::ReplicaSet, ShellClass::Session]
+                    [ShellClass::Collection, ShellClass::ReplicaSet, ShellClass::Session]
                 {
                     internals.set(class.name(), class.constructor(&ctx))?;
                 }
