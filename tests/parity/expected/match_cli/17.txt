@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Received authentication for mechanism PLAIN which is not enabled
+[exit 1]

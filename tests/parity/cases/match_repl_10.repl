@@ -1,0 +1,4 @@
+let bad = foo()
+bad
+let bad = 5
+bad

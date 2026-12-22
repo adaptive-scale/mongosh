@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Cannot do exclusion on field b in inclusion projection
+[exit 1]

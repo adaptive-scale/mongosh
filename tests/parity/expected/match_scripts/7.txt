@@ -1,0 +1,4 @@
+[
+  { _id: 1, loc: { type: 'Point', coordinates: [ -73.97, 40.77 ] } }
+]
+[exit 0]

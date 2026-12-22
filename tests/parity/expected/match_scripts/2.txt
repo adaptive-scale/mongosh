@@ -1,0 +1,2 @@
+[ { _id: 'xyz1', total: 100 }, { _id: 'abc1', total: 75 } ]
+[exit 0]

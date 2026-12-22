@@ -1,0 +1,8 @@
+use __DB__
+use
+use a b
+use 'x'
+use admin
+db
+use $bad
+use a.b

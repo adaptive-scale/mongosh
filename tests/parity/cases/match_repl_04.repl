@@ -1,0 +1,3 @@
+use __DB__
+use "foo"
+db

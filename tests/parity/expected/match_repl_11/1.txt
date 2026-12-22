@@ -1,0 +1,2 @@
+rs0 [direct: primary] test> Uncaught <CR>ReferenceError: b is not defined
+rs0 [direct: primary] test> [exit 0]

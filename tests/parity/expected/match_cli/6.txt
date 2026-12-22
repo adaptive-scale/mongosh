@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: Expected maxPoolSize to be stringified int value, got: x
+[exit 1]

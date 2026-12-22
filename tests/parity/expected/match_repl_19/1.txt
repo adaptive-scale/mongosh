@@ -1,0 +1,7 @@
+rs0 [direct: primary] test> switched to db parity_match_repl_19
+rs0 [direct: primary] parity_match_repl_19> x
+rs0 [direct: primary] parity_match_repl_19> mongodb://<credentials>@127.0.0.1:<port>/?directConnection=true&serverSelectionTimeoutMS=2000&authSource=admin&appName=<shell>
+rs0 [direct: primary] parity_match_repl_19> parity_match_repl_19.c
+rs0 [direct: primary] parity_match_repl_19> 
+rs0 [direct: primary] parity_match_repl_19> null
+rs0 [direct: primary] parity_match_repl_19> [exit 0]

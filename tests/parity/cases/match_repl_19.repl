@@ -1,0 +1,6 @@
+use __DB__
+db.getSiblingDB('x')
+db.getMongo()
+db.c
+db.c.find({ _id: 5 })
+db.c.findOne()

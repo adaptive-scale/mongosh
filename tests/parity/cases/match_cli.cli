@@ -1,0 +1,33 @@
+--no-nodb --eval 1 --port 1
+###
+--port abc --eval 1
+###
+--port 99999 --eval 1
+###
+--port -1 --eval 1
+###
+mongodb://h:65536 --eval 1
+###
+mongodb://h/?maxPoolSize=x --eval 1
+###
+mongodb://h/?authMechanism=FOO --eval 1
+###
+mongodb://h/?compressors=foo --eval 1
+###
+'mongodb://h/?loadBalanced=true&replicaSet=a' --eval 1
+###
+mongodb+srv://a.b.c:27017 --eval 1
+###
+http://foo --eval 1
+###
+mongodb://h/?retryWrites=1 --eval 1
+###
+--apiVersion 1 --apiStrict __CONN__ --quiet --eval 'db.runCommand({buildInfo:1}).ok'
+###
+--apiVersion 1 --apiStrict __CONN__ --quiet --eval 'db.runCommand({listCommands:1}).ok'
+###
+--apiVersion 1 --apiStrict __CONN__ --quiet --eval 'db.c.stats()'
+###
+--apiVersion 1 --apiStrict __CONN__ --quiet --eval 'db.c.distinct("a")'
+###
+-u admin -p password --authenticationMechanism PLAIN mongodb://127.0.0.1:__PORT__ --quiet --eval 1

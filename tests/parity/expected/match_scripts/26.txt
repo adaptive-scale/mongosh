@@ -1,0 +1,21 @@
+121 properties
+{
+  operatorName: 'properties',
+  propertiesNotSatisfied: [
+    {
+      propertyName: 'a',
+      details: [
+        {
+          operatorName: 'bsonType',
+          specifiedAs: {
+            bsonType: 'int'
+          },
+          reason: 'type did not match',
+          consideredValue: 'x',
+          consideredType: 'string'
+        }
+      ]
+    }
+  ]
+}
+[exit 0]

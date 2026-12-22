@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: loadBalanced option not supported with a replicaSet option
+[exit 1]
