@@ -1,0 +1,115 @@
+objsLeftInBatch [
+  '0', '0', '0', '0',
+  '0', '0', '0', '0',
+  '0', '0', '0', '0',
+  '0', '0'
+]
+pretty [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+projection [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+readConcern [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+readPref [
+  'MongoInvalidArgumentError Invalid read preference: undefined',
+  'MongoInvalidArgumentError Invalid read preference: null',
+  'MongoInvalidArgumentError Invalid read preference: 0',
+  'MongoInvalidArgumentError Invalid read preference: 1.5',
+  'MongoInvalidArgumentError Invalid read preference mode "x"',
+  'MongoInvalidArgumentError Invalid read preference mode ""',
+  'MongoInvalidArgumentError Invalid read preference: true',
+  'MongoInvalidArgumentError Invalid read preference: [object Object]',
+  'MongoInvalidArgumentError Invalid read preference: [object Object]',
+  'MongoInvalidArgumentError Invalid read preference: ',
+  'MongoInvalidArgumentError Invalid read preference: [object Object]',
+  'MongoInvalidArgumentError Invalid read preference: [object Object]',
+  'MongoInvalidArgumentError Invalid read preference mode "a"',
+  'MongoInvalidArgumentError Invalid read preference: [object Object]'
+]
+returnKey [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+showRecordId [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+size [
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2'
+]
+skip [
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer',
+  'MongoInvalidArgumentError Operation "skip" requires an integer'
+]
+sort [
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Invalid sort format: 0 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1.5 Sort must be a valid object',
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Invalid sort format: true Sort must be a valid object',
+  'Cursor',
+  'Cursor',
+  'Cursor',
+  'Cursor',
+  'Cursor',
+  'Cursor',
+  'Cursor'
+]
+tailable [
+  'Cursor', 'TypeError',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+[exit 0]

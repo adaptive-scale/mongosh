@@ -1,0 +1,132 @@
+addOption [
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: undefined.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: null.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: 0.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: 1.5.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: x.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: .',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: true.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: [object Object].',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: [object Object].',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: .',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: [object Object].',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: [object Object].',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: a.',
+  'MongoshInvalidInputError [COMMON-10001] Unknown option flag number: [object Object].'
+]
+allowDiskUse [
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification',
+  'MongoInvalidArgumentError Option "allowDiskUse" requires a sort specification'
+]
+allowPartialResults [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+arrayAccess [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError'
+]
+batchSize [
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer'
+]
+close [
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined'
+]
+collation [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+comment [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+count [
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2'
+]
+explain [
+  'plan',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  "MongoServerError Enumeration value 'x' for field 'explain.verbosity' is not a valid value.",
+  "MongoServerError Enumeration value '' for field 'explain.verbosity' is not a valid value.",
+  'plan',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  "MongoServerError Enumeration value 'a' for field 'explain.verbosity' is not a valid value.",
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string'
+]
+forEach [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError'
+]
+hasNext [
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true'
+]
+[exit 0]

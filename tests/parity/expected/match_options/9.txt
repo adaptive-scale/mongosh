@@ -1,0 +1,114 @@
+allowDiskUse [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}'
+]
+batchSize [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  "MongoServerError BSON field 'batchSize' value must be >= 0, actual value '-1'",
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  "MongoServerError BSON field 'cursor.batchSize' is the wrong type 'string', expected types '[int, decimal, long, double']",
+  "MongoServerError BSON field 'cursor.batchSize' is the wrong type 'bool', expected types '[int, decimal, long, double']",
+  "MongoServerError BSON field 'cursor.batchSize' is the wrong type 'object', expected types '[int, decimal, long, double']",
+  "MongoServerError BSON field 'cursor.batchSize' is the wrong type 'object', expected types '[int, decimal, long, double']",
+  "MongoServerError BSON field 'cursor.batchSize' is the wrong type 'array', expected types '[int, decimal, long, double']",
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}'
+]
+collation [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  "MongoServerError BSON field 'collation.a' is an unknown field.",
+  "MongoServerError BSON field 'aggregate.collation' is the wrong type 'array', expected type 'object'",
+  "MongoServerError BSON field 'aggregate.collation' is the wrong type 'long', expected type 'object'"
+]
+hint [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'MongoServerError error processing query: ns=parity_match_options_9.cTree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    'Collation: { locale: "simple" }\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'MongoServerError error processing query: ns=parity_match_options_9.cTree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    'Collation: { locale: "simple" }\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object'
+]
+comment [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}'
+]
+bypassDocumentValidation [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}'
+]
+cursor [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'MongoInvalidArgumentError Cursor options must be an object',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  "MongoServerError BSON field 'cursor.a' is an unknown field.",
+  'MongoServerError cursor field must be missing or an object',
+  'MongoServerError cursor field must be missing or an object'
+]
+[exit 0]

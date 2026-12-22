@@ -1,0 +1,155 @@
+aggregate [
+  'AggregationCursor',
+  'TypeError',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor'
+]
+DeprecationWarning: Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.
+count [
+  '2',
+  '2',
+  "MongoServerError BSON field 'count.query' is the wrong type 'int', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'double', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'bool', expected type 'object'",
+  '2',
+  '1',
+  "MongoServerError BSON field 'count.query' is the wrong type 'array', expected type 'object'",
+  '1',
+  '1',
+  "MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'array', expected type 'object'"
+]
+countDocuments [
+  '2',
+  'MongoServerError the match filter must be an expression in an object',
+  'MongoServerError the match filter must be an expression in an object',
+  'MongoServerError the match filter must be an expression in an object',
+  'MongoServerError the match filter must be an expression in an object',
+  'MongoServerError the match filter must be an expression in an object',
+  'MongoServerError the match filter must be an expression in an object',
+  '2',
+  '1',
+  'MongoServerError the match filter must be an expression in an object',
+  '1',
+  '1',
+  'MongoServerError the match filter must be an expression in an object',
+  'MongoServerError the match filter must be an expression in an object'
+]
+createIndex [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.createIndex)',
+  'TypeError',
+  'MongoServerError Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.',
+  'MongoServerError Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.',
+  `MongoServerError Error in specification { name: "0_x", key: { 0: "x" } } :: caused by :: Unknown index plugin 'x'`,
+  'MongoServerError Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.',
+  'MongoServerError Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.',
+  'MongoServerError Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.',
+  'a_1',
+  'MongoServerError Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.',
+  'MongoshInvalidInputError [COMMON-10001] The "options" argument must be an object.',
+  'a_1',
+  `MongoServerError Error in specification { name: "0_a", key: { 0: "a" } } :: caused by :: Unknown index plugin 'a'`,
+  'MongoServerError Error in specification { name: "0_[object Object]", key: { 0: { $match: {} } } } :: caused by :: Values in v:2 index key pattern cannot be of type object. Only numbers > 0, numbers < 0, and strings are allowed.'
+]
+deleteMany [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.deleteMany)',
+  "MongoServerError BSON field 'delete.deletes.q' is missing but a required field",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'int', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'double', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'bool', expected type 'object'",
+  'DeleteResult{"acknowledged":true,"deletedCount":2}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'array', expected type 'object'",
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'array', expected type 'object'"
+]
+deleteOne [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.deleteOne)',
+  "MongoServerError BSON field 'delete.deletes.q' is missing but a required field",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'int', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'double', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'bool', expected type 'object'",
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'array', expected type 'object'",
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'array', expected type 'object'"
+]
+distinct [
+  "MongoServerError BSON field 'distinctCommandRequest.key' is missing but a required field",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is missing but a required field",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'int', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'double', expected type 'string'",
+  'Array{}',
+  'MongoServerError FieldPath cannot be constructed with empty string',
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'bool', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'array', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  'Array{"0":1,"1":2}',
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'array', expected type 'string'"
+]
+drop [
+  'true', 'TypeError',
+  'true', 'true',
+  'true', 'true',
+  'true', 'true',
+  'true', 'true',
+  'true', 'true',
+  'true', 'true'
+]
+dropIndex [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.dropIndex)',
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'null', expected types '[string']",
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'int', expected types '[string']",
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'double', expected types '[string']",
+  'MongoServerError index not found with name [x]',
+  'MongoServerError index not found with name []',
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'bool', expected types '[string']",
+  "MongoServerError can't find index with key: {}",
+  "MongoServerError can't find index with key: { a: 1 }",
+  'MongoshInvalidInputError [COMMON-10001] The index to drop must be either the index name or the index specification document.',
+  "MongoServerError can't find index with key: { a: 1 }",
+  "MongoServerError can't find index with key: { a: 1 }",
+  'MongoServerError index not found with name [a]',
+  'MongoshInvalidInputError [COMMON-10001] The index to drop must be either the index name or the index specification document.'
+]
+dropIndexes [
+  'Object{"nIndexesWas":1,"msg":"non-_id indexes dropped for collection","ok":1}',
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'null', expected types '[string']",
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'int', expected types '[string']",
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'double', expected types '[string']",
+  'MongoServerError index not found with name [x]',
+  'MongoServerError index not found with name []',
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'bool', expected types '[string']",
+  "MongoServerError can't find index with key: {}",
+  "MongoServerError can't find index with key: { a: 1 }",
+  'Object{"nIndexesWas":1,"ok":1}',
+  "MongoServerError can't find index with key: { a: 1 }",
+  "MongoServerError can't find index with key: { a: 1 }",
+  'MongoServerError index not found with name [a]',
+  "MongoServerError BSON field 'dropIndexes.index' is the wrong type 'array', expected types '[string']"
+]
+[exit 0]

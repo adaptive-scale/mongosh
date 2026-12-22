@@ -1,0 +1,61 @@
+new [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}',
+  'Object{"_id":1,"a":1,"b":1}'
+]
+sort [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Invalid sort format: 0 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: -1 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1.5 Sort must be a valid object',
+  'MongoServerError FieldPath cannot be constructed with empty string',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Invalid sort format: true Sort must be a valid object',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Invalid sort direction: 0'
+]
+remove [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+collation [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  "MongoServerError BSON field 'collation.a' is an unknown field.",
+  "MongoServerError BSON field 'findAndModify.collation' is the wrong type 'array', expected type 'object'",
+  "MongoServerError BSON field 'findAndModify.collation' is the wrong type 'long', expected type 'object'"
+]
+[exit 0]

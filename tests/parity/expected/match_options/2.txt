@@ -1,0 +1,82 @@
+upsert [
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}'
+]
+hint [
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'MongoServerError error processing query: ns=parity_match_options_2.cTree: a $eq 1\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'MongoServerError error processing query: ns=parity_match_options_2.cTree: a $eq 1\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object'
+]
+comment [
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}'
+]
+writeConcern [
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}'
+]
+sort [
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'MongoInvalidArgumentError Invalid sort format: 0 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: -1 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1.5 Sort must be a valid object',
+  'MongoServerError FieldPath cannot be constructed with empty string',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'MongoInvalidArgumentError Invalid sort format: true Sort must be a valid object',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'UpdateResult{"acknowledged":true,"insertedId":null,"matchedCount":1,"modifiedCount":1,"upsertedCount":0}',
+  'MongoInvalidArgumentError Invalid sort direction: 0'
+]
+[exit 0]

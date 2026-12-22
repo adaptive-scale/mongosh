@@ -1,0 +1,81 @@
+insert [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Bulk.insert)',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Bulk',
+  'Bulk',
+  'MongoInvalidArgumentError Operation passed in cannot be an Array',
+  'Bulk',
+  'Bulk',
+  'TypeError',
+  'MongoInvalidArgumentError Operation passed in cannot be an Array'
+]
+find [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Bulk.find)',
+  'MongoInvalidArgumentError Bulk find operation must specify a selector',
+  'MongoInvalidArgumentError Bulk find operation must specify a selector',
+  'BulkFindOp',
+  'BulkFindOp',
+  'MongoInvalidArgumentError Bulk find operation must specify a selector',
+  'BulkFindOp',
+  'BulkFindOp',
+  'BulkFindOp',
+  'BulkFindOp',
+  'BulkFindOp',
+  'BulkFindOp',
+  'BulkFindOp',
+  'BulkFindOp'
+]
+execute [
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty',
+  'MongoInvalidArgumentError Invalid BulkOperation, Batch cannot be empty'
+]
+toJSON [
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}',
+  'Object{"nInsertOps":0,"nUpdateOps":0,"nRemoveOps":0,"nBatches":0}'
+]
+getOperations [
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation',
+  'MongoshInvalidInputError [COMMON-10002] Cannot call getOperations on an unexecuted Bulk operation'
+]
+[exit 0]

@@ -1,0 +1,134 @@
+hint [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+isClosed [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false'
+]
+isExhausted [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false'
+]
+itcount [
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2'
+]
+limit [
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer',
+  'MongoInvalidArgumentError Operation "limit" requires an integer'
+]
+map [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+max [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+maxAwaitTimeMS [
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxAwaitTimeMS must be a number'
+]
+maxTimeMS [
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'Cursor',
+  'Cursor',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number'
+]
+min [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+next [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+noCursorTimeout [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+[exit 0]

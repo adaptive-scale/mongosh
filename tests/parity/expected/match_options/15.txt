@@ -1,0 +1,46 @@
+ordered [
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }'
+]
+comment [
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }'
+]
+writeConcern [
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }',
+  'MongoBulkWriteError E11000 duplicate key error collection: parity_match_options_15.c index: _id_ dup key: { _id: 1 }'
+]
+[exit 0]
