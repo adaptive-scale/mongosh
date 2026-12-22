@@ -33,6 +33,8 @@
 #   PARITY_SHOW_KNOWN  print full diffs for known differences when set to 1
 #   PARITY_LANE        case group (default: replica and offline)
 #   PARITY_RESULTS     optional path for versioned JSON results
+#   PARITY_FRESH_SERVER  compare against a disposable server, skipping database cleanup
+#   PARITY_PROGRESS   show case start times and durations
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -188,11 +190,11 @@ run_one() {
         status=$?
     elif [ -f "${DIR}/cases/$name.cli" ]; then
         local words=()
-        eval "words=($(cli_words "${runner}_cli" "$(cat "$tmp/$name/$i.js")"))"
+        eval "words=($(cli_words "${runner}_cli" "$(< "$tmp/$name/$i.js")"))"
         "${runner}_cli" "${words[@]}" > "$out.stdout" 2> "$out.stderr" < /dev/null
         status=$?
     else
-        local code; code="$(cat "$tmp/$name/$i.js")"
+        local code; code="$(< "$tmp/$name/$i.js")"
         "$runner" --eval "$code" > "$out.stdout" 2> "$out.stderr" < /dev/null
         status=$?
     fi
@@ -215,16 +217,20 @@ run_one() {
 # A case file whose first line is "// parity: serial" runs one snippet at a
 # time, for snippets that change state shared by the whole shell (config).
 run_case() {
-    local runner="$1" name="$2" count="$3" outdir="$4" i=0 jobs="$JOBS"
+    local runner="$1" name="$2" count="$3" outdir="$4" i worker jobs="$JOBS"
     if [ -f "${DIR}/cases/$name.js" ] && head -1 "${DIR}/cases/$name.js" | grep -q 'parity: serial'; then jobs=1; fi
     mkdir -p "$outdir" || return 2
     local pids=() pid failed=0
-    while [ "$i" -lt "$count" ]; do
-        i=$((i + 1))
-        run_one "$runner" "$name" "$i" "$outdir/$i.txt" || exit 2 &
-        if [ $((i % jobs)) -eq 0 ]; then wait; fi
+    for ((worker = 1; worker <= jobs && worker <= count; worker++)); do
+        (
+            for ((i = worker; i <= count; i += jobs)); do
+                run_one "$runner" "$name" "$i" "$outdir/$i.txt" || exit 2
+            done
+        ) &
+        pids+=("$!")
     done
-    wait
+    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+    return "$failed"
 }
 
 # Scratch databases, and the users and roles defined in them (those live in
@@ -271,7 +277,7 @@ if [ "$mode" = show ]; then
     exit 0
 fi
 
-if [ "$needs_server" = 1 ]; then drop_scratch_databases candidate; fi
+if [ "$needs_server" = 1 ] && [ "${PARITY_FRESH_SERVER:-}" != 1 ]; then drop_scratch_databases candidate; fi
 # Snippets listed in known-differences.txt differ from mongosh for a stated
 # reason; they are reported but do not fail the run.
 declare -A known_cases=()
@@ -297,8 +303,12 @@ result_row() {
 : > "$tmp/rows"
 total=0; failed=0; known=0; infrastructure=0; failures=(); stale=()
 for name in "${cases[@]}"; do
+    started=$SECONDS
     count="$(split_case "$name")" || exit 2
     topology="$(case_topology "$name")"
+    if [ -n "${PARITY_SUMMARY:-}${PARITY_PROGRESS:-}" ]; then
+        printf '%s: running %s snippets\n' "$name" "$count"
+    fi
     if [ "$count" -eq 0 ]; then echo "Empty parity case: $name" >&2; exit 2; fi
     run_case candidate "$name" "$count" "$tmp/actual/$name" || exit 2
     case_failed=0; case_known=0; case_missing=0
@@ -336,15 +346,20 @@ for name in "${cases[@]}"; do
             result_row unexpected
             failed=$((failed + 1)); case_failed=$((case_failed + 1))
             failures+=("$name:$i")
+            if [ -n "${PARITY_FAILURE_DIR:-}" ]; then
+                cp "$tmp/actual/$name/$i.txt" "$PARITY_FAILURE_DIR/$name:$i.txt"
+            fi
             if [ -z "${PARITY_SUMMARY:-}" ]; then
                 echo "FAIL $name:$i  $(head -1 "$tmp/$name/$i.js" | cut -c1-110)"
                 diff "${DIR}/expected/$name/$i.txt" "$tmp/actual/$name/$i.txt" | head -"${PARITY_DIFF_LINES:-24}" | sed 's/^/     /'
             fi
         fi
     done
-    echo "$name: $((count - case_failed - case_known - case_missing))/$count match$([ "$case_known" -gt 0 ] && echo " ($case_known known differences)")"
+    elapsed=""
+    if [ -n "${PARITY_SUMMARY:-}${PARITY_PROGRESS:-}" ]; then elapsed=" in $((SECONDS - started))s"; fi
+    echo "$name: $((count - case_failed - case_known - case_missing))/$count match$([ "$case_known" -gt 0 ] && echo " ($case_known known differences)")$elapsed"
 done
-if [ "$needs_server" = 1 ]; then drop_scratch_databases candidate; fi
+if [ "$needs_server" = 1 ] && [ "${PARITY_FRESH_SERVER:-}" != 1 ]; then drop_scratch_databases candidate; fi
 
 echo ""
 if [ -n "$RESULTS" ]; then
