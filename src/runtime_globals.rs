@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Opt, Rest},
-    Ctx, Exception, Function, Object, Result, Value,
+    Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::engine::msh;
@@ -27,12 +27,20 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     msh(ctx).set("nextTicks", queue.clone())?;
     crate::js::method(&process, "nextTick", 1, queue_next_tick)?;
     ctx.globals().set("process", process)?;
+    let original: Function = ctx.globals().get("queueMicrotask")?;
+    msh(ctx).prop("queueMicrotask", rquickjs::object::Property::from(original))?;
+    crate::js::method(&ctx.globals(), "queueMicrotask", 1, queue_microtask)?;
     ctx.eval::<(), _>(include_str!("runtime_globals.js"))
+}
+
+fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
+    let queue: Function = msh(&ctx).get("queueMicrotask")?;
+    queue.call((callback(&ctx, value)?,))
 }
 
 fn queue_next_tick<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     if !args.first().is_some_and(Value::is_function) {
-        return Err(Exception::throw_type(&ctx, "The \"callback\" argument must be of type function"));
+        callback(&ctx, crate::js::argument(&ctx, &args, 0))?;
     }
     let queue: rquickjs::Array = msh(&ctx).get("nextTicks")?;
     let entry = rquickjs::Array::new(ctx)?;
@@ -40,6 +48,41 @@ fn queue_next_tick<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<(
         entry.set(index, arg)?;
     }
     queue.set(queue.len(), entry)
+}
+
+pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Function<'js>> {
+    if let Some(function) = value.as_function() {
+        return Ok(function.clone());
+    }
+
+    let actual = if value.is_null() {
+        "null".to_owned()
+    } else if value.is_undefined() {
+        "undefined".to_owned()
+    } else if let Some(object) = value.as_object() {
+        let ctor: Value = object.get("constructor")?;
+        let name = ctor.as_object().map(|ctor| ctor.get::<_, Value>("name")).transpose()?;
+        match name.and_then(Value::into_string) {
+            Some(name) => format!("an instance of {}", name.to_string()?),
+            None => "an object".to_owned(),
+        }
+    } else {
+        let kind = crate::js::typeof_name(&value);
+        let inspect: Function = msh(ctx).get("inspect")?;
+        let mut rendered: String = inspect.call((value,))?;
+        if kind == "string" && rendered.chars().count() > 28 {
+            let quote = rendered.chars().next().unwrap_or('\'');
+            rendered = rendered.chars().take(26).collect();
+            rendered.push_str("...");
+            rendered.push(quote);
+        }
+        format!("type {kind} ({rendered})")
+    };
+    let ctor: Constructor = ctx.globals().get("TypeError")?;
+    let error: Object =
+        ctor.construct((format!("The \"callback\" argument must be of type function. Received {actual}"),))?;
+    error.set("code", "ERR_INVALID_ARG_TYPE")?;
+    Err(ctx.throw(error.into_value()))
 }
 
 pub(crate) fn has_next_ticks(ctx: &Ctx<'_>) -> Result<bool> {

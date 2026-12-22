@@ -9,7 +9,7 @@ use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
     function::{Args, Opt, Rest, This},
     object::Property,
-    Array, Class, Coerced, Constructor, Ctx, Exception, Function, JsLifetime, Object, Result, Value,
+    Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
 };
 
 #[derive(Clone)]
@@ -165,9 +165,8 @@ enum TimerKind {
 
 fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Result<Object<'js>> {
     let mut args = args.0.into_iter();
-    let Some(callback) = args.next().and_then(Value::into_function) else {
-        return Err(Exception::throw_type(&ctx, "The \"callback\" argument must be of type function"));
-    };
+    let value = args.next().unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    let callback = crate::runtime_globals::callback(&ctx, value)?;
     let immediate = matches!(kind, TimerKind::Immediate);
     let milliseconds = if immediate {
         0.0
