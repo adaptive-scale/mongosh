@@ -107,6 +107,7 @@ CURSOR_BATCHES = {
     "client-close-during-getmore": [(777, [1], "test.c"), (0, [2], "test.c")],
     "client-close-after-final-batch": [(0, [1, 2], "test.c")],
     "unreachable-cursors": [(777, [1], "test.c"), (0, [2], "test.c")],
+    "server-reply-decoration": [(777, [1], "test.c"), (0, [2], "test.c")],
 }
 
 
@@ -315,6 +316,31 @@ print("retained", pressure.length, held.isClosed());
 held.close();
 print("all closed", closedCount());
 """,
+    "server-reply-decoration": """
+if (globalThis.__msh) __msh.config.deepInspect = true;
+const getPrototypeOf = Object.getPrototypeOf;
+Object.getPrototypeOf = function (value) {
+    if (value.ok === 1 || value._id === 2) throw new Error('user override');
+    return getPrototypeOf(value);
+};
+try {
+    print('insert', db.c.insertOne({_id: 14}).acknowledged);
+    print('find', JSON.stringify(db.c.find().batchSize(1).toArray().map(x => x._id)));
+} finally {
+    Object.getPrototypeOf = getPrototypeOf;
+}
+const add = WeakSet.prototype.add;
+const has = WeakSet.prototype.has;
+WeakSet.prototype.add = WeakSet.prototype.has = function () { throw new Error('user override'); };
+try {
+    print('ping', db.runCommand({ping: 1}).ok);
+    print({value: 1});
+} finally {
+    WeakSet.prototype.add = add;
+    WeakSet.prototype.has = has;
+}
+void 0;
+""",
 }
 SCENARIOS = {
     "empty-command": "empty-command",
@@ -329,6 +355,7 @@ SCENARIOS = {
     **dict.fromkeys(CLIENT_CLOSE_CASES, "client-close"),
     "client-close-during-getmore": "client-close-during-getmore",
     "unreachable-cursors": "unreachable-cursors",
+    "server-reply-decoration": "server-reply-decoration",
 }
 
 BATCH_REJECTION = """
@@ -387,6 +414,8 @@ def run(binary, variant):
             outcome.append([[fields["$db"], fields["killCursors"], fields["cursors"]]
                             for command, fields in server.requests
                             if command == "killcursors"])
+        if variant == "server-reply-decoration":
+            outcome.append(sum(command == "insert" for command, _ in server.requests))
         if variant == "capture":
             outcome.append([[command, list(values)] for command, values in server.requests
                             if command in ("insert", "find", "update")])

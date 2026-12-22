@@ -513,6 +513,9 @@ impl<'js> Inspector<'js> {
 
 pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
     let intrinsics = Object::new(ctx.clone())?;
+    let object: Object = ctx.globals().get("Object")?;
+    intrinsics.set("objectPrototype", object.get::<_, Object>("prototype")?)?;
+    intrinsics.set("objectGetPrototypeOf", object.get::<_, Function>("getPrototypeOf")?)?;
     intrinsics.set("dateGetTime", global_prototype(ctx, "Date")?.get::<_, Function>("getTime")?)?;
     for (name, class, key) in [
         ("regexpSource", "RegExp", "source"),

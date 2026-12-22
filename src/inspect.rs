@@ -411,12 +411,14 @@ pub(crate) fn mark_server<'js>(value: Value<'js>, recursive: bool) -> Result<Val
         return Ok(value);
     }
     let marked: Object = internals.get("serverValues")?;
+    let add: Function = marked.get("add")?;
     if !recursive {
-        call::<()>(&marked, "add", (value.clone(),))?;
+        add.call::<_, ()>((This(marked), value.clone()))?;
         return Ok(value);
     }
-    let object: Object = ctx.globals().get("Object")?;
-    let plain: Object = object.get("prototype")?;
+    let intrinsics: Object = internals.get("inspectIntrinsics")?;
+    let plain: Object = intrinsics.get("objectPrototype")?;
+    let get_prototype_of: Function = intrinsics.get("objectGetPrototypeOf")?;
     let mut pending = vec![value.clone()];
     let mut seen = HashSet::new();
     while let Some(node) = pending.pop() {
@@ -425,12 +427,12 @@ pub(crate) fn mark_server<'js>(value: Value<'js>, recursive: bool) -> Result<Val
             continue;
         }
         if let Some(array) = node.as_array() {
-            call::<()>(&marked, "add", (node.clone(),))?;
+            add.call::<_, ()>((This(marked.clone()), node.clone()))?;
             for element in array.iter::<Value>() {
                 pending.push(element?);
             }
-        } else if call::<Option<Object>>(&object, "getPrototypeOf", (node_object.clone(),))?.as_ref() == Some(&plain) {
-            call::<()>(&marked, "add", (node.clone(),))?;
+        } else if get_prototype_of.call::<_, Option<Object>>((node_object.clone(),))?.as_ref() == Some(&plain) {
+            add.call::<_, ()>((This(marked.clone()), node.clone()))?;
             for property in node_object.props::<Atom, Value>() {
                 pending.push(property?.1);
             }
@@ -443,7 +445,12 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     structure::capture_intrinsics(ctx, &internals)?;
     let weak_set: Constructor = ctx.globals().get("WeakSet")?;
-    internals.set("serverValues", weak_set.construct::<_, Object>(())?)?;
+    let server_values: Object = weak_set.construct(())?;
+    // Reply decoration must still work when a script changes WeakSet.prototype.
+    for method in ["add", "has"] {
+        server_values.prop(method, Property::from(server_values.get::<_, Function>(method)?))?;
+    }
+    internals.prop("serverValues", Property::from(server_values))?;
 
     let defaults = default_options(ctx)?;
     internals.prop("inspectDefaults", Property::from(defaults.clone()))?;
