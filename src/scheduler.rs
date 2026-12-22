@@ -16,7 +16,23 @@ use crate::{
 };
 
 pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
-    while ctx.execute_pending_job() {}
+    while run_job(ctx) {}
+}
+
+/// Run one queued job and report whether there was one. `Ctx::drain_jobs`
+/// empties the queue, but a caller that waits for one promise must not run
+/// the jobs behind it.
+pub(crate) fn run_job(ctx: &Ctx<'_>) -> bool {
+    let mut job_context = std::ptr::null_mut();
+    // QuickJS sets the context of the job it ran and leaves the exception of
+    // a failed job pending there. Release it so later code does not see it.
+    unsafe {
+        let status = qjs::JS_ExecutePendingJob(qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), &mut job_context);
+        if status < 0 {
+            qjs::JS_FreeValue(job_context, qjs::JS_GetException(job_context));
+        }
+        status != 0
+    }
 }
 
 pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
@@ -297,7 +313,7 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
             let error = errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?;
             return Err(error.into_value());
         }
-        if ctx.execute_pending_job() {
+        if run_job(ctx) {
             continue;
         }
         let Some(delay) = tick_timers(ctx, None).map_err(|e| thrown_value(ctx, e))? else {

@@ -339,7 +339,7 @@ mod tests {
                 .eval("({ reads: 0, get then() { ++this.reads; return function(resolve) { resolve(this.reads); }; } })")
                 .unwrap();
             let pending = callback_value(input).unwrap().into_promise().unwrap();
-            assert!(ctx.execute_pending_job());
+            assert!(crate::scheduler::run_job(&ctx));
             assert_eq!(pending.result::<u32>().unwrap().unwrap(), 1);
         });
     }
