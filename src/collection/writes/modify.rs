@@ -8,9 +8,8 @@ use rquickjs::{
 use crate::js::{argument, assign, call, method, object, pick, truthy};
 
 use super::{
-    atomic, check_update, command_explain_verbosity, get, invalid, name, omit_empty_hint, or_object,
-    reject_operation_session, replacement_document, require_document, required, run, run_write, string_equals,
-    CommandMode,
+    atomic, check_update, get, invalid, name, omit_empty_hint, or_object, reject_operation_session,
+    replacement_document, require_document, required, run_write, run_write_explain, string_equals, CommandMode,
 };
 
 fn normalize_return_document(options: &Object<'_>) -> Result<()> {
@@ -123,16 +122,11 @@ fn explain_modify<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    let explain: Value = get(&options, "explain")?;
-    let show_plan = truthy(&explain)?;
-    let verbosity = command_explain_verbosity(explain)?;
-    let command = modify_command(&collection, query, body.get()?, options, CommandMode::Explain)?;
-    let plan = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
-    if show_plan {
-        Ok(plan)
-    } else {
-        Ok(Value::new_undefined(ctx.clone()))
-    }
+    let explain = get(&options, "explain")?;
+    let plan = run_write_explain(&collection, explain, || {
+        modify_command(&collection, query, body.get()?, options, CommandMode::Explain)
+    })?;
+    Ok(plan.unwrap_or_else(|| Value::new_undefined(ctx.clone())))
 }
 
 fn modify_method<'js>(

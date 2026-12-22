@@ -11,9 +11,9 @@ use mongodb::{
 use rquickjs::{Ctx, Result as JsResult, Value};
 
 use super::{
-    client_for, command_document, drive,
+    drive, drop_driver_resource,
     handles::{Completion, Pending},
-    runtime, selection_criteria, with_session, ClientId, CursorId, SessionId, STATE,
+    prepare_driver_command, runtime, selection_criteria, with_session, ClientId, CursorId, SessionId, STATE,
 };
 use crate::{
     command::{Operation, Request},
@@ -102,11 +102,9 @@ pub(crate) struct CursorOptions<'js> {
 /// Open a cursor-producing command and read its first batch. Follow-up
 /// getMores reuse the driver cursor that owns these options.
 pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js>) -> JsResult<OpenedCursor<'js>> {
-    let Request { client, database, document, operation, session, selection } = request;
+    let (conv, db, command) = prepare_driver_command(&request)?;
+    let Request { client, document, operation, session, selection, .. } = request;
     let ctx = document.ctx();
-    let conv = Conv::new(ctx)?;
-    let db = client_for(ctx, client)?.database(&database);
-    let command = command_document(&conv, &document)?;
     let criteria = selection_criteria(ctx, &conv, selection)?;
     let CursorOptions { cursor_type, batch_size, max_time, comment, signal } = options;
     let comment = comment.as_ref().map(|value| conv.to_bson_value(value)).transpose()?;
@@ -169,12 +167,12 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         match first.as_ref().map(|batch| conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)).transpose() {
             Ok(first_batch) => first_batch,
             Err(error) => {
-                drop_cursor(entry);
+                drop_driver_resource(entry);
                 return Err(error);
             }
         };
     if let Err(error) = active.check_connection(ctx) {
-        drop_cursor(entry);
+        drop_driver_resource(entry);
         return Err(error);
     }
     let handle = STATE.with(|state| {
@@ -214,7 +212,7 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
         None => Some(entry),
     });
     if let Some(entry) = released {
-        drop_cursor(entry);
+        drop_driver_resource(entry);
     }
     reply
 }
@@ -225,7 +223,7 @@ fn remove_cursor(handle: CursorId) -> Option<CursorEntry> {
 
 pub(crate) fn cursor_close(handle: CursorId) {
     if let Some(entry) = remove_cursor(handle) {
-        drop_cursor(entry);
+        drop_driver_resource(entry);
     }
 }
 
@@ -246,11 +244,6 @@ pub(crate) fn cursor_kill(ctx: &Ctx<'_>, handle: CursorId) -> JsResult<()> {
             DriverCursor::WithSession { .. } => Ok(()),
         }
     })();
-    drop_cursor(entry);
+    drop_driver_resource(entry);
     result
-}
-
-fn drop_cursor(entry: CursorEntry) {
-    let _guard = runtime().enter();
-    drop(entry);
 }

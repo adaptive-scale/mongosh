@@ -33,6 +33,10 @@ impl PendingInput {
         &self.source
     }
 
+    pub(super) fn is_exit_command(&self) -> bool {
+        matches!(self.source.trim().trim_end_matches(';'), ".exit" | ".quit")
+    }
+
     pub(super) fn incomplete(&self) -> bool {
         self.scan.as_ref().is_some_and(|scan| scan.incomplete)
     }

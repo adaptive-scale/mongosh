@@ -1,10 +1,14 @@
 //! Completion results for documented shell methods, indexed by function identity.
 
-use std::collections::HashSet;
+use rquickjs::{function::This, Function, Object, Result};
 
-use rquickjs::{function::This, Function, Object, Result, Value};
-
-use crate::{engine::msh, js::call};
+use crate::{
+    engine::msh,
+    js::{
+        call,
+        properties::{own_named_property, PrototypeChain},
+    },
+};
 
 #[derive(Clone, Copy)]
 enum ReturnKind {
@@ -67,14 +71,9 @@ pub(super) fn record(receiver: &str, name: &str, function: &Function<'_>) -> Res
 
 pub(crate) fn completion_result<'js>(receiver: &Object<'js>, name: &str) -> Result<Option<Object<'js>>> {
     let ctx = receiver.ctx();
-    let object: Object = ctx.globals().get("Object")?;
-    let mut current = receiver.clone();
-    let mut seen = HashSet::new();
-    while seen.insert(current.clone()) {
-        if let Some(descriptor) = call::<Option<Object>>(&object, "getOwnPropertyDescriptor", (current.clone(), name))?
-        {
-            let value: Value = descriptor.get("value")?;
-            let Some(function) = value.into_function() else { return Ok(None) };
+    for current in PrototypeChain::new(receiver.clone())? {
+        if let Some(descriptor) = own_named_property(&current?, name)? {
+            let Some(function) = descriptor.value.into_function() else { return Ok(None) };
             let internals = msh(ctx);
             let map: Object = internals.get("methodResults")?;
             let get: Function = map.get("get")?;
@@ -88,10 +87,6 @@ pub(crate) fn completion_result<'js>(receiver: &Object<'js>, name: &str) -> Resu
                 None => Ok(None),
             };
         }
-        let Some(parent) = call::<Option<Object>>(&object, "getPrototypeOf", (current,))? else {
-            return Ok(None);
-        };
-        current = parent;
     }
     Ok(None)
 }

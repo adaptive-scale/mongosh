@@ -186,7 +186,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
         }
 
         history.record(editor.history_mut(), input.source(), configured_history_length(engine));
-        if matches!(input.source().trim().trim_end_matches(';'), ".exit" | ".quit") {
+        if input.is_exit_command() {
             break;
         }
         snapshot_history(engine, editor.history());

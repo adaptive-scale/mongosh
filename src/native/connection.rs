@@ -12,8 +12,8 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    block_on, cursors::CursorEntry, drive, handles::Pending, opt_object, runtime, throw_driver_error,
-    throw_interrupted, ClientId, CursorId, Registry, STATE,
+    block_on, cursors::CursorEntry, drive, drop_driver_resource, handles::Pending, opt_object, runtime,
+    throw_driver_error, throw_interrupted, ClientId, CursorId, Registry, STATE,
 };
 use crate::{convert::Conv, js::nullish, mongo::topology::Topology};
 
@@ -320,10 +320,7 @@ pub(crate) fn client_close(id: ClientId) {
     else {
         return;
     };
-    {
-        let _guard = runtime().enter();
-        drop(cursors);
-    }
+    drop_driver_resource(cursors);
     if cursor_operations == 0 {
         shutdown_client(client);
     } else {

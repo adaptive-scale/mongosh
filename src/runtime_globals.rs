@@ -123,11 +123,7 @@ pub(crate) fn run_next_ticks(ctx: &Ctx<'_>) -> Result<bool> {
         for entry in queue.iter::<rquickjs::Array>() {
             let entry = entry?;
             let callback: Function = entry.get(0)?;
-            let mut args = rquickjs::function::Args::new(ctx.clone(), entry.len() - 1);
-            for index in 1..entry.len() {
-                args.push_arg(entry.get::<Value>(index)?)?;
-            }
-            callback.call_arg::<()>(args)?;
+            crate::js::call_array(&callback, &entry, 1, None)?;
         }
         ran = true;
     }

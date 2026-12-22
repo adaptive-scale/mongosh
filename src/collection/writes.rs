@@ -2,6 +2,19 @@ use super::*;
 
 mod modify;
 
+fn run_write_explain<'js, T: rquickjs::FromJs<'js>>(
+    collection: &Object<'js>,
+    explain: Value<'js>,
+    build: impl FnOnce() -> Result<Object<'js>>,
+) -> Result<Option<T>> {
+    let show_plan = truthy(&explain)?;
+    let verbosity = command_explain_verbosity(explain)?;
+    // Delete and find-and-modify resolve verbosity before reading command options.
+    let command = build()?;
+    let plan = run(collection, object!(collection.ctx(); "explain" => command, "verbosity" => verbosity), false)?;
+    Ok(show_plan.then_some(plan))
+}
+
 pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     if call(&database(&collection)?, "_inTransaction", ())? {
@@ -179,10 +192,7 @@ fn update<'js>(
     let mode = if crate::js::nullish(&explain) { CommandMode::Execute } else { CommandMode::Explain };
     let command = update_command(&collection, filter, update, options.clone(), multi, mode)?;
     if mode == CommandMode::Explain {
-        let show_plan = truthy(&explain)?;
-        let verbosity = command_explain_verbosity(explain)?;
-        let plan: Object = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
-        if show_plan {
+        if let Some(plan) = run_write_explain(&collection, explain, || Ok(command))? {
             return Ok(plan);
         }
         let undefined = Value::new_undefined(ctx.clone());
@@ -332,12 +342,10 @@ fn explain_delete<'js>(
     limit: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let explain: Value = get(&options, "explain")?;
-    let show_plan = truthy(&explain)?;
-    let verbosity = command_explain_verbosity(explain)?;
-    let command = delete_command(&collection, filter, options, limit, CommandMode::Explain)?;
-    let plan: Object = run(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), false)?;
-    if show_plan {
+    let explain = get(&options, "explain")?;
+    if let Some(plan) = run_write_explain(&collection, explain, || {
+        delete_command(&collection, filter, options, limit, CommandMode::Explain)
+    })? {
         Ok(plan)
     } else {
         Ok(object!(ctx; "acknowledged" => false, "deletedCount" => Value::new_undefined(ctx.clone())))

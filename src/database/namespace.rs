@@ -24,18 +24,28 @@ pub(crate) fn cached<'js>(owner: Owner<'_, 'js>, name: &str) -> Result<Object<'j
     let owner_object = match owner {
         Owner::Connection(object) | Owner::Session(object) => object,
     };
-    let databases: Object = owner_object.get("_databases")?;
-    if !databases.contains_key(name)? {
+    cached_namespace(owner_object, "_databases", name, || {
         let constructor: Constructor = msh(owner_object.ctx()).get("Database")?;
-        let database: Object = match owner {
+        match owner {
             Owner::Session(session) => {
-                constructor.construct((session.get::<_, Value>("_mongo")?, name, session.clone()))?
+                constructor.construct((session.get::<_, Value>("_mongo")?, name, session.clone()))
             }
-            Owner::Connection(mongo) => constructor.construct((mongo.clone(), name))?,
-        };
-        databases.set(name, database)?;
+            Owner::Connection(mongo) => constructor.construct((mongo.clone(), name)),
+        }
+    })
+}
+
+fn cached_namespace<'js>(
+    owner: &Object<'js>,
+    field: &str,
+    name: &str,
+    build: impl FnOnce() -> Result<Object<'js>>,
+) -> Result<Object<'js>> {
+    let cache: Object = owner.get(field)?;
+    if !cache.contains_key(name)? {
+        cache.set(name, build()?)?;
     }
-    databases.get(name)
+    cache.get(name)
 }
 
 pub(super) fn valid_collection_name(name: &str) -> bool {
@@ -130,11 +140,9 @@ fn collection_named<'js>(db: &Object<'js>, name: &str) -> Result<Object<'js>> {
     if !valid_collection_name(name) {
         return Err(invalid(ctx, format!("Invalid collection name: {name}")));
     }
-    let cache: Object = db.get("_collections")?;
-    if !cache.contains_key(name)? {
+    cached_namespace(db, "_collections", name, || {
         let klass: Constructor = msh(ctx).get("Collection")?;
         let target: Object = klass.construct((mongo(db)?, db.get::<_, Value>("_proxy")?, name))?;
-        cache.set(name, make_proxy(ctx, target, Namespace::Collection)?)?;
-    }
-    cache.get(name)
+        make_proxy(ctx, target, Namespace::Collection)
+    })
 }

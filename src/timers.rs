@@ -7,7 +7,7 @@ use std::{
 
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
-    function::{Args, Opt, Rest, This},
+    function::{Opt, Rest, This},
     object::Property,
     Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
 };
@@ -113,11 +113,12 @@ impl<'js> Timers<'js> {
         Some(timer)
     }
 
-    fn next_deadline(&self, cutoff: Option<Instant>) -> Option<Instant> {
+    fn next_delay(&self, cutoff: Option<Instant>) -> Option<Duration> {
         self.pending
             .first_key_value()
             .map(|(key, _)| key.deadline)
             .filter(|deadline| cutoff.is_none_or(|cutoff| *deadline <= cutoff))
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
     }
 }
 
@@ -150,9 +151,6 @@ fn queue<'js>(ctx: &Ctx<'js>) -> Result<Class<'js, Timers<'js>>> {
 }
 
 pub(crate) fn has_referenced(ctx: &Ctx<'_>) -> Result<bool> {
-    if crate::runtime_globals::has_next_ticks(ctx)? {
-        return Ok(true);
-    }
     Ok(queue(ctx)?.try_borrow()?.referenced != 0)
 }
 
@@ -273,14 +271,11 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
 
 /// Run the timers due at the start of this tick. The scheduler checks pending
 /// jobs after each callback and can stop the turn before the next timer.
-pub(crate) fn tick_until(
+pub(crate) fn run_due(
     ctx: &Ctx<'_>,
     cutoff: Option<Instant>,
     mut after_callback: impl FnMut() -> Result<bool>,
 ) -> Result<Option<Duration>> {
-    if crate::runtime_globals::run_next_ticks(ctx)? {
-        return Ok(Some(Duration::ZERO));
-    }
     let queue = queue(ctx)?;
     let now = Instant::now();
     let due_by = cutoff.map_or(now, |cutoff| now.min(cutoff));
@@ -289,12 +284,7 @@ pub(crate) fn tick_until(
     for due in due {
         let timer = queue.try_borrow_mut()?.take_due(due, now);
         let Some(timer) = timer else { continue };
-        let mut call = Args::new(ctx.clone(), timer.arguments.len());
-        call.this(timer.receiver)?;
-        for index in 0..timer.arguments.len() {
-            call.push_arg(timer.arguments.get::<Value>(index)?)?;
-        }
-        timer.callback.call_arg::<()>(call)?;
+        crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver))?;
         if !after_callback()? {
             break;
         }
@@ -302,13 +292,12 @@ pub(crate) fn tick_until(
     if ran {
         return Ok(Some(Duration::ZERO));
     }
-    let deadline = queue.try_borrow()?.next_deadline(cutoff);
-    Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
+    let delay = queue.try_borrow()?.next_delay(cutoff);
+    Ok(delay)
 }
 
 pub(crate) fn idle_delay(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
-    let deadline = queue(ctx)?.try_borrow()?.next_deadline(None);
-    Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
+    Ok(queue(ctx)?.try_borrow()?.next_delay(None))
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

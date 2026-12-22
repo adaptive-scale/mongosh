@@ -9,8 +9,8 @@ use mongodb::{
 use rquickjs::{Coerced, Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    client_for, drive, handles::Pending, opt_number, opt_object, parse_read_preference, runtime, with_session,
-    ClientId, SessionId, STATE,
+    client_for, drive, drop_driver_resource, handles::Pending, opt_number, opt_object, parse_read_preference,
+    with_session, ClientId, SessionId, STATE,
 };
 use crate::{
     bson_bindings,
@@ -105,8 +105,9 @@ pub(crate) fn session_start<'js>(
 pub(crate) fn session_end(handle: SessionId) -> Option<&'static str> {
     let session = STATE.with(|state| state.borrow_mut().sessions.close(handle));
     let transaction = session.as_ref().and_then(mongodb::ClientSession::mongosh_finished_transaction);
-    let _guard = runtime().enter();
-    drop(session);
+    if let Some(session) = session {
+        drop_driver_resource(session);
+    }
     transaction
 }
 

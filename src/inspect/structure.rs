@@ -3,7 +3,12 @@ use std::sync::LazyLock;
 use super::*;
 use regex::Regex;
 
-use crate::js::{instance_of, stack::StackBudget};
+use crate::js::{
+    instance_of,
+    properties::{own_named_property, own_property},
+    stack::StackBudget,
+    Intrinsics,
+};
 
 mod entries;
 
@@ -41,15 +46,11 @@ enum Display<'js> {
 }
 
 fn prototype<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> Result<Option<Object<'js>>> {
-    call(&ctx.globals().get("Object")?, "getPrototypeOf", (object.clone(),))
+    Intrinsics::get(ctx)?.prototype_of(object.clone())
 }
 
 fn global_prototype<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
     ctx.globals().get::<_, Object>(name)?.get("prototype")
-}
-
-fn descriptor<'js>(obj: &Object<'js>, key: impl IntoJs<'js>) -> Result<Option<Object<'js>>> {
-    call(&obj.ctx().globals().get("Object")?, "getOwnPropertyDescriptor", (obj.clone(), key))
 }
 
 fn method_on<'js>(obj: &Object<'js>, class: &str, name: &str) -> Result<Function<'js>> {
@@ -93,8 +94,8 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
         if !visited.insert(current.clone()) {
             break;
         }
-        if let Some(property) = descriptor(&current, "constructor")? {
-            let constructor: Value = property.get("value")?;
+        if let Some(property) = own_named_property(&current, "constructor")? {
+            let constructor = property.value;
             if let Some(constructor) = constructor.as_function() {
                 let name: Value = constructor.get("name")?;
                 if name
@@ -521,8 +522,6 @@ impl<'js> Inspector<'js> {
 pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
     let intrinsics = Object::new(ctx.clone())?;
     let object: Object = ctx.globals().get("Object")?;
-    intrinsics.set("objectPrototype", object.get::<_, Object>("prototype")?)?;
-    intrinsics.set("objectGetPrototypeOf", object.get::<_, Function>("getPrototypeOf")?)?;
     intrinsics.set("objectKeys", object.get::<_, Function>("keys")?)?;
     intrinsics.set("dateGetTime", global_prototype(ctx, "Date")?.get::<_, Function>("getTime")?)?;
     for (name, class) in [("functionToString", "Function"), ("regexpToString", "RegExp")] {
@@ -541,12 +540,17 @@ pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -
         ("dataViewByteLength", "DataView", "byteLength"),
         ("dataViewByteOffset", "DataView", "byteOffset"),
     ] {
-        let descriptor = descriptor(&global_prototype(ctx, class)?, key)?.expect("built-in accessor exists");
-        intrinsics.set(name, descriptor.get::<_, Function>("get")?)?;
+        let prototype = global_prototype(ctx, class)?;
+        let getter = own_named_property(&prototype, key)?
+            .and_then(|property| property.getter)
+            .expect("built-in accessor exists");
+        intrinsics.set(name, getter)?;
     }
     let typed = prototype(ctx, &global_prototype(ctx, "Uint8Array")?)?.expect("typed arrays share a prototype");
     let tag: Symbol = ctx.globals().get::<_, Object>("Symbol")?.get("toStringTag")?;
-    let descriptor = descriptor(&typed, tag)?.expect("typed arrays expose a toStringTag accessor");
-    intrinsics.set("typedArrayTag", descriptor.get::<_, Function>("get")?)?;
+    let getter = own_property(&typed, tag.as_value())?
+        .and_then(|property| property.getter)
+        .expect("typed arrays expose a toStringTag accessor");
+    intrinsics.set("typedArrayTag", getter)?;
     internals.prop("inspectIntrinsics", Property::from(intrinsics))
 }

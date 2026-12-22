@@ -1,53 +1,16 @@
 //! Render array items, own properties, and values held by built-in objects.
 
 use rquickjs::{
-    function::This, promise::PromiseState, qjs, Atom, Coerced, Constructor, Error, Exception, Function, IntoJs, Object,
+    function::This, promise::PromiseState, Atom, Coerced, Constructor, Error, Exception, Function, IntoJs, Object,
     Result, TypedArray, Value,
 };
 
 use super::{array_index, captured, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
+    js::properties::{own_property, OwnProperty},
     shell_core::with_code_units,
 };
-
-struct OwnProperty<'js> {
-    value: Value<'js>,
-    getter: Option<Function<'js>>,
-    setter: bool,
-    enumerable: bool,
-}
-
-fn own_property<'js>(object: &Object<'js>, key: &Value<'js>) -> Result<Option<OwnProperty<'js>>> {
-    let ctx = object.ctx();
-    let mut buffer = std::mem::MaybeUninit::uninit();
-    let raw = ctx.as_raw().as_ptr();
-    // Read the descriptor directly so formatting data properties does not
-    // allocate a JavaScript descriptor object or invoke an accessor.
-    unsafe {
-        let atom = qjs::JS_ValueToAtom(raw, key.as_raw());
-        if atom == qjs::JS_ATOM_NULL {
-            return Err(Error::Exception);
-        }
-        let status = qjs::JS_GetOwnProperty(raw, buffer.as_mut_ptr(), object.as_raw(), atom);
-        qjs::JS_FreeAtom(raw, atom);
-        if status < 0 {
-            return Err(Error::Exception);
-        }
-        if status == 0 {
-            return Ok(None);
-        }
-        // A successful lookup initializes the descriptor and gives us ownership
-        // of its three values. Wrap each in a Value so all refs are released.
-        let info = buffer.assume_init();
-        Ok(Some(OwnProperty {
-            value: Value::from_raw(ctx.clone(), info.value),
-            getter: Value::from_raw(ctx.clone(), info.getter).into_function(),
-            setter: !Value::from_raw(ctx.clone(), info.setter).is_undefined(),
-            enumerable: info.flags & qjs::JS_PROP_ENUMERABLE as i32 != 0,
-        }))
-    }
-}
 
 impl<'js> Inspector<'js> {
     pub(super) fn entries(&mut self, value: &Object<'js>, shape: &Shape<'js>, depth: usize) -> Result<Vec<String>> {

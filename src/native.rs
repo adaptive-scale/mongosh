@@ -5,7 +5,7 @@
 
 use std::{cell::RefCell, collections::HashMap, future::Future};
 
-use mongodb::{bson, error::Error as MongoError, Client, ClientSession};
+use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
 
 use crate::{
@@ -71,9 +71,13 @@ fn shutdown() {
     if sessions.is_empty() && clients.is_empty() {
         return;
     }
-    let _guard = runtime().enter();
-    drop(clients);
-    drop(sessions);
+    drop_driver_resource((clients, sessions));
+}
+
+fn drop_driver_resource(resource: impl Sized) {
+    // Driver Drop implementations can schedule their asynchronous cleanup.
+    let _runtime = runtime().enter();
+    drop(resource);
 }
 
 // --------------------------------------------------------------------
@@ -120,9 +124,8 @@ fn with_session<T>(
     };
     let result = operation(&mut session);
     let release = STATE.with(|state| state.borrow_mut().sessions.complete(id, session, Completion::Restore));
-    if release.is_some() {
-        let _guard = runtime().enter();
-        drop(release);
+    if let Some(session) = release {
+        drop_driver_resource(session);
     }
     result
 }
@@ -183,12 +186,18 @@ fn command_document<'js>(conv: &Conv<'js>, document: &Value<'js>) -> JsResult<bs
     Ok(without_db)
 }
 
-pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
-    let Request { client, database, document, operation, session, selection } = request;
-    let ctx = document.ctx();
+fn prepare_driver_command<'js>(request: &Request<'js>) -> JsResult<(Conv<'js>, Database, bson::RawDocumentBuf)> {
+    let ctx = request.document.ctx();
     let conv = Conv::new(ctx)?;
-    let db = client_for(ctx, client)?.database(&database);
-    let command = command_document(&conv, &document)?;
+    let database = client_for(ctx, request.client)?.database(&request.database);
+    let command = command_document(&conv, &request.document)?;
+    Ok((conv, database, command))
+}
+
+pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
+    let (conv, db, command) = prepare_driver_command(&request)?;
+    let Request { document, operation, session, selection, .. } = request;
+    let ctx = document.ctx();
     let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
     let retryable = operation.retries_write(&command);
     // Node's BSON serializer uses a 17 MiB command buffer.

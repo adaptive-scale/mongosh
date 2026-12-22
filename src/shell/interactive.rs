@@ -1,7 +1,7 @@
 //! The interactive prompt, startup banner, and tab completion.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::BTreeSet,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -10,6 +10,10 @@ use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, Object, Result, Va
 use super::{call, output, require_mongo, show, DIRECT_COMMANDS};
 use crate::{
     engine::msh,
+    js::{
+        properties::{own_named_property, PrototypeChain},
+        Intrinsics,
+    },
     mongo::topology::{direct_display, Topology},
 };
 
@@ -47,11 +51,8 @@ fn topology(mongo: &Object<'_>, uri: &str) -> Result<String> {
 }
 
 fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
-    let global = ctx.globals();
-    let object: Object = global.get("Object")?;
-    let descriptor: Option<Object> = call(&object, "getOwnPropertyDescriptor", (global, "prompt"))?;
-    let Some(descriptor) = descriptor else { return Ok(None) };
-    let value: Value = descriptor.get("value")?;
+    let Some(descriptor) = own_named_property(&ctx.globals(), "prompt")? else { return Ok(None) };
+    let value = descriptor.value;
     let value = if let Some(function) = value.as_function() {
         let value: Value = crate::js::completion_value(function.call(())?)?;
         if let Some(promise) = value.as_promise() {
@@ -249,25 +250,20 @@ fn collection_names(db: &Object<'_>) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn property_names(mut object: Object<'_>) -> Result<BTreeSet<String>> {
-    let ctx = object.ctx().clone();
-    let global = ctx.globals();
-    let object_proto: Object = global.get::<_, Object>("Object")?.get("prototype")?;
-    let object_class: Object = global.get("Object")?;
+fn property_names(object: Object<'_>) -> Result<BTreeSet<String>> {
+    let object_proto = Intrinsics::get(object.ctx())?.object_prototype()?;
     let mut names = BTreeSet::new();
-    let mut seen = HashSet::new();
-    while seen.insert(object.clone()) {
-        for key in object.own_keys::<String>(Filter::new().string()) {
+    for current in PrototypeChain::new(object)? {
+        let current = current?;
+        for key in current.own_keys::<String>(Filter::new().string()) {
             let key = key?;
             if !key.starts_with('_') && identifier(&key) {
                 names.insert(key);
             }
         }
-        if object == object_proto {
+        if current == object_proto {
             break;
         }
-        let Some(parent) = call::<Option<Object>>(&object_class, "getPrototypeOf", (object,))? else { break };
-        object = parent;
     }
     Ok(names)
 }

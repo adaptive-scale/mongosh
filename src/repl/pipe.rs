@@ -24,7 +24,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
         if write!(out, "{}{continuation}", prompt(engine)).and_then(|()| out.flush()).is_err() {
             return 0;
         }
-        if matches!(pending.source().trim().trim_end_matches(';'), ".exit" | ".quit") {
+        if pending.is_exit_command() {
             return 0;
         }
         if !pending.evaluate(engine) && writeln!(out).is_err() {

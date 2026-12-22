@@ -8,8 +8,13 @@ use rquickjs::{
     Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use super::{argument, call, shell_error};
-use crate::{engine::msh, help, js::strict_equal};
+use super::{argument, call};
+use crate::{
+    engine::msh,
+    errors::{validate_argument, ArgumentType},
+    help,
+    js::strict_equal,
+};
 
 #[derive(Clone, Copy)]
 enum Shape {
@@ -69,46 +74,61 @@ pub(crate) fn history_length(ctx: &Ctx<'_>) -> Result<f64> {
     Ok(user(ctx)?.get::<_, Value>("historyLength")?.as_number().unwrap_or(f64::from(HISTORY_DEFAULT)))
 }
 
-impl Setting {
-    fn invalid_live(&self, value: &Value<'_>) -> Option<String> {
-        let expected = match self.shape {
-            Positive if !value.as_number().is_some_and(|number| number > 0.0) => "a positive integer",
-            Nonnegative if value.as_number().is_none_or(|number| number < 0.0) => "a positive integer",
-            Compact if !value.is_bool() && value.as_number().is_none_or(|number| number < 0.0) => {
-                "a boolean or a positive integer"
-            }
-            NullableString if !value.is_string() && !value.is_null() => "a string or null",
-            NullableInteger
-                if !value.is_null() && !value.as_number().is_some_and(|number| number.is_finite() && number > 0.0) =>
-            {
-                "null or a positive integer"
-            }
-            Boolean if !value.is_bool() => "a boolean",
-            Redaction
-                if !value
-                    .as_string()
-                    .and_then(|value| value.to_string().ok())
-                    .is_some_and(|value| matches!(value.as_str(), "keep" | "remove" | "remove-redact")) =>
-            {
-                "one of 'keep', 'remove', or 'remove-redact'"
-            }
-            _ => return None,
+#[derive(Clone, Copy)]
+enum InputSource {
+    Shell,
+    LegacyFile,
+}
+
+impl Shape {
+    fn accepts(self, value: &Value<'_>, source: InputSource) -> bool {
+        let number = value.as_number();
+        let integer_at_least = |minimum| number.is_some_and(|num| num >= minimum && num.fract() == 0.0);
+        let nonnegative = || match source {
+            // Live settings accept fractional values. A NaN also used to
+            // pass the shell's negative-value check.
+            InputSource::Shell => !number.is_none_or(|num| num < 0.0),
+            InputSource::LegacyFile => integer_at_least(0.0),
         };
-        let key = self.name;
-        Some(format!("Cannot set option \"{key}\": {key} must be {expected}"))
+        match self {
+            Positive => match source {
+                InputSource::Shell => number.is_some_and(|num| num > 0.0),
+                InputSource::LegacyFile => integer_at_least(1.0),
+            },
+            Nonnegative => nonnegative(),
+            Compact => value.is_bool() || nonnegative(),
+            NullableString => value.is_null() || value.is_string(),
+            NullableInteger => value.is_null() || number.is_some_and(|num| num.is_finite() && num > 0.0),
+            Boolean => value.is_bool(),
+            Redaction => {
+                matches!(source, InputSource::Shell)
+                    && value
+                        .as_string()
+                        .and_then(|value| value.to_string().ok())
+                        .is_some_and(|value| matches!(value.as_str(), "keep" | "remove" | "remove-redact"))
+            }
+        }
     }
 
-    fn accepts_import(&self, value: &Value<'_>) -> bool {
-        let integer = |minimum| value.as_number().is_some_and(|n| n >= minimum && n.fract() == 0.0);
-        match self.shape {
-            Positive => integer(1.0),
-            Nonnegative => integer(0.0),
-            NullableInteger => value.is_null() || value.as_number().is_some_and(|n| n.is_finite() && n > 0.0),
-            NullableString => value.is_null() || value.is_string(),
-            Compact => value.is_bool() || integer(0.0),
-            Boolean => value.is_bool(),
-            Redaction => false,
+    fn expected(self) -> &'static str {
+        match self {
+            Positive | Nonnegative => "a positive integer",
+            Compact => "a boolean or a positive integer",
+            NullableString => "a string or null",
+            NullableInteger => "null or a positive integer",
+            Boolean => "a boolean",
+            Redaction => "one of 'keep', 'remove', or 'remove-redact'",
         }
+    }
+}
+
+impl Setting {
+    fn invalid_live(&self, value: &Value<'_>) -> Option<String> {
+        (!self.shape.accepts(value, InputSource::Shell)).then(|| {
+            let key = self.name;
+            let expected = self.shape.expected();
+            format!("Cannot set option \"{key}\": {key} must be {expected}")
+        })
     }
 }
 
@@ -134,20 +154,7 @@ fn defaults<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 
 fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
     let key = argument(ctx, args, 0);
-    if key.is_undefined() {
-        return Err(shell_error(
-            ctx,
-            &format!("Missing required argument at position 0 (config.{name})"),
-            "COMMON-10001",
-        ));
-    }
-    if !key.is_string() {
-        let kind = crate::js::typeof_name(&key);
-        return Err(crate::errors::invalid(
-            ctx,
-            format!("Argument at position 0 must be of type string, got {kind} instead (config.{name})"),
-        ));
-    }
+    validate_argument(&key, &[ArgumentType::String], 0, &format!("config.{name}"))?;
     Ok(key)
 }
 
@@ -216,7 +223,7 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
         return Ok(());
     }
     let path = dir.join("config.json");
-    let (contents, import) = match crate::state_file::read_to_string(&path) {
+    let (contents, legacy) = match crate::state_file::read_to_string(&path) {
         Ok(contents) => (contents, false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let Some(dir) = crate::state_file::legacy_directory() else { return Ok(()) };
@@ -238,16 +245,14 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let user = user(ctx)?;
     for entry in saved.props::<Atom, Value>() {
         let (key, value) = entry?;
-        if import && !compatible_setting(&key.to_string()?, &value) {
+        if legacy
+            && !setting(&key.to_string()?).is_some_and(|setting| setting.shape.accepts(&value, InputSource::LegacyFile))
+        {
             continue;
         }
         user.prop(key, Property::from(value).writable().enumerable().configurable())?;
     }
     Ok(())
-}
-
-fn compatible_setting(key: &str, value: &Value<'_>) -> bool {
-    setting(key).is_some_and(|setting| setting.accepts_import(value))
 }
 
 fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {

@@ -39,9 +39,23 @@ fn timer_checkpoint(ctx: &Ctx<'_>) -> JsResult<()> {
 }
 
 fn tick_timers(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> JsResult<Option<Duration>> {
-    timers::tick_until(ctx, cutoff, || {
+    timer_turn(ctx, cutoff, None)
+}
+
+fn timer_turn<'js>(
+    ctx: &Ctx<'js>,
+    cutoff: Option<Instant>,
+    stop_on_rejection: Option<&Class<'js, ScriptState<'js>>>,
+) -> JsResult<Option<Duration>> {
+    if crate::runtime_globals::run_next_ticks(ctx)? {
+        return Ok(Some(Duration::ZERO));
+    }
+    timers::run_due(ctx, cutoff, || {
         timer_checkpoint(ctx)?;
-        Ok(true)
+        match stop_on_rejection {
+            Some(state) => Ok(state.try_borrow()?.pending.is_empty()),
+            None => Ok(true),
+        }
     })
 }
 
@@ -224,16 +238,13 @@ impl<'js> ScriptTasks<'js> {
     fn run_until_idle(&self, ctx: &Ctx<'js>) -> JsResult<Option<Value<'js>>> {
         loop {
             drain_repl_jobs(ctx)?;
-            if let Some((_, reason)) = self.state.try_borrow()?.pending.first() {
-                return Ok(Some(reason.clone()));
+            if let Some(reason) = first_rejection(&self.state)? {
+                return Ok(Some(reason));
             }
-            if !timers::has_referenced(ctx)? {
+            if !crate::runtime_globals::has_next_ticks(ctx)? && !timers::has_referenced(ctx)? {
                 return Ok(None);
             }
-            if let Some(delay) = timers::tick_until(ctx, None, || {
-                timer_checkpoint(ctx)?;
-                Ok(self.state.try_borrow()?.pending.is_empty())
-            })? {
+            if let Some(delay) = timer_turn(ctx, None, Some(&self.state))? {
                 wait(ctx, delay)?;
             }
         }
@@ -304,13 +315,9 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
 }
 
 fn tick_in_script_sleep<'js>(ctx: &Ctx<'js>, state: &Class<'js, ScriptState<'js>>) -> JsResult<Option<Duration>> {
-    let result = timers::tick_until(ctx, None, || {
-        timer_checkpoint(ctx)?;
-        Ok(state.try_borrow()?.pending.is_empty())
-    });
-    let failure = match result {
-        Ok(delay) => match state.try_borrow()?.pending.first() {
-            Some((_, reason)) => ScriptTaskError::Rejection(reason.clone()),
+    let failure = match timer_turn(ctx, None, Some(state)) {
+        Ok(delay) => match first_rejection(state)? {
+            Some(reason) => ScriptTaskError::Rejection(reason),
             None => return Ok(delay),
         },
         Err(error) => ScriptTaskError::Callback(thrown_value(ctx, error)),
@@ -322,6 +329,10 @@ fn tick_in_script_sleep<'js>(ctx: &Ctx<'js>, state: &Class<'js, ScriptState<'js>
     // The value is a fresh QuickJS Error owned by this context.
     unsafe { qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), stop.as_raw()) };
     Err(ctx.throw(stop))
+}
+
+fn first_rejection<'js>(state: &Class<'js, ScriptState<'js>>) -> JsResult<Option<Value<'js>>> {
+    Ok(state.try_borrow()?.pending.first().map(|(_, reason)| reason.clone()))
 }
 
 #[cfg(test)]

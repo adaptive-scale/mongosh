@@ -416,9 +416,9 @@ pub(crate) fn mark_server<'js>(value: Value<'js>, recursive: bool) -> Result<Val
         add.call::<_, ()>((This(marked), value.clone()))?;
         return Ok(value);
     }
-    let intrinsics: Object = internals.get("inspectIntrinsics")?;
-    let plain: Object = intrinsics.get("objectPrototype")?;
-    let get_prototype_of: Function = intrinsics.get("objectGetPrototypeOf")?;
+    let intrinsics = crate::js::Intrinsics::get(ctx)?;
+    let plain = intrinsics.object_prototype()?;
+    let get_prototype_of = intrinsics.prototype_getter()?;
     let mut pending = vec![value.clone()];
     let mut seen = HashSet::new();
     while let Some(node) = pending.pop() {

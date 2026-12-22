@@ -180,19 +180,13 @@ fn register_bytes<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
     internals.set("bytes", bytes)
 }
 
-fn prototype<'js>(ctx: &Ctx<'js>, value: &Object<'js>) -> Result<Option<Object<'js>>> {
-    let object: Object = ctx.globals().get("Object")?;
-    let get: Function = object.get("getPrototypeOf")?;
-    get.call((value.clone(),))
-}
-
 fn is_plain_object<'js>(ctx: Ctx<'js>, Opt(value): Opt<Value<'js>>) -> Result<bool> {
     let Some(value) = value.filter(|value| !value.is_function()).and_then(Value::into_object) else {
         return Ok(false);
     };
-    let object: Object = ctx.globals().get("Object")?;
-    let object_prototype: Object = object.get("prototype")?;
-    Ok(prototype(&ctx, &value)?.is_none_or(|proto| proto == object_prototype))
+    let intrinsics = crate::js::Intrinsics::get(&ctx)?;
+    let plain = intrinsics.object_prototype()?;
+    Ok(intrinsics.prototype_of(value)?.is_none_or(|proto| proto == plain))
 }
 
 fn add_to_set<'js>(set: &Object<'js>, value: impl rquickjs::IntoJs<'js>) -> Result<()> {

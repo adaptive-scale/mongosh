@@ -1,12 +1,13 @@
 //! Operations shared by the shell bindings at the QuickJS boundary.
 
 use rquickjs::{
-    function::{Flat, IntoArgs, IntoJsFunc, This},
+    function::{Args, Flat, IntoArgs, IntoJsFunc, This},
     object::Property,
     qjs, Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol,
     Value,
 };
 
+pub(crate) mod properties;
 pub(crate) mod stack;
 
 #[derive(Clone, Copy)]
@@ -65,7 +66,11 @@ impl<'js> Intrinsics<'js> {
     }
 
     pub(crate) fn prototype_of(&self, object: Object<'js>) -> Result<Option<Object<'js>>> {
-        self.0.get::<_, Function>("objectGetPrototypeOf")?.call((object,))
+        self.prototype_getter()?.call((object,))
+    }
+
+    pub(crate) fn prototype_getter(&self) -> Result<Function<'js>> {
+        self.0.get("objectGetPrototypeOf")
     }
 }
 
@@ -122,6 +127,23 @@ pub(crate) use methods;
 
 pub(crate) fn call<'js, T: FromJs<'js>>(receiver: &Object<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
     receiver.get::<_, Function>(name)?.call((This(receiver.clone()), Flat(args)))
+}
+
+pub(crate) fn call_array<'js>(
+    function: &Function<'js>,
+    values: &Array<'js>,
+    start: usize,
+    receiver: Option<Object<'js>>,
+) -> Result<()> {
+    let length = values.len();
+    let mut args = Args::new(function.ctx().clone(), length.saturating_sub(start));
+    if let Some(receiver) = receiver {
+        args.this(receiver)?;
+    }
+    for index in start..length {
+        args.push_arg(values.get::<Value>(index)?)?;
+    }
+    function.call_arg(args)
 }
 
 pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
@@ -225,19 +247,16 @@ pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Re
 pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object<'js>> {
     let ctx = input.ctx();
     let output = Object::new(ctx.clone())?;
-    let object: Object = ctx.globals().get("Object")?;
-    let prototype: Object = object.get("prototype")?;
-    let enumerable: Function = prototype.get("propertyIsEnumerable")?;
     let keys: Array = call(&ctx.globals().get("Reflect")?, "ownKeys", (input.clone(),))?;
     for key in keys.iter::<Value>() {
         let key = key?;
         if key.as_string().and_then(|key| key.to_string().ok()).is_some_and(|key| names.contains(&key.as_str())) {
             continue;
         }
-        if enumerable.call::<_, bool>((This(input.clone()), key.clone()))? {
-            let key = Atom::from_value(ctx.clone(), &key)?;
-            let value = input.get::<_, Value>(key.clone())?;
-            output.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        if properties::own_property(input, &key)?.is_some_and(|property| property.enumerable) {
+            let atom = Atom::from_value(ctx.clone(), &key)?;
+            let value = input.get::<_, Value>(atom.clone())?;
+            output.prop(atom, Property::from(value).writable().enumerable().configurable())?;
         }
     }
     Ok(output)
@@ -293,13 +312,21 @@ mod tests {
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
             let source: Object = ctx
-                .eval("({ get explain() { throw 'excluded'; }, [Symbol.for('explain')]: 3, ['__proto__']: 5 })")
+                .eval(
+                    "Object.defineProperty({
+                        get explain() { throw 'excluded'; },
+                        get [Symbol.for('explain')]() { return this.value; },
+                        value: 3,
+                        ['__proto__']: 5
+                    }, 'hidden', { get() { throw 'non-enumerable'; } })",
+                )
                 .unwrap();
             let rest = without(&source, &["explain"]).unwrap();
             ctx.globals().set("rest", rest).unwrap();
             assert!(ctx
                 .eval::<bool, _>(
-                    "rest[Symbol.for('explain')] === 3 && rest.__proto__ === 5 && !Object.hasOwn(rest, 'explain')"
+                    "rest[Symbol.for('explain')] === 3 && rest.__proto__ === 5 &&
+                        !Object.hasOwn(rest, 'explain') && !Object.hasOwn(rest, 'hidden')"
                 )
                 .unwrap());
         });
