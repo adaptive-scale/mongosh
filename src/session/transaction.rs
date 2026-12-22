@@ -21,9 +21,22 @@ fn txn_action<'js>(session: &Object<'js>, action: native::TransactionAction, opt
 
 pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = session.ctx();
-    call::<()>(&session, "_assertActive", ())?;
     if session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
         return Err(errors::raise(ctx, "MongoTransactionError", ("Transaction already in progress",)));
+    }
+    if session.get::<_, bool>("_ended")? {
+        // The driver session has already been returned to its pool. An empty
+        // transaction can still start locally, but database operations remain expired.
+        let options: Object = session.get("_options")?;
+        if options.get::<_, Option<bool>>("snapshot")? == Some(true) {
+            return Err(errors::raise(
+                ctx,
+                "MongoCompatibilityError",
+                ("Transactions are not supported in snapshot sessions",),
+            ));
+        }
+        session.set("_endedTransaction", "started")?;
+        return session.set("_inTransaction", true);
     }
     let opts = argument(ctx, &args, 0);
     let opts = if opts.get::<Coerced<bool>>()?.0 { opts } else { Value::new_null(ctx.clone()) };
@@ -33,12 +46,31 @@ pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Valu
 
 pub(super) fn finish(session: Object<'_>, operation: native::TransactionAction) -> Result<()> {
     let ctx = session.ctx();
-    call::<()>(&session, "_assertActive", ())?;
+    if session.get::<_, bool>("_ended")? {
+        return finish_ended(&session, operation);
+    }
     // The driver retains the committed or aborted state after the transaction
     // stops being active, including when a commit returns a write concern error.
     let result = txn_action(&session, operation, Value::new_null(ctx.clone())).catch(ctx);
     session.set("_inTransaction", false)?;
     result.throw(ctx)
+}
+
+fn finish_ended(session: &Object<'_>, operation: native::TransactionAction) -> Result<()> {
+    use native::TransactionAction::{Abort, Commit};
+
+    let state: Option<String> = session.get("_endedTransaction")?;
+    let outcome = match (state.as_deref(), operation) {
+        (Some("started" | "committed"), Commit) => Ok("committed"),
+        (Some("started"), Abort) => Ok("aborted"),
+        (Some("committed"), Abort) => Err("Cannot call abortTransaction after calling commitTransaction"),
+        (Some("aborted"), Commit) => Err("Cannot call commitTransaction after calling abortTransaction"),
+        (Some("aborted"), Abort) => Err("Cannot call abortTransaction twice"),
+        _ => Err("No transaction started"),
+    }
+    .map_err(|message| errors::raise(session.ctx(), "MongoTransactionError", (message,)))?;
+    session.set("_endedTransaction", outcome)?;
+    session.set("_inTransaction", false)
 }
 
 fn has_label(error: &Value<'_>, label: &str) -> Result<bool> {

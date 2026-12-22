@@ -6,7 +6,7 @@ use mongodb::{
     bson::{self, doc, Bson, Timestamp},
     options::{ReadConcern, SessionOptions, TransactionOptions, WriteConcern},
 };
-use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
+use rquickjs::{Coerced, Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
     client_for, drive, handles::Pending, opt_number, opt_object, parse_read_preference, runtime, with_session,
@@ -51,6 +51,14 @@ fn parse_transaction_options<'js>(
             bson::from_document::<ReadConcern>(doc)
                 .map_err(|e| Exception::throw_type(ctx, &format!("Invalid readConcern: {e}")))?,
         );
+    } else if let Some(level) = read_concern.as_string() {
+        let level = level.to_string()?;
+        if !level.is_empty() {
+            options.read_concern = Some(ReadConcern::custom(level));
+        }
+    } else if read_concern.get::<Coerced<bool>>()?.0 {
+        let value = read_concern.get::<Coerced<String>>()?.0;
+        return Err(Exception::throw_type(ctx, &format!("Cannot use 'in' operator to search for 'level' in {value}")));
     }
     let write_concern: Value = obj.get("writeConcern")?;
     if write_concern.is_object() {
@@ -87,13 +95,20 @@ pub(crate) fn session_start<'js>(
         state.sessions.insert(handle, session);
         handle
     });
-    Ok(StartedSession { handle: Pending::new(handle, session_end), id })
+    Ok(StartedSession {
+        handle: Pending::new(handle, |handle| {
+            session_end(handle);
+        }),
+        id,
+    })
 }
 
-pub(crate) fn session_end(handle: SessionId) {
+pub(crate) fn session_end(handle: SessionId) -> Option<&'static str> {
     let session = STATE.with(|state| state.borrow_mut().sessions.close(handle));
+    let transaction = session.as_ref().and_then(mongodb::ClientSession::mongosh_finished_transaction);
     let _guard = runtime().enter();
     drop(session);
+    transaction
 }
 
 pub(crate) fn session_transaction<'js>(

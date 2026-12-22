@@ -253,6 +253,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         ("MongoBatchReExecutionError", "MongoAPIError", Fields::Driver),
         ("MongoNotConnectedError", "MongoAPIError", Fields::Driver),
         ("MongoExpiredSessionError", "MongoAPIError", Fields::Driver),
+        ("MongoCompatibilityError", "MongoAPIError", Fields::Driver),
         ("MongoTransactionError", "MongoAPIError", Fields::Driver),
         ("MongoParseError", "MongoDriverError", Fields::Driver),
         ("MongoNetworkError", "MongoError", Fields::Driver),

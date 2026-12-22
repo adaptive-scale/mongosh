@@ -107,7 +107,8 @@ fn end_session(This(session): This<Object<'_>>) -> Result<()> {
     {
         ctx.catch();
     }
-    native::session_end(session.get("_handle")?);
+    let transaction = native::session_end(session.get("_handle")?);
+    session.prop("_endedTransaction", Property::from(transaction).writable().configurable())?;
     session.set("_ended", true)?;
     let mongo: Object = session.get("_mongo")?;
     let sessions: Object = mongo.get("_sessions")?;

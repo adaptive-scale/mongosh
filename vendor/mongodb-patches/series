@@ -3,3 +3,4 @@
 0002-raw-command-retries-and-cursor-close.patch src/action/run_command.rs src/cmap/conn/wire/message.rs src/coll.rs src/cursor/common.rs src/cursor/raw_batch.rs src/operation/run_command.rs
 0003-application-transport-options.patch src/client/options.rs src/client/options/parse.rs src/cmap/conn.rs src/cmap/conn/socket_timeout.rs src/cmap/establish.rs src/runtime/tls_rustls.rs
 0004-topology-recovery.patch src/client.rs src/client/executor.rs src/sdam/description/topology.rs src/sdam/description/topology/server_selection.rs src/sdam/description/topology/server_selection/test/in_window.rs src/sdam/monitor.rs src/sdam/topology.rs
+0005-ended-session-transaction-state.patch src/client/session.rs
