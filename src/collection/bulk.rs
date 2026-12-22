@@ -29,6 +29,10 @@ impl Kind {
         ["insert", "update", "delete"][self.index()]
     }
 
+    fn fields(self) -> &'static Fields {
+        [writes::INSERT_FIELDS, writes::UPDATE_FIELDS, writes::DELETE_FIELDS][self.index()]
+    }
+
     fn payload(self) -> &'static str {
         ["documents", "updates", "deletes"][self.index()]
     }
@@ -68,7 +72,7 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
     if ops.is_empty() {
         return Err(argument_error(collection.ctx(), EMPTY_BATCH_ERROR));
     }
-    let ordered = get::<Value>(&options, "ordered")?.as_bool() != Some(false);
+    let ordered = writes::ordered(&options)?;
     execute_batches(collection, ops, build_batches(ops, ordered)?, options, ordered)
 }
 
@@ -81,8 +85,8 @@ fn execute_batches<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let mut outcome = Outcome::new(ctx, ordered)?;
-    let shared = pick(ctx, options.clone(), &["bypassDocumentValidation", "comment", "let", "maxTimeMS"])?;
-    let concern: Value = call(collection, "_writeConcern", (options,))?;
+    let resolved = OperationOptions::resolve(&options)?;
+    let concern = crate::database::write_concern(&database(collection)?, &options)?;
     let inserts = ops
         .iter()
         .filter(|op| op.kind == Kind::Insert)
@@ -95,13 +99,14 @@ fn execute_batches<'js>(
             (
                 object!(ctx; batch.kind.command() => name(collection)?,
                 batch.kind.payload() => array(ctx, batch.ops.iter().map(|op| op.payload.clone()))?, "ordered" => ordered),
-                shared.clone(),
+                wire_fields(ctx, &options, batch.kind.fields())?,
             ),
         )?;
-        if !concern.is_undefined() {
-            command.set("writeConcern", concern.clone())?;
+        // Bulk writes forward this option only when it is true.
+        if command.get::<_, Value>("bypassDocumentValidation")?.as_bool() == Some(false) {
+            command.remove("bypassDocumentValidation")?;
         }
-        let reply: Object = match run_write(collection, command) {
+        let reply: Object = match run_write(collection, command, concern.clone(), resolved.execution) {
             Ok(reply) => reply,
             Err(Error::Exception) => {
                 let error = ctx.catch();
@@ -124,7 +129,7 @@ fn execute_batches<'js>(
         }
     }
 
-    outcome.finish(inserts, &concern)
+    outcome.finish(ctx, inserts, writes::acknowledged(concern.as_ref())?)
 }
 
 fn insert_many<'js>(
@@ -148,8 +153,7 @@ fn insert_many<'js>(
         None if legacy => array(ctx, [docs])?,
         None => return Err(argument_error(ctx, "Argument \"docs\" must be an array of documents")),
     };
-    reject_operation_session(&options)?;
-    writes::reject_write_explain(&options)?;
+    writes::reject_explain(&options)?;
     let mut ops = Vec::new();
     for index in 0..docs.len() {
         // Spreading an explicit undefined element yields an empty document.
@@ -201,19 +205,14 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
             let multi = key == "updateMany";
             let filter: Value = obj.get("filter")?;
             require_document(&filter, "Selector must be a valid JavaScript object")?;
-            let statement_options = writes::update_statement_options(ctx, spec.clone(), multi)?;
             let update: Value = obj.get(if replacement { "replacement" } else { "update" })?;
             require_document(&update, "Document must be a valid JavaScript object")?;
             check_bulk_update(&update, replacement)?;
-            let statement = object!(ctx; "q" => filter, "u" => update);
-            if multi {
-                statement.set("multi", true)?;
-            }
-            (Kind::Update, assign(ctx, (statement, statement_options))?.into_value())
+            (Kind::Update, writes::update_statement(filter, update, &spec, multi)?.into_value())
         }
         "deleteOne" | "deleteMany" => {
             let limit = i32::from(key == "deleteOne").into_js(ctx)?;
-            (Kind::Delete, writes::delete_statement(obj.get("filter")?, spec, limit)?.into_value())
+            (Kind::Delete, writes::delete_statement(obj.get("filter")?, &spec, limit)?.into_value())
         }
         _ => unreachable!("a supported operation was selected"),
     };
@@ -257,8 +256,7 @@ fn bulk_write<'js>(
     let Some(operations) = operations.as_array() else {
         return Err(argument_error(ctx, "Argument \"operations\" must be an array of documents"));
     };
-    reject_operation_session(&options)?;
-    writes::reject_write_explain(&options)?;
+    writes::reject_explain(&options)?;
     let ops = operations
         .iter::<Value>()
         .enumerate()

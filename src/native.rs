@@ -23,6 +23,7 @@ use crate::{
 mod change_stream;
 mod connection;
 mod cursors;
+mod deadline;
 mod handles;
 mod process;
 mod runtime;
@@ -30,6 +31,8 @@ mod sessions;
 
 pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
 pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
+pub(crate) use deadline::TimeoutError;
+use deadline::{run_until, Deadline};
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 use handles::{Completion, Registry};
 pub(crate) use process::*;
@@ -214,16 +217,20 @@ fn command_document<'js>(conv: &Conv<'js>, document: &Value<'js>) -> JsResult<bs
 
 fn prepare_driver_command<'js>(request: &Request<'js>) -> JsResult<(Conv<'js>, Database, bson::RawDocumentBuf)> {
     let ctx = request.document.ctx();
-    let conv = Conv::new(ctx)?;
+    let conv = Conv::new(ctx)?.with_decoding(request.execution.decoding);
     let database = client_for(ctx, request.client)?.database(&request.database);
     let command = command_document(&conv, &request.document)?;
     Ok((conv, database, command))
 }
 
 pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
-    let (conv, db, command) = prepare_driver_command(&request)?;
-    let Request { document, operation, session, selection, .. } = request;
+    let (conv, db, mut command) = prepare_driver_command(&request)?;
+    let Request { document, operation, session, selection, execution, .. } = request;
     let ctx = document.ctx();
+    let deadline = execution.timeout.map(Deadline::after);
+    if let Some(deadline) = deadline {
+        command = deadline.limit_command(&command).map_err(|error| throw_driver_error(ctx, &conv, error))?;
+    }
     let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
     let retryable = operation.retries_write(&command);
     let retryable_read = operation.retries_read(&command);
@@ -244,10 +251,12 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         action = action.selection_criteria(criteria);
     }
     let reply = match session {
-        Some(id) => with_session(ctx, id, |session| drive(ctx, &conv, async { action.session(session).await }))?,
-        None => drive(ctx, &conv, async { action.await })?,
+        Some(id) => with_session(ctx, id, |session| {
+            drive(ctx, &conv, run_until(deadline, async { action.session(session).await }))
+        })?,
+        None => drive(ctx, &conv, run_until(deadline, async { action.await }))?,
     };
-    crate::errors::driver::check_write_concern(ctx, &conv, &reply)?;
+    crate::errors::driver::check_write_concern(ctx, &reply)?;
     conv.document_to_js(&reply)
 }
 

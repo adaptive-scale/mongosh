@@ -5,12 +5,30 @@ use rquickjs::{
     Object, Result, Value,
 };
 
-use crate::js::{argument, assign, call, method, object, pick, truthy};
+use crate::{
+    command::{wire_fields, Accept, Fields, OperationOptions},
+    js::{argument, assign, call, method, nullish, object, truthy},
+};
 
 use super::{
-    atomic, check_update, get, invalid, name, omit_empty_hint, or_object, reject_operation_session,
-    replacement_document, require_document, required, run_write, run_write_explain, string_equals, CommandMode,
+    acknowledged, atomic, check_update, get, invalid, name, or_object, replacement_document, require_document,
+    required, run_write, run_write_explain, string_equals,
 };
+
+const FIELDS: &Fields = &[
+    ("maxTimeMS", Accept::Truthy),
+    ("let", Accept::Truthy),
+    ("comment", Accept::Defined),
+    ("collation", Accept::Object),
+    ("hint", Accept::Truthy),
+];
+
+/// What a find-and-modify does with the document it finds.
+enum Change<'js> {
+    Remove,
+    Replace(Value<'js>),
+    Update(Value<'js>),
+}
 
 fn normalize_return_document(options: &Object<'_>) -> Result<()> {
     if options.contains_key("returnDocument")? {
@@ -36,105 +54,71 @@ fn normalize_return_document(options: &Object<'_>) -> Result<()> {
 fn modify_command<'js>(
     collection: &Object<'js>,
     query: Value<'js>,
-    body: Object<'js>,
-    options: Value<'js>,
-    mode: CommandMode,
+    change: Change<'js>,
+    options: &Object<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     crate::convert::prepare_query(&query)?;
-    let fields: &[&str] = if mode == CommandMode::Explain {
-        &["sort", "upsert", "arrayFilters", "collation", "hint", "let"]
-    } else {
-        &[
-            "sort",
-            "upsert",
-            "arrayFilters",
-            "collation",
-            "hint",
-            "maxTimeMS",
-            "bypassDocumentValidation",
-            "let",
-            "comment",
-        ]
-    };
-    let wire_options = pick(ctx, options.clone(), fields)?;
-    omit_empty_hint(&wire_options)?;
-    if !crate::command::accepts_read_option("collation", &wire_options.get("collation")?) {
-        wire_options.remove("collation")?;
+    let remove = matches!(change, Change::Remove);
+    let after = !remove && string_equals(&options.get("returnDocument")?, "after")?;
+    let upsert = !remove && options.get::<_, Value>("upsert")?.as_bool() == Some(true);
+    let command = object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?,
+        "remove" => remove, "new" => after, "upsert" => upsert);
+    crate::js::set_defined(&command, "sort", crate::cursor::sort_document(options.get("sort")?, None)?)?;
+    let projection: Value = options.get("projection")?;
+    if truthy(&projection)? {
+        command.set("fields", projection)?;
     }
-    let command = assign(
-        ctx,
-        (object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?), body, wire_options),
-    )?;
-    // Explain historically appends the flags after fields and sort.
-    if mode == CommandMode::Execute {
-        set_modify_flags(&command)?;
-    }
-    let mut fields: Value = get(&options, "projection")?;
-    if fields.is_undefined() && mode == CommandMode::Execute {
-        fields = get(&options, "fields")?;
-    }
-    if !fields.is_undefined() {
-        command.set("fields", fields)?;
-    }
-    let sort: Value = command.get("sort")?;
-    if !sort.is_undefined() {
-        command.set("sort", crate::cursor::sort_document(sort, None)?)?;
-    }
-    if mode == CommandMode::Explain {
-        set_modify_flags(&command)?;
-    }
-    Ok(command)
-}
-
-fn set_modify_flags(command: &Object<'_>) -> Result<()> {
-    for key in ["remove", "upsert", "new"] {
-        if command.get::<_, Value>(key)?.is_undefined() {
-            command.set(key, false)?;
+    let command = assign(ctx, (command, wire_fields(ctx, options.as_value(), FIELDS)?))?;
+    let (document, fields): (_, &Fields) = match change {
+        Change::Remove => return Ok(command),
+        Change::Replace(document) => (document, &[("bypassDocumentValidation", Accept::True)]),
+        Change::Update(document) => {
+            (document, &[("bypassDocumentValidation", Accept::True), ("arrayFilters", Accept::Truthy)])
         }
-    }
-    Ok(())
+    };
+    command.set("update", document)?;
+    assign(ctx, (command, wire_fields(ctx, options.as_value(), fields)?))
 }
 
 fn modify<'js>(
-    This(collection): This<Object<'js>>,
+    collection: &Object<'js>,
     query: Value<'js>,
-    body: Value<'js>,
-    options: Value<'js>,
+    change: Change<'js>,
+    options: &Object<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    let command = modify_command(&collection, query, body.get()?, options.clone(), CommandMode::Execute)?;
-    let command: Object = call(&collection, "_withWriteConcern", (command, options.clone()))?;
-    let explicit: Value = get(&options, "writeConcern")?;
-    if truthy(&explicit)?
-        && !command.contains_key("writeConcern")?
-        && !call::<bool>(&super::database(&collection)?, "_inTransaction", ())?
-    {
+    let resolved = OperationOptions::resolve(options.as_value())?;
+    let explain: Value = options.get("explain")?;
+    if !nullish(&explain) {
+        let plan = run_write_explain(collection, explain, || modify_command(collection, query, change, options))?;
+        return Ok(plan.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
+    }
+    let command = modify_command(collection, query, change, options)?;
+    let database = super::database(collection)?;
+    let concern = crate::database::write_concern(&database, options.as_value())?;
+    let explicit: Value = options.get("writeConcern")?;
+    if concern.is_none() && truthy(&explicit)? && !call::<bool>(&database, "_inTransaction", ())? {
         // Keep malformed explicit concerns visible to server validation.
         command.set("writeConcern", explicit)?;
     }
-    let acknowledged = super::concern_acknowledged(&command.get("writeConcern")?)?;
-    let reply: Object = run_write(&collection, command)?;
+    let acknowledged = acknowledged(concern.as_ref())?;
+    let reply: Object = run_write(collection, command, concern, resolved.execution)?;
     crate::errors::check_write_errors(&reply)?;
-    if acknowledged {
-        reply.get("value")
-    } else {
-        Ok(Value::new_undefined(ctx.clone()))
+    if !acknowledged {
+        return Ok(Value::new_undefined(ctx.clone()));
     }
-}
-
-fn explain_modify<'js>(
-    This(collection): This<Object<'js>>,
-    query: Value<'js>,
-    body: Value<'js>,
-    options: Value<'js>,
-) -> Result<Value<'js>> {
-    let ctx = collection.ctx();
-    let explain = get(&options, "explain")?;
-    let plan = run_write_explain(&collection, explain, || {
-        modify_command(&collection, query, body.get()?, options, CommandMode::Explain)
-    })?;
-    Ok(plan.unwrap_or_else(|| Value::new_undefined(ctx.clone())))
+    let value: Value = reply.get("value")?;
+    let metadata = !options.contains_key("includeResultMetadata")? || truthy(&options.get("includeResultMetadata")?)?;
+    if metadata {
+        return Ok(value);
+    }
+    // mongosh takes the value field of the driver's result. Without metadata
+    // that result is the document itself.
+    if nullish(&value) {
+        return Err(crate::errors::nullish_property(&value, "value"));
+    }
+    get(&value, "value")
 }
 
 fn modify_method<'js>(
@@ -160,15 +144,18 @@ fn modify_method<'js>(
         return Err(crate::errors::nullish_property(&options, "explain"));
     }
     let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
-    let body = if let Some(update) = update {
-        normalize_return_document(&options)?;
-        object!(ctx; "update" => update, "new" => string_equals(&options.get("returnDocument")?, "after")?)
-    } else {
-        object!(ctx; "remove" => true)
+    let change = match update {
+        None => Change::Remove,
+        Some(update) => {
+            normalize_return_document(&options)?;
+            if replacement {
+                Change::Replace(update)
+            } else {
+                Change::Update(update)
+            }
+        }
     };
-    reject_operation_session(options.as_value())?;
-    let command = if crate::js::nullish(&options.get("explain")?) { "_findAndModify" } else { "_explainFindAndModify" };
-    call(&collection, command, (filter, body, options))
+    modify(&collection, filter, change, &options)
 }
 
 fn legacy_modify<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
@@ -181,6 +168,13 @@ fn legacy_modify<'js>(This(collection): This<Object<'js>>, options: Value<'js>) 
     let reduced = assign(ctx, (Object::new(ctx.clone())?, options.clone()))?;
     reduced.remove("query")?;
     reduced.remove("update")?;
+    let fields: Value = reduced.get("fields")?;
+    if !fields.is_undefined() {
+        if !reduced.get::<_, Value>("projection")?.is_undefined() {
+            return Err(invalid(ctx, "Cannot specify both .fields and .projection for findAndModify()"));
+        }
+        reduced.set("projection", fields)?;
+    }
     if truthy(&get(&options, "remove")?)? {
         return call(&collection, "findOneAndDelete", (query, reduced));
     }
@@ -193,8 +187,6 @@ fn legacy_modify<'js>(This(collection): This<Object<'js>>, options: Value<'js>) 
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "_findAndModify", 3, positional!(modify; 0, 1, 2))?;
-    method(proto, "_explainFindAndModify", 3, positional!(explain_modify; 0, 1, 2))?;
     method(
         proto,
         "findOneAndDelete",

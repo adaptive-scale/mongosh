@@ -84,14 +84,14 @@ fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
 }
 
-fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
     let mut tag = argument(&ctx, &args, 1);
     let mut hedge = argument(&ctx, &args, 2);
     let mut stale = Value::new_undefined(ctx.clone());
     let mode = if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
         let mode: Value = object.get("mode")?;
-        let mode = if truthy(&mode)? { mode } else { object.get("readPreference")? };
+        let mode = if crate::js::nullish(&mode) { object.get("readPreference")? } else { mode };
         tag = object.get("tagSet")?;
         if !truthy(&tag)? {
             tag = object.get("tags")?;

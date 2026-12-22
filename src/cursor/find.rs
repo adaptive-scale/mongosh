@@ -8,32 +8,39 @@ use rquickjs::{
 use super::{
     argument, assert_number, call, describe_cursor, format_sort, new_abstract, open_batch, set_defined, thrown, truthy,
 };
+use crate::command::{wire_fields, Accept, Execution, Fields, OperationOptions};
 use crate::engine::msh;
 use crate::js::{assign, instance_of, object};
 
-const FIND_OPTIONS: &[&str] = &[
-    "sort",
-    "projection",
-    "hint",
-    "skip",
-    "limit",
-    "batchSize",
-    "singleBatch",
-    "comment",
-    "maxTimeMS",
-    "readConcern",
-    "max",
-    "min",
-    "returnKey",
-    "showRecordId",
-    "tailable",
-    "awaitData",
-    "noCursorTimeout",
-    "allowPartialResults",
-    "collation",
-    "allowDiskUse",
-    "let",
-    "oplogReplay",
+const FIELDS: &Fields = &[
+    ("sort", Accept::Truthy),
+    ("projection", Accept::Truthy),
+    ("hint", Accept::Truthy),
+    ("skip", Accept::Number),
+    ("limit", Accept::Number),
+    ("batchSize", Accept::Number),
+    ("singleBatch", Accept::Boolean),
+    ("comment", Accept::Defined),
+    ("maxTimeMS", Accept::Number),
+    ("readConcern", Accept::Defined),
+    ("max", Accept::Truthy),
+    ("min", Accept::Truthy),
+    ("returnKey", Accept::Boolean),
+    ("showRecordId", Accept::Boolean),
+    ("tailable", Accept::Boolean),
+    ("awaitData", Accept::Boolean),
+    ("noCursorTimeout", Accept::Boolean),
+    ("allowPartialResults", Accept::Boolean),
+    ("collation", Accept::Object),
+    ("allowDiskUse", Accept::Boolean),
+    ("let", Accept::Truthy),
+];
+const COUNT_FIELDS: &Fields = &[
+    ("limit", Accept::Number),
+    ("skip", Accept::Number),
+    ("hint", Accept::Truthy),
+    ("maxTimeMS", Accept::Number),
+    ("collation", Accept::Object),
 ];
 
 fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -42,33 +49,20 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
     let filter = argument(&ctx, &args, 2);
     let filter = if filter.is_undefined() { Object::new(ctx.clone())?.into_value() } else { filter };
     crate::convert::prepare_query(&filter)?;
-    let opts = argument(&ctx, &args, 3);
-    let options = Object::new(ctx.clone())?;
-    let mut read_pref = Value::new_undefined(ctx.clone());
-    let mut await_ms = Value::new_undefined(ctx.clone());
-    if let Some(opts) = opts.as_object() {
-        for key in FIND_OPTIONS {
-            set_defined(&options, key, opts.get(*key)?)?;
-        }
-        let sort_spec: Value = options.get("sort")?;
-        if !sort_spec.is_undefined() {
-            options.set("sort", format_sort(ctx.clone(), Rest(vec![sort_spec]))?)?;
-        }
-        let read: Value = opts.get("readPreference")?;
-        if !read.is_undefined() {
-            let normalize: Function = msh(&ctx).get("normalizeReadPreference")?;
-            read_pref = normalize.call((read,))?;
-        }
-        await_ms = opts.get("maxAwaitTimeMS")?;
-        set_defined(&options, "explain", opts.get("explain")?)?;
-        set_defined(&options, "signal", opts.get("signal")?)?;
+    let input = argument(&ctx, &args, 3);
+    let resolved = OperationOptions::resolve(&input)?;
+    let options = assign(&ctx, (Object::new(ctx.clone())?, input))?;
+    let sort: Value = options.get("sort")?;
+    if !crate::js::nullish(&sort) {
+        options.set("sort", format_sort(ctx.clone(), Rest(vec![sort]))?)?;
     }
+    options.set("readConcern", resolved.read_concern)?;
     super::initial_max_time(&cursor, &options)?;
     cursor.set("_collection", collection)?;
     cursor.set("_filter", filter)?;
+    cursor.set("_maxAwaitTimeMS", options.get::<_, Value>("maxAwaitTimeMS")?)?;
     cursor.set("_options", options)?;
-    cursor.set("_readPref", read_pref)?;
-    cursor.set("_maxAwaitTimeMS", await_ms)?;
+    cursor.set("_readPref", resolved.read_preference.for_cursor(&ctx)?)?;
     Ok(cursor)
 }
 
@@ -86,41 +80,29 @@ fn query_filter(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     Ok(filter)
 }
 
-fn find_option<'js>(ctx: &Ctx<'js>, key: &str, value: Value<'js>) -> Result<Value<'js>> {
-    if !crate::command::accepts_read_option(key, &value) {
-        return Ok(Value::new_undefined(ctx.clone()));
+/// Expand a projection given as a list of field names.
+fn projection(value: Value<'_>) -> Result<Value<'_>> {
+    let Some(fields) = value.as_array() else { return Ok(value) };
+    let ctx = value.ctx();
+    let projection = Object::new(ctx.clone())?;
+    if fields.is_empty() {
+        projection.set("_id", 1)?;
     }
-    match key {
-        "projection" if value.is_array() => {
-            let fields: rquickjs::Array = value.get()?;
-            let projection = Object::new(ctx.clone())?;
-            if fields.is_empty() {
-                projection.set("_id", 1)?;
-            }
-            for name in fields.iter::<Value>() {
-                let name = rquickjs::Atom::from_value(ctx.clone(), &name?)?;
-                projection.prop(name, rquickjs::object::Property::from(1).writable().enumerable().configurable())?;
-            }
-            Ok(projection.into_value())
-        }
-        "singleBatch"
-        | "returnKey"
-        | "showRecordId"
-        | "tailable"
-        | "awaitData"
-        | "noCursorTimeout"
-        | "allowPartialResults"
-        | "allowDiskUse"
-            if !value.is_bool() =>
-        {
-            Ok(Value::new_undefined(ctx.clone()))
-        }
-        "hint" if !truthy(&value)? => Ok(Value::new_undefined(ctx.clone())),
-        "hint" if value.is_object() && !value.is_function() => {
-            Ok(assign(ctx, (Object::new(ctx.clone())?, value))?.into_value())
-        }
-        _ => Ok(value),
+    for name in fields.iter::<Value>() {
+        let name = rquickjs::Atom::from_value(ctx.clone(), &name?)?;
+        projection.prop(name, rquickjs::object::Property::from(1).writable().enumerable().configurable())?;
     }
+    Ok(projection.into_value())
+}
+
+/// Index hints are copied, so an array hint becomes a document.
+fn copy_hint(command: &Object<'_>) -> Result<()> {
+    let ctx = command.ctx();
+    let hint: Value = command.get("hint")?;
+    if hint.is_object() && !hint.is_function() {
+        command.set("hint", assign(ctx, (Object::new(ctx.clone())?, hint))?)?;
+    }
+    Ok(())
 }
 
 fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
@@ -129,39 +111,26 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let collection: Object = cursor.get("_collection")?;
     let command =
         object!(ctx; "find" => collection.get::<_, Value>("_name")?, "filter" => query_filter(This(cursor.clone()))?);
-    for key in FIND_OPTIONS {
-        let value = find_option(ctx, key, opts.get(*key)?)?;
-        if value.is_undefined() {
-            continue;
+    let command = assign(ctx, (command, wire_fields(ctx, opts.as_value(), FIELDS)?))?;
+    copy_hint(&command)?;
+    let fields: Value = command.get("projection")?;
+    if !fields.is_undefined() {
+        command.set("projection", projection(fields)?)?;
+    }
+    // A negative limit or batch size asks for a single batch of that size.
+    let limit = command.get::<_, Value>("limit")?.as_number().unwrap_or_default();
+    if limit == 0.0 {
+        command.remove("limit")?;
+    } else if limit < 0.0 {
+        command.set("limit", -limit)?;
+        command.set("singleBatch", true)?;
+    }
+    if let Some(size) = command.get::<_, Value>("batchSize")?.as_number().filter(|size| *size < 0.0) {
+        command.remove("batchSize")?;
+        if limit == 0.0 || -size < limit.abs() {
+            command.set("limit", -size)?;
         }
-        match *key {
-            "limit" => {
-                let limit = value.get::<Coerced<f64>>()?.0;
-                if limit < 0.0 {
-                    command.set("limit", -limit)?;
-                    command.set("singleBatch", true)?;
-                } else if value.as_number() != Some(0.0) {
-                    command.set("limit", value)?;
-                }
-            }
-            "batchSize" => {
-                let size = value.get::<Coerced<f64>>()?.0;
-                if size < 0.0 {
-                    let limit: Value = opts.get("limit")?;
-                    if limit.is_undefined()
-                        || limit.as_number() == Some(0.0)
-                        || size.abs() < limit.get::<Coerced<f64>>()?.0.abs()
-                    {
-                        command.set("limit", -size)?;
-                    }
-                    command.set("singleBatch", true)?;
-                } else {
-                    command.set("batchSize", value)?;
-                }
-            }
-            "oplogReplay" => {}
-            _ => command.set(*key, value)?,
-        }
+        command.set("singleBatch", true)?;
     }
     Ok(command)
 }
@@ -172,9 +141,9 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let database = collection.get("_database")?;
     let read_preference = cursor.get("_readPref")?;
     let opts: Object = cursor.get("_options")?;
-    let options = Object::new(ctx.clone())?;
+    let options = wire_fields(ctx, opts.as_value(), Execution::FIELDS)?;
     let size: Value = opts.get("batchSize")?;
-    if size.get::<Coerced<f64>>()?.0 > 0.0 {
+    if size.as_number().is_some_and(|size| size > 0.0) {
         options.set("batchSize", size)?;
     }
     let tailable: Value = opts.get("tailable")?;
@@ -191,13 +160,8 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     // Falsy, non-null explain values stay lazy. The driver presents the
     // resulting explain response as the cursor's only document.
     let explain: Value = opts.get("explain")?;
-    let explain = if crate::js::nullish(&explain) {
-        None
-    } else if explain.is_number() {
-        Some(Value::new_bool(ctx.clone(), true))
-    } else {
-        Some(explain)
-    };
+    let explain =
+        if crate::js::nullish(&explain) { None } else { Some(crate::collection::command_explain_verbosity(explain)?) };
     open_batch(&cursor, database, options, super::request::Source::Find { read_preference, explain })
 }
 
@@ -259,13 +223,14 @@ fn size(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let opts: Object = cursor.get("_options")?;
     let cmd =
         object!(ctx; "count" => collection.get::<_, Value>("_name")?, "query" => query_filter(This(cursor.clone()))?);
+    let cmd = assign(ctx, (cmd, wire_fields(ctx, opts.as_value(), COUNT_FIELDS)?))?;
+    copy_hint(&cmd)?;
     for key in ["limit", "skip"] {
-        if let Some(number) = opts.get::<_, Value>(key)?.as_number().filter(|n| *n != 0.0) {
-            cmd.set(key, if key == "limit" { number.abs() } else { number })?;
+        match cmd.get::<_, Value>(key)?.as_number() {
+            Some(0.0) => cmd.remove(key)?,
+            Some(number) if key == "limit" => cmd.set(key, number.abs())?,
+            _ => {}
         }
-    }
-    for key in ["hint", "maxTimeMS", "collation"] {
-        set_defined(&cmd, key, find_option(ctx, key, opts.get(key)?)?)?;
     }
     run_read(&cursor, cmd)?.get::<Object>()?.get("n")
 }
@@ -294,7 +259,17 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     run_read(&cursor, command)
 }
 
+fn reject_tailable(cursor: &Object<'_>, operation: &str) -> Result<()> {
+    call::<()>(cursor, "_assertNotStarted", ())?;
+    if truthy(&cursor.get::<_, Object>("_options")?.get("tailable")?)? {
+        let message = format!("Tailable cursor does not support {operation}");
+        return Err(thrown(cursor.ctx(), "MongoTailableCursorError", message));
+    }
+    Ok(())
+}
+
 fn integer_option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, operation: &str) -> Result<Object<'js>> {
+    reject_tailable(&cursor, operation)?;
     let value = argument(cursor.ctx(), &args, 0);
     assert_number(&value, operation)?;
     call(&cursor, "_set", (operation, value))
@@ -333,6 +308,7 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
 
 fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
+    reject_tailable(&cursor, "sorting")?;
     let spec = format_sort(ctx.clone(), Rest(vec![argument(ctx, &args, 0)]))?;
     call(&cursor, "_set", ("sort", spec))
 }

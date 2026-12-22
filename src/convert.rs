@@ -20,8 +20,8 @@ use rquickjs::{
 };
 
 use crate::{
-    bson_bindings::{binary, constructor, long, object_id_from_bytes, timestamp},
-    js::{stack::StackBudget, Intrinsics},
+    bson_bindings::{binary, buffer, constructor, long, object_id_from_bytes, timestamp},
+    js::{nullish, property, stack::StackBudget, truthy, Intrinsics},
 };
 
 mod encode;
@@ -34,6 +34,44 @@ pub(crate) use raw_decode::CursorReply;
 // Integers in this inclusive range convert exactly to JavaScript numbers.
 const EXACT_LONG_LIMIT: i64 = 1 << 53;
 
+/// How reply values become JavaScript values.
+#[derive(Clone, Copy)]
+pub(crate) struct Decoding {
+    /// Return result documents as BSON bytes.
+    raw: bool,
+    /// Return numbers and symbols as JavaScript primitives.
+    promote_values: bool,
+    /// Return 64-bit integers as numbers when that loses no precision.
+    promote_longs: bool,
+}
+
+impl Default for Decoding {
+    fn default() -> Self {
+        Self { raw: false, promote_values: true, promote_longs: false }
+    }
+}
+
+impl Decoding {
+    pub(crate) const PROMOTED_LONGS: Self = Self { raw: false, promote_values: true, promote_longs: true };
+
+    pub(crate) fn from_options(options: &Value<'_>) -> JsResult<Self> {
+        let flag = |name, default| -> JsResult<bool> {
+            let value: Value = property(options, name)?;
+            if nullish(&value) {
+                Ok(default)
+            } else {
+                truthy(&value)
+            }
+        };
+        let defaults = Self::default();
+        Ok(Self {
+            raw: flag("raw", defaults.raw)?,
+            promote_values: flag("promoteValues", defaults.promote_values)?,
+            promote_longs: flag("promoteLongs", defaults.promote_longs)?,
+        })
+    }
+}
+
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
 pub struct Conv<'js> {
@@ -45,6 +83,7 @@ pub struct Conv<'js> {
     map_entries: Function<'js>,
     bson_classes: Object<'js>,
     bson_version: Symbol<'js>,
+    decoding: Decoding,
 }
 
 impl<'js> Conv<'js> {
@@ -60,7 +99,12 @@ impl<'js> Conv<'js> {
             map_entries: intrinsics.map_entries()?,
             bson_classes: internals.get("bsonClasses")?,
             bson_version: internals.get("bsonVersionSymbol")?,
+            decoding: Decoding::default(),
         })
+    }
+
+    pub(crate) fn with_decoding(self, decoding: Decoding) -> Self {
+        Self { decoding, ..self }
     }
 
     /// Keep field order and repeated keys after UTF-16 names normalize to UTF-8.
@@ -97,16 +141,12 @@ impl<'js> Conv<'js> {
     // ----------------------------------------------------------------
 
     pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
-        self.document_to_js_with_longs(doc, false)
-    }
-
-    pub(crate) fn document_to_js_with_longs(&self, doc: &Document, promote_longs: bool) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
-        self.decode_document(doc, promote_longs)
+        self.decode_document(doc)
     }
 
-    fn decode_document(&self, doc: &Document, promote_longs: bool) -> JsResult<Value<'js>> {
+    fn decode_document(&self, doc: &Document) -> JsResult<Value<'js>> {
         StackBudget::check(&self.ctx)?;
         let obj = Object::new(self.ctx.clone())?;
         let mut reference = DbRefFields::default();
@@ -114,7 +154,7 @@ impl<'js> Conv<'js> {
             if key.starts_with('$') {
                 reference.observe(key, value.element_type());
             }
-            let value = self.decode_value(value, promote_longs)?;
+            let value = self.decode_value(value)?;
             // Define an own field without invoking a setter on the prototype.
             obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
         }
@@ -138,31 +178,40 @@ impl<'js> Conv<'js> {
     pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
-        self.decode_value(value, false)
+        self.decode_value(value)
     }
 
-    fn decode_value(&self, value: &Bson, promote_longs: bool) -> JsResult<Value<'js>> {
+    fn promotes_long(&self, value: i64) -> bool {
+        self.decoding.promote_values && self.decoding.promote_longs && is_exact(value)
+    }
+
+    fn decode_value(&self, value: &Bson) -> JsResult<Value<'js>> {
         let ctx = &self.ctx;
         Ok(match value {
             // new_float keeps negative zero, which new_number would fold to 0.
+            Bson::Double(v) if !self.decoding.promote_values => constructor(ctx, "Double")?.construct((*v,))?,
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
             Bson::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
-            Bson::Document(doc) => self.decode_document(doc, promote_longs)?,
+            Bson::Document(doc) if self.decoding.raw => {
+                let bytes =
+                    RawDocumentBuf::try_from(doc).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+                buffer::from_bytes(ctx, bytes.as_bytes())?.into_value()
+            }
+            Bson::Document(doc) => self.decode_document(doc)?,
             Bson::Array(items) => {
                 StackBudget::check(ctx)?;
                 let arr = Array::new(ctx.clone())?;
                 for (i, item) in items.iter().enumerate() {
-                    arr.set(i, self.decode_value(item, promote_longs)?)?;
+                    arr.set(i, self.decode_value(item)?)?;
                 }
                 arr.into_value()
             }
             Bson::Boolean(b) => Value::new_bool(ctx.clone(), *b),
             Bson::Null => Value::new_null(ctx.clone()),
             Bson::Undefined => Value::new_undefined(ctx.clone()),
+            Bson::Int32(v) if !self.decoding.promote_values => constructor(ctx, "Int32")?.construct((*v,))?,
             Bson::Int32(v) => Value::new_int(ctx.clone(), *v),
-            Bson::Int64(v) if promote_longs && (-EXACT_LONG_LIMIT..=EXACT_LONG_LIMIT).contains(v) => {
-                Value::new_float(ctx.clone(), *v as f64)
-            }
+            Bson::Int64(v) if self.promotes_long(*v) => Value::new_float(ctx.clone(), *v as f64),
             Bson::Int64(v) => long::from_bson(ctx, *v)?,
             Bson::ObjectId(oid) => object_id_from_bytes(ctx, &oid.bytes())?,
             Bson::DateTime(dt) => self.date_ctor.construct((dt.timestamp_millis() as f64,))?,
@@ -199,10 +248,12 @@ impl<'js> Conv<'js> {
             }
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
-                let scope = self.decode_document(&cws.scope, promote_longs)?;
+                let scope = self.decode_document(&cws.scope)?;
                 constructor(ctx, "Code")?.construct((cws.code.as_str(), scope))?
             }
-            // promoteValues: deprecated symbols come back as plain strings.
+            Bson::Symbol(s) if !self.decoding.promote_values => {
+                constructor(ctx, "BSONSymbol")?.construct((s.as_str(),))?
+            }
             Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
             Bson::DbPointer(_) => {
                 // The driver type keeps its fields private; go through its
@@ -215,6 +266,10 @@ impl<'js> Conv<'js> {
             }
         })
     }
+}
+
+fn is_exact(long: i64) -> bool {
+    (-EXACT_LONG_LIMIT..=EXACT_LONG_LIMIT).contains(&long)
 }
 
 /// Measure the document or array produced by BSON serialization.

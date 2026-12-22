@@ -2,7 +2,29 @@ use super::*;
 
 mod modify;
 
-pub(super) fn reject_write_explain(options: &Value<'_>) -> Result<()> {
+pub(super) const INSERT_FIELDS: &Fields = &[
+    ("bypassDocumentValidation", Accept::Boolean),
+    ("comment", Accept::Defined),
+    ("collation", Accept::Object),
+    ("maxTimeMS", Accept::Number),
+];
+pub(super) const UPDATE_FIELDS: &Fields = &[
+    ("bypassDocumentValidation", Accept::Boolean),
+    ("let", Accept::Truthy),
+    ("comment", Accept::Defined),
+    ("maxTimeMS", Accept::Number),
+];
+pub(super) const DELETE_FIELDS: &Fields =
+    &[("let", Accept::Truthy), ("comment", Accept::Defined), ("maxTimeMS", Accept::Number)];
+const UPDATE_STATEMENT_FIELDS: &Fields = &[
+    ("upsert", Accept::Boolean),
+    ("hint", Accept::Truthy),
+    ("arrayFilters", Accept::Truthy),
+    ("collation", Accept::Truthy),
+];
+const DELETE_STATEMENT_FIELDS: &Fields = &[("collation", Accept::Truthy), ("hint", Accept::Truthy)];
+
+pub(super) fn reject_explain(options: &Value<'_>) -> Result<()> {
     if !crate::js::nullish(&get(options, "explain")?) {
         return Err(argument_error(options.ctx(), "Option \"explain\" is not supported on this command"));
     }
@@ -22,39 +44,14 @@ fn run_write_explain<'js, T: rquickjs::FromJs<'js>>(
     Ok(show_plan.then_some(plan))
 }
 
-pub(super) fn write_concern<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
-    let ctx = collection.ctx();
-    if call(&database(&collection)?, "_inTransaction", ())? {
-        return Ok(Value::new_undefined(ctx.clone()));
-    }
-    let explicit: Value = get(&options, "writeConcern")?;
-    let concern = if explicit.is_undefined() { mongo(&collection)?.get("_writeConcern")? } else { explicit };
-    let Some(concern) = concern.as_object().filter(|_| !concern.is_function()) else {
-        return Ok(Value::new_undefined(ctx.clone()));
-    };
-    let out = crate::command::WriteConcern::Collection.normalize(concern)?;
-    Ok(if out.is_empty() { Value::new_undefined(ctx.clone()) } else { out.into_value() })
+pub(super) fn acknowledged(concern: Option<&Object<'_>>) -> Result<bool> {
+    let Some(concern) = concern else { return Ok(true) };
+    Ok(concern.get::<_, Value>("w")?.as_number() != Some(0.0))
 }
 
-fn with_concern<'js>(
-    This(collection): This<Object<'js>>,
-    command: Value<'js>,
-    options: Value<'js>,
-) -> Result<Object<'js>> {
-    let command: Object = command.get()?;
-    let concern: Value = call(&collection, "_writeConcern", (options,))?;
-    if !concern.is_undefined() {
-        command.set("writeConcern", concern)?;
-    }
-    Ok(command)
-}
-
-pub(super) fn concern_acknowledged(concern: &Value<'_>) -> Result<bool> {
-    Ok(get::<Value>(concern, "w")?.as_number() != Some(0.0))
-}
-
-fn acknowledged<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<bool> {
-    concern_acknowledged(&call(&collection, "_writeConcern", (options,))?)
+/// Writes are ordered unless the option says otherwise.
+pub(super) fn ordered(options: &Value<'_>) -> Result<bool> {
+    Ok(get::<Value>(options, "ordered")?.as_bool() != Some(false))
 }
 
 fn atomic(update: &Value<'_>) -> Result<bool> {
@@ -101,123 +98,78 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
 fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
-    reject_write_explain(&options)?;
+    let resolved = OperationOptions::resolve(&options)?;
+    reject_explain(&options)?;
     let doc = copy_with_id(doc)?;
-    reject_operation_session(&options)?;
-    let command = assign(
-        ctx,
-        (
-            object!(ctx; "insert" => name(&collection)?, "documents" => array(ctx, [doc.clone()])?, "ordered" => true),
-            pick(ctx, options.clone(), &["bypassDocumentValidation", "comment"])?,
-        ),
-    )?;
-    crate::errors::check_write_errors(&run_write(
-        &collection,
-        call(&collection, "_withWriteConcern", (command, options.clone()))?,
-    )?)?;
-    construct(
-        ctx,
-        "InsertOneResult",
-        (call::<bool>(&collection, "_acknowledged", (options,))?, get::<Value>(&doc, "_id")?),
-    )
+    let documents = array(ctx, [doc.clone()])?;
+    let command =
+        object!(ctx; "insert" => name(&collection)?, "documents" => documents, "ordered" => ordered(&options)?);
+    let command = assign(ctx, (command, wire_fields(ctx, &options, INSERT_FIELDS)?))?;
+    let concern = crate::database::write_concern(&database(&collection)?, &options)?;
+    let acknowledged = acknowledged(concern.as_ref())?;
+    crate::errors::check_write_errors(&run_write(&collection, command, concern, resolved.execution)?)?;
+    construct(ctx, "InsertOneResult", (acknowledged, get::<Value>(&doc, "_id")?))
 }
 
-pub(super) fn update_statement_options<'js>(ctx: &Ctx<'js>, options: Value<'js>, multi: bool) -> Result<Object<'js>> {
-    let fields: &[&str] = if multi {
-        &["upsert", "arrayFilters", "collation", "hint"]
-    } else {
-        &["upsert", "arrayFilters", "collation", "hint", "sort"]
-    };
-    let options = pick(ctx, options, fields)?;
-    if !options.get::<_, Value>("upsert")?.is_bool() {
-        options.remove("upsert")?;
-    }
-    if options.contains_key("sort")? {
-        let sort = crate::cursor::sort_document(options.get("sort")?, None)?;
-        if sort.is_undefined() {
-            options.remove("sort")?;
-        } else {
-            options.set("sort", sort)?;
-        }
-    }
-    omit_empty_hint(&options)?;
-    Ok(options)
-}
-
-fn omit_empty_hint(options: &Object<'_>) -> Result<()> {
-    if !truthy(&options.get("hint")?)? {
-        options.remove("hint")?;
-    }
-    Ok(())
-}
-
+/// The options of one update statement. Only single updates can be sorted.
 pub(super) fn update_statement<'js>(
-    This(collection): This<Object<'js>>,
     filter: Value<'js>,
     update: Value<'js>,
-    options: Value<'js>,
-    multi: Value<'js>,
+    options: &Value<'js>,
+    multi: bool,
 ) -> Result<Object<'js>> {
-    let ctx = collection.ctx();
-    let multi = truthy(&multi)?;
-    let command =
-        assign(ctx, (object!(ctx; "q" => filter, "u" => update), update_statement_options(ctx, options, multi)?))?;
+    let ctx = options.ctx();
+    let statement = object!(ctx; "q" => filter, "u" => update);
     if multi {
-        command.set("multi", true)?;
+        statement.set("multi", true)?;
     }
-    Ok(command)
+    let statement = assign(ctx, (statement, wire_fields(ctx, options, UPDATE_STATEMENT_FIELDS)?))?;
+    if !multi {
+        let sort = crate::cursor::sort_document(get(options, "sort")?, None)?;
+        crate::js::set_defined(&statement, "sort", sort)?;
+    }
+    Ok(statement)
 }
 
 pub(super) fn update_command<'js>(
     collection: &Object<'js>,
     filter: Value<'js>,
     update: Value<'js>,
-    options: Value<'js>,
-    multi: Value<'js>,
-    mode: CommandMode,
+    options: &Value<'js>,
+    multi: bool,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let ordered = match mode {
-        CommandMode::Execute => true,
-        CommandMode::Explain => get::<Value>(&options, "ordered")?.as_bool() != Some(false),
-    };
-    let statement: Object = call(collection, "_updateStatement", (filter, update, options.clone(), multi))?;
-    let command_options = pick(ctx, options, &["bypassDocumentValidation", "let", "comment", "maxTimeMS"])?;
-    if !command_options.get::<_, Value>("maxTimeMS")?.is_number() {
-        command_options.remove("maxTimeMS")?;
+    // Unlike other writes, an update sends an invalid ordered option.
+    let mut ordered: Value = get(options, "ordered")?;
+    if crate::js::nullish(&ordered) {
+        ordered = Value::new_bool(ctx.clone(), true);
     }
-    assign(
-        ctx,
-        (
-            object!(ctx; "update" => name(collection)?, "updates" => array(ctx, [statement])?, "ordered" => ordered),
-            command_options,
-        ),
-    )
+    let updates = array(ctx, [update_statement(filter, update, options, multi)?])?;
+    let command = object!(ctx; "update" => name(collection)?, "updates" => updates, "ordered" => ordered);
+    assign(ctx, (command, wire_fields(ctx, options, UPDATE_FIELDS)?))
 }
 
 fn update<'js>(
-    This(collection): This<Object<'js>>,
+    collection: &Object<'js>,
     filter: Value<'js>,
     update: Value<'js>,
     options: Value<'js>,
-    multi: Value<'js>,
+    multi: bool,
+    execution: Execution,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     crate::convert::prepare_query(&filter)?;
     let explain: Value = get(&options, "explain")?;
-    let mode = if crate::js::nullish(&explain) { CommandMode::Execute } else { CommandMode::Explain };
-    let command = update_command(&collection, filter, update, options.clone(), multi, mode)?;
-    if mode == CommandMode::Explain {
-        if let Some(plan) = run_write_explain(&collection, explain, || Ok(command))? {
-            return Ok(plan);
-        }
-        let undefined = Value::new_undefined(ctx.clone());
-        return Ok(
-            object!(ctx; "acknowledged" => false, "insertedId" => undefined.clone(), "matchedCount" => undefined.clone(),
-            "modifiedCount" => undefined.clone(), "upsertedCount" => undefined),
-        );
+    let command = update_command(collection, filter, update, &options, multi)?;
+    if !crate::js::nullish(&explain) {
+        return match run_write_explain(collection, explain, || Ok(command))? {
+            Some(plan) => Ok(plan),
+            None => construct(ctx, "UpdateResult", (false,)),
+        };
     }
-    let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
+    let concern = crate::database::write_concern(&database(collection)?, &options)?;
+    let acknowledged = acknowledged(concern.as_ref())?;
+    let reply: Object = run_write(collection, command, concern, execution)?;
     crate::errors::check_write_errors(&reply)?;
     let upserted: Value = reply.get("upserted")?;
     let count = upserted.as_array().map_or(0, Array::len);
@@ -225,16 +177,11 @@ fn update<'js>(
         Some(upserted) => upserted.get::<Object>(0)?.get("_id")?,
         None => Value::new_null(ctx.clone()),
     };
-    let acknowledged = call::<bool>(&collection, "_acknowledged", (options,))?;
-    let matched = if acknowledged {
-        (to_number(reply.get("n")?)? - count as f64).into_js(ctx)?
+    let (matched, modified) = if acknowledged {
+        let matched = to_number(reply.get("n")?)? - count as f64;
+        (matched.into_js(ctx)?, to_number(reply.get("nModified")?)?.into_js(ctx)?)
     } else {
-        Value::new_undefined(ctx.clone())
-    };
-    let modified = if acknowledged {
-        to_number(reply.get("nModified")?)?.into_js(ctx)?
-    } else {
-        Value::new_undefined(ctx.clone())
+        (Value::new_undefined(ctx.clone()), Value::new_undefined(ctx.clone()))
     };
     construct(ctx, "UpdateResult", (acknowledged, matched, modified, count, id))
 }
@@ -258,10 +205,10 @@ fn update_method<'js>(
     update: Value<'js>,
     options: Value<'js>,
     method: &str,
-) -> Result<Value<'js>> {
+) -> Result<Object<'js>> {
     let replacement = method == "replaceOne";
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
-    reject_operation_session(&options)?;
+    let resolved = OperationOptions::resolve(&options)?;
     require_document(&filter, "Selector must be a valid JavaScript object")?;
     let update = if replacement {
         replacement_document(update, method)?
@@ -273,9 +220,9 @@ fn update_method<'js>(
     };
     check_update(&update, replacement)?;
     if replacement {
-        reject_write_explain(&options)?;
+        reject_explain(&options)?;
     }
-    call(&collection, "_update", (filter, update, options, method == "updateMany"))
+    self::update(&collection, filter, update, options, method == "updateMany", resolved.execution)
 }
 
 fn legacy_update<'js>(
@@ -296,92 +243,79 @@ fn legacy_update<'js>(
     call(&collection, method, (filter, update, options))
 }
 
-pub(super) fn delete_statement<'js>(filter: Value<'js>, options: Value<'js>, limit: Value<'js>) -> Result<Object<'js>> {
-    let ctx = filter.ctx().clone();
+pub(super) fn delete_statement<'js>(
+    filter: Value<'js>,
+    options: &Value<'js>,
+    limit: Value<'js>,
+) -> Result<Object<'js>> {
+    let ctx = options.ctx();
     let statement = Object::new(ctx.clone())?;
     if !crate::js::nullish(&filter) {
         statement.set("q", filter)?;
     }
     statement.set("limit", limit)?;
-    let options = pick(&ctx, options, &["collation", "hint"])?;
-    omit_empty_hint(&options)?;
-    assign(&ctx, (statement, options))
+    assign(ctx, (statement, wire_fields(ctx, options, DELETE_STATEMENT_FIELDS)?))
 }
 
 pub(super) fn delete_command<'js>(
     collection: &Object<'js>,
     filter: Value<'js>,
-    options: Value<'js>,
-    limit: Value<'js>,
-    mode: CommandMode,
+    options: &Value<'js>,
+    single: bool,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    if mode == CommandMode::Execute {
-        crate::convert::prepare_query(&filter)?;
+    // The driver also reads the limit of a deleteMany() from its options.
+    let mut limit = Value::new_int(ctx.clone(), i32::from(single));
+    if !single {
+        let requested: Value = get(options, "limit")?;
+        if requested.is_number() {
+            limit = requested;
+        }
     }
-    let statement = delete_statement(filter, options.clone(), limit)?;
-    let name = name(collection)?;
-    let deletes = array(ctx, [statement])?;
-    let ordered = match mode {
-        CommandMode::Execute => true,
-        CommandMode::Explain => get::<Value>(&options, "ordered")?.as_bool() != Some(false),
-    };
-    assign(
-        ctx,
-        (
-            object!(ctx; "delete" => name, "deletes" => deletes, "ordered" => ordered),
-            pick(ctx, options, &["let", "comment", "maxTimeMS"])?,
-        ),
-    )
+    let deletes = array(ctx, [delete_statement(filter, options, limit)?])?;
+    let command = object!(ctx; "delete" => name(collection)?, "deletes" => deletes, "ordered" => ordered(options)?);
+    assign(ctx, (command, wire_fields(ctx, options, DELETE_FIELDS)?))
 }
 
 fn delete<'js>(
-    This(collection): This<Object<'js>>,
+    collection: &Object<'js>,
     filter: Value<'js>,
     options: Value<'js>,
-    limit: Value<'js>,
+    single: bool,
+    execution: Execution,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let command = delete_command(&collection, filter, options.clone(), limit, CommandMode::Execute)?;
-    let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
+    crate::convert::prepare_query(&filter)?;
+    let command = delete_command(collection, filter, &options, single)?;
+    let concern = crate::database::write_concern(&database(collection)?, &options)?;
+    let acknowledged = acknowledged(concern.as_ref())?;
+    let reply: Object = run_write(collection, command, concern, execution)?;
     crate::errors::check_write_errors(&reply)?;
-    let acknowledged = call::<bool>(&collection, "_acknowledged", (options,))?;
     let deleted =
         if acknowledged { to_number(reply.get("n")?)?.into_js(ctx)? } else { Value::new_undefined(ctx.clone()) };
     construct(ctx, "DeleteResult", (acknowledged, deleted))
-}
-
-fn explain_delete<'js>(
-    This(collection): This<Object<'js>>,
-    filter: Value<'js>,
-    options: Value<'js>,
-    limit: Value<'js>,
-) -> Result<Object<'js>> {
-    let ctx = collection.ctx();
-    let explain = get(&options, "explain")?;
-    if let Some(plan) = run_write_explain(&collection, explain, || {
-        delete_command(&collection, filter, options, limit, CommandMode::Explain)
-    })? {
-        Ok(plan)
-    } else {
-        Ok(object!(ctx; "acknowledged" => false, "deletedCount" => Value::new_undefined(ctx.clone())))
-    }
 }
 
 fn delete_method<'js>(
     collection: Object<'js>,
     filter: Value<'js>,
     options: Value<'js>,
-    limit: i32,
-) -> Result<Value<'js>> {
-    let method = if limit == 0 { "deleteMany" } else { "deleteOne" };
+    single: bool,
+) -> Result<Object<'js>> {
+    let method = if single { "deleteOne" } else { "deleteMany" };
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
     if options.is_null() {
         return Err(crate::errors::nullish_property(&options, "explain"));
     }
-    reject_operation_session(&options)?;
-    let command = if crate::js::nullish(&get(&options, "explain")?) { "_delete" } else { "_explainDelete" };
-    call(&collection, command, (filter, options, limit))
+    let resolved = OperationOptions::resolve(&options)?;
+    let explain: Value = get(&options, "explain")?;
+    if crate::js::nullish(&explain) {
+        return delete(&collection, filter, options, single, resolved.execution);
+    }
+    match run_write_explain(&collection, explain, || delete_command(&collection, filter, &options, single))? {
+        Some(plan) => Ok(plan),
+        None => construct(collection.ctx(), "DeleteResult", (false,)),
+    }
 }
 
 pub(super) fn remove_options<'js>(options: Value<'js>) -> Result<Value<'js>> {
@@ -436,12 +370,7 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         5,
     )?;
     result_class(ctx, "DeleteResult", &["acknowledged", "deletedCount"], &[0, 1], 2)?;
-    method(proto, "_writeConcern", 1, positional!(write_concern; 0))?;
-    method(proto, "_withWriteConcern", 2, positional!(with_concern; 0, 1))?;
-    method(proto, "_acknowledged", 1, positional!(acknowledged; 0))?;
     method(proto, "insertOne", 2, positional!(insert_one; 0, 1))?;
-    method(proto, "_updateStatement", 4, positional!(update_statement; 0, 1, 2, 3))?;
-    method(proto, "_update", 4, positional!(update; 0, 1, 2, 3))?;
     for method_name in ["updateOne", "updateMany", "replaceOne"] {
         method(
             proto,
@@ -451,19 +380,17 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         )?;
     }
     method(proto, "update", 3, positional!(legacy_update; 0, 1, 2))?;
-    method(proto, "_delete", 3, positional!(delete; 0, 1, 2))?;
-    method(proto, "_explainDelete", 3, positional!(explain_delete; 0, 1, 2))?;
     method(
         proto,
         "deleteOne",
         2,
-        positional!(|This(collection), filter, options| delete_method(collection, filter, options, 1); 0, 1),
+        positional!(|This(collection), filter, options| delete_method(collection, filter, options, true); 0, 1),
     )?;
     method(
         proto,
         "deleteMany",
         2,
-        positional!(|This(collection), filter, options| delete_method(collection, filter, options, 0); 0, 1),
+        positional!(|This(collection), filter, options| delete_method(collection, filter, options, false); 0, 1),
     )?;
     method(proto, "remove", 2, positional!(remove; 0, 1))?;
     modify::register(proto)

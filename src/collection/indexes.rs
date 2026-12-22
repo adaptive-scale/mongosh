@@ -17,7 +17,7 @@ const INDEX_OPTIONS: &[&str] = &[
     "storageEngine",
     "textIndexVersion",
     "unique",
-    "v",
+    "version",
     "weights",
     "wildcardProjection",
     "2dsphereIndexVersion",
@@ -47,6 +47,28 @@ fn validate_options(options: &Value<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Keep the caller's option order, which the server repeats in its errors.
+fn index_specification<'js>(key: Value<'js>, options: &Value<'js>) -> Result<Object<'js>> {
+    let ctx = key.ctx();
+    let specification = Object::new(ctx.clone())?;
+    for option in assign(ctx, (Object::new(ctx.clone())?, options.clone()))?.props::<String, Value>() {
+        let (name, value) = option?;
+        if INDEX_OPTIONS.contains(&name.as_str()) {
+            specification.set(if name == "version" { "v" } else { &name }, value)?;
+        }
+    }
+    if crate::js::nullish(&specification.get("name")?) {
+        specification.set("name", index_name(key.clone())?)?;
+    }
+    if !key.is_object() || key.is_array() {
+        // Index specifications use a document even when the caller supplied a scalar or array.
+        specification.set("key", assign(ctx, (Object::new(ctx.clone())?, key.clone()))?)?;
+    } else {
+        specification.set("key", key.clone())?;
+    }
+    Ok(specification)
+}
+
 fn create_indexes<'js>(
     This(collection): This<Object<'js>>,
     keys: Value<'js>,
@@ -59,29 +81,18 @@ fn create_indexes<'js>(
     let Some(keys) = keys.as_array() else {
         return Err(invalid(ctx, "The \"keyPatterns\" argument must be an array."));
     };
-    let index_options = pick(ctx, options.clone(), INDEX_OPTIONS)?;
     let indexes = Array::new(ctx.clone())?;
     for (index, key) in keys.iter::<Value>().enumerate() {
-        let key = key?;
-        let spec = assign(ctx, (object!(ctx; "key" => key.clone()), index_options.clone()))?;
-        if spec.get::<_, Value>("name")?.is_undefined() {
-            spec.set("name", index_name(key)?)?;
-        }
-        let key: Value = spec.get("key")?;
-        let key = if !key.is_object() || key.is_array() {
-            // Index specifications use a document even when the caller supplied a scalar or array.
-            assign(ctx, (Object::new(ctx.clone())?, key))?.into_value()
-        } else {
-            key
-        };
-        let ordered = object!(ctx; "name" => spec.get::<_, Value>("name")?, "key" => key);
-        indexes.set(index, assign(ctx, (ordered, without(&spec, &["name", "key"])?))?)?;
+        indexes.set(index, index_specification(key?, &options)?)?;
     }
     let command = object!(ctx; "createIndexes" => name(&collection)?, "indexes" => indexes.clone());
     if !quorum.is_undefined() {
         command.set("commitQuorum", quorum)?;
     }
-    run::<Value>(&collection, call(&collection, "_withWriteConcern", (command, options))?, false)?;
+    if let Some(concern) = crate::database::write_concern(&database(&collection)?, &options)? {
+        command.set("writeConcern", concern)?;
+    }
+    run::<Value>(&collection, command, false)?;
     project(&indexes, "name")
 }
 

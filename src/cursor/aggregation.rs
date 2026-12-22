@@ -8,7 +8,21 @@ use rquickjs::{
 
 use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, thrown, truthy};
 use crate::engine::msh;
-use crate::js::object;
+use crate::{
+    command::{wire_fields, Accept, Execution, Fields, OperationOptions},
+    js::{assign, object},
+};
+
+const FIELDS: &Fields = &[
+    ("bypassDocumentValidation", Accept::True),
+    ("allowDiskUse", Accept::Boolean),
+    ("hint", Accept::Truthy),
+    ("let", Accept::Truthy),
+    ("comment", Accept::Defined),
+    ("readConcern", Accept::Defined),
+    ("collation", Accept::Object),
+    ("maxTimeMS", Accept::Number),
+];
 
 fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
@@ -20,6 +34,7 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     }
     crate::convert::prepare_query(&pipeline.clone().into_value())?;
     let options = argument(&ctx, &args, 4);
+    let resolved = OperationOptions::resolve(&options)?;
     cursor.set("_database", argument(&ctx, &args, 1))?;
     cursor.set("_collectionName", argument(&ctx, &args, 2))?;
     cursor.set("_pipeline", call::<Value>(pipeline.as_object(), "slice", ())?)?;
@@ -28,7 +43,9 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
         crate::native::write_text("Warning: the background option is not supported by the aggregate method and will be ignored, use runCommand to use { background: true } with Atlas Data Federation\n", false);
     }
     super::initial_max_time(&cursor, &options)?;
+    options.set("readConcern", resolved.read_concern)?;
     cursor.set("_options", options)?;
+    cursor.set("_readPref", resolved.read_preference.for_cursor(&ctx)?)?;
     Ok(cursor)
 }
 
@@ -70,29 +87,11 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         batch.set("batchSize", size)?;
     }
     let cmd = object!(ctx; "aggregate" => name, "pipeline" => cursor.get::<_, Value>("_pipeline")?, "cursor" => batch);
-    for key in [
-        "allowDiskUse",
-        "maxTimeMS",
-        "bypassDocumentValidation",
-        "readConcern",
-        "collation",
-        "hint",
-        "comment",
-        "let",
-        "writeConcern",
-    ] {
-        let value: Value = opts.get(key)?;
-        match key {
-            "allowDiskUse" if !value.is_bool() => continue,
-            "bypassDocumentValidation" if value.as_bool() != Some(true) => continue,
-            _ => {}
-        }
-        if crate::command::accepts_read_option(key, &value) && (key != "hint" || truthy(&value)?) {
-            set_defined(&cmd, key, value)?;
-        }
-    }
+    let cmd = assign(ctx, (cmd, wire_fields(ctx, opts.as_value(), FIELDS)?))?;
     if call(&cursor, "_hasWriteStage", ())? {
-        crate::database::apply_default_write_concern(&cursor.get("_database")?, &cmd)?;
+        if let Some(concern) = crate::database::write_concern(&cursor.get("_database")?, opts.as_value())? {
+            cmd.set("writeConcern", concern)?;
+        }
     }
     Ok(cmd)
 }
@@ -101,18 +100,9 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = cursor.ctx();
     let database: Object = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;
-    let options = Object::new(ctx.clone())?;
+    let options = wire_fields(ctx, opts.as_value(), Execution::FIELDS)?;
     let write_stage = call(&cursor, "_hasWriteStage", ())?;
-    let read_preference = if write_stage {
-        None
-    } else {
-        let pref: Value = opts.get("readPreference")?;
-        if truthy(&pref)? {
-            Some(msh(ctx).get::<_, Function>("normalizeReadPreference")?.call((pref,))?)
-        } else {
-            None
-        }
-    };
+    let read_preference = if write_stage { None } else { Some(cursor.get("_readPref")?) };
     let size: Value = opts.get("batchSize")?;
     if size.as_number().is_some_and(|size| size > 0.0) {
         options.set("batchSize", size)?;

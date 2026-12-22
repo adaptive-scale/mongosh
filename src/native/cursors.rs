@@ -16,11 +16,12 @@ use super::{
     change_stream::{self, ResumePoint},
     drive, drop_driver_resource,
     handles::{Completion, Pending, Registry},
-    prepare_driver_command, runtime, selection_criteria, with_session, ClientId, CursorId, SessionId, STATE,
+    prepare_driver_command, run_until, runtime, selection_criteria, with_session, ClientId, CursorId, Deadline,
+    SessionId, STATE,
 };
 use crate::{
     command::{Operation, Request},
-    convert::{Conv, CursorReply},
+    convert::{Conv, CursorReply, Decoding},
 };
 
 enum DriverCursor {
@@ -106,6 +107,25 @@ pub(super) struct CursorEntry {
     session: Option<SessionId>,
     reply_kind: CursorReply,
     stream: Option<ChangeStream>,
+    decoding: Decoding,
+    timeout: Option<CursorTimeout>,
+}
+
+/// A tailable cursor waits for new documents indefinitely, so its timeout
+/// covers each fetch. Any other cursor has to finish within one timeout.
+#[derive(Clone, Copy)]
+enum CursorTimeout {
+    Fetch(Deadline),
+    Lifetime(Deadline),
+}
+
+impl CursorTimeout {
+    fn next_fetch(self) -> Deadline {
+        match self {
+            Self::Fetch(deadline) => deadline.renewed(),
+            Self::Lifetime(deadline) => deadline,
+        }
+    }
 }
 
 impl CursorEntry {
@@ -211,11 +231,15 @@ pub(crate) struct CursorOptions<'js> {
 /// Open a cursor-producing command and read its first batch. Follow-up
 /// getMores reuse the driver cursor that owns these options.
 pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js>) -> JsResult<OpenedCursor<'js>> {
-    let (conv, db, command) = prepare_driver_command(&request)?;
-    let Request { client, document, operation, session, selection, .. } = request;
+    let (conv, db, mut command) = prepare_driver_command(&request)?;
+    let Request { client, document, operation, session, selection, execution, .. } = request;
     let ctx = document.ctx();
+    let deadline = execution.timeout.map(Deadline::after);
     let criteria = selection_criteria(ctx, &conv, selection)?;
     let CursorOptions { cursor_type, batch_size, max_time, comment, signal } = options;
+    if let Some(deadline) = deadline.filter(|_| !matches!(cursor_type, Some(CursorType::Tailable))) {
+        command = deadline.limit_command(&command).map_err(|error| super::throw_driver_error(ctx, &conv, error))?;
+    }
     let comment = comment.as_ref().map(|value| conv.to_bson_value(value)).transpose()?;
     let signal = signal.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     let active = CursorOperation::begin(client).ok_or_else(|| closed_connection(ctx))?;
@@ -231,7 +255,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         comment,
     };
     let (driver, first) = with_optional_session(ctx, session, |session| {
-        drive_with_signal(ctx, &conv, &signal, &active, source.open(&source.command, session))
+        drive_with_signal(ctx, &conv, &signal, &active, run_until(deadline, source.open(&source.command, session)))
     })?;
 
     let reply_kind = match operation {
@@ -246,7 +270,8 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         }
         ChangeStream { source, position }
     });
-    let entry = CursorEntry { driver, session, reply_kind, stream };
+    let timeout = deadline.map(if cursor_type.is_some() { CursorTimeout::Fetch } else { CursorTimeout::Lifetime });
+    let entry = CursorEntry { driver, session, reply_kind, stream, decoding: execution.decoding, timeout };
     // Keep driver resources in the Tokio context if the first batch reports a
     // failure or cannot be decoded and the cursor must be dropped here.
     let decoded = first.as_ref().map(|batch| {
@@ -255,7 +280,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         if !matches!(operation, Operation::ClientBulkWrite) && matches!(reply.get("writeConcernError"), Ok(Some(_))) {
             let reply =
                 reply.try_into().map_err(|error| super::throw_driver_error(ctx, &conv, MongoError::from(error)))?;
-            crate::errors::driver::check_write_concern(ctx, &conv, &reply)?;
+            crate::errors::driver::check_write_concern(ctx, &reply)?;
         }
         conv.decode_cursor_reply(reply, reply_kind)
     });
@@ -290,8 +315,10 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
     else {
         return Ok(None);
     };
+    let conv = conv.with_decoding(entry.decoding);
+    let deadline = entry.timeout.map(CursorTimeout::next_fetch);
     let result = with_optional_session(ctx, entry.session, |session| {
-        drive_with_signal(ctx, &conv, &signal, &active, entry.next_batch(session))
+        drive_with_signal(ctx, &conv, &signal, &active, run_until(deadline, entry.next_batch(session)))
     });
     let reply = result.and_then(|batch| {
         batch.as_ref().map(|batch| conv.decode_cursor_reply(batch.as_raw_document(), entry.reply_kind)).transpose()

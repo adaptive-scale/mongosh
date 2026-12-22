@@ -1,5 +1,8 @@
 //! Routing and execution policy shared by shell commands and cursors.
 
+mod options;
+pub(crate) use options::{wire_fields, Accept, Execution, Fields, OperationOptions, ReadPreference};
+
 use mongodb::bson::{RawBsonRef, RawDocument};
 use rquickjs::{Coerced, Exception, Object, Result, Value};
 
@@ -86,6 +89,7 @@ pub(crate) struct Options<'js> {
     pub operation: Operation,
     pub session: Session,
     pub read_preference: Option<Value<'js>>,
+    pub execution: Execution,
 }
 
 impl<'js> Options<'js> {
@@ -106,6 +110,7 @@ impl<'js> Options<'js> {
             },
             session: Session { id, in_transaction },
             read_preference: Some(preference),
+            execution: Execution::default(),
         })
     }
 }
@@ -125,6 +130,7 @@ pub(crate) struct Request<'js> {
     pub operation: Operation,
     pub session: Option<SessionId>,
     pub selection: Selection<'js>,
+    pub execution: Execution,
 }
 
 pub(crate) fn connection_read_preference<'js>(mongo: &Object<'js>) -> Result<Value<'js>> {
@@ -144,7 +150,7 @@ pub(crate) fn prepare<'js>(
     options: Options<'js>,
 ) -> Result<Request<'js>> {
     let ctx = mongo.ctx();
-    let Options { operation, session, read_preference } = options;
+    let Options { operation, session, read_preference, execution } = options;
     let selection = match read_preference {
         Some(pref) if truthy(&pref)? => Selection::Explicit(pref),
         _ if matches!(operation, Operation::CollectionWrite) && session.in_transaction
@@ -196,7 +202,8 @@ pub(crate) fn prepare<'js>(
         .as_string()
         .ok_or_else(|| Exception::throw_type(ctx, "database name must be a string"))?
         .to_string()?;
-    Ok(Request { client: mongo.get("_clientId")?, database, document, operation, session: session.id, selection })
+    let client = mongo.get("_clientId")?;
+    Ok(Request { client, database, document, operation, session: session.id, selection, execution })
 }
 
 pub(crate) fn run<'js>(
@@ -222,14 +229,6 @@ pub(crate) fn run_named<'js, T: rquickjs::FromJs<'js>>(
 
 pub(crate) fn execute(request: Request<'_>) -> Result<Value<'_>> {
     crate::inspect::mark_server(native::run_command(request)?, true)
-}
-
-pub(crate) fn accepts_read_option(key: &str, value: &Value<'_>) -> bool {
-    match key {
-        "maxTimeMS" | "limit" | "skip" => value.is_number(),
-        "collation" => value.is_object() && !value.is_function(),
-        _ => true,
-    }
 }
 
 #[derive(Clone, Copy)]

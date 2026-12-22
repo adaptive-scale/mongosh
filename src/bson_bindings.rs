@@ -11,7 +11,7 @@ use crate::js::{argument, call, method, nullish, typeof_name};
 
 mod aliases;
 pub(crate) mod binary;
-mod buffer;
+pub(crate) mod buffer;
 mod kind;
 pub(crate) mod long;
 pub(crate) mod scalars;

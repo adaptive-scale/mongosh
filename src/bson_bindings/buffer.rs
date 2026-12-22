@@ -16,7 +16,7 @@ pub(super) fn register(bson: &Object<'_>) -> Result<()> {
     bson.set("Buffer", buffer)
 }
 
-pub(super) fn from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<TypedArray<'js, u8>> {
+pub(crate) fn from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<TypedArray<'js, u8>> {
     let bytes = TypedArray::new_copy(ctx.clone(), bytes)?;
     bytes.as_object().set_prototype(Some(&constructor(ctx, "Buffer")?.get("prototype")?))?;
     Ok(bytes)

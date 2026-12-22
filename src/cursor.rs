@@ -55,9 +55,10 @@ pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) 
     Ok((pipeline, Object::new(ctx.clone())?))
 }
 
-pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) -> Result<Value<'js>> {
-    if truthy(&explain)? {
-        return call(&cursor, "explain", (explain,));
+pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, options: &Object<'js>) -> Result<Value<'js>> {
+    // Any explain option counts here, even an undefined one.
+    if options.contains_key("explain")? {
+        return call(&cursor, "explain", (options.get::<_, Value>("explain")?,));
     }
     if call::<bool>(&cursor, "_hasWriteStage", ())? {
         call::<Value>(&cursor, "hasNext", ())?;

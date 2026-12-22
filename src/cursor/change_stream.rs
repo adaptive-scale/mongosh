@@ -7,19 +7,20 @@ use rquickjs::{
 };
 
 use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass, thrown};
+use crate::command::{wire_fields, Accept, Fields};
 use crate::engine::msh;
 use crate::js::{assign, object};
 
-const AGGREGATE_OPTIONS: &[&str] = &[
-    "allowDiskUse",
-    "bypassDocumentValidation",
-    "collation",
-    "comment",
-    "hint",
-    "let",
-    "maxTimeMS",
-    "readConcern",
-    "writeConcern",
+const AGGREGATE_OPTIONS: &Fields = &[
+    ("allowDiskUse", Accept::Defined),
+    ("bypassDocumentValidation", Accept::Defined),
+    ("collation", Accept::Object),
+    ("comment", Accept::Defined),
+    ("hint", Accept::Defined),
+    ("let", Accept::Defined),
+    ("maxTimeMS", Accept::Number),
+    ("readConcern", Accept::Defined),
+    ("writeConcern", Accept::Defined),
 ];
 const DRIVER_OPTIONS: &[&str] = &[
     "batchSize",
@@ -118,7 +119,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let stage = Object::new(ctx.clone())?;
     for key in opts.keys::<String>() {
         let key = key?;
-        if !AGGREGATE_OPTIONS.contains(&key.as_str()) && !DRIVER_OPTIONS.contains(&key.as_str()) {
+        if !AGGREGATE_OPTIONS.iter().any(|(name, _)| *name == key) && !DRIVER_OPTIONS.contains(&key.as_str()) {
             let value: Value = opts.get(key.as_str())?;
             stage.prop(key, Property::from(value).writable().enumerable().configurable())?;
         }
@@ -136,12 +137,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         batch.set("batchSize", size.clone())?;
     }
     let command = object!(ctx; "aggregate" => name, "pipeline" => pipeline, "cursor" => batch);
-    for &key in AGGREGATE_OPTIONS {
-        let value: Value = opts.get(key)?;
-        if crate::command::accepts_read_option(key, &value) {
-            set_defined(&command, key, value)?;
-        }
-    }
+    let command = assign(ctx, (command, wire_fields(ctx, opts.as_value(), AGGREGATE_OPTIONS)?))?;
     let database: Object = cursor.get("_database")?;
     let options = Object::new(ctx.clone())?;
     set_defined(&options, "batchSize", size)?;

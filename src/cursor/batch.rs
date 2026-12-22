@@ -11,7 +11,7 @@ use super::{
     truthy, Lifecycle,
 };
 use crate::js::object;
-use crate::{bson_bindings, engine::msh, native};
+use crate::{bson_bindings, command::Execution, engine::msh, native};
 
 pub(super) fn new<'js>(
     owner: &Object<'js>,
@@ -175,8 +175,9 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
         if let Some(reply) = request.explain_batch()? {
             return Ok((None, reply));
         }
-        let request = request.prepare(&mongo, batch.get("dbName")?)?;
-        let opened = native::cursor_open(request, driver_options(&batch.get("options")?)?)?;
+        let options: Object = batch.get("options")?;
+        let request = request.prepare(&mongo, batch.get("dbName")?, Execution::for_cursor(options.as_value())?)?;
+        let opened = native::cursor_open(request, driver_options(&options)?)?;
         Ok((Some(opened.handle), opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone()))))
     })();
     let opening = matches!(Lifecycle::get(&batch)?, Lifecycle::Opening);

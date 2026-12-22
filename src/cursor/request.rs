@@ -9,7 +9,7 @@ use rquickjs::{
 };
 
 use crate::{
-    command::{self, Operation},
+    command::{self, Execution, Operation},
     js::{call, nullish},
     native,
 };
@@ -75,7 +75,12 @@ impl<'js> CursorCommand<'js> {
         Ok(Some(object!(ctx; "cursor" => object!(ctx; "id" => 0, "firstBatch" => docs)).into_value()))
     }
 
-    pub(super) fn prepare(self, mongo: &Object<'js>, name: Value<'js>) -> Result<command::Request<'js>> {
+    pub(super) fn prepare(
+        self,
+        mongo: &Object<'js>,
+        name: Value<'js>,
+        execution: Execution,
+    ) -> Result<command::Request<'js>> {
         let session = command::Session {
             id: self.session_id,
             in_transaction: matches!(self.source, Source::Find { .. } | Source::Aggregate { .. })
@@ -92,7 +97,7 @@ impl<'js> CursorCommand<'js> {
             Source::Command(document) => (Operation::CommandCursor, document, None),
             Source::ChangeStream(document) => (Operation::ChangeStream, document, None),
         };
-        command::prepare(mongo, name, document, command::Options { operation, session, read_preference })
+        command::prepare(mongo, name, document, command::Options { operation, session, read_preference, execution })
     }
 }
 

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::{array, construct, get, hide, object, plan::Batch, throw, to_number, truthy, writes, Kind};
+use super::{array, construct, get, hide, object, plan::Batch, throw, to_number, truthy, Kind};
 use rquickjs::{Array, Ctx, Object, Result, Value};
 
 struct Counts<'js> {
@@ -159,12 +159,16 @@ impl<'js> Outcome<'js> {
         Ok(())
     }
 
-    pub(super) fn finish(self, inserts: Vec<(usize, Value<'js>)>, concern: &Value<'js>) -> Result<Object<'js>> {
-        let ctx = concern.ctx();
+    pub(super) fn finish(
+        self,
+        ctx: &Ctx<'js>,
+        inserts: Vec<(usize, Value<'js>)>,
+        acknowledged: bool,
+    ) -> Result<Object<'js>> {
         self.record_inserted_ids(inserts)?;
         let counts = self.counts.to_object()?;
         if self.concern_error.is_none() && self.write_errors.is_empty() {
-            return construct(ctx, "BulkWriteResult", (writes::concern_acknowledged(concern)?, counts));
+            return construct(ctx, "BulkWriteResult", (acknowledged, counts));
         }
         let error = match &self.concern_error {
             Some(error) => error.clone(),

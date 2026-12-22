@@ -168,14 +168,30 @@ fn with_write_concern<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     Ok(cmd)
 }
 
+/// The write concern for an operation. The driver skips one without settings
+/// and falls back to the connection's.
+pub(crate) fn write_concern<'js>(db: &Object<'js>, options: &Value<'js>) -> Result<Option<Object<'js>>> {
+    if command_session(db)?.in_transaction {
+        return Ok(None);
+    }
+    for concern in [crate::js::property(options, "writeConcern")?, mongo(db)?.get::<_, Value>("_writeConcern")?] {
+        if let Some(concern) = concern.as_object().filter(|_| !concern.is_function()) {
+            let wire = crate::command::WriteConcern::Collection.normalize(concern)?;
+            if !wire.is_empty() {
+                return Ok(Some(wire));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Schema helpers inherit the connection's write concern. User and role
 /// commands, and commands the user spells out, only carry an explicit one.
 pub(crate) fn apply_default_write_concern<'js>(db: &Object<'js>, command: &Object<'js>) -> Result<()> {
-    if !command.get::<_, Value>("writeConcern")?.is_undefined() || command_session(db)?.in_transaction {
-        return Ok(());
-    }
-    if let Some(concern) = mongo(db)?.get::<_, Option<Object>>("_writeConcern")? {
-        command.set("writeConcern", crate::command::WriteConcern::Collection.normalize(&concern)?)?;
+    if command.get::<_, Value>("writeConcern")?.is_undefined() {
+        if let Some(concern) = write_concern(db, &Value::new_undefined(db.ctx().clone()))? {
+            command.set("writeConcern", concern)?;
+        }
     }
     Ok(())
 }
@@ -286,27 +302,19 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
     if admin {
         return execute(&db, command, crate::command::Options::default(), CommandTarget::Admin);
     }
-    let source = argument(ctx, &args, 1);
-    let mut options = crate::command::Options::default();
-    if let Some(source) = source.as_object() {
-        let pref: Value = source.get("readPreference")?;
-        if truthy(&pref)? {
-            let normalize: Function = msh(ctx).get("normalizeReadPreference")?;
-            options.read_preference = Some(normalize.call((pref,))?);
-        }
-    }
+    let read_preference = crate::command::ReadPreference::from_options(&argument(ctx, &args, 1))?.for_command(ctx)?;
+    let options = crate::command::Options { read_preference, ..Default::default() };
     execute(&db, command, options, CommandTarget::Database)
 }
 
 fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
-    let explain: Value = options.get("explain")?;
     let rest = without(&options, &["explain"])?;
     let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
     let cursor: Object =
         ctor.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, Value::new_null(ctx.clone()), pipeline, rest))?;
-    crate::cursor::finish_aggregation(cursor, explain)
+    crate::cursor::finish_aggregation(cursor, &options)
 }
 
 fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -320,13 +328,48 @@ fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     Ok(object!(ctx; "ok" => reply.get::<_, Value>("ok")?, "dropped" => db.get::<_, Value>("_name")?))
 }
 
+/// Options of createCollection() that configure the driver, not the collection.
+const CREATE_DRIVER_OPTIONS: &[&str] = &[
+    "w",
+    "wtimeout",
+    "timeoutMS",
+    "j",
+    "fsync",
+    "pkFactory",
+    "raw",
+    "readPreference",
+    "session",
+    "readConcern",
+    "writeConcern",
+    "fieldsAsRaw",
+    "useBigInt64",
+    "promoteLongs",
+    "promoteValues",
+    "promoteBuffers",
+    "bsonRegExp",
+    "serializeFunctions",
+    "ignoreUndefined",
+    "enableUtf8Validation",
+];
+
 fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
     crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
-    let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
-    let command = assign(ctx, (object!(ctx; "create" => name), opts))?;
-    apply_default_write_concern(&db, &command)?;
+    let options = argument(ctx, &args, 1);
+    let command = assign(ctx, (object!(ctx; "create" => name), options.clone()))?;
+    for key in command.keys::<rquickjs::Atom>().collect::<Result<Vec<_>>>()? {
+        let value: Value = command.get(key.clone())?;
+        if crate::js::nullish(&value)
+            || value.is_function()
+            || CREATE_DRIVER_OPTIONS.contains(&key.to_string()?.as_str())
+        {
+            command.remove(key)?;
+        }
+    }
+    if let Some(concern) = write_concern(&db, &options)? {
+        command.set("writeConcern", concern)?;
+    }
     run_raw::<Value>(&db, command, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => 1))
 }

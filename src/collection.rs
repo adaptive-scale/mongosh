@@ -3,11 +3,11 @@
 use rquickjs::{
     function::{IntoArgs, Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
+    Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
 use crate::{
-    command::{Operation, Options as CommandOptions},
+    command::{wire_fields, Accept, Execution, Fields, Operation, OperationOptions, Options as CommandOptions},
     engine::msh,
     errors::{invalid, raise as throw},
     help,
@@ -57,20 +57,6 @@ fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
 
 fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize) -> Result<()> {
     crate::errors::require_arguments(ctx, args, "Collection", method, count)
-}
-
-fn reject_operation_session(options: &Value<'_>) -> Result<()> {
-    let Some(options) = options.as_object() else { return Ok(()) };
-    // Shell sessions are attached through session.getDatabase(). The reference
-    // spreads options, so only own enumerable session properties are considered.
-    let session = Atom::from_str(options.ctx().clone(), "session")?;
-    for key in options.keys::<Atom>() {
-        let key = key?;
-        if key == session && !crate::js::nullish(&options.get(key)?) {
-            return Err(Exception::throw_type(options.ctx(), "o?.inTransaction is not a function"));
-        }
-    }
-    Ok(())
 }
 
 fn text<'js>(value: Value<'js>) -> Result<String> {
@@ -134,11 +120,45 @@ fn run<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>, read
     )
 }
 
-fn run_write<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>) -> Result<T> {
+/// Run a read with the options given for that one operation.
+fn run_read<'js, T: FromJs<'js>>(
+    collection: &Object<'js>,
+    command: Object<'js>,
+    options: OperationOptions<'js>,
+) -> Result<T> {
+    if let Some(concern) = options.read_concern {
+        command.set("readConcern", concern)?;
+    }
     crate::database::execute(
         &database(collection)?,
         command.into_value(),
-        CommandOptions { operation: Operation::CollectionWrite, ..CommandOptions::default() },
+        CommandOptions {
+            operation: Operation::Read,
+            read_preference: options.read_preference.for_command(collection.ctx())?,
+            execution: options.execution,
+            ..CommandOptions::default()
+        },
+        crate::database::CommandTarget::Database,
+    )
+}
+
+fn run_write<'js, T: FromJs<'js>>(
+    collection: &Object<'js>,
+    command: Object<'js>,
+    concern: Option<Object<'js>>,
+    execution: Execution,
+) -> Result<T> {
+    if let Some(concern) = concern {
+        if execution.timeout.is_some() {
+            // The operation's own timeout replaces the one for replication.
+            concern.remove("wtimeout")?;
+        }
+        command.set("writeConcern", concern)?;
+    }
+    crate::database::execute(
+        &database(collection)?,
+        command.into_value(),
+        CommandOptions { operation: Operation::CollectionWrite, execution, ..CommandOptions::default() },
         crate::database::CommandTarget::Database,
     )
 }
@@ -199,7 +219,8 @@ fn explain_verbosity_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
     explain_verbosity(value.ctx().clone(), value)
 }
 
-fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Value<'js>> {
+/// Resolve an explain option as the driver does. An object can name its verbosity.
+pub(crate) fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Value<'js>> {
     let ctx = explain.ctx().clone();
     if explain.is_string() || explain.is_bool() {
         return explain_verbosity(ctx, explain);

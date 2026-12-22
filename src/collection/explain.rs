@@ -87,8 +87,8 @@ fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Val
     )?;
     required(ctx, "remove", std::slice::from_ref(&query), 1)?;
     let options = writes::remove_options(options)?;
-    let limit = i32::from(truthy(&get(&options, "justOne")?)?).into_js(ctx)?;
-    let command = writes::delete_command(&owner(&explain)?, query, options, limit, CommandMode::Explain)?;
+    let single = truthy(&get(&options, "justOne")?)?;
+    let command = writes::delete_command(&owner(&explain)?, query, &options, single)?;
     call(&explain, "_explain", (command,))
 }
 
@@ -110,8 +110,8 @@ fn update<'js>(
     writes::check_update(&update, false)?;
     let options = or_object(ctx, options)?;
     let collection = owner(&explain)?;
-    let multi = truthy(&get(&options, "multi")?)?.into_js(ctx)?;
-    let command = writes::update_command(&collection, filter, update, options, multi, CommandMode::Explain)?;
+    let multi = truthy(&get(&options, "multi")?)?;
+    let command = writes::update_command(&collection, filter, update, &options, multi)?;
     call(&explain, "_explain", (command,))
 }
 

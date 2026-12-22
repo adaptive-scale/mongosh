@@ -159,7 +159,7 @@ fn execute_batch<'js>(
         mongo,
         rquickjs::String::from_str(ctx.clone(), "admin")?.into_value(),
         command.clone().into_value(),
-        command::Options { operation: Operation::ClientBulkWrite, session, read_preference: None },
+        command::Options { operation: Operation::ClientBulkWrite, session, ..Default::default() },
     )?;
     if !acknowledged {
         native::run_command(request).map_err(|error| command_error(result, error))?;

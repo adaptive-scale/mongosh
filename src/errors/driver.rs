@@ -9,7 +9,10 @@ use mongodb::{
 use rquickjs::{function::This, object::Property, Constructor, Ctx, Object, Result};
 
 use super::{add_error_label, construct};
-use crate::convert::Conv;
+use crate::{
+    convert::{Conv, Decoding},
+    native::TimeoutError,
+};
 
 pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
     let kind = error.kind.as_ref();
@@ -40,7 +43,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
                 construct(ctx, "MongoRuntimeError", (kind.to_string(),))?
             }
         }
-        ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, conv, error, concern)?,
+        ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, error, concern)?,
         ErrorKind::Authentication { .. } => {
             if let Some(command_error) = error
                 .source()
@@ -73,13 +76,30 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             };
             construct(ctx, "MongoTransactionError", (message,))?
         }
-        _ => construct(ctx, "MongoRuntimeError", (kind.to_string(),))?,
+        _ => match error.get_custom::<TimeoutError>() {
+            Some(timeout) => timeout_error(ctx, conv, timeout)?,
+            None => construct(ctx, "MongoRuntimeError", (kind.to_string(),))?,
+        },
     };
     for label in error.labels() {
         let label = rquickjs::String::from_str(ctx.clone(), label)?.into_value();
         add_error_label(This(translated.clone()), label)?;
     }
     Ok(translated)
+}
+
+fn timeout_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, timeout: &TimeoutError) -> Result<Object<'js>> {
+    const CLASS: &str = "MongoOperationTimeoutError";
+    match timeout {
+        TimeoutError::Client(timeout) => {
+            construct(ctx, CLASS, (format!("Timed out during socket read ({}ms)", timeout.as_millis()),))
+        }
+        TimeoutError::Server(cause) => {
+            let error = construct(ctx, CLASS, ("Server reported a timeout error",))?;
+            error.prop("cause", Property::from(translate(ctx, conv, cause)?).writable().configurable())?;
+            Ok(error)
+        }
+    }
 }
 
 fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js>> {
@@ -124,12 +144,7 @@ fn server_response(error: &MongoError) -> Option<Document> {
     error.server_response().and_then(|raw| Document::try_from(raw.as_ref()).ok())
 }
 
-fn write_concern<'js>(
-    ctx: &Ctx<'js>,
-    conv: &Conv<'js>,
-    error: &MongoError,
-    concern: &WriteConcernError,
-) -> Result<Object<'js>> {
+fn write_concern<'js>(ctx: &Ctx<'js>, error: &MongoError, concern: &WriteConcernError) -> Result<Object<'js>> {
     let result = server_response(error).unwrap_or_else(|| {
         let mut detail = doc! { "code": concern.code, "codeName": &concern.code_name, "errmsg": &concern.message };
         if let Some(info) = &concern.details {
@@ -137,25 +152,26 @@ fn write_concern<'js>(
         }
         doc! { "ok": 1, "writeConcernError": detail }
     });
-    write_concern_reply(ctx, conv, &result)
+    write_concern_reply(ctx, &result)
 }
 
 /// Report a reply whose write was applied but did not reach its write concern.
-pub(crate) fn check_write_concern<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &Document) -> Result<()> {
+pub(crate) fn check_write_concern(ctx: &Ctx<'_>, reply: &Document) -> Result<()> {
     if !reply.contains_key("writeConcernError") {
         return Ok(());
     }
-    Err(ctx.throw(write_concern_reply(ctx, conv, reply)?.into_value()))
+    Err(ctx.throw(write_concern_reply(ctx, reply)?.into_value()))
 }
 
-fn write_concern_reply<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &Document) -> Result<Object<'js>> {
+fn write_concern_reply<'js>(ctx: &Ctx<'js>, reply: &Document) -> Result<Object<'js>> {
+    let conv = Conv::new(ctx)?.with_decoding(Decoding::PROMOTED_LONGS);
     let mut response = reply.clone();
     if let Ok(detail) = reply.get_document("writeConcernError") {
         response.extend(detail.clone());
     }
     let message = response.get_str("errmsg").ok();
-    let error = construct(ctx, "MongoWriteConcernError", (message, conv.document_to_js_with_longs(&response, true)?))?;
-    error.set("result", conv.document_to_js_with_longs(reply, true)?)?;
+    let error = construct(ctx, "MongoWriteConcernError", (message, conv.document_to_js(&response)?))?;
+    error.set("result", conv.document_to_js(reply)?)?;
     Ok(error)
 }
 

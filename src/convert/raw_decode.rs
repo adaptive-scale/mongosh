@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use mongodb::bson::{raw, RawBsonRef, RawDocument};
 use rquickjs::{object::Property, Array, Exception, Object, Result as JsResult, Value};
 
-use super::{Conv, DbRefFields, EXACT_LONG_LIMIT};
+use super::{is_exact, Conv, DbRefFields};
 use crate::{
-    bson_bindings::{binary, constructor},
+    bson_bindings::{binary, buffer, constructor},
     js::stack::StackBudget,
 };
 
@@ -18,21 +18,29 @@ pub(crate) enum CursorReply {
     ChangeStream,
 }
 
+/// The results in a cursor batch.
+#[derive(Clone, Copy)]
+enum Rows {
+    Documents,
+    /// Change events return exact 64-bit integers as numbers.
+    Events,
+}
+
+/// The part of a reply that a value belongs to.
 #[derive(Clone, Copy)]
 enum Content {
     Ordinary,
-    ChangeStreamReply,
-    ChangeStreamCursor,
-    Event,
+    Reply(Rows),
+    Cursor(Rows),
+    Row(Rows),
 }
 
 impl Content {
     fn field(self, key: &str, value: RawBsonRef<'_>) -> Self {
         match (self, key, value) {
-            (Self::ChangeStreamReply, "cursor", RawBsonRef::Document(_)) => Self::ChangeStreamCursor,
-            (Self::ChangeStreamCursor, "firstBatch" | "nextBatch", RawBsonRef::Array(_)) | (Self::Event, _, _) => {
-                Self::Event
-            }
+            (Self::Reply(rows), "cursor", RawBsonRef::Document(_)) => Self::Cursor(rows),
+            (Self::Cursor(rows), "firstBatch" | "nextBatch", RawBsonRef::Array(_)) => Self::Row(rows),
+            (Self::Row(Rows::Events), _, _) => self,
             _ => Self::Ordinary,
         }
     }
@@ -51,7 +59,7 @@ impl<'js> Conv<'js> {
                 let result = Object::new(self.ctx.clone())?;
                 result.prop(
                     "cursor",
-                    Property::from(self.raw_document(cursor, true, Content::Ordinary)?)
+                    Property::from(self.raw_document(cursor, true, Content::Cursor(Rows::Documents))?)
                         .writable()
                         .enumerable()
                         .configurable(),
@@ -60,8 +68,9 @@ impl<'js> Conv<'js> {
             }
         }
         let content = match kind {
-            CursorReply::ChangeStream => Content::ChangeStreamReply,
-            CursorReply::Documents | CursorReply::FullCommand => Content::Ordinary,
+            CursorReply::ChangeStream => Content::Reply(Rows::Events),
+            CursorReply::Documents => Content::Reply(Rows::Documents),
+            CursorReply::FullCommand => Content::Ordinary,
         };
         self.raw_document(reply, unique, content)
     }
@@ -159,8 +168,11 @@ impl<'js> Conv<'js> {
     fn raw_value(&self, value: RawBsonRef<'_>, unique: bool, content: Content) -> JsResult<Value<'js>> {
         let ctx = &self.ctx;
         Ok(match value {
-            RawBsonRef::Double(v) => Value::new_float(ctx.clone(), v),
-            RawBsonRef::String(s) | RawBsonRef::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
+            RawBsonRef::Double(v) if self.decoding.promote_values => Value::new_float(ctx.clone(), v),
+            RawBsonRef::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
+            RawBsonRef::Document(doc) if self.decoding.raw && matches!(content, Content::Row(_)) => {
+                buffer::from_bytes(ctx, doc.as_bytes())?.into_value()
+            }
             RawBsonRef::Document(doc) => self.raw_document(doc, unique, content)?,
             RawBsonRef::Array(items) => {
                 StackBudget::check(ctx)?;
@@ -175,20 +187,15 @@ impl<'js> Conv<'js> {
             RawBsonRef::Boolean(b) => Value::new_bool(ctx.clone(), b),
             RawBsonRef::Null => Value::new_null(ctx.clone()),
             RawBsonRef::Undefined => Value::new_undefined(ctx.clone()),
-            RawBsonRef::Int32(v) => Value::new_int(ctx.clone(), v),
-            RawBsonRef::Int64(v)
-                if matches!(content, Content::Event) && (-EXACT_LONG_LIMIT..=EXACT_LONG_LIMIT).contains(&v) =>
-            {
+            RawBsonRef::Int32(v) if self.decoding.promote_values => Value::new_int(ctx.clone(), v),
+            RawBsonRef::Int64(v) if matches!(content, Content::Row(Rows::Events)) && is_exact(v) => {
                 Value::new_float(ctx.clone(), v as f64)
             }
             RawBsonRef::JavaScriptCodeWithScope(cws) => {
                 let scope = self.raw_document(cws.scope, unique, content)?;
                 constructor(ctx, "Code")?.construct((cws.code, scope))?
             }
-            other => self.decode_value(
-                &other.try_into().map_err(|error| self.raw_error(error))?,
-                matches!(content, Content::Event),
-            )?,
+            other => self.decode_value(&other.try_into().map_err(|error| self.raw_error(error))?)?,
         })
     }
 }
