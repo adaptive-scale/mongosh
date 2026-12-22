@@ -186,3 +186,4 @@ hunt_api_arguments:33  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d18
 hunt_api_arguments:34  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d1890ef0d29e8d2c8 mongo-sh does not support client-side field level encryption
 hunt_bson:15  sha256=28ff479742d5d23c023c4c174ca366febce1617fff8ffa5233321ec7a64b4a9e mongosh does not expose UUID.isValid; mongo-sh does
 hunt_repl_top_level_await:1  sha256=d8e9783fb618e40b0eba22800fbfacd2c99ab9420251757a2ec4728f106464e6 the Readme documents top-level await as an extra; mongosh rejects it here
+hunt_builtins:8  sha256=bbd24de017355504c24479beaeac4a582e6df7c84c4287976d70ef33083a8478 the Readme documents that QuickJS words engine errors differently

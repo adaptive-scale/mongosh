@@ -1,0 +1,6 @@
+{
+  "message": "m",
+  "stack": "Error: m",
+  "name": "Error"
+}
+[exit 0]

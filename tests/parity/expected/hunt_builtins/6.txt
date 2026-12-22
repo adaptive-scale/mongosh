@@ -1,0 +1,3 @@
+[stderr]
+AggregateError: All promises were rejected
+[exit 1]

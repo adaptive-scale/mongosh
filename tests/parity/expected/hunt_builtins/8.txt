@@ -1,0 +1,17 @@
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+RangeError: Division by zero
+SyntaxError: Cannot convert abc to a BigInt
+RangeError: toFixed() digits argument must be between 0 and 100
+RangeError: Invalid time value
+RangeError: Invalid array length
+RangeError: Invalid count value: Infinity
+RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD.
+URIError: URI malformed
+TypeError: Do not know how to serialize a BigInt
+RangeError: Invalid typed array length: -1
+TypeError: Iterator value 1 is not an entry object
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Cannot create proxy with a non-object as target or handler
+TypeError: Object prototype may only be an Object or null: 5
+TypeError: String.prototype.replaceAll called with a non-global RegExp argument
+[exit 0]
