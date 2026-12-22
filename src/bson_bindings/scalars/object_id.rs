@@ -121,10 +121,33 @@ fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'j
         let nibble = char::from_u32(u32::from(unit)).and_then(|ch| ch.to_digit(16)).unwrap_or_default() as u8;
         bytes[index / 2] |= nibble << if index % 2 == 0 { 4 } else { 0 };
     }
-    let buffer: Object = buffer(&oid)?;
-    for (index, byte) in bytes.iter().enumerate() {
-        buffer.set(index as u32, *byte)?;
+    oid_replace_bytes(&oid, bytes)
+}
+
+fn oid_set_from_bytes<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let ctx = oid.ctx();
+    let input = argument(ctx, &args, 0);
+    let offset = argument(ctx, &args, 1);
+    let offset = if offset.is_undefined() { Value::new_int(ctx.clone(), 0) } else { offset };
+    if nullish(&input) {
+        let value = if input.is_null() { "null" } else { "undefined" };
+        let position = offset.get::<Coerced<String>>()?.0;
+        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '{position}')")));
     }
+    let add: Function = msh(ctx).get("objectIdOffset")?;
+    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
+    let mut bytes = [0u8; 12];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
+        let key = Atom::from_value(ctx.clone(), &position)?;
+        *byte = input.get::<_, Coerced<i32>>(key)?.0 as u8;
+    }
+    oid_replace_bytes(&oid, bytes)
+}
+
+fn oid_replace_bytes(oid: &Object<'_>, bytes: [u8; 12]) -> Result<()> {
+    let ctx = oid.ctx();
+    oid.set("buffer", TypedArray::new_copy(ctx.clone(), bytes)?)?;
     if oid_cache_enabled(ctx)?.get::<Coerced<bool>>()?.0 {
         let cache: Object = msh(ctx).get("objectIdHexCache")?;
         call::<Value>(&cache, "set", (oid.clone(), hex::encode(bytes)))?;
@@ -222,6 +245,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         call(&cache, "has", (oid,))
     })?;
     method(&proto, "serializeInto", 2, oid_serialize)?;
+    method(&proto, "setFromBytes", 1, oid_set_from_bytes)?;
     method(&proto, "setFromHex", 1, oid_set_from_hex)?;
     method(&proto, "toHexString", 0, oid_hex)?;
     method(&proto, "toString", 1, oid_string)?;
