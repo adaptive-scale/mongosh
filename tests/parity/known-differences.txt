@@ -200,3 +200,4 @@ hunt_hostile_globals:15  sha256=2b742cc8536226c4cef8ea363880eaf44fbb3354d5831147
 hunt_syntax:7  sha256=229e8e255ac2bb53645a8c65f0bf6250d251f47479e9bceb51772b3b69c2bc31 QuickJS does not expose legacy own arguments and caller properties on ordinary functions
 hunt_polyfills:1  sha256=ce248b28c1d1b51f4d67a5e5a911fb9891616656447eb1bd9e09a2265d00f349 QuickJS rejects null as an Array.sort comparator according to ECMA-262
 hunt_server_results:12  sha256=3a055d2a1ff061ba4ab7e647aa372ca1a0cb0dfa94518ab7df3c48cee6c51622 QuickJS's caught TypeError message does not include the source text of the callee
+hunt_instanceof:2  sha256=35c1a9f6a924b68b1082b9b41481d4a5ba26b78ca912005352f6769d0c7f1a35 BSON arrays use the shell realm in mongo-sh and the driver realm in mongosh
