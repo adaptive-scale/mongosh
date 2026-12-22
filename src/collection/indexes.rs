@@ -1,5 +1,28 @@
 use super::*;
 
+const INDEX_OPTIONS: &[&str] = &[
+    "background",
+    "bits",
+    "bucketSize",
+    "collation",
+    "default_language",
+    "expireAfterSeconds",
+    "hidden",
+    "language_override",
+    "max",
+    "min",
+    "name",
+    "partialFilterExpression",
+    "sparse",
+    "storageEngine",
+    "textIndexVersion",
+    "unique",
+    "v",
+    "weights",
+    "wildcardProjection",
+    "2dsphereIndexVersion",
+];
+
 fn index_name(key: Value<'_>) -> Result<String> {
     let ctx = key.ctx();
     let map: Object = crate::js::Intrinsics::get(ctx)?.map()?;
@@ -36,6 +59,7 @@ fn create_indexes<'js>(
     let Some(keys) = keys.as_array() else {
         return Err(invalid(ctx, "The \"keyPatterns\" argument must be an array."));
     };
+    let options = pick(ctx, options, INDEX_OPTIONS)?;
     let indexes = Array::new(ctx.clone())?;
     for (index, key) in keys.iter::<Value>().enumerate() {
         let key = key?;
@@ -44,8 +68,8 @@ fn create_indexes<'js>(
             spec.set("name", index_name(key)?)?;
         }
         let key: Value = spec.get("key")?;
-        let key = if key.is_string() || key.is_array() {
-            // Index key specifications use the enumerable positions of strings and arrays.
+        let key = if !key.is_object() || key.is_array() {
+            // Index specifications use a document even when the caller supplied a scalar or array.
             assign(ctx, (Object::new(ctx.clone())?, key))?.into_value()
         } else {
             key
