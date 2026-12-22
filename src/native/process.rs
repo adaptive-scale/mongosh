@@ -29,6 +29,7 @@ pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
 }
 
 pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
+    let path = if path.is_empty() { "." } else { path };
     let path = std::path::absolute(path).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,

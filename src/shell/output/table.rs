@@ -49,11 +49,7 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         .map(|(index, mut values)| {
             let mut cells = vec![index];
             for column in &columns {
-                let cell = values
-                    .remove(column)
-                    .filter(|value| !value.is_function())
-                    .map(|value| inspect(&ctx, value, opts.clone()))
-                    .transpose()?;
+                let cell = values.remove(column).map(|value| inspect(&ctx, value, opts.clone())).transpose()?;
                 cells.push(cell.unwrap_or_default());
             }
             Ok(cells)
@@ -100,7 +96,7 @@ fn record_rows<'js>(
     for property in object.props::<String, Value>() {
         let (index, value) = property?;
         let mut values = HashMap::new();
-        if let Some(row) = value.as_object().filter(|_| !value.is_function()) {
+        if let Some(row) = value.as_object() {
             if let Some(explicit) = &explicit {
                 for key in explicit {
                     if !values.contains_key(key) && has_own.call::<_, bool>((row.clone(), key.as_str()))? {

@@ -280,7 +280,10 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
 fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, display: bool) -> Result<String> {
     let internals = msh(ctx);
     let errors: Object = internals.get("errors")?;
-    if has_type(&value, errors.get("MongoshBaseError")?) || has_type(&value, errors.get("MongoError")?) {
+    if (display && value.is_error())
+        || has_type(&value, errors.get("MongoshBaseError")?)
+        || has_type(&value, errors.get("MongoError")?)
+    {
         return internals.get::<_, Function>("formatError")?.call((value, display));
     }
     let iteration_type: Object = internals.get("CursorIterationResult")?;
