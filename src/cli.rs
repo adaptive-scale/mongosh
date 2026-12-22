@@ -419,6 +419,9 @@ mod tests {
     fn full_uri_conflicts_with_replica_set_and_multi_host_flags() {
         for host in ["rs0/mongo1,mongo2", "mongo1,mongo2"] {
             let error = build_conn_string(&cli(&["mongodb://alice:secret@server/test", "--host", host])).unwrap_err();
+            let crate::connection_string::AddressError::InvalidInput(error) = error else {
+                panic!("expected a host option conflict");
+            };
             assert!(error.contains("cannot also specify --host or --port"));
             assert!(!error.contains("secret"));
         }

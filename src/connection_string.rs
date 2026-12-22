@@ -2,6 +2,9 @@
 
 use std::{fmt, fmt::Write as _};
 
+mod address;
+pub(crate) use address::AddressError;
+
 pub(crate) const DEFAULT_APP_NAME: &str = concat!("mongo-sh+", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone)]

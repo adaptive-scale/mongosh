@@ -111,12 +111,12 @@ fn run(cli: cli::Cli) -> i32 {
     if !cli.nodb {
         let mut built = match cli::build_conn_string(&cli) {
             Ok(conn) => conn,
-            Err(message) => {
-                if message.starts_with("Protocol and host list are required in ") {
-                    eprintln!("MongoParseError: {message}");
-                } else {
-                    eprintln!("{message}");
-                }
+            Err(connection_string::AddressError::Parse(message)) => {
+                eprintln!("MongoParseError: {message}");
+                return 1;
+            }
+            Err(connection_string::AddressError::InvalidInput(message)) => {
+                eprintln!("MongoshInvalidInputError: [COMMON-10001] {message}");
                 return 1;
             }
         };

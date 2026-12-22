@@ -285,34 +285,14 @@ fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::connection_string::Conn
     Ok(out)
 }
 
-/// Applies the same rules as the command line to a db address or URI, for
-/// `new Mongo(...)` and `connect(...)`.
+/// Expand the address for `new Mongo(...)` and `connect(...)`.
 pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Object<'js>> {
-    if address == "mongodb://" || address == "mongodb+srv://" {
-        return Err(crate::errors::raise(
-            ctx,
-            "MongoParseError",
-            (format!("Protocol and host list are required in {address:?}"),),
-        ));
-    }
-    let explicit_app_name = crate::connection_string::ConnString::parse(&address).is_ok_and(|conn| conn.has("appName"));
-    let cli =
-        crate::cli::Cli { connection: if address.is_empty() { None } else { Some(address) }, ..Default::default() };
-    match crate::cli::build_conn_string(&cli) {
-        Ok(mut conn) => {
-            if !explicit_app_name {
-                conn.remove("appName");
-            }
-            conn_string_result(ctx, &conn)
-        }
-        Err(message) => {
-            if message.starts_with("Protocol and host list are required in ") {
-                return Err(crate::errors::raise(ctx, "MongoParseError", (message,)));
-            }
-            let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ");
-            Err(crate::errors::invalid(ctx, message))
-        }
-    }
+    use crate::connection_string::{AddressError, ConnString};
+    let conn = ConnString::from_address(&address, None, None).map_err(|error| match error {
+        AddressError::Parse(message) => crate::errors::raise(ctx, "MongoParseError", (message,)),
+        AddressError::InvalidInput(message) => crate::errors::invalid(ctx, message),
+    })?;
+    conn_string_result(ctx, &conn)
 }
 
 /// A string sets a credential, null clears it, and undefined leaves it alone.
