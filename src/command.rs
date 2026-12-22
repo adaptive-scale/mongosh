@@ -149,9 +149,14 @@ pub(crate) fn prepare<'js>(
         }
         _ => Selection::DriverDefault,
     };
-    if operation.uses_read_concern() && !session.in_transaction {
+    if operation.uses_read_concern() {
         if let Some(command) = document.as_object() {
-            if command.get::<_, Value>("readConcern")?.is_undefined() {
+            let explicit: Value = command.get("readConcern")?;
+            if session.in_transaction {
+                if !explicit.is_undefined() {
+                    document = crate::js::without(command, &["readConcern"])?.into_value();
+                }
+            } else if explicit.is_undefined() {
                 let concern: Value = mongo.get("_readConcern")?;
                 if truthy(&concern)? {
                     if matches!(operation, Operation::Read) {

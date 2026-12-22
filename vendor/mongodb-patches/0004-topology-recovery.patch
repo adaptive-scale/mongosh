@@ -1,8 +1,31 @@
 diff --git a/src/client/executor.rs b/src/client/executor.rs
-index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..619ab09ddde184149412281b4172b2d78a079b3d 100644
+index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..00b0360698d13a595b2c6fada44840566c9fb5a6 100644
 --- a/src/client/executor.rs
 +++ b/src/client/executor.rs
-@@ -551,7 +551,8 @@ impl Client {
+@@ -379,14 +379,16 @@ impl Client {
+                      the collection/database on which the operation is being performed",
+                 ));
+             }
+-            if session.in_transaction()
+-                && selection_criteria
+-                    .as_ref()
+-                    .and_then(|sc| sc.as_read_pref())
+-                    .is_some_and(|rp| rp != &ReadPreference::Primary)
++            if let Some(preference) = selection_criteria
++                .as_ref()
++                .and_then(|criteria| criteria.as_read_pref())
++                .filter(|preference| session.in_transaction() && *preference != &ReadPreference::Primary)
+             {
+                 return Err(ErrorKind::Transaction {
+-                    message: "read preference in a transaction must be primary".into(),
++                    message: format!(
++                        "Read preference in a transaction must be primary, not: {}",
++                        preference.mode()
++                    ),
+                 }
+                 .into());
+             }
+@@ -551,7 +553,8 @@ impl Client {
                          }
                      }
  
@@ -12,7 +35,7 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..619ab09ddde184149412281b4172b2d7
                          .topology
                          .updater()
                          .handle_application_error(
-@@ -561,6 +562,10 @@ impl Client {
+@@ -561,6 +564,10 @@ impl Client {
                          )
                          .await;
  
@@ -23,7 +46,7 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..619ab09ddde184149412281b4172b2d7
                      drop(connection);
                      let server_address = server.address.clone();
                      drop(server);
-@@ -1092,11 +1097,13 @@ impl Client {
+@@ -1092,11 +1099,13 @@ impl Client {
          session: &mut Option<&mut ClientSession>,
      ) {
          if let Some(ref cluster_time) = cluster_time {

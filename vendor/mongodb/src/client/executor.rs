@@ -379,14 +379,16 @@ impl Client {
                      the collection/database on which the operation is being performed",
                 ));
             }
-            if session.in_transaction()
-                && selection_criteria
-                    .as_ref()
-                    .and_then(|sc| sc.as_read_pref())
-                    .is_some_and(|rp| rp != &ReadPreference::Primary)
+            if let Some(preference) = selection_criteria
+                .as_ref()
+                .and_then(|criteria| criteria.as_read_pref())
+                .filter(|preference| session.in_transaction() && *preference != &ReadPreference::Primary)
             {
                 return Err(ErrorKind::Transaction {
-                    message: "read preference in a transaction must be primary".into(),
+                    message: format!(
+                        "Read preference in a transaction must be primary, not: {}",
+                        preference.mode()
+                    ),
                 }
                 .into());
             }
