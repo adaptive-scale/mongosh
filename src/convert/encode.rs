@@ -15,7 +15,7 @@ use crate::{
         scalars::{decimal, number, object_id},
         timestamp, Kind, BSON_MAJOR_VERSION,
     },
-    js::{instance_of, stack::StackBudget, Intrinsics},
+    js::{assign, instance_of, nullish, object, stack::StackBudget, Intrinsics},
 };
 
 /// mongosh walks query documents before passing them to the BSON serializer.
@@ -282,21 +282,19 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                 }
             }
             Kind::DBRef => {
-                let mut doc = O::Document::default();
-                let collection: String = obj.get("collection")?;
-                O::append(&mut doc, "$ref", O::scalar(RawBson::String(collection)));
-                let oid: Value = obj.get("oid")?;
-                O::append(&mut doc, "$id", self.value(&oid)?.unwrap_or_else(|| O::scalar(RawBson::Null)));
+                // Extra fields can name the reserved ones, so merge them first.
+                let document = object!(&self.conv.ctx; "$ref" => obj.get::<_, Value>("collection")?, "$id" => obj.get::<_, Value>("oid")?);
                 let db: Value = obj.get("db")?;
-                if let Some(db) = db.as_string() {
-                    O::append(&mut doc, "$db", O::scalar(RawBson::String(db.to_string()?)));
+                if !nullish(&db) {
+                    document.set("$db", db)?;
                 }
-                let fields: Value = obj.get("fields")?;
-                if fields.is_object() {
-                    O::append_fields(&mut doc, self.document(&fields)?)
-                        .map_err(|error| Exception::throw_message(&self.conv.ctx, &error.to_string()))?;
+                let document = assign(&self.conv.ctx, (document, obj.get::<_, Value>("fields")?))?;
+                for key in document.keys::<Atom>().collect::<JsResult<Vec<_>>>()? {
+                    if document.get::<_, Value>(key.clone())?.is_undefined() {
+                        document.remove(key)?;
+                    }
                 }
-                return Ok(O::document(doc));
+                return Ok(O::document(self.document(document.as_value())?));
             }
         };
         Ok(O::scalar(raw))

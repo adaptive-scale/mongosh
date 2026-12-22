@@ -20,7 +20,8 @@ use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, I
 const VECTOR: i32 = 9;
 const UUID_SUBTYPE: i32 = 4;
 
-fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedArray<'js, u8>> {
+/// View the bytes behind a DataView or a typed array of any element type.
+pub(super) fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedArray<'js, u8>> {
     let ctor = constructor(ctx, "Buffer")?;
     let buffer: Value = input.get("buffer")?;
     let offset: Value = input.get("byteOffset")?;

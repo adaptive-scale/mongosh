@@ -1,0 +1,6 @@
+12/31/9999, 11:59:59 PM Friday, December 31, 9999 {"$date":"9999-12-31T23:59:59.999Z"}
+1/1/10000, 12:00:00 AM Friday, December 31, 9999 {"$date":{"$numberLong":"253402300800000"}}
+1/1/10000, 4:59:59 AM Friday, December 31, 9999 {"$date":{"$numberLong":"253402318799999"}}
+1/1/10000, 5:00:00 AM Saturday, January 1, 10000 {"$date":{"$numberLong":"253402318800000"}}
+9/13/275760, 12:00:00 AM Friday, September 12, 275760 {"$date":{"$numberLong":"8640000000000000"}}
+[exit 0]

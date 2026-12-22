@@ -140,11 +140,18 @@ fn codec<'js>(
             (get_field::<Value>(&value, "pattern")?, get_field::<Value>(&value, "options")?),
         )?,
         "$symbol" => construct(ctx, "BSONSymbol", (value,))?,
-        "$timestamp" => bson_bindings::timestamp::from_parts(
-            ctx,
-            get_field::<Value>(&value, "t")?,
-            get_field::<Value>(&value, "i")?,
-        )?,
+        "$timestamp" => {
+            // Canonical parsing has already turned large parts into Longs.
+            let part = |name| -> Result<Value<'js>> {
+                let part: Value = get_field(&value, name)?;
+                if call::<bool>(&bson(ctx, "Long")?, "isLong", (part.clone(),))? {
+                    call(&part.get()?, "getLowBitsUnsigned", ())
+                } else {
+                    Ok(part)
+                }
+            };
+            bson_bindings::timestamp::from_parts(ctx, part("t")?, part("i")?)?
+        }
         _ => return Ok(None),
     };
     Ok(Some(value))

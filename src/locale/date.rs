@@ -19,6 +19,18 @@ pub(super) enum Defaults {
     DateTime,
 }
 
+// Zone conversion supports years up to 9999. The calendar repeats every 400
+// years, so a later date is formatted in an earlier cycle and its year restored.
+const CYCLE_YEARS: i32 = 400;
+const CYCLE_MS: f64 = 146_097.0 * 86_400_000.0;
+const SUPPORTED_MS: f64 = 250_000_000_000_000.0;
+const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
+
+struct Moment {
+    zoned: Zoned,
+    skipped_years: i32,
+}
+
 pub(super) struct Settings {
     locale: Locale,
     zone: TimeZone,
@@ -151,25 +163,39 @@ impl Settings {
         prefs
     }
 
-    fn input(&self, value: &Value<'_>) -> Result<Zoned> {
+    fn input(&self, value: &Value<'_>) -> Result<Moment> {
+        let mut skipped_years = 0;
         let timestamp = if value.is_undefined() {
             Timestamp::now()
         } else {
             let ms = value.get::<Coerced<f64>>()?.0;
-            if !ms.is_finite() {
+            if ms.is_nan() || ms.abs() > MAX_DATE_MS {
                 return Err(Exception::throw_range(value.ctx(), "Invalid time value"));
             }
-            Timestamp::from_millisecond(ms as i64)
+            let cycles = ((ms.abs() - SUPPORTED_MS) / CYCLE_MS).ceil().max(0.0);
+            skipped_years = cycles as i32 * CYCLE_YEARS;
+            Timestamp::from_millisecond((ms - cycles.copysign(ms) * CYCLE_MS) as i64)
                 .map_err(|_| Exception::throw_range(value.ctx(), "Invalid time value"))?
         };
-        Ok(timestamp.to_zoned(self.zone.clone()))
+        Ok(Moment { zoned: timestamp.to_zoned(self.zone.clone()), skipped_years })
     }
 
     pub(super) fn format(&self, value: Value<'_>) -> Result<Formatted> {
-        let zoned = self.input(&value)?;
+        let Moment { zoned, skipped_years } = self.input(&value)?;
         let ctx = value.ctx();
         let formatter = self.formatter(ctx)?;
         let mut output = Formatted::write(formatter.format(&zoned), date_part);
+        if skipped_years != 0 {
+            let year = i32::from(zoned.year());
+            let year_of_era = if year > 0 { year } else { 1 - year };
+            let mut options = icu_decimal::options::DecimalFormatterOptions::default();
+            options.grouping_strategy = Some(icu_decimal::options::GroupingStrategy::Never);
+            let decimal = icu_decimal::DecimalFormatter::try_new(self.locale.clone().into(), options)
+                .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+            let text = |year: i32| decimal.format(&year.into()).write_to_string().into_owned();
+            // A two-digit year is the same in every cycle.
+            output.replace("year", &text(year_of_era), &text(year_of_era + skipped_years));
+        }
         // The ISO-shaped locale pattern keeps its fixed field widths. For
         // other component formats, a numeric day or month has no leading zero.
         let iso_date = matches!(
@@ -204,6 +230,10 @@ impl Settings {
             return Err(Exception::throw_type(ctx, "Invalid time value"));
         }
         let (start, end) = (self.input(&start)?, self.input(&end)?);
+        if start.skipped_years != 0 || end.skipped_years != 0 {
+            return Err(Exception::throw_range(ctx, "Invalid time value"));
+        }
+        let (start, end) = (start.zoned, end.zoned);
         if start.timestamp() > end.timestamp() {
             return Err(Exception::throw_range(ctx, "Invalid time value"));
         }

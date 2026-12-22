@@ -86,6 +86,12 @@ impl Formatted {
         &self.parts
     }
 
+    pub(super) fn replace(&mut self, field: &str, from: &str, to: &str) {
+        for (_, value) in self.parts.iter_mut().filter(|(kind, value)| *kind == field && value == from) {
+            to.clone_into(value);
+        }
+    }
+
     pub(super) fn unpad(&mut self, field: &str, zero: &str) {
         for (kind, value) in &mut self.parts {
             if *kind == field && value.starts_with(zero) {

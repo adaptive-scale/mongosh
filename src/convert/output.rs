@@ -25,7 +25,6 @@ pub(super) trait Output {
     fn into_document(value: Self::Value) -> Option<Self::Document>;
     fn append(document: &mut Self::Document, key: &str, value: Self::Value);
     fn append_property(document: &mut Self::Document, key: &JsString<'_>, value: Self::Value) -> Result<()>;
-    fn append_fields(document: &mut Self::Document, fields: Self::Document) -> mongodb::bson::raw::Result<()>;
 
     fn array(value: Self::Array) -> Self::Value;
     fn push(array: &mut Self::Array, index: usize, value: Self::Value);
@@ -74,14 +73,6 @@ impl Output for Wire {
         let name = bson_string(key)?;
         check_key(key.ctx(), &name)?;
         Self::append(document, &name, value);
-        Ok(())
-    }
-
-    fn append_fields(document: &mut RawDocumentBuf, fields: RawDocumentBuf) -> mongodb::bson::raw::Result<()> {
-        for field in &fields {
-            let (key, value) = field?;
-            document.append_ref(key, value);
-        }
         Ok(())
     }
 
@@ -165,11 +156,6 @@ impl Output for Measure {
             check_key(key.ctx(), &bson_string(key)?)?;
         }
         document.0 += 2 + bytes.len() + value.len();
-        Ok(())
-    }
-
-    fn append_fields(document: &mut ContainerSize, fields: ContainerSize) -> mongodb::bson::raw::Result<()> {
-        document.0 += fields.0 - EMPTY_CONTAINER;
         Ok(())
     }
 

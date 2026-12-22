@@ -249,7 +249,7 @@ impl DbRefFields {
         match key {
             "$ref" => self.has_namespace = kind == ElementType::String,
             "$id" => self.has_id = !matches!(kind, ElementType::Null | ElementType::Undefined),
-            "$db" => self.invalid_database = !matches!(kind, ElementType::Null | ElementType::String),
+            "$db" => self.invalid_database = kind != ElementType::String,
             _ => self.other_special_field = true,
         }
     }

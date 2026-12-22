@@ -9,7 +9,8 @@ use rquickjs::{
 use crate::errors::{validate_argument, ArgumentType as Arg};
 
 use super::super::{
-    argument, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method, tagged,
+    argument, binary, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method,
+    tagged,
 };
 use crate::engine::msh;
 
@@ -51,10 +52,11 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
             bson_error(&ctx, "input must be a 24 character hex string, 12 byte Uint8Array, or an integer")
         })?;
         TypedArray::new_copy(ctx.clone(), id.bytes())?
-    } else if call::<bool>(&views, "isView", (id.clone(),))?
-        && id.as_object().is_some_and(|view| view.get::<_, u32>("byteLength").ok() == Some(12))
-    {
-        call(&ctx.globals().get("Uint8Array")?, "from", (id.clone(),))?
+    } else if let Some(view) = id.as_object().filter(|view| view.get::<_, u32>("byteLength").ok() == Some(12)) {
+        if !call::<bool>(&views, "isView", (view.clone(),))? {
+            return Err(bson_error(&ctx, "Argument passed in does not match the accepted types"));
+        }
+        call(&ctx.globals().get("Uint8Array")?, "from", (binary::as_view(&ctx, view)?,))?
     } else {
         return Err(bson_error(&ctx, "Argument passed in does not match the accepted types"));
     };

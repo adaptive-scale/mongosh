@@ -139,7 +139,13 @@ fn date_string(date: Value<'_>, key: &str) -> Result<String> {
     let time_zone = system_time_zone();
     let zone_name = time_zone.as_deref().unwrap_or(if offset == 0 { "Etc/UTC" } else { "Etc/Unknown" });
     let parts = || -> Result<DateTime<_>> {
-        let year = date_part::<i32>(&intrinsics, &date, "getFullYear")?;
+        // The zone name library covers four-digit years. The calendar repeats
+        // every 400 years, so an earlier year with the same dates gives the name.
+        let year = match date_part::<i32>(&intrinsics, &date, "getFullYear")? {
+            year @ 10_000.. => 9_600 + year % 400,
+            year @ ..=-10_000 => -9_600 + year.rem_euclid(400),
+            year => year,
+        };
         let month = date_part::<u8>(&intrinsics, &date, "getMonth")? + 1;
         let day = date_part::<u8>(&intrinsics, &date, "getDate")?;
         let hour = date_part::<u8>(&intrinsics, &date, "getHours")?;
