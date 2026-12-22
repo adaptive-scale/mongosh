@@ -111,6 +111,17 @@ def timer_rc(binary, home):
     return run(binary, home, stdin=b"void setTimeout(() => print('LATE INPUT'), 500); print('INPUT')\n")
 
 
+def disconnected_pipe_repl(binary, home):
+    with subprocess.Popen(
+        [binary, "--nodb", "--quiet"], cwd=home, env=environment(home),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        process.stdout.close()
+        process.stdout = None
+        _, stderr = process.communicate(b"// no result to print\n", timeout=10)
+    return subprocess.CompletedProcess(process.args, process.returncode, b"", stderr)
+
+
 def broken_pipe(binary, home):
     with subprocess.Popen(
         [binary, "--nodb", "--quiet", "--eval",
@@ -258,6 +269,8 @@ print('DONE');
          (-signal.SIGTERM, b"READY\n", ()), None),
         ("closed stdout pipe", lambda home: broken_pipe(binary, home),
          ("timeout", b"READY\n", ()), success(b"READY\n")),
+        ("closed stdout in piped REPL", lambda home: disconnected_pipe_repl(binary, home),
+         success(b""), None),
         ("ordinary JavaScript recursion", lambda home: eval_code(binary, home, recursion.replace("50000", "100")),
          success(b"DONE 100\n"), None),
         ("uncaught JavaScript recursion depth", lambda home: eval_code(binary, home,

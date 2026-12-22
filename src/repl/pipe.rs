@@ -20,21 +20,26 @@ pub(super) fn run(engine: &Engine) -> i32 {
         if pending.incomplete() {
             continue;
         }
-        print!("{}{}", prompt(engine), CONTINUATION_PROMPT.repeat(pending.continuations()));
-        let _ = out.flush();
-        if !pending.evaluate(engine) {
-            println!();
+        let continuation = CONTINUATION_PROMPT.repeat(pending.continuations());
+        if write!(out, "{}{continuation}", prompt(engine)).and_then(|()| out.flush()).is_err() {
+            return 0;
+        }
+        if !pending.evaluate(engine) && writeln!(out).is_err() {
+            return 0;
         }
         pending.clear();
     }
     drop(pipe);
     if last_ending != Some(Ending::Eof) || pending.incomplete() {
-        print!("{}", prompt(engine));
-        if pending.incomplete() {
-            print!("{}", CONTINUATION_PROMPT.repeat(pending.continuations() + 1));
+        let continuation =
+            if pending.incomplete() { CONTINUATION_PROMPT.repeat(pending.continuations() + 1) } else { String::new() };
+        if write!(out, "{}{continuation}", prompt(engine)).is_err() {
+            return 0;
         }
     }
-    let _ = out.flush();
+    if out.flush().is_err() {
+        return 0;
+    }
     if last_ending.is_some() {
         return engine.context().with(|ctx| match scheduler::finish_pipe(&ctx) {
             Ok(()) => 0,
