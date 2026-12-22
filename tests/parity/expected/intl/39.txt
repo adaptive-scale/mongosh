@@ -1,0 +1,17 @@
+RangeError Value x out of range for Intl.Collator options property usage
+RangeError Value x out of range for Intl.PluralRules options property type
+RangeError Value x out of range for Intl.ListFormat options property type
+RangeError Value x out of range for Intl.ListFormat options property style
+RangeError Value x out of range for Intl.RelativeTimeFormat options property numeric
+RangeError Value x out of range for Intl.DateTimeFormat options property month
+RangeError Value x out of range for Intl.DateTimeFormat options property dateStyle
+RangeError Value x out of range for Intl.Segmenter options property granularity
+RangeError Value x out of range for Intl.DisplayNames options property type
+RangeError minimumFractionDigits value is out of range.
+[{"type":"literal","value":"("},{"type":"currency","value":"€"},{"type":"integer","value":"5"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":")"}]
+[{"type":"integer","value":"5"},{"type":"decimal","value":","},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"€"}]
+[{"type":"integer","value":"5"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"euros"}]
+[{"type":"currency","value":"EUR"},{"type":"literal","value":" "},{"type":"integer","value":"5"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"}]
+[{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"group","value":" "},{"type":"integer","value":"234"},{"type":"decimal","value":","},{"type":"fraction","value":"50"},{"type":"literal","value":" "},{"type":"currency","value":"€"}]
+[{"type":"currency","value":"￥"},{"type":"integer","value":"5"}]
+[exit 0]

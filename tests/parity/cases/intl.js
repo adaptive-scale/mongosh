@@ -73,3 +73,8 @@ new Intl.NumberFormat('en-US', { style: 'currency', currency: 'EUR' }).resolvedO
 ['I'.toLocaleLowerCase('tr'), 'i'.toLocaleUpperCase('tr')]
 ###
 /\(Coordinated Universal Time\)|\(.+\)$/.test(new Date(0).toString())
+###
+const t=f=>{try{f();print("ok")}catch(e){print(e.name,e.message)}};
+for (const [c,o] of [["Collator",{usage:"x"}],["PluralRules",{type:"x"}],["ListFormat",{type:"x"}],["ListFormat",{style:"x"}],["RelativeTimeFormat",{numeric:"x"}],["DateTimeFormat",{month:"x"}],["DateTimeFormat",{dateStyle:"x"}],["Segmenter",{granularity:"x"}],["DisplayNames",{type:"x"}],["PluralRules",{minimumFractionDigits:101}]]) t(()=>new Intl[c]("en",o));
+for (const [l,o,v] of [["en-US",{currencySign:"accounting"},-5],["de",{},5],["en",{currencyDisplay:"name"},5],["en",{currencyDisplay:"code"},5],["fr",{},-1234.5],["ja",{currency:"JPY"},5]])
+print(JSON.stringify(new Intl.NumberFormat(l,{style:"currency",currency:"EUR",...o}).formatToParts(v)));
