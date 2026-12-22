@@ -112,7 +112,9 @@ fn startup(engine: &Engine, options: &Options) {
             }
         }
         if !options.norc {
-            if let Some(rc) = crate::home_dir().map(|home| home.join(".mongoshrc.js")).filter(|p| p.exists()) {
+            if let Some(rc) =
+                crate::state_file::home_directory().map(|home| home.join(".mongoshrc.js")).filter(|p| p.exists())
+            {
                 if rc.is_dir() {
                     println!(
                         "Error while running ~/.mongoshrc.js:\n\rError: EISDIR: illegal operation on a directory, read"

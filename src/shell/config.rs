@@ -183,7 +183,7 @@ fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
 }
 
 fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
-    let Some(dir) = crate::state_dir() else { return Ok(()) };
+    let Some(dir) = crate::state_file::shell_directory() else { return Ok(()) };
     if !prepare_directory(ctx, &dir)? {
         return Ok(());
     }
@@ -199,14 +199,14 @@ fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     }
     let json: Object = ctx.globals().get("JSON")?;
     let text: String = call(&json, "stringify", (delta,))?;
-    if let Err(error) = crate::state_file::replace(&path, text.as_bytes(), false) {
+    if let Err(error) = crate::state_file::replace(&path, text.as_bytes(), crate::state_file::Permissions::Preserve) {
         warn_access(ctx, &path, "open", &error, true)?;
     }
     Ok(())
 }
 
 fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
-    let Some(dir) = crate::state_dir() else { return Ok(()) };
+    let Some(dir) = crate::state_file::shell_directory() else { return Ok(()) };
     if !prepare_directory(ctx, &dir)? {
         return Ok(());
     }
@@ -214,7 +214,7 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let (contents, import) = match std::fs::read_to_string(path) {
         Ok(contents) => (contents, false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let Some(dir) = crate::mongosh_state_dir() else { return Ok(()) };
+            let Some(dir) = crate::state_file::legacy_directory() else { return Ok(()) };
             let Ok(contents) = std::fs::read_to_string(dir.join("config")) else { return Ok(()) };
             (contents, true)
         }

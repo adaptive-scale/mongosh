@@ -6,22 +6,26 @@ use std::{
 };
 
 use rquickjs::{Array, CatchResultExt};
-use rustyline::history::{DefaultHistory, History};
+use rustyline::{
+    error::ReadlineError,
+    history::{DefaultHistory, History},
+};
 
 use crate::{
     engine::{self, Engine},
     shell::config::{history_length, HISTORY_DEFAULT},
+    state_file::{self, Permissions},
 };
 
 fn history_path() -> Option<PathBuf> {
-    Some(crate::state_dir()?.join("repl_history"))
+    Some(state_file::shell_directory()?.join("repl_history"))
 }
 
-pub(super) fn warn_history() {
+fn warn_history() {
     println!("\nError: Could not open history file.\nREPL session history will not be persisted.");
 }
 
-pub(super) fn usable_history_path() -> Option<PathBuf> {
+fn usable_history_path() -> Option<PathBuf> {
     let path = history_path()?;
     if path.is_dir() {
         warn_history();
@@ -31,7 +35,7 @@ pub(super) fn usable_history_path() -> Option<PathBuf> {
 }
 
 /// Like mongosh, keep commands that carry credentials out of the history.
-pub(super) fn is_sensitive(input: &str) -> bool {
+fn is_sensitive(input: &str) -> bool {
     const WORDS: &[&str] =
         &["createUser", "auth", "updateUser", "changeUserPassword", "connect", "Mongo", "passwordPrompt"];
     if ["mongodb://", "mongodb+srv://"].into_iter().any(|scheme| {
@@ -54,8 +58,8 @@ pub(super) fn is_sensitive(input: &str) -> bool {
     })
 }
 
-pub(super) fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline::Result<()> {
-    let Some(dir) = crate::mongosh_state_dir() else { return Ok(()) };
+fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline::Result<()> {
+    let Some(dir) = state_file::legacy_directory() else { return Ok(()) };
     let source = dir.join("mongosh_repl_history");
     if !source.is_file() {
         return Ok(());
@@ -69,6 +73,44 @@ pub(super) fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline:
         }
     }
     Ok(())
+}
+
+pub(super) struct TerminalHistory {
+    path: Option<PathBuf>,
+}
+
+impl TerminalHistory {
+    pub(super) fn load(history: &mut DefaultHistory) -> Self {
+        let path = usable_history_path().and_then(|path| {
+            let result = match history.load(&path) {
+                Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                    import_mongosh_history(history).and_then(|()| history.save(&path))
+                }
+                result => result,
+            };
+            if result.is_err() {
+                warn_history();
+                None
+            } else {
+                Some(path)
+            }
+        });
+        Self { path }
+    }
+
+    pub(super) fn record(&mut self, history: &mut DefaultHistory, input: &str, limit: usize) {
+        if limit == 0 || is_sensitive(input) {
+            return;
+        }
+        // A lower limit applies as new entries are added without clearing
+        // commands that are already available for recall in this session.
+        let _ = history.set_max_len(limit.max(history.len()));
+        let _ = history.add(input);
+        if self.path.as_ref().is_some_and(|path| history.save(path).is_err()) {
+            warn_history();
+            self.path = None;
+        }
+    }
 }
 
 pub(super) fn prepare_piped_history(engine: &Engine) {
@@ -107,7 +149,7 @@ fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -
         history.write_snapshot(&mut normalized)?;
     }
     if contents.as_deref() != Some(normalized.as_slice()) {
-        crate::state_file::replace(path, &normalized, true)?;
+        state_file::replace(path, &normalized, Permissions::Private)?;
     }
     Ok(())
 }

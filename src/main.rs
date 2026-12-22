@@ -50,22 +50,6 @@ pub fn os_hostname() -> String {
         .unwrap_or_else(|| "localhost".to_string())
 }
 
-pub fn home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|home| !home.is_empty())
-        .map(std::path::PathBuf::from)
-}
-
-/// Where the shell keeps its history and settings: ~/.mongodb/mongo-sh.
-pub fn state_dir() -> Option<std::path::PathBuf> {
-    Some(home_dir()?.join(".mongodb").join("mongo-sh"))
-}
-
-fn mongosh_state_dir() -> Option<std::path::PathBuf> {
-    Some(home_dir()?.join(".mongodb").join("mongosh"))
-}
-
 fn build_info() -> String {
     format!(
         "{{\n  \"version\": \"{}\",\n  \"distributionKind\": \"compiled\",\n  \"buildArch\": \"{}\",\n  \"buildPlatform\": \"{}\",\n  \"buildTarget\": \"{}-{}\",\n  \"runtime\": \"QuickJS (rquickjs)\",\n  \"driver\": \"mongodb (Rust)\"\n}}",

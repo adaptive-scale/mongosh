@@ -8,7 +8,7 @@ use rustyline::{
     error::ReadlineError,
     highlight::{CmdKind, Highlighter},
     hint::Hinter,
-    history::{DefaultHistory, History},
+    history::DefaultHistory,
     validate::Validator,
     Cmd, ColorMode, CompletionType, ConditionalEventHandler, Config, Editor, Event, EventContext, EventHandler, Helper,
     KeyEvent, Movement, RepeatCount, Word,
@@ -21,10 +21,7 @@ use crate::{
 
 use super::{
     eval_and_print,
-    history::{
-        configured_history_length, import_mongosh_history, is_sensitive, snapshot_history, usable_history_path,
-        warn_history,
-    },
+    history::{configured_history_length, snapshot_history, TerminalHistory},
     input::PendingInput,
     prompt, CONTINUATION_PROMPT,
 };
@@ -101,22 +98,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
     };
     editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
     editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
-    let mut history = usable_history_path();
-    if let Some(path) = &history {
-        match editor.load_history(path) {
-            Ok(()) => {}
-            Err(ReadlineError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                if import_mongosh_history(editor.history_mut()).and_then(|()| editor.save_history(path)).is_err() {
-                    warn_history();
-                    history = None;
-                }
-            }
-            Err(_) => {
-                warn_history();
-                history = None;
-            }
-        }
-    }
+    let mut history = TerminalHistory::load(editor.history_mut());
 
     let mut interrupted_once = false;
     'repl: loop {
@@ -160,18 +142,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
             }
         }
 
-        let limit = configured_history_length(engine);
-        if limit > 0 && !is_sensitive(input.source()) {
-            // A lower limit applies as new entries are added without clearing
-            // commands that are already available for recall in this session.
-            let max_len = limit.max(editor.history().len());
-            let _ = editor.history_mut().set_max_len(max_len);
-            let _ = editor.add_history_entry(input.source());
-            if history.as_ref().is_some_and(|path| editor.save_history(path).is_err()) {
-                warn_history();
-                history = None;
-            }
-        }
+        history.record(editor.history_mut(), input.source(), configured_history_length(engine));
         if matches!(input.source().trim().trim_end_matches(';'), ".exit" | ".quit") {
             break;
         }

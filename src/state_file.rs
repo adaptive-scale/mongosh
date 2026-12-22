@@ -1,9 +1,33 @@
 //! Atomic persistence for shell-owned state files.
 
-use std::{io, path::Path};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+pub(crate) fn home_directory() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn shell_directory() -> Option<PathBuf> {
+    Some(home_directory()?.join(".mongodb").join("mongo-sh"))
+}
+
+pub(crate) fn legacy_directory() -> Option<PathBuf> {
+    Some(home_directory()?.join(".mongodb").join("mongosh"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Permissions {
+    Preserve,
+    Private,
+}
 
 // Replace a complete snapshot while retaining the existing last-writer-wins policy.
-pub(crate) fn replace(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
     use std::{
         fs,
         io::Write,
@@ -32,7 +56,7 @@ pub(crate) fn replace(path: &Path, contents: &[u8], private: bool) -> io::Result
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
-        if private {
+        if policy == Permissions::Private {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
@@ -43,7 +67,7 @@ pub(crate) fn replace(path: &Path, contents: &[u8], private: bool) -> io::Result
         }
     };
     let result = (|| {
-        if let Some(permissions) = permissions.filter(|_| !private) {
+        if let Some(permissions) = permissions.filter(|_| policy == Permissions::Preserve) {
             file.set_permissions(permissions)?;
         }
         file.write_all(contents)?;
