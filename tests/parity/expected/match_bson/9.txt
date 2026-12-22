@@ -1,0 +1,3 @@
+[stderr]
+BSONError: "1E-7000" is not a valid Decimal128 string - exponent underflow
+[exit 1]

@@ -1,0 +1,73 @@
+createFromBase64 [
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"","subType":"00"}}',
+  'Binary{"$binary":{"base64":"","subType":"00"}}',
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"AQI=","subType":"00"}}',
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"","subType":"00"}}'
+]
+createFromHexString [
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"","subType":"00"}}',
+  'Binary{"$binary":{"base64":"","subType":"00"}}',
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"AQI=","subType":"00"}}',
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"","subType":"00"}}'
+]
+fromBits [
+  'TypeError',
+  'TypeError',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'BSONError Invalid bit value at 0: must be 0 or 1, found 1',
+  'BSONError Invalid bit value at 0: must be 0 or 1, found x',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'BSONError Invalid bit value at 1: must be 0 or 1, found 2',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'Binary{"$binary":{"base64":"EAA=","subType":"09"}}',
+  'BSONError Invalid bit value at 0: must be 0 or 1, found a'
+]
+fromFloat32Array [
+  'TypeError',  'TypeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError'
+]
+fromInt8Array [
+  'TypeError',  'TypeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError'
+]
+fromPackedBits [
+  'TypeError',  'TypeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError'
+]
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+RangeError: The value of "size" is out of range. It must be >= 0 && <= 9007199254740991. Received NaN
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+BSONError: "E5" is not a valid Decimal128 string - missing exponent base
+[exit 1]

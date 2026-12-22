@@ -1,0 +1,61 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}',
+  'Object{"$numberDouble":"2.5"}'
+]
+toJSON [
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5'
+]
+toLocaleString [
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5'
+]
+toString [
+  '2.5',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  'RangeError',
+  '2.111111111111111111111111111111112',
+  'RangeError',
+  'RangeError'
+]
+valueOf [
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5', '2.5', '2.5',
+  '2.5'
+]
+[exit 0]

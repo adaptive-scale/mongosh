@@ -1,0 +1,70 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}',
+  'Object{"$minKey":1}'
+]
+toLocaleString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+toString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+valueOf [
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}',
+  'MinKey{"$minKey":1}'
+]
+[exit 0]

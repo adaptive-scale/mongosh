@@ -1,0 +1,118 @@
+fromBigInt [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError'
+]
+fromBits [
+  'Long0', 'Long0',
+  'Long0', 'Long4294967295',
+  'Long1', 'Long1',
+  'Long0', 'Long1',
+  'Long0', 'Long0',
+  'Long3', 'Long8589934593',
+  'Long0'
+]
+fromBytes [
+  'TypeError',
+  'TypeError',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long72057594037927940',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long72620543991349250',
+  'Long0',
+  'Long0',
+  'Long0'
+]
+fromBytesBE [
+  'TypeError',
+  'TypeError',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long72057594037927940',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long72620543991349250',
+  'Long0',
+  'Long0',
+  'Long0'
+]
+fromBytesLE [
+  'TypeError', 'TypeError',
+  'Long0',     'Long0',
+  'Long0',     'Long1',
+  'Long0',     'Long0',
+  'Long0',     'Long513',
+  'Long0',     'Long0',
+  'Long0'
+]
+fromInt [
+  'Long0', 'Long0',
+  'Long0', 'Long-1',
+  'Long1', 'Long1',
+  'Long0', 'Long1',
+  'Long0', 'Long0',
+  'Long3', 'Long1',
+  'Long0'
+]
+fromNumber [
+  'Long0', 'Long0',
+  'Long0', 'Long-1',
+  'Long1', 'Long1',
+  'Long0', 'Long1',
+  'Long0', 'Long0',
+  'Long3', 'Long1',
+  'Long0'
+]
+fromString [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'Long1',
+  'Long0',     'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'Long0'
+]
+fromStringStrict [
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Long1',
+  "BSONError Input: 'x' contains invalid characters for radix: 10",
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  "BSONError Input: 'a' contains invalid characters for radix: 10"
+]
+fromValue [
+  'TypeError', 'TypeError',
+  'Long0',     'Long-1',
+  'Long1',     'Long1',
+  'Long0',     'Long0',
+  'Long0',     'Long0',
+  'Long3',     'Long1',
+  'Long0'
+]
+isLong [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'true',  'false',
+  'false'
+]
+[exit 0]

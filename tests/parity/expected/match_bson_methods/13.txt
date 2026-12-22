@@ -1,0 +1,49 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}',
+  'Object{"$symbol":"q"}'
+]
+toJSON [
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q'
+]
+toLocaleString [
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q'
+]
+toString [
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q'
+]
+valueOf [
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q', 'q', 'q', 'q',
+  'q'
+]
+[exit 0]

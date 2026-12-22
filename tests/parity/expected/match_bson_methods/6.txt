@@ -1,0 +1,151 @@
+equals [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+getTimestamp [
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}',
+  'Date{"$date":"2024-01-13T02:09:06Z"}'
+]
+isCached [
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined'
+]
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+setFromBytes [
+  'TypeError', 'TypeError',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined'
+]
+setFromHex [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'undefined',
+  'undefined', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'undefined'
+]
+toExtendedJSON [
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'Object{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}'
+]
+toHexString [
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6'
+]
+toJSON [
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6'
+]
+toLocaleString [
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6'
+]
+toString [
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6',
+  '65a1f0c2e4b0a1b2c3d4e5f6'
+]
+valueOf [
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}',
+  'ObjectId{"$oid":"65a1f0c2e4b0a1b2c3d4e5f6"}'
+]
+[exit 0]

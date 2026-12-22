@@ -1,0 +1,191 @@
+length [
+  '3', '3', '3', '3',
+  '3', '3', '3', '3',
+  '3', '3', '3', '3',
+  '3'
+]
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+read [
+  'Buffer{}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{}',
+  'Buffer{"0":1,"1":2}',
+  'Buffer{"0":1,"1":2}',
+  'Buffer{}',
+  'Buffer{"0":1,"1":2}',
+  'Buffer{}',
+  'Buffer{}',
+  'Buffer{}',
+  'Buffer{"0":1,"1":2}',
+  'Buffer{}'
+]
+toBits [
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector'
+]
+toExtendedJSON [
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Object{"$binary":{"base64":"AAEC","subType":"00"}}'
+]
+toFloat32Array [
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector'
+]
+toInt8Array [
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector'
+]
+toJSON [
+  'AAEC', 'AAEC', 'AAEC',
+  'AAEC', 'AAEC', 'AAEC',
+  'AAEC', 'AAEC', 'AAEC',
+  'AAEC', 'AAEC', 'AAEC',
+  'AAEC'
+]
+toLocaleString [
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02'
+]
+toPackedBits [
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector',
+  'BSONError Binary sub_type is not Vector'
+]
+toString [
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02', '\x00\x01\x02',
+  '\x00\x01\x02'
+]
+toUUID [
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.',
+  'BSONError Binary sub_type "0" (number) is not supported for converting to UUID. Only 0x04 is currently supported.'
+]
+value [
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}',
+  'Buffer{"0":0,"1":1,"2":2}'
+]
+valueOf [
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}',
+  'Binary{"$binary":{"base64":"AAEC","subType":"00"}}'
+]
+write [
+  'TypeError',
+  'TypeError',
+  'undefined',
+  'undefined',
+  'undefined',
+  'BSONError input cannot be string',
+  'BSONError input cannot be string',
+  'undefined',
+  'undefined',
+  'undefined',
+  'undefined',
+  'undefined',
+  'BSONError input cannot be string'
+]
+[exit 0]

@@ -1,0 +1,16 @@
+fromString [
+  'TypeError',
+  'TypeError',
+  "BSONError Input: '0' is not a valid Int32 string",
+  "BSONError Input: '-1' is not a valid Int32 string",
+  "BSONError Input: '1.5' is not a safe integer",
+  'Int321',
+  "BSONError Input: 'x' is not a safe integer",
+  "BSONError Input: 'true' is not a valid Int32 string",
+  "BSONError Input: '[object Object]' is not a safe integer",
+  "BSONError Input: '1,2' is not a safe integer",
+  "BSONError Input: '3' is not a valid Int32 string",
+  "BSONError Input: '1' is not a valid Int32 string",
+  "BSONError Input: 'a' is not a safe integer"
+]
+[exit 0]

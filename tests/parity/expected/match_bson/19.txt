@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Timestamp constructed from { t, i } must provide t equal or less than uint32 max
+[exit 1]

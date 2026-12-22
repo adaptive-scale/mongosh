@@ -1,0 +1,3 @@
+[stderr]
+BSONError: only accepts number in a valid unsigned byte range 0-255
+[exit 1]

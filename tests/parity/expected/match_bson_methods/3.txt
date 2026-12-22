@@ -1,0 +1,69 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}'
+]
+toJSON [
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}',
+  'Object{"$numberDecimal":"1.50"}'
+]
+toLocaleString [
+  '1.50', '1.50', '1.50',
+  '1.50', '1.50', '1.50',
+  '1.50', '1.50', '1.50',
+  '1.50', '1.50', '1.50',
+  '1.50'
+]
+toString [
+  '1.50', '1.50', '1.50',
+  '1.50', '1.50', '1.50',
+  '1.50', '1.50', '1.50',
+  '1.50', '1.50', '1.50',
+  '1.50'
+]
+valueOf [
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}',
+  'Decimal128{"$numberDecimal":"1.50"}'
+]
+[exit 0]

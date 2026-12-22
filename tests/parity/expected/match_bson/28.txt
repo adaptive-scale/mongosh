@@ -1,0 +1,2 @@
+[ 3, 3, Binary.createFromBase64('BWEH', 0) ]
+[exit 0]

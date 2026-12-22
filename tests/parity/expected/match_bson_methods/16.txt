@@ -1,0 +1,31 @@
+fromString [
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Decimal128{"$numberDecimal":"1"}',
+  'BSONError x not a valid Decimal128 string',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'BSONError a not a valid Decimal128 string'
+]
+fromStringWithRounding [
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Decimal128{"$numberDecimal":"1"}',
+  'BSONError x not a valid Decimal128 string',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'BSONError a not a valid Decimal128 string'
+]
+[exit 0]

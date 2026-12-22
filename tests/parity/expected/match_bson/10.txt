@@ -1,0 +1,3 @@
+[stderr]
+BSONError: "1.1111111111111111111111111111111111111111" is not a valid Decimal128 string - inexact rounding
+[exit 1]

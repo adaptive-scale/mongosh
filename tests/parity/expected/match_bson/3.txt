@@ -1,0 +1,3 @@
+[stderr]
+BSONError: hex string must be 24 characters
+[exit 1]

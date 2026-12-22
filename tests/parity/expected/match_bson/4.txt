@@ -1,0 +1,3 @@
+[stderr]
+BSONError: base64 string must be 16 characters
+[exit 1]

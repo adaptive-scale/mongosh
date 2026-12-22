@@ -1,0 +1,40 @@
+createFromBase64 [
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters',
+  'BSONError base64 string must be 16 characters'
+]
+createFromHexString [
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters',
+  'BSONError hex string must be 24 characters'
+]
+isValid [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+[exit 0]

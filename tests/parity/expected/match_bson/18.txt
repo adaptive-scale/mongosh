@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Timestamp constructed from { t, i } must provide t as a number
+[exit 1]

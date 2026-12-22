@@ -1,0 +1,2 @@
+BSONSymbol('a')
+[exit 0]
