@@ -38,7 +38,7 @@ fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
                 let kind = typeof_name(&document);
                 return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
             }
-            write_batch::assign_id(&doc, true)?;
+            write_batch::assign_id(&doc)?;
             return Ok(object!(ctx; "insert" => 0, "document" => doc));
         }
         "updateOne" | "updateMany" | "replaceOne" => {

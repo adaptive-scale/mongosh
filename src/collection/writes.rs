@@ -55,7 +55,7 @@ pub(super) fn check_update(update: &Value<'_>, replacement: bool) -> Result<()> 
 
 pub(super) fn ensure_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = doc.as_object().filter(|_| !doc.is_array() && !doc.is_function()) {
-        crate::write_batch::assign_id(object, true)?;
+        crate::write_batch::assign_id(object)?;
     }
     Ok(doc)
 }
