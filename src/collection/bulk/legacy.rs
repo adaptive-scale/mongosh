@@ -57,7 +57,7 @@ fn bulk_insert<'js>(This(bulk): This<Object<'js>>, document: Value<'js>) -> Resu
 fn bulk_find<'js>(This(bulk): This<Object<'js>>, query: Value<'js>) -> Result<Object<'js>> {
     let ctx = bulk.ctx().clone();
     helper_required(&ctx, "Bulk.find", &query)?;
-    if query.is_null() {
+    if !truthy(&query)? {
         return Err(argument_error(&ctx, "Bulk find operation must specify a selector"));
     }
     construct(&ctx, "BulkFindOp", (bulk, query))
@@ -145,13 +145,19 @@ fn finder_push<'js>(This(finder): This<Object<'js>>, kind: Value<'js>, payload: 
 
 fn finder_update<'js>(finder: Object<'js>, update: Value<'js>, method: &str) -> Result<Object<'js>> {
     let ctx = finder.ctx();
-    helper_required(ctx, &format!("BulkFindOp.{method}"), &update)?;
+    let replacement = method == "replaceOne";
+    let argument = if replacement { "BulkFindOp.replacement" } else { "BulkFindOp.update" };
+    helper_required(ctx, argument, &update)?;
     let selector: Value = finder.get("_selector")?;
     require_document(&selector, "Selector must be a valid JavaScript object")?;
-    if method == "update" {
+    if update.is_null() && method != "update" {
+        return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
+    }
+    if method != "updateOne" {
         require_document(&update, "Document must be a valid JavaScript object")?;
-    } else {
-        check_bulk_update(&update, method == "replaceOne")?;
+    }
+    if method != "update" {
+        check_bulk_update(&update, replacement)?;
     }
     let payload = object!(ctx; "q" => selector, "u" => update);
     if method == "update" {
@@ -257,6 +263,9 @@ fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
             method_name,
             1,
             positional!(|This(finder): This<Object<'js>>, value: Value<'js>| {
+            if method_name == "hint" {
+                helper_required(finder.ctx(), "BulkFindOp.hint", &value)?;
+            }
             finder.get::<_, Object>("_statement")?.set(method_name, value)?;
             Ok::<_, Error>(finder)
         }; 0),
