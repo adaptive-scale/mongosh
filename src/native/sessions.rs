@@ -153,14 +153,19 @@ pub(crate) fn session_advance<'js>(
     handle: SessionId,
     field: SessionTime,
     time: &Value<'js>,
-) -> JsResult<()> {
+    accept_untyped: bool,
+) -> JsResult<bool> {
     let conv = Conv::new(ctx)?;
     match field {
         SessionTime::Operation => {
-            if time.is_undefined() && with_session(ctx, handle, |session| Ok(session.operation_time().is_none()))? {
-                return Ok(());
+            let ts = timestamp(ctx, &conv, time)?;
+            if ts.is_none()
+                && accept_untyped
+                && with_session(ctx, handle, |session| Ok(session.operation_time().is_none()))?
+            {
+                return Ok(false);
             }
-            let ts = timestamp(ctx, &conv, time)?.ok_or_else(|| {
+            let ts = ts.ok_or_else(|| {
                 let message = if time.is_undefined() {
                     "Cannot read properties of undefined (reading 'greaterThan')"
                 } else if time.is_null() {
@@ -172,7 +177,7 @@ pub(crate) fn session_advance<'js>(
             })?;
             with_session(ctx, handle, |session| {
                 session.advance_operation_time(ts);
-                Ok(())
+                Ok(true)
             })
         }
         SessionTime::Cluster => {
@@ -207,7 +212,7 @@ pub(crate) fn session_advance<'js>(
             .map_err(|_| invalid_signature())?;
             with_session(ctx, handle, |session| {
                 session.advance_cluster_time(&cluster_time);
-                Ok(())
+                Ok(true)
             })
         }
     }

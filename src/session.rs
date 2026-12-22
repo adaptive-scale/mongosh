@@ -63,6 +63,8 @@ fn new_session<'js>(
     session.prop("_handle", Property::from(started.handle.id()).writable().configurable())?;
     session.prop("_ended", Property::from(false).writable().configurable())?;
     session.prop("_inTransaction", Property::from(false).writable().configurable())?;
+    session
+        .prop("_untypedOperationTime", Property::from(Value::new_undefined(ctx.clone())).writable().configurable())?;
     session.prop("_databases", Property::from(Object::new_proto(ctx.clone(), None)?).writable().configurable())?;
     session.set("id", started.id)?;
     let sessions: Array = mongo.get("_sessions")?;
@@ -121,14 +123,26 @@ fn end_session(This(session): This<Object<'_>>) -> Result<()> {
 
 fn session_time<'js>(session: Object<'js>, field: native::SessionTime) -> Result<Value<'js>> {
     call::<()>(&session, "_assertActive", ())?;
-    native::session_state(session.ctx(), session.get("_handle")?, field)
+    let time = native::session_state(session.ctx(), session.get("_handle")?, field)?;
+    if matches!(field, native::SessionTime::Operation) && time.is_undefined() {
+        return session.get("_untypedOperationTime");
+    }
+    Ok(time)
 }
 
 fn advance<'js>(session: Object<'js>, Rest(args): Rest<Value<'js>>, field: native::SessionTime) -> Result<()> {
     let ctx = session.ctx();
     call::<()>(&session, "_assertActive", ())?;
     let time = argument(ctx, &args, 0);
-    native::session_advance(ctx, session.get("_handle")?, field, &time)
+    if matches!(field, native::SessionTime::Operation) {
+        let previous: Value = session.get("_untypedOperationTime")?;
+        let advanced =
+            native::session_advance(ctx, session.get("_handle")?, field, &time, crate::js::nullish(&previous))?;
+        let local = if advanced { Value::new_undefined(ctx.clone()) } else { time };
+        session.set("_untypedOperationTime", local)
+    } else {
+        native::session_advance(ctx, session.get("_handle")?, field, &time, false).map(drop)
+    }
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
