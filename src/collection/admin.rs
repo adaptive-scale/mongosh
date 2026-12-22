@@ -1,4 +1,6 @@
 use super::*;
+use crate::errors;
+use crate::errors::ErrorClass;
 
 mod shards;
 pub(super) mod stats;
@@ -53,7 +55,7 @@ fn is_capped<'js>(This(collection): This<Object<'js>>) -> Result<bool> {
     let info = collection_info(&collection)?;
     if info.is_undefined() {
         let message = format!("collection {} not found", full_name_method(&collection)?);
-        return Err(throw(collection.ctx(), "MongoshRuntimeError", (message,)));
+        return Err(errors::thrown(collection.ctx(), ErrorClass::MongoshRuntimeError, message));
     }
     truthy(&get(&get(&info, "options")?, "capped")?)
 }
@@ -80,7 +82,7 @@ fn rename<'js>(
             if get::<Value>(&error, "code")?.as_number() == Some(20.0) {
                 let message = "This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.";
                 let response = object!(ctx; "message" => message, "errmsg" => message, "originalError" => error);
-                Err(crate::errors::raise(ctx, "MongoServerError", (message, response)))
+                Err(crate::errors::raise(ctx, ErrorClass::MongoServerError, (message, response)))
             } else if string_equals(&get(&error, "name")?, "MongoError")? {
                 Ok(object!(ctx; "ok" => 0, "errmsg" => get::<Value>(&error, "errmsg")?,
                     "code" => get::<Value>(&error, "code")?, "codeName" => get::<Value>(&error, "codeName")?))

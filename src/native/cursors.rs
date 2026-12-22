@@ -1,5 +1,7 @@
 //! Driver cursor ownership and batched reads.
 
+use crate::errors;
+use crate::errors::ErrorClass;
 use std::{future::Future, time::Duration};
 
 use futures_util::{future::join_all, StreamExt};
@@ -198,7 +200,7 @@ fn client_is_open(client: ClientId) -> bool {
 }
 
 fn closed_connection(ctx: &Ctx<'_>) -> rquickjs::Error {
-    crate::errors::raise(ctx, "MongoClientClosedError", ("Operation interrupted because client was closed",))
+    errors::thrown(ctx, ErrorClass::MongoClientClosedError, "Operation interrupted because client was closed")
 }
 
 pub(crate) fn cursor_client_is_open(handle: CursorId) -> bool {

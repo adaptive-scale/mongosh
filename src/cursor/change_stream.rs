@@ -1,12 +1,14 @@
 //! Change stream cursor behavior.
 
+use crate::errors;
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass, thrown};
+use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass};
 use crate::command::{wire_fields, Accept, Fields};
 use crate::engine::msh;
 use crate::js::{assign, object};
@@ -186,18 +188,22 @@ fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 fn wait_for_event(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let batch: Object = call(&cursor, "_cursor", ())?;
     if super::Lifecycle::get(&batch)?.killed() {
-        return Err(thrown(cursor.ctx(), "MongoAPIError", "ChangeStream is closed"));
+        return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoAPIError, "ChangeStream is closed"));
     }
     let doc: Value = call(&batch, "next", ())?;
     if doc.is_null() {
-        return Err(thrown(cursor.ctx(), "MongoRuntimeError", "ChangeStream is closed"));
+        return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoRuntimeError, "ChangeStream is closed"));
     }
     call(&cursor, "_apply", (doc,))
 }
 
 fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     if is_closed(This(cursor.clone()))? {
-        return Err(thrown(cursor.ctx(), "MongoshRuntimeError", "Cannot call tryNext on closed cursor"));
+        return Err(errors::thrown(
+            cursor.ctx(),
+            ErrorClass::MongoshRuntimeError,
+            "Cannot call tryNext on closed cursor",
+        ));
     }
     super::try_next(This(cursor))
 }
@@ -239,13 +245,13 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_it"(0) => page;
         "_iterate"(1) => wait_for_event;
         "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor"))
+            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call batchSize on a change stream cursor"))
         };
         "maxTimeMS"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call maxTimeMS on a change stream cursor"))
+            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call maxTimeMS on a change stream cursor"))
         };
         "objsLeftInBatch"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call objsLeftInBatch on a change stream cursor"))
+            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call objsLeftInBatch on a change stream cursor"))
         };
         "hasNext"(0) => has_next;
         "close"(0) => close;
@@ -253,10 +259,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "tryNext"(0) => try_next;
         "isClosed"(0) => is_closed;
         "isExhausted"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(crate::errors::raise(&ctx, "MongoshInvalidInputError", ("isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext.",)))
+            Err(errors::thrown(&ctx, ErrorClass::MongoshInvalidInputError, "isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext."))
         };
         "toArray"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call toArray on a change stream cursor"))
+            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call toArray on a change stream cursor"))
         };
         "getResumeToken"(0) => resume_token;
     }

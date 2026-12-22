@@ -1,6 +1,7 @@
 //! Batch layout and BSON size accounting for collection bulk operations.
 
-use super::{argument_error, Kind, Operation};
+use super::{Kind, Operation};
+use crate::errors;
 use crate::{
     convert::{array_entry_size, Conv},
     write_batch,
@@ -56,9 +57,9 @@ pub(super) fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -
         // is separate from execution, as in the Node driver.
         let size = sizing.measure_bulk_document(&op.payload)?;
         if size >= write_batch::MAX_BSON_BYTES {
-            return Err(argument_error(
+            return Err(errors::argument(
                 op.payload.ctx(),
-                &format!("Document is larger than the maximum size {}", write_batch::MAX_BSON_BYTES),
+                format!("Document is larger than the maximum size {}", write_batch::MAX_BSON_BYTES),
             ));
         }
         let batch = if ordered {

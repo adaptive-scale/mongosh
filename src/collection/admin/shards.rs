@@ -1,5 +1,7 @@
 //! Collection location and distribution from sharded-cluster metadata.
 
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     Array, Ctx, IntoJs, Object, Result, Value,
@@ -7,7 +9,7 @@ use rquickjs::{
 
 use crate::js::{assign, call, object, truthy};
 
-use super::{active_namespace, array, construct, database, full_name_method, get, mongo, name, text, throw, to_number};
+use super::{active_namespace, array, construct, database, full_name_method, get, mongo, name, text, to_number};
 
 use super::stats::storage_stats;
 
@@ -44,7 +46,12 @@ pub(super) fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result
         return Ok(object!(ctx; "shards" => location.get::<_, Value>("shards")?,
             "sharded" => location.get::<_, Value>("sharded")?));
     }
-    Err(throw(ctx, "MongoshRuntimeError", (format!("Error finding location information for {ns}"), "COMMON-10004")))
+    Err(errors::coded(
+        ctx,
+        ErrorClass::MongoshRuntimeError,
+        ErrorCode::CommandFailed,
+        format!("Error finding location information for {ns}"),
+    ))
 }
 
 fn sharded_collection_info<'js>(
@@ -64,18 +71,20 @@ fn sharded_collection_info<'js>(
         if let Some(buckets) = buckets.as_string() {
             let buckets = buckets.to_string()?;
             return configured_sharded_namespace(config, &buckets)?.ok_or_else(|| {
-                throw(
+                errors::coded(
                     ctx,
-                    "MongoshRuntimeError",
-                    (format!("Error finding collection information for {buckets}"), "COMMON-10004"),
+                    ErrorClass::MongoshRuntimeError,
+                    ErrorCode::CommandFailed,
+                    format!("Error finding collection information for {buckets}"),
                 )
             });
         }
     }
-    Err(throw(
+    Err(errors::coded(
         ctx,
-        "MongoshInvalidInputError",
-        (format!("Collection {} is not sharded", text(name(collection)?)?), "SHAPI-10001"),
+        ErrorClass::MongoshInvalidInputError,
+        ErrorCode::NotSharded,
+        format!("Collection {} is not sharded", text(name(collection)?)?),
     ))
 }
 

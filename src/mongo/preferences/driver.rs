@@ -1,5 +1,6 @@
 //! Convert shell read preferences into driver selection criteria.
 
+use crate::errors::ErrorClass;
 use std::time::Duration;
 
 use mongodb::{
@@ -37,7 +38,7 @@ pub(crate) fn parse_read_preference<'js>(
     }
     let max_staleness =
         obj.get::<_, Value>("maxStalenessSeconds")?.as_number().filter(|n| *n > 0.0).map(Duration::from_secs_f64);
-    let hedge = parse_hedge(ctx, conv, obj, "MongoServerError")?;
+    let hedge = parse_hedge(ctx, conv, obj, ErrorClass::MongoServerError)?;
     #[allow(deprecated)]
     let options = if tag_sets.is_some() || max_staleness.is_some() || hedge.is_some() {
         Some(ReadPreferenceOptions::builder().tag_sets(tag_sets).max_staleness(max_staleness).hedge(hedge).build())
@@ -57,14 +58,14 @@ pub(crate) fn parse_read_preference<'js>(
 }
 
 pub(crate) fn validate_connection_hedge<'js>(ctx: &Ctx<'js>, preference: &Object<'js>) -> JsResult<()> {
-    parse_hedge(ctx, &Conv::new(ctx)?, preference, "MongoServerSelectionError").map(|_| ())
+    parse_hedge(ctx, &Conv::new(ctx)?, preference, ErrorClass::MongoServerSelectionError).map(|_| ())
 }
 
 fn parse_hedge<'js>(
     ctx: &Ctx<'js>,
     conv: &Conv<'js>,
     preference: &Object<'js>,
-    class: &str,
+    class: ErrorClass,
 ) -> JsResult<Option<HedgedReadOptions>> {
     let hedge: Value = preference.get("hedge")?;
     if !crate::js::truthy(&hedge)? {

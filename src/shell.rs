@@ -1,5 +1,6 @@
 //! Shell commands, active database state, and script loading.
 
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::Rest,
     object::{Accessor, Property},
@@ -22,12 +23,8 @@ pub(crate) mod show;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
 
-fn shell_error(ctx: &Ctx<'_>, message: &str, code: &str) -> Error {
-    errors::raise(ctx, "MongoshInvalidInputError", (message, code))
-}
-
 fn no_database(ctx: &Ctx<'_>) -> Error {
-    shell_error(ctx, "No connected database", "SHAPI-10004")
+    errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotConnected, "No connected database")
 }
 
 fn get_db(ctx: Ctx<'_>) -> Result<Object<'_>> {
@@ -53,7 +50,12 @@ pub(crate) fn set_current_db<'js>(ctx: Ctx<'js>, db: Object<'js>) -> Result<()> 
 fn set_db<'js>(ctx: Ctx<'js>, db: Value<'js>) -> Result<()> {
     let is_database = help::shell_type(&db)?.get::<Option<String>>()?.as_deref() == Some("Database");
     if !is_database {
-        return Err(shell_error(&ctx, "Cannot reassign 'db' to non-Database type", "COMMON-10002"));
+        return Err(errors::coded(
+            &ctx,
+            ErrorClass::MongoshInvalidInputError,
+            ErrorCode::InvalidOperation,
+            "Cannot reassign 'db' to non-Database type",
+        ));
     }
     set_current_db(ctx, db.get()?)
 }
@@ -61,7 +63,7 @@ fn set_db<'js>(ctx: Ctx<'js>, db: Value<'js>) -> Result<()> {
 fn use_database<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let db = argument(&ctx, &args, 0);
     if db.is_undefined() {
-        return Err(shell_error(&ctx, "Missing required argument at position 0 (Mongo.use)", "COMMON-10001"));
+        return Err(errors::invalid(&ctx, "Missing required argument at position 0 (Mongo.use)"));
     }
     call(&require_mongo(ctx)?, "use", (db,))
 }
@@ -186,10 +188,6 @@ fn telemetry(ctx: &Ctx<'_>, state: &str) -> Result<String> {
     let config: Object = msh(ctx).get("config")?;
     config.get::<_, Object>("user")?.set("enableTelemetry", false)?;
     Ok(format!("Telemetry is not collected by mongo-sh; nothing to {state}."))
-}
-
-fn unimplemented(ctx: &Ctx<'_>, message: String) -> Error {
-    errors::raise(ctx, "MongoshUnimplementedError", (message, "COMMON-90002"))
 }
 
 const PRINT_HELP: &str = "Prints the contents of an object to the output";
@@ -320,16 +318,16 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
             Ok::<_, Error>(info)
         };
         "edit"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(unimplemented(&ctx, "edit is not available in mongo-sh: there is no external editor integration".to_owned()))
+            Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "edit is not available in mongo-sh: there is no external editor integration"))
         };
         "snippet"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(unimplemented(&ctx, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js".to_owned()))
+            Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
         };
         "require"(1, true) => |ctx: Ctx<'js>, Rest(args)| -> Result<()> {
             let name = argument(&ctx, &args, 0);
             let json: Object = ctx.globals().get("JSON")?;
             let name: Coerced<String> = call(&json, "stringify", (name,))?;
-            Err(unimplemented(&ctx, format!("require({}) is not available: mongo-sh does not embed Node.js. Use load() for local scripts.", name.0)))
+            Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, format!("require({}) is not available: mongo-sh does not embed Node.js. Use load() for local scripts.", name.0)))
         };
     }
     install("tojson", commands.get("tojson")?, false)?;

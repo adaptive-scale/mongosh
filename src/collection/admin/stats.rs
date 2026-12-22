@@ -1,10 +1,12 @@
 //! Collection statistics commands and reduction of per-shard results.
 
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{function::This, Array, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
 use crate::js::{assign, call, object, truthy, typeof_name};
 
-use super::{active_namespace, array, full_name_method, invalid, mongo, or_object, reads, text, throw, to_number};
+use super::{active_namespace, array, full_name_method, invalid, mongo, or_object, reads, text, to_number};
 
 fn aggregate<'js>(collection: &Object<'js>, stages: Array<'js>) -> Result<Array<'js>> {
     let cursor = reads::aggregation_cursor(collection, stages, Object::new(collection.ctx().clone())?)?;
@@ -41,13 +43,11 @@ pub(in crate::collection) fn aggregated_stats<'js>(
     let ctx = collection.ctx();
     let stats = storage_stats(&collection, object!(ctx; "scale" => 1))?;
     if stats.is_empty() {
-        return Err(throw(
+        return Err(errors::coded(
             ctx,
-            "MongoshRuntimeError",
-            (
-                format!("Error running $collStats aggregation stage on {}", full_name_method(&collection)?),
-                "SHAPI-10004",
-            ),
+            ErrorClass::MongoshRuntimeError,
+            ErrorCode::NotConnected,
+            format!("Error running $collStats aggregation stage on {}", full_name_method(&collection)?),
         ));
     }
     let factor = scale.get::<Coerced<f64>>()?.0;

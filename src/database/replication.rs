@@ -1,11 +1,13 @@
 //! Database-level replication and sharding reports.
 
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use super::{argument, assign, call, command_result, mongo, thrown, truthy};
+use super::{argument, assign, call, command_result, mongo, truthy};
 use super::{run_raw, CommandTarget};
 use crate::js::object;
 use crate::{engine::msh, sharding};
@@ -43,11 +45,11 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     let local: Object = call(&db, "getSiblingDB", ("local",))?;
     let names: Array = call(&local, "getCollectionNames", ())?;
     if !call::<bool>(names.as_object(), "includes", ("oplog.rs",))? {
-        return Err(thrown(
+        return Err(errors::coded(
             ctx,
-            "MongoshInvalidInputError",
+            ErrorClass::MongoshInvalidInputError,
+            ErrorCode::NoReplicaSet,
             "Replication not detected. Are you connected to a replset?",
-            "SHAPI-10002",
         ));
     }
     let oplog: Object = call(&local, "getCollection", ("oplog.rs",))?;
@@ -58,11 +60,11 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
         _ => {
             let json: Object = ctx.globals().get("JSON")?;
             let stats: Coerced<String> = call(&json, "stringify", (stats,))?;
-            return Err(thrown(
+            return Err(errors::coded(
                 ctx,
-                "MongoshRuntimeError",
+                ErrorClass::MongoshRuntimeError,
+                ErrorCode::NotConnected,
                 format!("Could not get stats for local.oplog.rs collection. collstats returned {}", stats.0),
-                "SHAPI-10004",
             ));
         }
     };
@@ -72,11 +74,11 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     let log_mb = if size.0.is_nan() { f64::NAN } else { max_size.max(size.0) / MB };
     let result = object!(ctx; "configuredLogSizeMB" => config_mb, "logSizeMB" => log_mb, "usedMB" => (size.0 / MB * 100.0).ceil() / 100.0);
     let (Some(first), Some(last)) = (endpoint(&oplog, 1)?, endpoint(&oplog, -1)?) else {
-        return Err(thrown(
+        return Err(errors::coded(
             ctx,
-            "MongoshRuntimeError",
+            ErrorClass::MongoshRuntimeError,
+            ErrorCode::NotConnected,
             "objects not found in local.oplog.$main -- is this a new and empty db instance?",
-            "SHAPI-10004",
         ));
     };
     let first = seconds(&first)?;
@@ -136,11 +138,11 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
     let local: Object = call(&db, "getSiblingDB", ("local",))?;
     let config: Object = call(&local, "getCollection", ("system.replset",))?;
     if !call::<Coerced<bool>>(&config, "findOne", ())?.0 {
-        return Err(thrown(
+        return Err(errors::coded(
             ctx,
-            "MongoshInvalidInputError",
+            ErrorClass::MongoshInvalidInputError,
+            ErrorCode::NoReplicaSet,
             "local.system.replset is empty. Are you connected to a replica set?",
-            "SHAPI-10002",
         ));
     }
     let status: Object = run_raw(&db, object!(ctx; "replSetGetStatus" => 1), CommandTarget::Admin)?;
@@ -156,11 +158,11 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
     let report = Object::new(ctx.clone())?;
     for member in members.iter::<Option<Object>>() {
         let Some(member) = member? else {
-            return Err(thrown(
+            return Err(errors::coded(
                 ctx,
-                "MongoshRuntimeError",
+                ErrorClass::MongoshRuntimeError,
+                ErrorCode::NotConnected,
                 "Member returned from command replSetGetStatus is null",
-                "SHAPI-10004",
             ));
         };
         if matches!(member.get::<_, Value>("state")?.as_number(), Some(1.0 | 7.0)) {
@@ -169,7 +171,12 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
         let row = Object::new(ctx.clone())?;
         if member.get::<_, Coerced<bool>>("optime")?.0 && member.get::<_, Value>("health")?.as_number() != Some(0.0) {
             if reference.is_null() || reference.is_undefined() {
-                return Err(thrown(ctx, "MongoshRuntimeError", "getReplLag startOptimeDate is null", "SHAPI-10004"));
+                return Err(errors::coded(
+                    ctx,
+                    ErrorClass::MongoshRuntimeError,
+                    ErrorCode::NotConnected,
+                    "getReplLag startOptimeDate is null",
+                ));
             }
             let optime: Object = member.get("optimeDate")?;
             let has_primary = truthy(&reference)?;
@@ -207,7 +214,7 @@ pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
         "getReplicationInfo"(0) => get_replication_info, "Returns the size and time range of the oplog.";
         "printReplicationInfo"(0) => print_replication, "Prints the size and time range of the oplog.";
         "printSlaveReplicationInfo"(0) => |This(db): This<Object<'js>>| -> Result<()> {
-            Err(thrown(db.ctx(), "MongoshDeprecatedError", "Method deprecated, use db.printSecondaryReplicationInfo instead", "COMMON-10003"))
+            Err(errors::coded(db.ctx(), ErrorClass::MongoshDeprecatedError, ErrorCode::Deprecated, "Method deprecated, use db.printSecondaryReplicationInfo instead"))
         }, "Removed. Use printSecondaryReplicationInfo().";
         "setSecondaryOk"(0) => |This(db): This<Object<'js>>| call::<()>(&mongo(&db)?, "setSecondaryOk", ()), "Deprecated. Allows reads from secondaries on this connection.";
     }

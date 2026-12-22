@@ -1,5 +1,6 @@
 //! Cursor state, iteration, and sort option normalization.
 
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{FuncArg, IntoJsFunc, Rest, This},
     object::Property,
@@ -20,19 +21,6 @@ mod request;
 
 use batch::new as open_batch;
 use lifecycle::Lifecycle;
-
-fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
-    let message = message.into();
-    if class == "MongoshInvalidInputError" {
-        errors::invalid(ctx, message)
-    } else {
-        errors::raise(ctx, class, (message,))
-    }
-}
-
-fn error_code(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
-    errors::raise(ctx, class, (message, code))
-}
 
 /// Parse array pipelines with options and the variadic stage form.
 pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Object<'js>)> {
@@ -113,9 +101,9 @@ fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
         "ascending" | "asc" | "1" => 1,
         "descending" | "desc" | "-1" => -1,
         _ => {
-            return Err(thrown(
+            return Err(errors::thrown(
                 ctx,
-                "MongoInvalidArgumentError",
+                ErrorClass::MongoInvalidArgumentError,
                 format!("Invalid sort direction: {}", json_string(ctx, value)?),
             ))
         }
@@ -141,9 +129,9 @@ pub(crate) fn sort_document<'js>(sort: Value<'js>, direction: Option<Value<'js>>
         return Ok(out.into_value());
     }
     let Some(object) = sort.as_object().filter(|_| !sort.is_function()) else {
-        return Err(thrown(
+        return Err(errors::thrown(
             &ctx,
-            "MongoInvalidArgumentError",
+            ErrorClass::MongoInvalidArgumentError,
             format!("Invalid sort format: {} Sort must be a valid object", json_string(&ctx, sort)?),
         ));
     };
@@ -204,7 +192,11 @@ fn assert_number(value: &Value<'_>, operation: &str) -> Result<()> {
     if value.is_number() {
         return Ok(());
     }
-    Err(thrown(value.ctx(), "MongoInvalidArgumentError", format!("Operation \"{operation}\" requires an integer")))
+    Err(errors::thrown(
+        value.ctx(),
+        ErrorClass::MongoInvalidArgumentError,
+        format!("Operation \"{operation}\" requires an integer"),
+    ))
 }
 
 fn server_container<'js>(value: Array<'js>) -> Result<Array<'js>> {
@@ -240,7 +232,7 @@ fn cursor_state(cursor: Object<'_>, flag: fn(Lifecycle) -> bool) -> Result<bool>
 
 fn assert_not_started(This(cursor): This<Object<'_>>) -> Result<()> {
     if call::<bool>(&cursor, "_started", ())? {
-        Err(thrown(cursor.ctx(), "MongoCursorInUseError", "Cursor is already initialized"))
+        Err(errors::thrown(cursor.ctx(), ErrorClass::MongoCursorInUseError, "Cursor is already initialized"))
     } else {
         Ok(())
     }
@@ -248,7 +240,7 @@ fn assert_not_started(This(cursor): This<Object<'_>>) -> Result<()> {
 
 fn assert_not_killed(This(cursor): This<Object<'_>>) -> Result<()> {
     if call::<bool>(&cursor, "_killed", ())? {
-        Err(thrown(cursor.ctx(), "MongoCursorExhaustedError", "Cursor is exhausted"))
+        Err(errors::thrown(cursor.ctx(), ErrorClass::MongoCursorExhaustedError, "Cursor is exhausted"))
     } else {
         Ok(())
     }
@@ -440,7 +432,11 @@ fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
 fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ms = argument(cursor.ctx(), &args, 0);
     if !ms.is_number() {
-        return Err(thrown(cursor.ctx(), "MongoInvalidArgumentError", "Argument for maxTimeMS must be a number"));
+        return Err(errors::thrown(
+            cursor.ctx(),
+            ErrorClass::MongoInvalidArgumentError,
+            "Argument for maxTimeMS must be a number",
+        ));
     }
     call::<()>(&cursor, "_assertNotStarted", ())?;
     call::<Value>(&cursor, "_setMaxTimeMS", (ms,))?;
@@ -569,7 +565,7 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
             Ok::<_, Error>(cursor)
         };
         "toJSON"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshInvalidInputError", "Cannot serialize a cursor to JSON. Did you mean to call .toArray() first?"))
+            Err(errors::invalid(&ctx, "Cannot serialize a cursor to JSON. Did you mean to call .toArray() first?"))
         };
         "_tailable"(0) => || false;
     }

@@ -1,12 +1,14 @@
 //! Find cursors and their query options.
 
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
 use super::{
-    argument, assert_number, call, describe_cursor, format_sort, new_abstract, open_batch, set_defined, thrown, truthy,
+    argument, assert_number, call, describe_cursor, format_sort, new_abstract, open_batch, set_defined, truthy,
 };
 use crate::command::{wire_fields, Accept, Execution, Fields, OperationOptions};
 use crate::engine::msh;
@@ -70,7 +72,11 @@ fn query_filter(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let ctx = cursor.ctx();
     let filter: Value = cursor.get("_filter")?;
     if !filter.is_null() && (!filter.is_object() || filter.is_array() || filter.is_function()) {
-        return Err(thrown(ctx, "MongoInvalidArgumentError", "Query filter must be a plain object or ObjectId"));
+        return Err(errors::thrown(
+            ctx,
+            ErrorClass::MongoInvalidArgumentError,
+            "Query filter must be a plain object or ObjectId",
+        ));
     }
     if let Some(obj) = filter.as_object() {
         if instance_of(obj, crate::bson_bindings::constructor(ctx, "ObjectId")?.as_inner())? {
@@ -187,11 +193,11 @@ fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = cursor.ctx();
     let flag = argument(ctx, &args, 0);
     if flag.as_number() == Some(4.0) {
-        return Err(crate::cursor::error_code(
+        return Err(crate::cursor::errors::coded(
             ctx,
-            "MongoshUnimplementedError",
+            ErrorClass::MongoshUnimplementedError,
+            ErrorCode::NotImplemented,
             "the slaveOk option is not supported.",
-            "COMMON-90002",
         ));
     }
     let flag = flag.get::<Coerced<String>>()?.0;
@@ -202,7 +208,7 @@ fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
         "32" => "awaitData",
         "64" => return Ok(cursor),
         "128" => "allowPartialResults",
-        _ => return Err(thrown(ctx, "MongoshInvalidInputError", format!("Unknown option flag number: {flag}."))),
+        _ => return Err(errors::invalid(ctx, format!("Unknown option flag number: {flag}."))),
     };
     call(&cursor, "_set", (name, true))
 }
@@ -211,7 +217,11 @@ fn allow_disk_use<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'
     let ctx = cursor.ctx();
     let options: Object = cursor.get("_options")?;
     if options.get::<_, Value>("sort")?.is_undefined() {
-        return Err(thrown(ctx, "MongoInvalidArgumentError", "Option \"allowDiskUse\" requires a sort specification"));
+        return Err(errors::thrown(
+            ctx,
+            ErrorClass::MongoInvalidArgumentError,
+            "Option \"allowDiskUse\" requires a sort specification",
+        ));
     }
     let value = argument(ctx, &args, 0);
     call(&cursor, "_set", ("allowDiskUse", value.is_undefined() || truthy(&value)?))
@@ -263,7 +273,7 @@ fn reject_tailable(cursor: &Object<'_>, operation: &str) -> Result<()> {
     call::<()>(cursor, "_assertNotStarted", ())?;
     if truthy(&cursor.get::<_, Object>("_options")?.get("tailable")?)? {
         let message = format!("Tailable cursor does not support {operation}");
-        return Err(thrown(cursor.ctx(), "MongoTailableCursorError", message));
+        return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoTailableCursorError, message));
     }
     Ok(())
 }
@@ -278,7 +288,11 @@ fn integer_option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, operat
 fn max_await<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let value = argument(cursor.ctx(), &args, 0);
     if !value.is_number() {
-        return Err(thrown(cursor.ctx(), "MongoInvalidArgumentError", "Argument for maxAwaitTimeMS must be a number"));
+        return Err(errors::thrown(
+            cursor.ctx(),
+            ErrorClass::MongoInvalidArgumentError,
+            "Argument for maxAwaitTimeMS must be a number",
+        ));
     }
     call::<()>(&cursor, "_assertNotStarted", ())?;
     cursor.set("_maxAwaitTimeMS", value)?;
@@ -297,7 +311,11 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
         };
         if !valid {
             let pref = pref.get::<Coerced<String>>()?.0;
-            return Err(thrown(ctx, "MongoInvalidArgumentError", format!("Invalid read preference: {pref}")));
+            return Err(errors::thrown(
+                ctx,
+                ErrorClass::MongoInvalidArgumentError,
+                format!("Invalid read preference: {pref}"),
+            ));
         }
     }
     let normalize: Function = msh(ctx).get("normalizeReadPreference")?;
@@ -363,7 +381,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     crate::js::methods! { &proto, methods;
         "max"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("max", argument(cursor.ctx(), &args, 0))), "Sets the exclusive upper index bound for the query. Requires hint().";
         "maxAwaitTimeMS"(1) => max_await, "Sets how long a tailable awaitData cursor waits for new documents on each getMore.";
-        "maxScan"(0) => |This(cursor): This<Object<'js>>| -> Result<()> { Err(super::error_code(cursor.ctx(), "MongoshDeprecatedError", "`maxScan()` was removed because it was deprecated in MongoDB 4.0", "COMMON-10003")) };
+        "maxScan"(0) => |This(cursor): This<Object<'js>>| -> Result<()> { Err(errors::coded(cursor.ctx(), ErrorClass::MongoshDeprecatedError, ErrorCode::Deprecated, "`maxScan()` was removed because it was deprecated in MongoDB 4.0")) };
     }
     methods.set("maxTimeMS", "Sets a time limit in milliseconds for the query on the server.")?;
     crate::js::methods! { &proto, methods; "min"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("min", argument(cursor.ctx(), &args, 0))), "Sets the inclusive lower index bound for the query. Requires hint()."; }

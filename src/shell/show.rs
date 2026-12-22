@@ -1,8 +1,9 @@
 //! The data displayed by the shell's `show` commands.
 
+use crate::errors;
 use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Error, Object, Result, Value};
 
-use super::{argument, call, shell_error};
+use super::{argument, call};
 use crate::engine::msh;
 use crate::js::object;
 
@@ -105,7 +106,7 @@ pub fn for_mongo<'js>(ctx: &Ctx<'js>, mongo: Object<'js>, command: Value<'js>, a
         Some("startupWarnings") => startup_warnings(ctx, &db),
         _ => {
             let command = command.get::<Coerced<String>>()?.0;
-            Err(shell_error(ctx, &format!("'{command}' is not a valid argument for \"show\"."), "COMMON-10001"))
+            Err(errors::invalid(ctx, format!("'{command}' is not a valid argument for \"show\".")))
         }
     }
 }

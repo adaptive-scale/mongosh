@@ -1,5 +1,6 @@
 //! Translation from driver failures to mongosh's public error shapes.
 
+use crate::errors::ErrorClass;
 use std::error::Error as _;
 
 use mongodb::{
@@ -26,7 +27,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
                     "code" => command.code, "codeName" => command.code_name.as_str());
                 response.into_value()
             };
-            construct(ctx, "MongoServerError", (command.message.as_str(), response))?
+            construct(ctx, ErrorClass::MongoServerError, (command.message.as_str(), response))?
         }
         ErrorKind::InvalidResponse { .. } => {
             // The driver requires a code even in failed command replies that omit it.
@@ -38,9 +39,9 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
                 .as_ref()
                 .and_then(|response| response.get_str("errmsg").ok().map(|message| (response, message)))
             {
-                construct(ctx, "MongoServerError", (message, conv.document_to_js(response)?))?
+                construct(ctx, ErrorClass::MongoServerError, (message, conv.document_to_js(response)?))?
             } else {
-                construct(ctx, "MongoRuntimeError", (kind.to_string(),))?
+                construct(ctx, ErrorClass::MongoRuntimeError, (kind.to_string(),))?
             }
         }
         ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, error, concern)?,
@@ -61,24 +62,26 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
         }
         ErrorKind::ServerSelection { .. } => selection_error(ctx, error)?,
         ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-            construct(ctx, "MongoNetworkTimeoutError", (error.to_string(),))?
+            construct(ctx, ErrorClass::MongoNetworkTimeoutError, (error.to_string(),))?
         }
         ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => {
-            construct(ctx, "MongoNetworkError", (clean_driver_text(&kind.to_string()),))?
+            construct(ctx, ErrorClass::MongoNetworkError, (clean_driver_text(&kind.to_string()),))?
         }
-        ErrorKind::DnsResolve { .. } => construct(ctx, "MongoNetworkError", (kind.to_string(),))?,
-        ErrorKind::InvalidArgument { message, .. } => construct(ctx, "MongoInvalidArgumentError", (message.as_str(),))?,
+        ErrorKind::DnsResolve { .. } => construct(ctx, ErrorClass::MongoNetworkError, (kind.to_string(),))?,
+        ErrorKind::InvalidArgument { message, .. } => {
+            construct(ctx, ErrorClass::MongoInvalidArgumentError, (message.as_str(),))?
+        }
         ErrorKind::Transaction { message, .. } => {
             let message = match message.as_str() {
                 "no transaction started" => "No transaction started",
                 "cannot call abortTransaction twice" => "Cannot call abortTransaction twice",
                 other => other,
             };
-            construct(ctx, "MongoTransactionError", (message,))?
+            construct(ctx, ErrorClass::MongoTransactionError, (message,))?
         }
         _ => match error.get_custom::<TimeoutError>() {
             Some(timeout) => timeout_error(ctx, conv, timeout)?,
-            None => construct(ctx, "MongoRuntimeError", (kind.to_string(),))?,
+            None => construct(ctx, ErrorClass::MongoRuntimeError, (kind.to_string(),))?,
         },
     };
     // The driver keeps labels unordered. mongosh adds the one for its pool last.
@@ -92,7 +95,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
 }
 
 fn timeout_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, timeout: &TimeoutError) -> Result<Object<'js>> {
-    const CLASS: &str = "MongoOperationTimeoutError";
+    const CLASS: ErrorClass = ErrorClass::MongoOperationTimeoutError;
     match timeout {
         TimeoutError::Client(timeout) => {
             construct(ctx, CLASS, (format!("Timed out during socket read ({}ms)", timeout.as_millis()),))
@@ -110,14 +113,14 @@ fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js
         source.downcast_ref::<MongoError>().or_else(|| source.downcast_ref::<Box<MongoError>>().map(Box::as_ref))
     });
     if let Some(ErrorKind::Command(command)) = source.map(|source| source.kind.as_ref()) {
-        let translated = construct(ctx, "MongoServerSelectionError", (command.message.as_str(),))?;
+        let translated = construct(ctx, ErrorClass::MongoServerSelectionError, (command.message.as_str(),))?;
         translated.set("code", command.code)?;
         return Ok(translated);
     }
     match describe_selection_failure(&error.kind.to_string()) {
         SelectionFailure::Authentication(reason) => authentication_error(ctx, reason),
         SelectionFailure::Network(reason) => {
-            let error = construct(ctx, "MongoNetworkError", (reason.as_str(),))?;
+            let error = construct(ctx, ErrorClass::MongoNetworkError, (reason.as_str(),))?;
             let constructor: Constructor = crate::engine::msh(ctx).get("errorConstructor")?;
             let cause: Object = constructor.construct((reason.as_str(),))?;
             if let Some((syscall, endpoint)) = reason.split_once(' ') {
@@ -139,7 +142,7 @@ fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js
             error.set("beforeHandshake", false)?;
             Ok(error)
         }
-        SelectionFailure::Other(reason) => construct(ctx, "MongoServerSelectionError", (reason,)),
+        SelectionFailure::Other(reason) => construct(ctx, ErrorClass::MongoServerSelectionError, (reason,)),
     }
 }
 
@@ -173,7 +176,7 @@ fn write_concern_reply<'js>(ctx: &Ctx<'js>, reply: &Document) -> Result<Object<'
         response.extend(detail.clone());
     }
     let message = response.get_str("errmsg").ok();
-    let error = construct(ctx, "MongoWriteConcernError", (message, conv.document_to_js(&response)?))?;
+    let error = construct(ctx, ErrorClass::MongoWriteConcernError, (message, conv.document_to_js(&response)?))?;
     error.set("result", conv.document_to_js(reply)?)?;
     Ok(error)
 }
@@ -280,5 +283,5 @@ fn authentication_error<'js>(ctx: &Ctx<'js>, message: String) -> Result<Object<'
     response.set("errmsg", message.as_str())?;
     response.set("code", 18)?;
     response.set("codeName", "AuthenticationFailed")?;
-    construct(ctx, "MongoServerError", (message, response))
+    construct(ctx, ErrorClass::MongoServerError, (message, response))
 }

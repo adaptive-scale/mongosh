@@ -1,12 +1,12 @@
 //! Shell error classes and translation of Rust driver errors.
 
 use rquickjs::{
-    function::{Rest, This},
+    function::{IntoArgs, Rest, This},
     object::{Accessor, Property},
-    Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::{engine::msh, js::argument};
+use crate::{engine::msh, js::argument as js_argument};
 
 macro_rules! regex {
     ($pattern:literal) => {{
@@ -17,6 +17,7 @@ macro_rules! regex {
 }
 
 mod arguments;
+mod class;
 pub(crate) mod driver;
 pub mod format;
 
@@ -24,6 +25,8 @@ pub(crate) use arguments::{
     missing_argument, nullish_property, require_arguments, required_first, validate_argument, validate_arguments,
     ArgumentType, Signature,
 };
+
+pub(crate) use class::{ErrorClass, ErrorCode};
 
 #[derive(Clone, Copy)]
 enum Fields {
@@ -35,14 +38,14 @@ enum Fields {
 }
 
 fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, fields: Fields) -> Result<Object<'js>> {
-    let message = argument(&ctx, &args, 0);
+    let message = js_argument(&ctx, &args, 0);
     let constructor: Constructor = msh(&ctx).get("errorConstructor")?;
     let error = constructor.construct::<_, Object>((message.clone(),))?;
     match fields {
         Fields::Plain => {}
         Fields::Shell => {
-            let code = argument(&ctx, &args, 1);
-            let metadata = argument(&ctx, &args, 2);
+            let code = js_argument(&ctx, &args, 1);
+            let metadata = js_argument(&ctx, &args, 2);
             error.set("name", name)?;
             error.set("code", code.clone())?;
             let scope = code.as_string().map(|text| text.to_string()).transpose()?;
@@ -57,7 +60,7 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, field
             let set: Constructor = ctx.globals().get("Set")?;
             error.set("errorLabelSet", set.construct::<_, Object>(())?)?;
             if matches!(fields, Fields::Server | Fields::BulkWrite) {
-                let response = argument(&ctx, &args, 1);
+                let response = js_argument(&ctx, &args, 1);
                 if let Some(response) = response.as_object().filter(|_| !response.is_function()) {
                     error.set("errorResponse", response.clone())?;
                     for entry in response.props::<Atom, Value>() {
@@ -78,7 +81,7 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, field
                 if !error.get::<_, Value>("writeErrors")?.is_array() {
                     error.set("writeErrors", Array::new(ctx.clone())?)?;
                 }
-                error.set("result", argument(&ctx, &args, 2))?;
+                error.set("result", js_argument(&ctx, &args, 2))?;
             }
         }
     }
@@ -88,10 +91,11 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, field
 fn define_class<'js>(
     ctx: &Ctx<'js>,
     classes: &Object<'js>,
-    name: &'static str,
+    class: ErrorClass,
     base: &Object<'js>,
     fields: Fields,
-) -> Result<Object<'js>> {
+) -> Result<()> {
+    let name = class.name();
     let proto: Object = base.get("prototype")?;
     let proto = Object::new_proto(ctx.clone(), Some(&proto))?;
     proto.prop("name", Property::from(name).writable().configurable())?;
@@ -100,8 +104,7 @@ fn define_class<'js>(
         .with_name(name)?
         .with_length(1)?;
     ctor.set_prototype(Some(base))?;
-    classes.set(name, ctor)?;
-    Ok(proto)
+    classes.set(name, ctor)
 }
 
 fn error_labels<'js>(ctx: Ctx<'js>, This(error): This<Object<'js>>) -> Result<Array<'js>> {
@@ -125,7 +128,7 @@ pub(crate) fn check_write_errors(reply: &Object<'_>) -> Result<()> {
     let errors: Value = reply.get("writeErrors")?;
     if let Some(errors) = errors.as_array().filter(|errors| !errors.is_empty()) {
         let first: Object = errors.get(0)?;
-        let error = construct(ctx, "MongoServerError", (first.get::<_, Value>("errmsg")?, first))?;
+        let error = construct(ctx, ErrorClass::MongoServerError, (first.get::<_, Value>("errmsg")?, first))?;
         return Err(ctx.throw(error.into_value()));
     }
     Ok(())
@@ -138,24 +141,49 @@ pub(crate) fn has_code_name(value: &Value<'_>, expected: &str) -> Result<bool> {
     Ok(error.get::<_, Option<String>>("codeName")?.as_deref() == Some(expected))
 }
 
-pub fn construct<'js>(ctx: &Ctx<'js>, name: &str, args: impl rquickjs::function::IntoArgs<'js>) -> Result<Object<'js>> {
-    let errors: Object = msh(ctx).get("errors")?;
-    errors.get::<_, Constructor>(name)?.construct(args)
+pub(crate) fn construct<'js>(ctx: &Ctx<'js>, class: ErrorClass, args: impl IntoArgs<'js>) -> Result<Object<'js>> {
+    constructor(ctx, class)?.construct(args)
 }
 
-pub(crate) fn raise<'js>(ctx: &Ctx<'js>, name: &str, args: impl rquickjs::function::IntoArgs<'js>) -> rquickjs::Error {
-    match construct(ctx, name, args) {
+pub(crate) fn constructor<'js>(ctx: &Ctx<'js>, class: ErrorClass) -> Result<Constructor<'js>> {
+    msh(ctx).get::<_, Object>("errors")?.get(class.name())
+}
+
+pub(crate) fn is_instance(value: &Value<'_>, class: ErrorClass) -> Result<bool> {
+    let Some(object) = value.as_object() else { return Ok(false) };
+    Ok(object.is_instance_of(constructor(value.ctx(), class)?))
+}
+
+/// Throw an error with the arguments of its JavaScript constructor.
+pub(crate) fn raise<'js>(ctx: &Ctx<'js>, class: ErrorClass, args: impl IntoArgs<'js>) -> Error {
+    match construct(ctx, class, args) {
         Ok(error) => ctx.throw(error.into_value()),
         Err(error) => error,
     }
 }
 
-pub(crate) fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error {
-    raise(ctx, "MongoshInvalidInputError", (message.into(), "COMMON-10001"))
+/// Throw an error that has only a message.
+pub(crate) fn thrown(ctx: &Ctx<'_>, class: ErrorClass, message: impl Into<String>) -> Error {
+    raise(ctx, class, (message.into(),))
 }
 
-pub fn interrupted(ctx: Ctx<'_>) -> Result<Object<'_>> {
-    construct(&ctx, "MongoshInterruptedError", ("execution was interrupted",))
+/// Throw a shell error with a code.
+pub(crate) fn coded(ctx: &Ctx<'_>, class: ErrorClass, code: ErrorCode, message: impl Into<String>) -> Error {
+    raise(ctx, class, (message.into(), code.as_str()))
+}
+
+/// Throw the shell's error for invalid input.
+pub(crate) fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::InvalidArgument, message)
+}
+
+/// Throw the driver's error for an invalid argument.
+pub(crate) fn argument(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    thrown(ctx, ErrorClass::MongoInvalidArgumentError, message)
+}
+
+pub(crate) fn interrupted(ctx: Ctx<'_>) -> Result<Object<'_>> {
+    construct(&ctx, ErrorClass::MongoshInterruptedError, ("execution was interrupted",))
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
@@ -163,21 +191,11 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let builtin: Object = ctx.globals().get("Error")?;
     internals.prop("errorConstructor", Property::from(builtin.clone()))?;
     let classes = Object::new(ctx.clone())?;
-    define_class(ctx, &classes, "MongoshBaseError", &builtin, Fields::Shell)?;
-    let shell_base: Object = classes.get("MongoshBaseError")?;
-    for name in [
-        "MongoshInvalidInputError",
-        "MongoshRuntimeError",
-        "MongoshInternalError",
-        "MongoshUnimplementedError",
-        "MongoshDeprecatedError",
-        "MongoshCommandFailed",
-        "MongoshWarning",
-    ] {
-        define_class(ctx, &classes, name, &shell_base, Fields::Shell)?;
+    for &(class, base, fields) in class::CLASSES {
+        let base = if base == "Error" { builtin.clone() } else { classes.get(base)? };
+        define_class(ctx, &classes, class, &base, fields)?;
     }
-    define_class(ctx, &classes, "MongoshInterruptedError", &builtin, Fields::Plain)?;
-    let mongo = define_class(ctx, &classes, "MongoError", &builtin, Fields::Driver)?;
+    let mongo: Object = classes.get::<_, Object>(ErrorClass::MongoError.name())?.get("prototype")?;
     mongo.prop(
         "errmsg",
         Accessor::from(|This(object): This<Object<'js>>| object.get::<_, Value>("message")).configurable(),
@@ -196,34 +214,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
     )?;
 
-    for (name, base, fields) in [
-        ("MongoDriverError", "MongoError", Fields::Driver),
-        ("MongoAPIError", "MongoDriverError", Fields::Driver),
-        ("MongoRuntimeError", "MongoDriverError", Fields::Driver),
-        ("MongoInvalidArgumentError", "MongoAPIError", Fields::Driver),
-        ("MongoCursorExhaustedError", "MongoAPIError", Fields::Driver),
-        ("MongoClientClosedError", "MongoAPIError", Fields::Driver),
-        ("MongoCursorInUseError", "MongoAPIError", Fields::Driver),
-        ("MongoBatchReExecutionError", "MongoAPIError", Fields::Driver),
-        ("MongoNotConnectedError", "MongoAPIError", Fields::Driver),
-        ("MongoExpiredSessionError", "MongoAPIError", Fields::Driver),
-        ("MongoCompatibilityError", "MongoAPIError", Fields::Driver),
-        ("MongoTransactionError", "MongoAPIError", Fields::Driver),
-        ("MongoTailableCursorError", "MongoAPIError", Fields::Driver),
-        ("MongoParseError", "MongoDriverError", Fields::Driver),
-        ("MongoNetworkError", "MongoError", Fields::Driver),
-        ("MongoNetworkTimeoutError", "MongoNetworkError", Fields::Driver),
-        ("MongoServerSelectionError", "MongoError", Fields::Driver),
-        ("MongoOperationTimeoutError", "MongoDriverError", Fields::Driver),
-        ("MongoServerError", "MongoError", Fields::Server),
-        ("MongoWriteConcernError", "MongoServerError", Fields::Server),
-        ("MongoBulkWriteError", "MongoServerError", Fields::BulkWrite),
-        ("MongoClientBulkWriteError", "MongoServerError", Fields::Server),
-        ("MongoClientBulkWriteExecutionError", "MongoRuntimeError", Fields::Driver),
-    ] {
-        define_class(ctx, &classes, name, &classes.get(base)?, fields)?;
-    }
-    let bulk: Object = classes.get::<_, Object>("MongoBulkWriteError")?.get("prototype")?;
+    let bulk: Object = classes.get::<_, Object>(ErrorClass::MongoBulkWriteError.name())?.get("prototype")?;
     for key in [
         "insertedCount",
         "matchedCount",

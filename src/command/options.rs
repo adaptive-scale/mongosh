@@ -4,9 +4,10 @@
 //! field out when the test fails. Each command declares the tests for its
 //! fields as data. Options that every operation shares are resolved together.
 
+use crate::errors::ErrorClass;
 use std::time::Duration;
 
-use rquickjs::{function::Rest, Atom, Coerced, Ctx, Error, Exception, Object, Result, Value};
+use rquickjs::{function::Rest, Atom, Coerced, Ctx, Exception, Object, Result, Value};
 
 use crate::{
     convert::Decoding,
@@ -103,7 +104,7 @@ impl<'js> ReadPreference<'js> {
             Self::Inherited => Ok(None),
             Self::Explicit(preference) => Ok(Some(preference.into_value())),
             Self::Unrecognized => {
-                Err(argument_error(ctx, "Option \"readPreference\" must be a ReadPreference instance"))
+                Err(errors::argument(ctx, "Option \"readPreference\" must be a ReadPreference instance"))
             }
         }
     }
@@ -142,7 +143,7 @@ impl Execution {
     pub(crate) fn for_cursor(options: &Value<'_>) -> Result<Self> {
         let timeout: Value = property(options, "timeoutMS")?;
         if !nullish(&timeout) && !timeout.is_number() {
-            return Err(errors::raise(options.ctx(), "MongoRuntimeError", ("Unrecognized options",)));
+            return Err(errors::thrown(options.ctx(), ErrorClass::MongoRuntimeError, "Unrecognized options"));
         }
         Self::for_command(options)
     }
@@ -175,14 +176,10 @@ impl<'js> OperationOptions<'js> {
     pub(crate) fn resolve_without_explain(options: &Value<'js>) -> Result<Self> {
         let resolved = Self::resolve(options)?;
         if !nullish(&property(options, "explain")?) {
-            return Err(argument_error(options.ctx(), "Option \"explain\" is not supported on this command"));
+            return Err(errors::argument(options.ctx(), "Option \"explain\" is not supported on this command"));
         }
         Ok(resolved)
     }
-}
-
-fn argument_error(ctx: &Ctx<'_>, message: &str) -> Error {
-    errors::raise(ctx, "MongoInvalidArgumentError", (message,))
 }
 
 fn reject_session(options: &Value<'_>) -> Result<()> {

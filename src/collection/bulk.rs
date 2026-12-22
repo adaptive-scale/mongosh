@@ -1,3 +1,5 @@
+use crate::errors;
+use crate::errors::ErrorClass;
 use rquickjs::object::Accessor;
 
 use super::*;
@@ -75,7 +77,7 @@ fn execute_bulk<'js>(
     execution: Execution,
 ) -> Result<Object<'js>> {
     if ops.is_empty() {
-        return Err(argument_error(collection.ctx(), EMPTY_BATCH_ERROR));
+        return Err(errors::argument(collection.ctx(), EMPTY_BATCH_ERROR));
     }
     let ordered = writes::ordered(&options)?;
     execute_batches(collection, ops, build_batches(ops, ordered)?, options, ordered, execution)
@@ -115,14 +117,13 @@ fn execute_batches<'js>(
             Ok(reply) => reply,
             Err(Error::Exception) => {
                 let error = ctx.catch();
-                let classes: Object = msh(ctx).get("errors")?;
-                let concern_error: Object = classes.get("MongoWriteConcernError")?;
-                let interrupted: Object = classes.get("MongoshInterruptedError")?;
                 match error.as_object() {
                     // The batch was applied, so its reply still counts.
-                    Some(error) if error.is_instance_of(concern_error) => error.get("result")?,
-                    Some(error) if !error.is_instance_of(interrupted) => {
-                        return outcome.command_failure(error, inserts)
+                    Some(object) if errors::is_instance(&error, ErrorClass::MongoWriteConcernError)? => {
+                        object.get("result")?
+                    }
+                    Some(object) if !errors::is_instance(&error, ErrorClass::MongoshInterruptedError)? => {
+                        return outcome.command_failure(object, inserts)
                     }
                     _ => return Err(ctx.throw(error)),
                 }
@@ -156,7 +157,7 @@ fn insert_many<'js>(
     let docs = match docs.as_array() {
         Some(docs) => docs.clone(),
         None if legacy => array(ctx, [docs])?,
-        None => return Err(argument_error(ctx, "Argument \"docs\" must be an array of documents")),
+        None => return Err(errors::argument(ctx, "Argument \"docs\" must be an array of documents")),
     };
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let mut ops = Vec::new();
@@ -164,7 +165,7 @@ fn insert_many<'js>(
         // Spreading an explicit undefined element yields an empty document.
         // A hole survives the shell's array map and is rejected by the driver.
         if !docs.as_object().contains_key(index as u32)? {
-            return Err(argument_error(
+            return Err(errors::argument(
                 ctx,
                 "Collection.insertMany() cannot be called with an array that has null/undefined values",
             ));
@@ -182,7 +183,7 @@ fn insert_many<'js>(
 fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<'js>> {
     const KEYS: [&str; 6] = ["insertOne", "replaceOne", "updateOne", "updateMany", "deleteOne", "deleteMany"];
     let ctx = operation.ctx();
-    let error = || argument_error(ctx, "Operation must be an object with an operation key");
+    let error = || errors::argument(ctx, "Operation must be an object with an operation key");
     let operation = operation.as_object().filter(|_| !operation.is_function()).ok_or_else(error)?;
     let mut key = None;
     for candidate in KEYS {
@@ -192,7 +193,7 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
         }
     }
     let key = key.ok_or_else(|| {
-        argument_error(ctx, "bulkWrite only supports insertOne, updateOne, updateMany, deleteOne, deleteMany")
+        errors::argument(ctx, "bulkWrite only supports insertOne, updateOne, updateMany, deleteOne, deleteMany")
     })?;
     let spec: Value = operation.get(key)?;
     if key == "insertOne" {
@@ -227,7 +228,7 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
 fn check_bulk_update(update: &Value<'_>, replacement: bool) -> Result<()> {
     if replacement {
         if crate::write_batch::has_atomic_operators(update, crate::write_batch::UpdateInput::Collection)? {
-            return Err(argument_error(update.ctx(), "Replacement document must not use atomic operators"));
+            return Err(errors::argument(update.ctx(), "Replacement document must not use atomic operators"));
         }
         Ok(())
     } else {
@@ -238,7 +239,7 @@ fn check_bulk_update(update: &Value<'_>, replacement: bool) -> Result<()> {
 fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
     let ctx = document.ctx();
     if document.is_array() {
-        return Err(argument_error(ctx, "Operation passed in cannot be an Array"));
+        return Err(errors::argument(ctx, "Operation passed in cannot be an Array"));
     }
     if document.is_null() {
         return Err(crate::errors::nullish_property(&document, "_id"));
@@ -259,7 +260,7 @@ fn bulk_write<'js>(
     let ctx = collection.ctx();
     required(ctx, "bulkWrite", std::slice::from_ref(&operations), 1)?;
     let Some(operations) = operations.as_array() else {
-        return Err(argument_error(ctx, "Argument \"operations\" must be an array of documents"));
+        return Err(errors::argument(ctx, "Argument \"operations\" must be an array of documents"));
     };
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let ops = operations

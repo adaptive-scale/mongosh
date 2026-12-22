@@ -1,4 +1,6 @@
 use super::*;
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 
 const INDEX_OPTIONS: &[&str] = &[
     "background",
@@ -310,10 +312,11 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
     for (method_name, removed) in [("planCacheQueryShapes", "listQueryShapes"), ("getPlansByQuery", "getPlansByQuery")]
     {
         method(&proto, method_name, 0, move |ctx: Ctx<'js>| -> Result<Value<'js>> {
-            Err(throw(
+            Err(errors::coded(
                 &ctx,
-                "MongoshDeprecatedError",
-                (format!("PlanCache.{removed} was deprecated, please use PlanCache.list instead"), "COMMON-10003"),
+                ErrorClass::MongoshDeprecatedError,
+                ErrorCode::Deprecated,
+                format!("PlanCache.{removed} was deprecated, please use PlanCache.list instead"),
             ))
         })?;
     }

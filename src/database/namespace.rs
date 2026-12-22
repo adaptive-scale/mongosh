@@ -13,7 +13,7 @@ use crate::{
     js::{argument, call, constructor_prototype, hidden},
 };
 
-use super::{invalid, mongo};
+use super::mongo;
 
 pub(crate) enum Owner<'a, 'js> {
     Connection(&'a Object<'js>),
@@ -157,7 +157,7 @@ pub(super) fn collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Valu
 fn collection_named<'js>(db: &Object<'js>, name: &str) -> Result<Object<'js>> {
     let ctx = db.ctx();
     if !valid_collection_name(name) {
-        return Err(invalid(ctx, format!("Invalid collection name: {name}")));
+        return Err(crate::errors::invalid(ctx, format!("Invalid collection name: {name}")));
     }
     cached_namespace(db, "_collections", name, || {
         let klass: Constructor = msh(ctx).get("Collection")?;

@@ -1,5 +1,6 @@
 //! Database objects and dynamic collection properties.
 
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::{Accessor, Property},
@@ -21,18 +22,6 @@ mod users_roles;
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize) -> Result<()> {
     crate::errors::require_arguments(ctx, args, "Database", method, count)
-}
-
-fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>, code: &str) -> Error {
-    errors::raise(ctx, class, (message.into(), code))
-}
-
-fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
-    thrown(ctx, "MongoshInvalidInputError", message, "COMMON-10001")
-}
-
-fn runtime_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
-    thrown(ctx, "MongoshRuntimeError", message, "COMMON-10004")
 }
 
 fn mongo<'js>(db: &Object<'js>) -> Result<Object<'js>> {
@@ -85,7 +74,11 @@ fn session_handle<'js>(This(db): This<Object<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     if let Some(session) = db.get::<_, Option<Object>>("_session")? {
         if session.get::<_, Coerced<bool>>("_ended")?.0 {
-            return Err(thrown(ctx, "MongoExpiredSessionError", "Use of expired sessions is not permitted", ""));
+            return Err(errors::thrown(
+                ctx,
+                ErrorClass::MongoExpiredSessionError,
+                "Use of expired sessions is not permitted",
+            ));
         }
         session.get("_handle")
     } else {
@@ -161,7 +154,7 @@ fn with_write_concern<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     let concern = argument(ctx, &args, 1);
     if !concern.is_undefined() {
         if !concern.is_object() || concern.is_function() {
-            return Err(invalid(ctx, "Expected writeConcern to be an object"));
+            return Err(crate::errors::invalid(ctx, "Expected writeConcern to be an object"));
         }
         cmd.set("writeConcern", concern)?;
     }
@@ -382,7 +375,7 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createView")?;
     crate::errors::validate_argument(&source, &[Arg::String], 1, "Database.createView")?;
     if pipeline.is_undefined() {
-        return Err(invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
+        return Err(crate::errors::invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
     }
     let cmd = object!(ctx; "create" => name, "viewOn" => source, "pipeline" => pipeline);
     if let Some(options) = argument(ctx, &args, 3).as_object() {
@@ -432,7 +425,12 @@ fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result
                 .as_object()
                 .is_some_and(|error| error.get::<_, Value>("code").is_ok_and(|code| code.as_number() == Some(40324.0)))
             {
-                return Err(runtime_error(ctx, "db.sql currently only works when connected to a Data Lake"));
+                return Err(errors::coded(
+                    ctx,
+                    ErrorClass::MongoshRuntimeError,
+                    ErrorCode::CommandFailed,
+                    "db.sql currently only works when connected to a Data Lake",
+                ));
             }
             Err(ctx.throw(error))
         }
@@ -512,7 +510,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     crate::js::methods! { &proto, methods;
         "createCollection"(2) => create_collection, "Creates a collection explicitly, for example a capped or time-series collection.";
         "createEncryptedCollection"(0) => |This(db): This<Object<'js>>| -> Result<()> {
-            Err(thrown(db.ctx(), "MongoshUnimplementedError", "Client-side field level encryption is not available in mongo-sh", "COMMON-90002"))
+            Err(errors::coded(db.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "Client-side field level encryption is not available in mongo-sh"))
         }, "Not available: requires client-side field level encryption.";
         "createView"(4) => create_view, "Creates a read-only view backed by an aggregation pipeline.";
     }
@@ -529,11 +527,11 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             name,
             Property::from(
                 Function::new(ctx.clone(), move |This(db): This<Object<'js>>| -> Result<()> {
-                    Err(thrown(
+                    Err(errors::coded(
                         db.ctx(),
-                        "MongoshDeprecatedError",
+                        ErrorClass::MongoshDeprecatedError,
+                        ErrorCode::Deprecated,
                         format!("`{name}()` was removed because it was deprecated in MongoDB 4.0"),
-                        "COMMON-10003",
                     ))
                 })?
                 .with_name(name)?,

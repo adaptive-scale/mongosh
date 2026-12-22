@@ -1,6 +1,7 @@
 //! Client bulk command reply decoding and partial results.
 
 use super::*;
+use crate::errors::ErrorClass;
 
 pub(super) struct BulkResult<'js> {
     pub(super) result: Object<'js>,
@@ -72,7 +73,8 @@ impl<'js> BulkResult<'js> {
 
     pub(super) fn error(&self, message: &str, cause: Option<Value<'js>>) -> Result<Error> {
         let ctx = self.result.ctx();
-        let error = errors::construct(ctx, "MongoClientBulkWriteError", (message, Object::new(ctx.clone())?))?;
+        let error =
+            errors::construct(ctx, ErrorClass::MongoClientBulkWriteError, (message, Object::new(ctx.clone())?))?;
         error.set("writeConcernErrors", self.write_concern_errors.clone())?;
         error.set("writeErrors", self.write_errors.clone())?;
         if let Some(cause) = cause {

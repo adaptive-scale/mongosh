@@ -1,5 +1,7 @@
 //! Read preference and concern settings for a Mongo connection.
 
+use crate::errors;
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -12,7 +14,7 @@ use crate::{
     native,
 };
 
-use super::{lifecycle::end_sessions, thrown};
+use super::lifecycle::end_sessions;
 
 pub(crate) mod driver;
 
@@ -108,23 +110,31 @@ pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Val
     let parsed = mode.as_string().and_then(|mode| Mode::parse(&mode.to_string().ok()?));
     let Some(parsed) = parsed else {
         let json = json_string(&ctx, mode)?;
-        return Err(thrown(&ctx, "MongoInvalidArgumentError", format!("Invalid read preference mode {json}")));
+        return Err(errors::thrown(
+            &ctx,
+            ErrorClass::MongoInvalidArgumentError,
+            format!("Invalid read preference mode {json}"),
+        ));
     };
     if truthy(&tag)? && !tag.is_array() {
-        return Err(thrown(&ctx, "MongoInvalidArgumentError", "ReadPreference tags must be an array"));
+        return Err(errors::thrown(
+            &ctx,
+            ErrorClass::MongoInvalidArgumentError,
+            "ReadPreference tags must be an array",
+        ));
     }
     if parsed == Mode::Primary {
         if tag.as_array().is_some_and(|tags| !tags.is_empty()) {
-            return Err(thrown(
+            return Err(errors::thrown(
                 &ctx,
-                "MongoInvalidArgumentError",
+                ErrorClass::MongoInvalidArgumentError,
                 "Primary read preference cannot be combined with tags",
             ));
         }
         if truthy(&hedge)? {
-            return Err(thrown(
+            return Err(errors::thrown(
                 &ctx,
-                "MongoInvalidArgumentError",
+                ErrorClass::MongoInvalidArgumentError,
                 "Primary read preference cannot be combined with hedge",
             ));
         }
@@ -183,11 +193,7 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
     let journal = argument(ctx, &args, 2);
     let update = if let Some(concern) = value.as_object().filter(|_| !value.is_function()) {
         if !timeout.is_undefined() || !journal.is_undefined() {
-            return Err(thrown(
-                ctx,
-                "MongoshInvalidInputError",
-                "If concern is given as an object no other arguments must be specified",
-            ));
+            return Err(errors::invalid(ctx, "If concern is given as an object no other arguments must be specified"));
         }
         concern.clone()
     } else {

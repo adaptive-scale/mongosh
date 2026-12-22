@@ -1,5 +1,6 @@
 //! Construct, connect, replace, and close shell-owned Mongo connections.
 
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -13,7 +14,7 @@ use crate::{
     native,
 };
 
-use super::{fle_unavailable, thrown};
+use super::fle_unavailable;
 
 pub(super) fn register_close_promise<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
     // mongosh exposes close()'s host-realm Promise to the script realm.
@@ -127,9 +128,9 @@ pub(super) fn reconnect<'js>(This(mongo): This<Object<'js>>, changes: Object<'js
 
 pub(super) fn assert_open(This(mongo): This<Object<'_>>) -> Result<()> {
     if mongo.get::<_, Coerced<bool>>("_closed")?.0 {
-        return Err(thrown(
+        return Err(errors::thrown(
             mongo.ctx(),
-            "MongoNotConnectedError",
+            ErrorClass::MongoNotConnectedError,
             "Client must be connected before running operations",
         ));
     }

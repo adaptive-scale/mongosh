@@ -1,4 +1,5 @@
 use super::*;
+use crate::errors;
 
 mod modify;
 
@@ -58,7 +59,7 @@ pub(super) fn check_update(update: &Value<'_>, replacement: bool) -> Result<()> 
         } else {
             "Update document requires atomic operators"
         };
-        return Err(argument_error(update.ctx(), message));
+        return Err(errors::argument(update.ctx(), message));
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 //! Mongo connections and connection-level shell helpers.
 
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -15,17 +16,6 @@ pub(crate) mod preferences;
 
 use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
 pub(crate) mod topology;
-
-fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
-    let message = message.into();
-    let code = match class {
-        "MongoshInvalidInputError" => "COMMON-10001",
-        "MongoshUnimplementedError" => "COMMON-90002",
-        "MongoshRuntimeError" => "COMMON-10004",
-        _ => "",
-    };
-    errors::raise(ctx, class, (message, code))
-}
 
 fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], api: &str) -> Result<String> {
     let name = argument(ctx, args, 0);
@@ -76,7 +66,7 @@ fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let internals = msh(ctx);
     let valid: Function = internals.get("isValidDatabaseName")?;
     if !valid.call::<_, bool>((db.as_str(),))? {
-        return Err(thrown(ctx, "MongoshInvalidInputError", format!("Invalid database name: {db}")));
+        return Err(errors::invalid(ctx, format!("Invalid database name: {db}")));
     }
     crate::database::cached(crate::database::Owner::Connection(&mongo), &db)
 }
@@ -86,7 +76,7 @@ fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'j
     let name = required_name(ctx, &args, "")?;
     let Some((database, collection)) = name.split_once('.').filter(|(db, coll)| !db.is_empty() && !coll.is_empty())
     else {
-        return Err(thrown(ctx, "MongoshInvalidInputError", "Collection must be of the format <db>.<collection>"));
+        return Err(errors::invalid(ctx, "Collection must be of the format <db>.<collection>"));
     };
     let db: Object = call(&mongo, "getDB", (database,))?;
     call(&db, "getCollection", (collection,))
@@ -175,12 +165,16 @@ fn hashed<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
             _ => {}
         }
     }
-    Err(thrown(ctx, "MongoshRuntimeError",
-        "Could not find a suitable way to run convertShardKeyToHashed() -- tried $documents and aggregating on admin.system.version and local.oplog.rs"))
+    Err(errors::coded(ctx, ErrorClass::MongoshRuntimeError, ErrorCode::CommandFailed, "Could not find a suitable way to run convertShardKeyToHashed() -- tried $documents and aggregating on admin.system.version and local.oplog.rs"))
 }
 
 fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
-    thrown(ctx, "MongoshUnimplementedError", "Client-side field level encryption is not available in mongo-sh")
+    errors::coded(
+        ctx,
+        ErrorClass::MongoshUnimplementedError,
+        ErrorCode::NotImplemented,
+        "Client-side field level encryption is not available in mongo-sh",
+    )
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
@@ -223,10 +217,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             msh(ctx).get::<_, Constructor>("Session")?.construct::<_, Object>((mongo.clone(), options))
         }, "Starts a session, the entry point for transactions.";
         "setCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {
-            Err(thrown(mongo.ctx(), "MongoshUnimplementedError", "It is not possible to set causal consistency for an entire connection due to the driver, use startSession({causalConsistency: <>}) instead."))
+            Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "It is not possible to set causal consistency for an entire connection due to the driver, use startSession({causalConsistency: <>}) instead."))
         }, "Not supported; pass causalConsistency to startSession() instead.";
         "isCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {
-            Err(thrown(mongo.ctx(), "MongoshUnimplementedError", "Causal consistency for drivers is set via Mongo.startSession and can be checked via session.getOptions. The default value is true"))
+            Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "Causal consistency for drivers is set via Mongo.startSession and can be checked via session.getOptions. The default value is true"))
         }, "Not supported; see session.getOptions().";
         "setSecondaryOk"(0) => preferences::set_secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
         "setSlaveOk"(0) => |This(mongo): This<Object<'js>>| call::<()>(&mongo, "setSecondaryOk", ());

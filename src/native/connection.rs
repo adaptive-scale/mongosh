@@ -1,5 +1,7 @@
 //! MongoDB connection preparation and handle publication.
 
+use crate::errors;
+use crate::errors::ErrorClass;
 use std::sync::{Arc, Mutex};
 
 use mongodb::{
@@ -128,14 +130,18 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
             conn.parameters().filter(|(key, _)| key.eq_ignore_ascii_case("tls") || key.eq_ignore_ascii_case("ssl"))
         {
             if !matches!(value, "true" | "false") {
-                return Err(crate::errors::raise(
+                return Err(errors::thrown(
                     ctx,
-                    "MongoParseError",
-                    (format!("{key} must be either \"true\" or \"false\""),),
+                    ErrorClass::MongoParseError,
+                    format!("{key} must be either \"true\" or \"false\""),
                 ));
             }
             if tls.is_some_and(|earlier| earlier != value) {
-                return Err(crate::errors::raise(ctx, "MongoParseError", ("All values of tls/ssl must be the same.",)));
+                return Err(errors::thrown(
+                    ctx,
+                    ErrorClass::MongoParseError,
+                    "All values of tls/ssl must be the same.",
+                ));
             }
             tls = Some(value);
         }
@@ -147,10 +153,10 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
                 "tlsDisableOCSPEndpointCheck",
             ] {
                 if conn.has(key) {
-                    return Err(crate::errors::raise(
+                    return Err(errors::thrown(
                         ctx,
-                        "MongoAPIError",
-                        (format!("The 'tlsInsecure' option cannot be used with the '{key}' option"),),
+                        ErrorClass::MongoAPIError,
+                        format!("The 'tlsInsecure' option cannot be used with the '{key}' option"),
                     ));
                 }
             }
@@ -159,14 +165,14 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
     // The driver does not take tlsAllowInvalidHostnames and tlsCRLFile with
     // rustls; they are handled with the rest of TLS in crate::tls.
     let (mut uri, tls_options) = crate::tls::take_uri_options(uri)
-        .map_err(|message| crate::errors::raise(ctx, "MongoInvalidArgumentError", (message,)))?;
+        .map_err(|message| errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, message))?;
     let mut database = None;
     let mut negative_write_count = None;
     if let Ok(mut conn) = crate::connection_string::ConnString::parse(&uri) {
         for key in ["appName", "writeConcern", "compressors", "replicaSet"] {
             if conn.get(key) == Some("") {
                 let message = format!("URI option \"{key}\" cannot be specified with no value");
-                return Err(crate::errors::raise(ctx, "MongoAPIError", (message,)));
+                return Err(errors::thrown(ctx, ErrorClass::MongoAPIError, message));
             }
         }
         if normalize_compressors(ctx, &mut conn)? {
@@ -175,10 +181,10 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
         if let Some(value) = conn.get("writeConcern") {
             let value = crate::connection_string::percent_decode(value);
             if value != "majority" {
-                return Err(crate::errors::raise(
+                return Err(errors::thrown(
                     ctx,
-                    "MongoParseError",
-                    (format!("Invalid WriteConcern cannot parse: {value:?}"),),
+                    ErrorClass::MongoParseError,
+                    format!("Invalid WriteConcern cannot parse: {value:?}"),
                 ));
             }
             conn.remove("writeConcern");
@@ -219,10 +225,10 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
 fn normalize_compressors(ctx: &Ctx<'_>, conn: &mut crate::connection_string::ConnString) -> JsResult<bool> {
     let Some(value) = conn.get("compressors") else { return Ok(false) };
     if conn.parameters().filter(|(key, _)| key.eq_ignore_ascii_case("compressors")).count() > 1 {
-        return Err(crate::errors::raise(
+        return Err(errors::thrown(
             ctx,
-            "MongoParseError",
-            ("repeated options are not allowed in the connection string",),
+            ErrorClass::MongoParseError,
+            "repeated options are not allowed in the connection string",
         ));
     }
     let value = crate::connection_string::percent_decode(value);
@@ -236,10 +242,10 @@ fn normalize_compressors(ctx: &Ctx<'_>, conn: &mut crate::connection_string::Con
                 }
             }
             _ => {
-                return Err(crate::errors::raise(
+                return Err(errors::thrown(
                     ctx,
-                    "MongoInvalidArgumentError",
-                    (format!("{name} is not a valid compression mechanism. Must be one of: none,snappy,zlib,zstd."),),
+                    ErrorClass::MongoInvalidArgumentError,
+                    format!("{name} is not a valid compression mechanism. Must be one of: none,snappy,zlib,zstd."),
                 ))
             }
         }
@@ -258,7 +264,7 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
     };
     let conn = crate::connection_string::ConnString::parse(uri).ok();
     let option = |name| conn.as_ref().and_then(|conn| conn.get(name)).map(crate::connection_string::percent_decode);
-    let mut class = "MongoParseError";
+    let mut class = ErrorClass::MongoParseError;
     let text = if message.starts_with("invalid server address ")
         && message.rsplit_once(", got ").is_some_and(|(_, port)| port.parse::<u16>() == Ok(0))
     {
@@ -266,7 +272,7 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
     } else if let Some(address) =
         message.strip_prefix("invalid server address ").and_then(|message| message.split_once(": the port"))
     {
-        class = "MongoRuntimeError";
+        class = ErrorClass::MongoRuntimeError;
         format!("Unable to parse {} with URL", address.0)
     } else if message == "a port cannot be specified with 'mongodb+srv'" {
         "mongodb+srv URI cannot have port number".into()
@@ -302,7 +308,7 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
             message.clone()
         }
     } else if message.ends_with(" is not a valid read preference") {
-        class = "MongoInvalidArgumentError";
+        class = ErrorClass::MongoInvalidArgumentError;
         format!("Invalid read preference mode {:?}", option("readPreference").unwrap_or_default())
     } else if let Some(mechanism) = message.strip_prefix("invalid mechanism string: ") {
         format!("authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got {mechanism}")
@@ -348,7 +354,7 @@ fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::connection_string::Conn
 pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Object<'js>> {
     use crate::connection_string::{AddressError, ConnString};
     let conn = ConnString::from_address(&address, None, None).map_err(|error| match error {
-        AddressError::Parse(message) => crate::errors::raise(ctx, "MongoParseError", (message,)),
+        AddressError::Parse(message) => errors::thrown(ctx, ErrorClass::MongoParseError, message),
         AddressError::InvalidInput(message) => crate::errors::invalid(ctx, message),
     })?;
     conn_string_result(ctx, &conn)
@@ -397,7 +403,7 @@ pub(crate) fn with_credentials<'js>(ctx: &Ctx<'js>, uri: &str, changes: &Object<
         let name = supplied.to_ascii_uppercase();
         if !MECHANISMS.contains(&name.as_str()) {
             let message = format!("authMechanism one of {}, got {supplied}", MECHANISMS.join(","));
-            return Err(crate::errors::raise(ctx, "MongoParseError", (message,)));
+            return Err(errors::thrown(ctx, ErrorClass::MongoParseError, message));
         }
         conn.set("authMechanism", &name);
     }
@@ -405,17 +411,17 @@ pub(crate) fn with_credentials<'js>(ctx: &Ctx<'js>, uri: &str, changes: &Object<
     let external = conn.get("authSource").map(crate::connection_string::percent_decode).as_deref() == Some("$external");
     if conn.get("authMechanism").is_some_and(|name| name.eq_ignore_ascii_case("MONGODB-X509")) {
         if !external {
-            return Err(crate::errors::raise(
+            return Err(errors::thrown(
                 ctx,
-                "MongoParseError",
-                ("authMechanism MONGODB-X509 requires an authSource of '$external'",),
+                ErrorClass::MongoParseError,
+                "authMechanism MONGODB-X509 requires an authSource of '$external'",
             ));
         }
         if conn.password.as_deref().is_some_and(|password| !password.is_empty()) {
-            return Err(crate::errors::raise(
+            return Err(errors::thrown(
                 ctx,
-                "MongoAPIError",
-                ("Password not allowed for mechanism MONGODB-X509",),
+                ErrorClass::MongoAPIError,
+                "Password not allowed for mechanism MONGODB-X509",
             ));
         }
         conn.password = None;

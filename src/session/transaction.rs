@@ -1,5 +1,6 @@
 //! Manual transactions and the shell's withTransaction retry policy.
 
+use crate::errors::ErrorClass;
 use std::time::{Duration, Instant};
 
 use rquickjs::{
@@ -47,17 +48,17 @@ impl EndedTransaction {
 pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = session.ctx();
     if session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
-        return Err(errors::raise(ctx, "MongoTransactionError", ("Transaction already in progress",)));
+        return Err(errors::thrown(ctx, ErrorClass::MongoTransactionError, "Transaction already in progress"));
     }
     if session.get::<_, bool>("_ended")? {
         // The driver session has already been returned to its pool. An empty
         // transaction can still start locally, but database operations remain expired.
         let options: Object = session.get("_options")?;
         if options.get::<_, Option<bool>>("snapshot")? == Some(true) {
-            return Err(errors::raise(
+            return Err(errors::thrown(
                 ctx,
-                "MongoCompatibilityError",
-                ("Transactions are not supported in snapshot sessions",),
+                ErrorClass::MongoCompatibilityError,
+                "Transactions are not supported in snapshot sessions",
             ));
         }
         EndedTransaction::Started.save(&session)?;
@@ -120,7 +121,7 @@ fn finish_ended(session: &Object<'_>, operation: native::TransactionEnd) -> Resu
         (Some(Aborted), Abort) => Err("Cannot call abortTransaction twice"),
         (None, _) => Err("No transaction started"),
     }
-    .map_err(|message| errors::raise(session.ctx(), "MongoTransactionError", (message,)))?;
+    .map_err(|message| errors::thrown(session.ctx(), ErrorClass::MongoTransactionError, message))?;
     outcome.save(session)?;
     session.set("_inTransaction", false)
 }

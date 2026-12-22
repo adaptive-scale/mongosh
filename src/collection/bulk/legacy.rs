@@ -1,6 +1,8 @@
 //! Legacy bulk builder and its public result classes.
 
 use super::*;
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {
     let bulk = Object::new(ctx.clone())?;
@@ -58,7 +60,7 @@ fn bulk_find<'js>(This(bulk): This<Object<'js>>, query: Value<'js>) -> Result<Ob
     let ctx = bulk.ctx().clone();
     helper_required(&ctx, "Bulk.find", &query)?;
     if !truthy(&query)? {
-        return Err(argument_error(&ctx, "Bulk find operation must specify a selector"));
+        return Err(errors::argument(&ctx, "Bulk find operation must specify a selector"));
     }
     construct(&ctx, "BulkFindOp", (bulk, query))
 }
@@ -73,15 +75,15 @@ fn helper_required(ctx: &Ctx<'_>, method: &str, value: &Value<'_>) -> Result<()>
 fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Result<Object<'js>> {
     let ctx = bulk.ctx();
     if truthy(&bulk.get("_executed")?)? {
-        return Err(throw(
+        return Err(errors::thrown(
             ctx,
-            "MongoBatchReExecutionError",
-            ("This batch has already been executed, create new batch to execute",),
+            ErrorClass::MongoBatchReExecutionError,
+            "This batch has already been executed, create new batch to execute",
         ));
     }
     let ops = bulk_ops(&bulk)?;
     if ops.is_empty() {
-        return Err(argument_error(ctx, EMPTY_BATCH_ERROR));
+        return Err(errors::argument(ctx, EMPTY_BATCH_ERROR));
     }
     let ordered: Value = bulk.get("_ordered")?;
     let ordered = truthy(&ordered)?;
@@ -114,10 +116,11 @@ fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Re
 fn operations<'js>(This(bulk): This<Object<'js>>) -> Result<Array<'js>> {
     let ctx = bulk.ctx();
     if !truthy(&bulk.get("_completed")?)? {
-        return Err(throw(
+        return Err(errors::coded(
             ctx,
-            "MongoshInvalidInputError",
-            ("Cannot call getOperations on an unexecuted Bulk operation", "COMMON-10002"),
+            ErrorClass::MongoshInvalidInputError,
+            ErrorCode::InvalidOperation,
+            "Cannot call getOperations on an unexecuted Bulk operation",
         ));
     }
     let result = Array::new(ctx.clone())?;
@@ -293,7 +296,7 @@ fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
         method(&proto, method_name, 0, move |This(finder): This<Object<'js>>| {
             let selector: Value = finder.get("_selector")?;
             if selector.is_undefined() {
-                return Err(argument_error(finder.ctx(), "Selector must be a valid JavaScript object"));
+                return Err(errors::argument(finder.ctx(), "Selector must be a valid JavaScript object"));
             }
             let payload = object!(finder.ctx(); "q" => selector, "limit" => limit);
             call::<Object>(&finder, "_push", ("delete", payload))

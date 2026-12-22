@@ -1,5 +1,6 @@
 //! Collection methods at the shell's JavaScript boundary.
 
+use crate::errors;
 use rquickjs::{
     function::{IntoArgs, Rest, This},
     object::Property,
@@ -44,13 +45,9 @@ fn internal<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs
     msh(ctx).get::<_, Function>(name)?.call(args)
 }
 
-fn argument_error(ctx: &Ctx<'_>, message: &str) -> Error {
-    throw(ctx, "MongoInvalidArgumentError", (message,))
-}
-
 fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
     if !value.is_object() || value.is_function() {
-        return Err(argument_error(value.ctx(), message));
+        return Err(errors::argument(value.ctx(), message));
     }
     Ok(())
 }

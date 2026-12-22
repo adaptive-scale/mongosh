@@ -1,12 +1,14 @@
 //! Aggregation and raw command cursors.
 
+use crate::errors;
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
     Array, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, thrown, truthy};
+use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, truthy};
 use crate::engine::msh;
 use crate::{
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
@@ -78,9 +80,9 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let batch = if crate::js::nullish(&nested) {
         Object::new(ctx.clone())?
     } else {
-        nested
-            .into_object()
-            .ok_or_else(|| thrown(ctx, "MongoInvalidArgumentError", "Cursor options must be an object"))?
+        nested.into_object().ok_or_else(|| {
+            errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, "Cursor options must be an object")
+        })?
     };
     let size: Value = opts.get("batchSize")?;
     if truthy(&size)? && !call::<bool>(&cursor, "_hasWriteStage", ())? {

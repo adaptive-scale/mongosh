@@ -1,5 +1,6 @@
 //! Shell result rendering and print helpers.
 
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     Array, Coerced, Ctx, Function, Object, Result, Value,
@@ -275,10 +276,9 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
 
 fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, display: bool) -> Result<String> {
     let internals = msh(ctx);
-    let errors: Object = internals.get("errors")?;
     if (display && value.is_error())
-        || has_type(&value, errors.get("MongoshBaseError")?)
-        || has_type(&value, errors.get("MongoError")?)
+        || crate::errors::is_instance(&value, ErrorClass::MongoshBaseError)?
+        || crate::errors::is_instance(&value, ErrorClass::MongoError)?
     {
         return internals.get::<_, Function>("formatError")?.call((value, display));
     }

@@ -1,5 +1,7 @@
 //! Database-level server administration and diagnostic commands.
 
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -8,7 +10,7 @@ use rquickjs::{
 
 use crate::errors::ArgumentType as Arg;
 
-use super::{argument, assign, call, command_result, invalid, mongo, pick, runtime_error, truthy, without};
+use super::{argument, assign, call, command_result, mongo, pick, truthy, without};
 use super::{run_raw, CommandTarget};
 use crate::engine::msh;
 use crate::js::object;
@@ -78,9 +80,19 @@ fn field<'js>(db: &Object<'js>, reply: Value<'js>, command: &str, name: &str) ->
         }
         let message: Value = reply.get("errmsg")?;
         let message = if truthy(&message)? { message.get::<Coerced<String>>()?.0 } else { String::new() };
-        return Err(runtime_error(db.ctx(), format!("Error running command {command} {message}")));
+        return Err(errors::coded(
+            db.ctx(),
+            ErrorClass::MongoshRuntimeError,
+            ErrorCode::CommandFailed,
+            format!("Error running command {command} {message}"),
+        ));
     }
-    Err(runtime_error(db.ctx(), format!("Error running command {command} ")))
+    Err(errors::coded(
+        db.ctx(),
+        ErrorClass::MongoshRuntimeError,
+        ErrorCode::CommandFailed,
+        format!("Error running command {command} "),
+    ))
 }
 
 fn build_info<'js>(db: Object<'js>, name: &str) -> Result<Value<'js>> {
@@ -148,7 +160,10 @@ fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
     let scale = argument(ctx, &args, 0);
     let scale = if scale.is_undefined() { Value::new_int(ctx.clone(), 1) } else { scale };
     if scale.as_number().is_none_or(|value| value < 1.0) {
-        return Err(invalid(ctx, format!("scale has to be a number >=1, got {}", scale.get::<Coerced<String>>()?.0)));
+        return Err(crate::errors::invalid(
+            ctx,
+            format!("scale has to be a number >=1, got {}", scale.get::<Coerced<String>>()?.0),
+        ));
     }
     let names: Array = call(&db, "getCollectionNames", ())?;
     let report = Object::new(ctx.clone())?;
@@ -166,7 +181,10 @@ fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     let level = argument(ctx, &args, 0);
     crate::errors::validate_argument(&level, &[Arg::Number], 0, "Database.setProfilingLevel")?;
     if level.as_number().is_some_and(|number| number < 0.0 || number > 2.0) {
-        return Err(invalid(ctx, format!("Input level {} is out of range [0..2]", level.get::<Coerced<String>>()?.0)));
+        return Err(crate::errors::invalid(
+            ctx,
+            format!("Input level {} is out of range [0..2]", level.get::<Coerced<String>>()?.0),
+        ));
     }
     let options = argument(ctx, &args, 1);
     let cmd = object!(ctx; "profile" => level);
@@ -192,7 +210,7 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
             doc = wrapped;
         }
     } else if !component.is_undefined() {
-        return Err(invalid(
+        return Err(crate::errors::invalid(
             ctx,
             format!("setLogLevel component must be a string: got {}", crate::js::typeof_name(&component)),
         ));

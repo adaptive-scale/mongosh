@@ -34,10 +34,6 @@ fn mongo<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
     database(shard)?.get("_mongo")
 }
 
-fn invalid_input(ctx: &Ctx<'_>, message: String, code: &str) -> Error {
-    errors::raise(ctx, "MongoshInvalidInputError", (message, code))
-}
-
 const NAMESPACE: &Signature = &[&[Arg::String]];
 const NAMESPACE_AND_NAME: &Signature = &[&[Arg::String], &[Arg::String]];
 const NAMESPACE_AND_QUERY: &Signature = &[&[Arg::String], &[Arg::Object]];

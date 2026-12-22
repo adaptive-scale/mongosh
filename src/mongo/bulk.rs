@@ -1,5 +1,6 @@
 //! Cross-namespace bulk writes shared by Mongo and Session.
 
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
@@ -57,7 +58,7 @@ fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
                 } else {
                     "Client bulk write update models must only contain atomic modifiers (start with $) and must not be empty."
                 };
-                return Err(errors::raise(ctx, "MongoAPIError", (message,)));
+                return Err(errors::thrown(ctx, ErrorClass::MongoAPIError, message));
             }
             let cmd = object!(ctx; "update" => 0, "multi" => name == "updateMany", "updateMods" => update);
             let fields: &[_] = if replace {
@@ -198,10 +199,10 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
     let models = properties(argument(ctx, &args, 0), "length")?;
     let length: Value = models.get("length")?;
     if length.as_number() == Some(0.0) {
-        return Err(errors::raise(
+        return Err(errors::thrown(
             ctx,
-            "MongoClientBulkWriteExecutionError",
-            ("No client bulk write models were provided.",),
+            ErrorClass::MongoClientBulkWriteExecutionError,
+            "No client bulk write models were provided.",
         ));
     }
     let length = length.get::<Coerced<f64>>()?.0.ceil() as usize;
@@ -221,17 +222,17 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
     if !acknowledged {
         if verbose || truthy(&ordered)? {
             let incompatible = if verbose { "verbose results" } else { "ordered writes" };
-            return Err(errors::raise(
+            return Err(errors::thrown(
                 ctx,
-                "MongoInvalidArgumentError",
-                (format!("Cannot request unacknowledged write concern and {incompatible}"),),
+                ErrorClass::MongoInvalidArgumentError,
+                format!("Cannot request unacknowledged write concern and {incompatible}"),
             ));
         }
         if session.is_some() {
-            return Err(errors::raise(
+            return Err(errors::thrown(
                 ctx,
-                "MongoAPIError",
-                ("Cannot have explicit session with unacknowledged writes",),
+                ErrorClass::MongoAPIError,
+                "Cannot have explicit session with unacknowledged writes",
             ));
         }
     }
@@ -268,9 +269,9 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
         let op_size = sizing.measure_bulk_document(op.as_value())?;
         if op_size > MAX_BSON_BYTES {
             let name: Coerced<String> = model.get("name")?;
-            return Err(errors::raise(ctx, "MongoInvalidArgumentError", (format!(
+            return Err(errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, format!(
                 "Client bulk write operation {} of length {op_size} exceeds the max bson object size of {MAX_BSON_BYTES}", name.0
-            ),)));
+            )));
         }
         // Account for both array keys and the namespace, even if it is reused.
         let size = op_size + sizing.measure_bulk_document(entry.as_value())? + 16;

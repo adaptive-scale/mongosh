@@ -1,5 +1,6 @@
 //! Replica set administration bindings for the shell's `rs` object.
 
+use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -23,14 +24,6 @@ fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -
     let command = Object::new(ctx.clone())?;
     command.set(name, value)?;
     Ok(command)
-}
-
-fn invalid_input(ctx: &Ctx<'_>, message: String) -> Error {
-    thrown(ctx, "MongoshInvalidInputError", &message, "COMMON-10001")
-}
-
-fn thrown(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
-    errors::raise(ctx, class, (message, code))
 }
 
 fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result<()> {
@@ -68,11 +61,11 @@ fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
         Ok(reply) => {
             let config: Value = reply.get("config")?;
             if config.is_undefined() {
-                return Err(thrown(
+                return Err(errors::coded(
                     ctx,
-                    "MongoshRuntimeError",
+                    ErrorClass::MongoshRuntimeError,
+                    ErrorCode::CommandFailed,
                     "Documented returned from command replSetGetConfig does not contain 'config'",
-                    "COMMON-10004",
                 ));
             }
             Ok(config)
@@ -87,11 +80,11 @@ fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
                     let collection: Object = call(&local, "getCollection", ("system.replset",))?;
                     let doc: Value = call(&collection, "findOne", ())?;
                     if doc.is_null() {
-                        return Err(thrown(
+                        return Err(errors::coded(
                             ctx,
-                            "MongoshRuntimeError",
+                            ErrorClass::MongoshRuntimeError,
+                            ErrorCode::CommandFailed,
                             "No documents in local.system.replset",
-                            "COMMON-10004",
                         ));
                     }
                     return Ok(doc);
@@ -155,10 +148,10 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
         .map(|members| members.get::<_, Value>(index.as_str()))
         .transpose()?
         .and_then(Value::into_object)
-        .ok_or_else(|| invalid_input(ctx, format!("Node at index {index} does not exist in the new config")))?;
+        .ok_or_else(|| errors::invalid(ctx, format!("Node at index {index} does not exist in the new config")))?;
     let votes: Value = member.get("votes")?;
     if votes.as_number() != Some(1.0) {
-        return Err(invalid_input(
+        return Err(errors::invalid(
             ctx,
             format!(
                 "Node at index {index} must have {{ votes: 1 }} in the new config (actual: {{ votes: {} }})",
@@ -177,10 +170,11 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
         }
     }
     let id = id.get::<Coerced<String>>()?.0;
-    let old = old.ok_or_else(|| invalid_input(ctx, format!("Node with _id {id} does not exist in the old config")))?;
+    let old =
+        old.ok_or_else(|| errors::invalid(ctx, format!("Node with _id {id} does not exist in the old config")))?;
     let votes: Value = old.get("votes")?;
     if votes.as_number() == Some(1.0) {
-        return Err(invalid_input(
+        return Err(errors::invalid(
             ctx,
             format!("Node with _id {id} must have {{ votes: 0 }} in the old config (actual: {{ votes: 1 }})"),
         ));
@@ -220,11 +214,11 @@ fn admin_database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
 }
 
 fn print_slave_info(This(receiver): This<Object<'_>>) -> Result<()> {
-    Err(thrown(
+    Err(errors::coded(
         receiver.ctx(),
-        "MongoshDeprecatedError",
+        ErrorClass::MongoshDeprecatedError,
+        ErrorCode::Deprecated,
         "printSlaveReplicationInfo has been deprecated. Use printSecondaryReplicationInfo instead",
-        "COMMON-10003",
     ))
 }
 
@@ -261,7 +255,7 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     } else {
         if arbiter.as_bool() == Some(true) {
             let json = json_stringify(ctx, input)?;
-            return Err(invalid_input(
+            return Err(errors::invalid(
                 ctx,
                 format!("Expected first parameter to be a host-and-port string of arbiter, but got {json}"),
             ));
@@ -296,7 +290,7 @@ fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     }
     let hostname = hostname.get::<String>()?;
     let json = json_stringify(ctx, members)?;
-    Err(invalid_input(ctx, format!("Couldn't find {hostname} in {json}. Is {hostname} a member of this replset?")))
+    Err(errors::invalid(ctx, format!("Couldn't find {hostname} in {json}. Is {hostname} a member of this replset?")))
 }
 
 fn freeze<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

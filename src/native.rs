@@ -3,6 +3,8 @@
 //! The shell runs on one thread. Driver operations block it until the Tokio
 //! runtime returns a result or the user interrupts the operation.
 
+use crate::errors;
+use crate::errors::ErrorClass;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -145,10 +147,10 @@ fn with_session<T>(
         if STATE.with(|state| state.borrow().sessions.is_active(id)) {
             return Err(Exception::throw_message(ctx, "Cannot use a session while another operation is in progress"));
         }
-        return Err(crate::errors::raise(
+        return Err(errors::thrown(
             ctx,
-            "MongoExpiredSessionError",
-            ("Use of expired sessions is not permitted",),
+            ErrorClass::MongoExpiredSessionError,
+            "Use of expired sessions is not permitted",
         ));
     };
     let result = operation(&mut session);

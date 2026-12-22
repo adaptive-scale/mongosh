@@ -1,5 +1,6 @@
 //! Account for replies in original operation order and build shell results.
 
+use crate::errors::ErrorClass;
 use std::collections::HashSet;
 
 use super::{array, construct, get, hide, object, plan::Batch, throw, to_number, truthy, Kind};
@@ -109,7 +110,7 @@ impl<'js> Outcome<'js> {
         let details: Value = error.get("errorResponse")?;
         let message: Value = error.get("message")?;
         let result = self.driver_result(self.counts.to_object()?, Array::new(ctx.clone())?)?;
-        Err(throw(ctx, "MongoBulkWriteError", (message, details, result)))
+        Err(throw(ctx, ErrorClass::MongoBulkWriteError, (message, details, result)))
     }
 
     fn driver_result(&self, counts: Object<'js>, concerns: Array<'js>) -> Result<Object<'js>> {
@@ -184,6 +185,6 @@ impl<'js> Outcome<'js> {
             Array::new(ctx.clone())?
         };
         let result = self.driver_result(counts, concerns)?;
-        Err(throw(ctx, "MongoBulkWriteError", (message, details, result)))
+        Err(throw(ctx, ErrorClass::MongoBulkWriteError, (message, details, result)))
     }
 }

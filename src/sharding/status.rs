@@ -1,12 +1,14 @@
 //! Collect the configuration, balancer, migration, and chunk details for sh.status().
 
+use crate::errors;
+use crate::errors::{ErrorClass, ErrorCode};
 use mongodb::bson::{doc, DateTime, Document};
 use rquickjs::{
     function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol,
     Value,
 };
 
-use super::{call, invalid_input};
+use super::call;
 use crate::convert::Conv;
 use crate::js::object;
 
@@ -351,11 +353,7 @@ pub fn printable_status(config: Object<'_>, verbose: bool, batch_metadata: bool)
     let chunks = collection(&config, "chunks")?;
     let version = collection(&config, "version")?;
     let Some(version) = call::<Option<Object>>(&version, "findOne", ())? else {
-        return Err(invalid_input(
-            ctx,
-            "This db does not have sharding enabled. Be sure you are connecting to a mongos from the shell and not to a mongod.".to_owned(),
-            "SHAPI-10003",
-        ));
+        return Err(errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotMongos, "This db does not have sharding enabled. Be sure you are connecting to a mongos from the shell and not to a mongod."));
     };
     let result = object!(ctx; "shardingVersion" => version.clone(), "shards" => find_status(&config, "shards", "_id")?);
     mongos(&result, &config, verbose)?;

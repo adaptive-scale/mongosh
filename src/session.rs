@@ -1,5 +1,6 @@
 //! MongoDB client sessions and shell transaction callbacks.
 
+use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -10,15 +11,6 @@ use crate::js::{argument, call, pick};
 use crate::{engine::msh, errors, help, native};
 
 mod transaction;
-
-fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
-    let message = message.into();
-    if class == "MongoshInvalidInputError" {
-        errors::invalid(ctx, message)
-    } else {
-        errors::raise(ctx, class, (message,))
-    }
-}
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
     crate::errors::required_first(ctx, args, "Session", name)
@@ -46,9 +38,9 @@ fn new_session<'js>(
     if opts.get::<_, Value>("causalConsistency")?.as_bool() == Some(true)
         && opts.get::<_, Value>("snapshot")?.as_bool() == Some(true)
     {
-        return Err(thrown(
+        return Err(errors::thrown(
             &ctx,
-            "MongoInvalidArgumentError",
+            ErrorClass::MongoInvalidArgumentError,
             "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive",
         ));
     }
@@ -75,7 +67,11 @@ fn new_session<'js>(
 
 fn assert_active(This(session): This<Object<'_>>) -> Result<()> {
     if session.get::<_, Coerced<bool>>("_ended")?.0 {
-        return Err(thrown(session.ctx(), "MongoExpiredSessionError", "Use of expired sessions is not permitted"));
+        return Err(errors::thrown(
+            session.ctx(),
+            ErrorClass::MongoExpiredSessionError,
+            "Use of expired sessions is not permitted",
+        ));
     }
     Ok(())
 }
@@ -88,7 +84,7 @@ fn get_database<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'j
     let internals = msh(ctx);
     let valid: Function = internals.get("isValidDatabaseName")?;
     if !valid.call::<_, bool>((name.clone(),))? {
-        return Err(thrown(ctx, "MongoshInvalidInputError", format!("Invalid database name: {name}")));
+        return Err(errors::invalid(ctx, format!("Invalid database name: {name}")));
     }
     crate::database::cached(crate::database::Owner::Session(&session), &name)
 }

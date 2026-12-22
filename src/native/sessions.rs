@@ -1,5 +1,6 @@
 //! Driver sessions and transaction actions.
 
+use crate::errors::ErrorClass;
 use std::time::Duration;
 
 use mongodb::{
@@ -180,7 +181,7 @@ pub(crate) fn advance_operation_time<'js>(
 
 pub(crate) fn advance_cluster_time<'js>(ctx: &Ctx<'js>, handle: SessionId, time: &Value<'js>) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let invalid = |message| errors::raise(ctx, "MongoInvalidArgumentError", (message,));
+    let invalid = |message| errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, message);
     let time = time
         .as_object()
         .filter(|_| !time.is_function())
