@@ -7,7 +7,8 @@ use rquickjs::{CatchResultExt, Ctx, Value};
 use crate::{
     engine::{self, thrown_value},
     errors::{self, format},
-    native, scheduler,
+    native,
+    scheduler::{self, ScriptTaskError, ScriptTasks},
 };
 
 pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
@@ -24,13 +25,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool,
     native::install_interrupt_handler();
     let evaluating = native::Evaluating::start();
     let mut running_file = false;
-    let result = evaluate(ctx, evals).and_then(|()| {
-        for file in files {
-            running_file = true;
-            super::load_file(ctx, file).map_err(|error| thrown_value(ctx, error))?;
-        }
-        Ok(scheduler::finish_script(ctx))
-    });
+    let result = run_sources(ctx, evals, files, &mut running_file);
     drop(evaluating);
     if native::interrupt_requested() {
         native::clear_interrupt();
@@ -45,21 +40,47 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool,
         return 0;
     }
     match result {
-        Err(thrown) => fail(ctx, thrown, json),
-        Ok(Ok(())) => 0,
-        Ok(Err(error)) if json => fail(ctx, error.thrown, true),
-        Ok(Err(error)) => {
-            let diagnostic = format::script_task_error(ctx, error.thrown.clone(), error.unhandled_rejection)
+        Ok(()) => 0,
+        Err(Failure::Input(thrown)) => fail(ctx, thrown, json),
+        Err(Failure::Task(task)) => {
+            let (thrown, rejection) = match task {
+                ScriptTaskError::Rejection(reason) => (reason, true),
+                ScriptTaskError::Callback(thrown) => (thrown, false),
+            };
+            if json {
+                return fail(ctx, thrown, true);
+            }
+            let diagnostic = format::script_task_error(ctx, thrown.clone(), rejection)
                 .catch(ctx)
-                .unwrap_or_else(|_| format::describe(ctx, error.thrown));
+                .unwrap_or_else(|_| format::describe(ctx, thrown));
             eprintln!("{diagnostic}");
             1
         }
     }
 }
 
+enum Failure<'js> {
+    Input(Value<'js>),
+    Task(ScriptTaskError<'js>),
+}
+
+fn run_sources<'js>(
+    ctx: &Ctx<'js>,
+    evals: &[String],
+    files: &[String],
+    running_file: &mut bool,
+) -> Result<(), Failure<'js>> {
+    let input_error = |error| Failure::Input(thrown_value(ctx, error));
+    let tasks = ScriptTasks::begin(ctx).map_err(input_error)?;
+    evaluate(ctx, evals).map_err(Failure::Input)?;
+    for file in files {
+        *running_file = true;
+        super::load_file(ctx, file).map_err(input_error)?;
+    }
+    tasks.finish().map_err(Failure::Task)
+}
+
 fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String]) -> Result<(), Value<'js>> {
-    scheduler::begin_script(ctx).map_err(|error| thrown_value(ctx, error))?;
     let mut last = None;
     for script in evals {
         last = Some(engine::evaluate(ctx, engine::Input::Eval(script))?);

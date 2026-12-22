@@ -7,7 +7,7 @@ use std::{
 
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
-    Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
+    CatchResultExt, Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
 };
 
 use crate::{
@@ -132,22 +132,39 @@ pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: V
     }
 }
 
-pub(crate) struct ScriptTaskError<'js> {
-    pub thrown: Value<'js>,
-    pub unhandled_rejection: bool,
+pub(crate) enum ScriptTaskError<'js> {
+    Rejection(Value<'js>),
+    Callback(Value<'js>),
 }
 
-pub(crate) fn begin_script(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-    let state = Class::instance(ctx.clone(), PendingRejections::default())?;
-    msh(ctx).set("scriptRejections", state)
+/// Owns the script's rejection tracker across evaluation and timer draining.
+/// The host callback can see it only while this scope is alive.
+pub(crate) struct ScriptTasks<'js> {
+    internals: Object<'js>,
+    state: Class<'js, PendingRejections<'js>>,
 }
 
-pub(crate) fn finish_script<'js>(ctx: &Ctx<'js>) -> Result<(), ScriptTaskError<'js>> {
-    let finish = || -> rquickjs::Result<Option<Value<'js>>> {
-        let state: Class<'js, PendingRejections<'js>> = msh(ctx).get("scriptRejections")?;
+impl<'js> ScriptTasks<'js> {
+    pub(crate) fn begin(ctx: &Ctx<'js>) -> JsResult<Self> {
+        let internals = msh(ctx);
+        let state = Class::instance(ctx.clone(), PendingRejections::default())?;
+        internals.set("scriptRejections", state.clone())?;
+        Ok(Self { internals, state })
+    }
+
+    pub(crate) fn finish(self) -> Result<(), ScriptTaskError<'js>> {
+        let ctx = self.internals.ctx();
+        match self.run_until_idle(ctx) {
+            Ok(None) => Ok(()),
+            Ok(Some(reason)) => Err(ScriptTaskError::Rejection(reason)),
+            Err(error) => Err(ScriptTaskError::Callback(thrown_value(ctx, error))),
+        }
+    }
+
+    fn run_until_idle(&self, ctx: &Ctx<'js>) -> JsResult<Option<Value<'js>>> {
         loop {
             drain_jobs(ctx);
-            if let Some((_, reason)) = state.try_borrow()?.0.first() {
+            if let Some((_, reason)) = self.state.try_borrow()?.0.first() {
                 return Ok(Some(reason.clone()));
             }
             if !timers::has_referenced(ctx)? {
@@ -157,15 +174,12 @@ pub(crate) fn finish_script<'js>(ctx: &Ctx<'js>) -> Result<(), ScriptTaskError<'
                 wait(ctx, delay)?;
             }
         }
-    };
-    let result = finish().map_err(|error| thrown_value(ctx, error));
-    msh(ctx)
-        .remove("scriptRejections")
-        .map_err(|error| ScriptTaskError { thrown: thrown_value(ctx, error), unhandled_rejection: false })?;
-    match result {
-        Ok(None) => Ok(()),
-        Ok(Some(thrown)) => Err(ScriptTaskError { thrown, unhandled_rejection: true }),
-        Err(thrown) => Err(ScriptTaskError { thrown, unhandled_rejection: false }),
+    }
+}
+
+impl Drop for ScriptTasks<'_> {
+    fn drop(&mut self) {
+        let _ = self.internals.remove("scriptRejections").catch(self.internals.ctx());
     }
 }
 
@@ -213,5 +227,31 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
         }
         let next_wake = next_timer.map_or(remaining, |next| next.min(remaining));
         native::sleep_for(ctx, next_wake)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{msh, ScriptTaskError, ScriptTasks};
+    use crate::engine::Engine;
+
+    #[test]
+    fn script_tracking_ends_on_both_exit_paths() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let tasks = ScriptTasks::begin(&ctx).unwrap();
+            ctx.eval::<(), _>("Promise.reject(11);").unwrap();
+            assert!(msh(&ctx).contains_key("scriptRejections").unwrap());
+            drop(tasks);
+            assert!(!msh(&ctx).contains_key("scriptRejections").unwrap());
+
+            let tasks = ScriptTasks::begin(&ctx).unwrap();
+            ctx.eval::<(), _>("Promise.reject(22);").unwrap();
+            let Err(ScriptTaskError::Rejection(thrown)) = tasks.finish() else {
+                panic!("expected an unhandled rejection");
+            };
+            assert_eq!(thrown.as_int(), Some(22));
+            assert!(!msh(&ctx).contains_key("scriptRejections").unwrap());
+        });
     }
 }
