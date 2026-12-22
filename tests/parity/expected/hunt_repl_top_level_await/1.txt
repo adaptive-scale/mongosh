@@ -1,0 +1,10 @@
+rs0 [direct: primary] test> [AsyncFunction: g]
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: 'await' is only allowed within async functions and at the top levels of modules. (1:0)
+
+> 1 | await g()
+    | ^
+  2 |
+
+rs0 [direct: primary] test> after
+rs0 [direct: primary] test> [exit 0]

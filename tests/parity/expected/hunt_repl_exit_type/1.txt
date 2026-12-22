@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> Uncaught <CR>MongoshInvalidInputError: [COMMON-10001] Argument at position 0 must be of type number, got boolean instead (exit)
+rs0 [direct: primary] test> still here
+rs0 [direct: primary] test> [exit 0]

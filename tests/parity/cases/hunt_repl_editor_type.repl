@@ -1,0 +1,2 @@
+config.set('editor', 5)
+config.get('editor')

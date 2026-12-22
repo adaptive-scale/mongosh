@@ -1,0 +1,5 @@
+rs0 [direct: primary] test> | caught
+
+rs0 [direct: primary] test> 
+rs0 [direct: primary] test> after
+rs0 [direct: primary] test> [exit 0]
