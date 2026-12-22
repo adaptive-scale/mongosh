@@ -29,6 +29,7 @@ for (const [label, check] of [
 }
 ###
 if (db.hello().msg !== "isdbgrid") throw new Error("This case requires mongos");
+sh.startAutoMerger();
 const status = sh.status();
 const value = status.value ?? status;
 print("automerge", Object.hasOwn(value, "automerge"));
@@ -80,6 +81,7 @@ const distribution = d.ts.getShardDistribution();
 print("time series distribution", distribution.type, distribution.value.Totals.chunks, distribution.value.Totals.docs);
 ###
 const d = db.getSiblingDB("__DB__");
+sh.startAutoMerger();
 sh.shardCollection(d.c.getFullName(), {_id: 1});
 d.c.insertOne({_id: 1});
 const first = sh.getShardedDataDistribution().toArray().find(row => row.ns === d.c.getFullName());
