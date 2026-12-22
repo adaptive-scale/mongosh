@@ -14,3 +14,7 @@ label: function f() { }
 ###
 const message = f => { try { f(); return 'no error' } catch (e) { return e.name + ': ' + e.message } };
 print([() => 1n + 1, () => 1n / 0n, () => BigInt('abc'), () => (1).toFixed(101), () => new Date(NaN).toISOString(), () => new Array(1.5), () => 'a'.repeat(Infinity), () => 'a'.normalize('x'), () => decodeURIComponent('%'), () => JSON.stringify(1n), () => new Uint8Array(-1), () => new Map([1]), () => Object.fromEntries(5), () => new Proxy({}, null), () => Object.create(5), () => 'abc'.replaceAll(/b/, 'x')].map(message).join('\n'))
+###
+const out = []; for (const m of ['setHours', 'setMinutes', 'setMonth', 'setFullYear', 'setUTCDate', 'setMilliseconds']) { const d = new Date(0); d[m](NaN); out.push(d.getTime()) } out
+###
+['anchor', 'fontcolor', 'fontsize', 'link'].map(m => { try { return 'x'[m]() } catch (e) { return e.name } })

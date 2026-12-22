@@ -1,0 +1,16 @@
+addTagRange MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.addTagRange)
+addTagRange MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type object, got number instead (Shard.addTagRange)
+addTagRange MongoshInvalidInputError [COMMON-10001] Argument at position 2 must be of type object, got number instead (Shard.addTagRange)
+removeRangeFromZone MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.removeRangeFromZone)
+removeRangeFromZone MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type object, got number instead (Shard.removeRangeFromZone)
+removeRangeFromZone MongoshInvalidInputError [COMMON-10001] Argument at position 2 must be of type object, got number instead (Shard.removeRangeFromZone)
+removeTagRange MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.removeTagRange)
+removeTagRange MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type object, got number instead (Shard.removeTagRange)
+removeTagRange MongoshInvalidInputError [COMMON-10001] Argument at position 2 must be of type object, got number instead (Shard.removeTagRange)
+splitFind MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.splitFind)
+splitFind MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type object, got number instead (Shard.splitFind)
+splitFind MongoServerError no such command: 'split'
+updateZoneKeyRange MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.updateZoneKeyRange)
+updateZoneKeyRange MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type object, got number instead (Shard.updateZoneKeyRange)
+updateZoneKeyRange MongoshInvalidInputError [COMMON-10001] Argument at position 2 must be of type object, got number instead (Shard.updateZoneKeyRange)
+[exit 0]
