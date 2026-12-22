@@ -67,7 +67,6 @@ wave4_wire:4        handshake sends stock Rust-driver OS metadata instead of mon
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
 wave56_surface:5  snippet() is unavailable
 wave56_surface:4  help is a named function with apply and a different top-level attribute list
-wave56_server:13 convertShardKeyToHashed returns undefined
 wave56_server:20 Map insertion errors omit ERR_INVALID_ARG_TYPE
 wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 
@@ -75,7 +74,6 @@ wave56_server:21 setSlaveOk on the connection forwards to setSecondaryOk instead
 wave_audit_runtime:1  web and standard global availability differs
 wave_audit_runtime:2  global descriptors and shell-specific helpers differ
 wave_audit_runtime:3  public help availability, metadata, and callable arities differ
-wave_audit_runtime:7  UUID exposes extra static methods
 wave_audit_runtime:9  numeric ObjectId validity and legacy binary subtype coercion differ
 wave_audit_server:5   stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
 wave_audit_cli:1      edit reports a different name and the sp namespace is absent
@@ -161,7 +159,6 @@ hunt_cli_uris:18  sha256=bb835a65398c93126bdf633ee377413b5cd40dacf4f0e11502e3bec
 hunt_server_results:2  sha256=c1b083b960a1daf6b21b827d04e9b4ad1633dd4da3a42bbceea2e8c5a3fec6e1 mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 hunt_server_results:3  sha256=c1b083b960a1daf6b21b827d04e9b4ad1633dd4da3a42bbceea2e8c5a3fec6e1 mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 hunt_server_results:4  sha256=2ea68573e35b47b2f6b3933b23e2cee8d3ec0091cb5eb0173e9aefab7eb5946c mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
-hunt_server_results:15  sha256=186ff3aa8d898fc8fb739fc23d2e6fce73ee70dff0cee15b3aa3b1abd327b648 mongosh fails while writing to the invalid options value; mongo-sh ignores it
 hunt_server_results:19  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
 hunt_syntax:1  sha256=62c88bb31188052f0003d06211949c0ac43bdb0a9d625a33c6a8589a2410b5e2 the async rewriter hoists block functions too early; mongo-sh follows the language specification
 hunt_syntax:2  sha256=1094c747b94fec3f9c702b93abe43c045f28d420891f5a1a2d8e77126229601b the async rewriter loses the return value when finally runs a call; mongo-sh returns it
