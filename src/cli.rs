@@ -70,7 +70,7 @@ pub const USAGE: &str = r#"
         Start mongo-sh using 'ships' database on specified connection string:
         $ mongo-sh mongodb://192.168.0.5:9999/ships
 
-  For more information on usage: https://github.com/adaptive-scale/mongo-sh
+  For more information on usage: https://github.com/adaptive-scale/mongosh
 "#;
 
 #[derive(Default)]
