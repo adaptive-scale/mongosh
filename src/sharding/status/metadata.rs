@@ -28,7 +28,10 @@ fn collections<'js>(config: &Object<'js>, database_names: &[&str]) -> Result<Has
         let found = rows(
             &source,
             doc! { "_id": { "$in": prefixes }, "$or": [{ "unsplittable": { "$exists": false } }, { "unsplittable": false }] },
-            doc! { "_id": 1, "key": 1, "unique": 1, "noBalance": 1, "uuid": 1, "timestamp": 1 },
+            doc! {
+                "_id": 1, "key": 1, "unique": 1, "noBalance": 1, "permitMigrations": 1, "allowMigrations": 1,
+                "uuid": 1, "timestamp": 1,
+            },
             doc! { "_id": 1 },
         )?;
         for entry in found.iter::<Object>() {

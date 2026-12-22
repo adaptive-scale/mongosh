@@ -278,10 +278,21 @@ fn chunk_details<'js>(ctx: &Ctx<'js>, chunks: &Chunks<'js>, verbose: bool) -> Re
     Ok(list)
 }
 
+/// Migrations can be off for a collection whose balancing setting is on.
+fn allows_migrations(collection: &Object<'_>) -> Result<bool> {
+    for key in ["permitMigrations", "allowMigrations"] {
+        if collection.get::<_, Value>(key)?.as_bool() == Some(false) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn collection_header<'js>(entry: &Object<'js>) -> Result<Object<'js>> {
     let ctx = entry.ctx();
     Ok(object!(ctx; "shardKey" => entry.get::<_, Value>("key")?,
-        "unique" => flag(entry, "unique", false)?, "balancing" => flag(entry, "noBalance", true)?))
+        "unique" => flag(entry, "unique", false)?, "balancing" => flag(entry, "noBalance", true)?,
+        "allowMigrations" => allows_migrations(entry)?))
 }
 
 fn collection_status<'js>(
