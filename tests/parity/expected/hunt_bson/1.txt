@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Input: '5.5' is not a safe integer
+[exit 1]

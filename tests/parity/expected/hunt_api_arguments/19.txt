@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: The 'clusteredIndex' legacy format {clusteredIndex: <bool>} is only supported for specific internal collections and vice versa
+[exit 1]

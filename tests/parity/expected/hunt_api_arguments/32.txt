@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] The "compactStructuredEncryptionData" command requires Mongo instance configured with auto encryption.
+[exit 1]

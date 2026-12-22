@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] w value must be a number or string, got: undefined
+[exit 1]

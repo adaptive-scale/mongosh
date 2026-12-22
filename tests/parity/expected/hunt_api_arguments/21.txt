@@ -1,0 +1,4 @@
+Note: this is an experimental feature that may be subject to change in future releases.
+[stderr]
+MongoshRuntimeError: [COMMON-10004] db.sql currently only works when connected to a Data Lake
+[exit 1]

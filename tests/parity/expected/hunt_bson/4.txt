@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Input: abc is not representable as a Double
+[exit 1]

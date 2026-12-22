@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Use of SCRAM-SHA-256 requires undigested passwords
+[exit 1]

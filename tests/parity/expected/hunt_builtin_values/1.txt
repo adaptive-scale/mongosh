@@ -1,0 +1,2 @@
+[Map(1): null prototype] { 1 => 2 }
+[exit 0]

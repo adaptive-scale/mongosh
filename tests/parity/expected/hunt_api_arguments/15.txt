@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Replacement document must not use atomic operators
+[exit 1]

@@ -1,0 +1,11 @@
+
+  An interface to access the query plan cache object and associated PlanCache methods for a collection.:
+
+    clear                                      Removes cached query plan(s) for a collection.
+    clearPlansByQuery                          Removes cached query plan(s) for a collection of the specified query shape.
+    list                                       Lists cached query plan(s) for a collection.
+    listQueryShapes                            Deprecated. Please use PlanCache.list instead
+    getPlansByQuery                            Deprecated. Please use PlanCache.list instead
+
+  For more information on usage: https://mongodb.com/docs/manual/reference/method/js-plan-cache/
+[exit 0]
