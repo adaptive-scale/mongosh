@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | sh
 #
 # Options (environment variables):
-#   MONGO_SH_VERSION      release tag to install, e.g. v2.0.1   (default: latest)
+#   MONGO_SH_VERSION      release tag to install, e.g. v2.1.0   (default: latest)
 #   MONGO_SH_INSTALL_DIR  where to put the binary               (default: /usr/local/bin if
 #                         writable, otherwise ~/.local/bin)
 #   MONGO_SH_REPO         GitHub repository to download from    (default: adaptive-scale/mongo-sh)
@@ -12,7 +12,7 @@
 #                         (a mirror, or a directory served on an internal network)
 #
 # Pass options through the pipe like this:
-#   curl -fsSL .../install.sh | MONGO_SH_VERSION=v2.0.1 sh
+#   curl -fsSL .../install.sh | MONGO_SH_VERSION=v2.1.0 sh
 set -eu
 
 REPO="${MONGO_SH_REPO:-adaptive-scale/mongo-sh}"

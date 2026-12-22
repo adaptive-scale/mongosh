@@ -7,12 +7,12 @@
 ```
 $ mongo-sh "mongodb://localhost:27017" -u admin -p
 ╭─────────────────────────────────────────────────────╮
-│  mongo-sh 2.0.1  ·  MongoDB shell, written in Rust  │
+│  mongo-sh 2.1.0  ·  MongoDB shell, written in Rust  │
 ╰─────────────────────────────────────────────────────╯
 
-  Connecting to:   mongodb://<credentials>@localhost:27017/?directConnection=true&serverSelectionTimeoutMS=2000&appName=mongo-sh+2.0.1
+  Connecting to:   mongodb://<credentials>@localhost:27017/?directConnection=true&serverSelectionTimeoutMS=2000&appName=mongo-sh+2.1.0
   Using MongoDB:   8.0.4  (replica set rs0, primary)
-  Using mongo-sh:  2.0.1
+  Using mongo-sh:  2.1.0
   Database:        test
 
   Type help for commands, show dbs to list databases, exit to quit.
@@ -79,7 +79,7 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 ## Installation
 
 > [!NOTE]
-> Version 2 has not been released yet. The latest [release](https://github.com/adaptive-scale/mongosh/releases) is 1.1.0, the older Go shell, whose archives have different names. Until 2.0.1 is published, build from source; the install script and download links below will not work.
+> Version 2 has not been released yet. The latest [release](https://github.com/adaptive-scale/mongosh/releases) is 1.1.0, the older Go shell, whose archives have different names. Until 2.1.0 is published, build from source; the install script and download links below will not work.
 
 ### From source
 
@@ -98,7 +98,7 @@ make install      # into ~/.cargo/bin
 curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongosh/master/install.sh | sh
 ```
 
-The script downloads the archive for your OS and CPU, checks it against the release's SHA-256 checksums and installs the binary to `/usr/local/bin`, or `~/.local/bin` if that is not writable. Set `MONGO_SH_VERSION=v2.0.1` to choose a version and `MONGO_SH_INSTALL_DIR` to choose a directory:
+The script downloads the archive for your OS and CPU, checks it against the release's SHA-256 checksums and installs the binary to `/usr/local/bin`, or `~/.local/bin` if that is not writable. Set `MONGO_SH_VERSION=v2.1.0` to choose a version and `MONGO_SH_INSTALL_DIR` to choose a directory:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongosh/master/install.sh | MONGO_SH_INSTALL_DIR="$HOME/bin" sh
