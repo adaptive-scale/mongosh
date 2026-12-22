@@ -6,6 +6,8 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
+use crate::errors::ArgumentType as Arg;
+
 use crate::js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without};
 use crate::{bson_bindings, engine::msh, errors, help};
 
@@ -246,7 +248,7 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
     let ctx = db.ctx();
     let method = if admin { "adminCommand" } else { "runCommand" };
     let command = argument(ctx, &args, 0);
-    crate::bson_bindings::assert_arg(ctx, &command, &["string", "object"], 0, &format!("Database.{method}"))?;
+    crate::errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, &format!("Database.{method}"))?;
     if command.is_null() {
         return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
     }
@@ -286,8 +288,7 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
 
 fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let (pipeline, input_options) = crate::cursor::aggregation_arguments(ctx, args)?;
-    let options = crate::cursor::aggregation_options(ctx, input_options)?;
+    let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     let explain: Value = options.get("explain")?;
     let rest = without(&options, &["explain"])?;
     let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
@@ -309,7 +310,7 @@ fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
-    bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.createCollection")?;
+    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
     let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
     let command = assign(ctx, (object!(ctx; "create" => name), opts))?;
     run_raw::<Value>(&db, command, CommandTarget::Database)?;
@@ -321,8 +322,8 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let name = argument(ctx, &args, 0);
     let source = argument(ctx, &args, 1);
     let pipeline = argument(ctx, &args, 2);
-    crate::bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.createView")?;
-    crate::bson_bindings::assert_arg(ctx, &source, &["string"], 1, "Database.createView")?;
+    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createView")?;
+    crate::errors::validate_argument(&source, &[Arg::String], 1, "Database.createView")?;
     if pipeline.is_undefined() {
         return Err(invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
     }
@@ -338,18 +339,14 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
 }
 
 fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    use crate::cursor::{WatchArguments, WatchTarget};
+
     let ctx = db.ctx();
-    let (pipeline, options) = crate::cursor::watch_arguments(ctx, argument(ctx, &args, 0), argument(ctx, &args, 1))?;
-    crate::cursor::open_watch(ctx, crate::cursor::WatchScope::CollectionOrDatabase, || {
-        Ok((
-            mongo(&db)?,
-            db.get::<_, Value>("_proxy")?,
-            Value::new_null(ctx.clone()),
-            pipeline,
-            options,
-            db.get::<_, Value>("_name")?,
-        ))
-    })
+    WatchArguments::parse(argument(ctx, &args, 0), argument(ctx, &args, 1))?.open(
+        mongo(&db)?,
+        db.get("_proxy")?,
+        WatchTarget::Database(db.get("_name")?),
+    )
 }
 
 fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

@@ -44,8 +44,7 @@ fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: boo
     let arg = argument(&ctx, &args, 0);
     if arg.is_null() || (int && arg.is_undefined()) {
         let property = if int { "0" } else { "trim" };
-        let kind = if arg.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {kind} (reading '{property}')")));
+        return Err(crate::errors::nullish_property(&arg, property));
     }
     let kind = if int { "Int32" } else { "Double" };
     let value: f64 = ctx.globals().get::<_, Function>("Number")?.call((arg.clone(),))?;

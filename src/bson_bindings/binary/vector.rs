@@ -1,6 +1,7 @@
 //! BSON vector payload layout and JS typed-array adapters.
 
 use super::*;
+use rquickjs::Exception;
 
 pub(super) const PACKED: u8 = 0x10;
 pub(super) const FLOAT32: u8 = 0x27;
@@ -83,8 +84,7 @@ fn make_vector<'js>(ctx: &Ctx<'js>, kind: u8, padding: u8, data: Vec<u8>) -> Res
 pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
     if nullish(&input) {
-        let name = if input.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading 'byteLength')")));
+        return Err(crate::errors::nullish_property(&input, "byteLength"));
     }
     let input: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
     let input = as_view(&ctx, &input)?;
@@ -101,8 +101,7 @@ pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>
 pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
     if nullish(&input) {
-        let name = if input.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading 'length')")));
+        return Err(crate::errors::nullish_property(&input, "length"));
     }
     let bits: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
     let length = bits.get::<_, Coerced<f64>>("length")?.0 as u32;

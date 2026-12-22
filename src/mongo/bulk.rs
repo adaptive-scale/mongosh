@@ -24,8 +24,7 @@ pub(super) fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
 fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
     let ctx = value.ctx().clone();
     if nullish(&value) {
-        let kind = if value.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {kind} (reading '{key}')")));
+        return Err(crate::errors::nullish_property(&value, key));
     }
     if let Some(object) = value.as_object() {
         return Ok(object.clone());

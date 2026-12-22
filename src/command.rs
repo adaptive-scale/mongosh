@@ -211,6 +211,14 @@ pub(crate) fn execute(request: Request<'_>) -> Result<Value<'_>> {
     crate::inspect::mark_server(native::run_command(request)?, true)
 }
 
+pub(crate) fn accepts_read_option(key: &str, value: &Value<'_>) -> bool {
+    match key {
+        "maxTimeMS" | "limit" | "skip" => value.is_number(),
+        "collation" => value.is_object() && !value.is_function(),
+        _ => true,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum WriteConcern {
     Collection,

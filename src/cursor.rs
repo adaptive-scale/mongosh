@@ -34,33 +34,25 @@ fn error_code(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
     errors::raise(ctx, class, (message, code))
 }
 
-/// Parse the two aggregate overloads. Each caller still interprets its own
-/// options argument, including an explicit undefined in the array overload.
-pub(crate) fn aggregation_arguments<'js>(
-    ctx: &Ctx<'js>,
-    args: Vec<Value<'js>>,
-) -> Result<(Array<'js>, Option<Value<'js>>)> {
+/// Parse array pipelines with options and the variadic stage form.
+pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Object<'js>)> {
     if let Some(pipeline) = args.first().and_then(Value::as_array) {
-        return Ok((pipeline.clone(), Some(crate::js::argument(ctx, &args, 1))));
+        let input = argument(ctx, &args, 1);
+        if input.as_object().is_none() && truthy(&input)? {
+            let value = input.get::<Coerced<String>>()?.0;
+            return Err(rquickjs::Exception::throw_type(
+                ctx,
+                &format!("Cannot use 'in' operator to search for 'background' in {value}"),
+            ));
+        }
+        let options = crate::js::assign(ctx, (Object::new(ctx.clone())?, input))?;
+        return Ok((pipeline.clone(), options));
     }
     let pipeline = Array::new(ctx.clone())?;
     for (index, stage) in args.into_iter().enumerate() {
         pipeline.set(index, stage)?;
     }
-    Ok((pipeline, None))
-}
-
-pub(crate) fn aggregation_options<'js>(ctx: &Ctx<'js>, input: Option<Value<'js>>) -> Result<Object<'js>> {
-    let options = Object::new(ctx.clone())?;
-    let Some(input) = input else { return Ok(options) };
-    if input.as_object().is_none() && input.get::<Coerced<bool>>()?.0 {
-        let value = input.get::<Coerced<String>>()?.0;
-        return Err(rquickjs::Exception::throw_type(
-            ctx,
-            &format!("Cannot use 'in' operator to search for 'background' in {value}"),
-        ));
-    }
-    crate::js::assign(ctx, (options, input))
+    Ok((pipeline, Object::new(ctx.clone())?))
 }
 
 pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) -> Result<Value<'js>> {
@@ -74,7 +66,7 @@ pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) 
     Ok(cursor.into_value())
 }
 
-pub(crate) use change_stream::{open_watch, watch_arguments, WatchScope};
+pub(crate) use change_stream::{WatchArguments, WatchTarget};
 
 fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
     let parent: Object = msh(ctx).get("AbstractCursor")?;
@@ -428,14 +420,6 @@ fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     call::<()>(&cursor, "_assertNotStarted", ())?;
     call::<Value>(&cursor, "_setMaxTimeMS", (ms,))?;
     Ok(cursor)
-}
-
-pub(crate) fn read_command_option(key: &str, value: &Value<'_>) -> bool {
-    match key {
-        "maxTimeMS" | "limit" | "skip" => value.is_number(),
-        "collation" => value.is_object() && !value.is_function(),
-        _ => true,
-    }
 }
 
 fn initial_max_time(cursor: &Object<'_>, options: &Object<'_>) -> Result<()> {

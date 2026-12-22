@@ -6,13 +6,20 @@ use rquickjs::{
     Coerced, Ctx, Function, Object, Result, TypedArray, Value,
 };
 
-use super::{argument, assert_arg, binary, call, constructor, js_string, nullish, tagged};
+use crate::errors::{validate_argument, ArgumentType as Arg};
+
+use super::{argument, binary, call, constructor, js_string, nullish, tagged, Kind};
 use crate::{engine::msh, native, shell_core};
 
+fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
+    let value =
+        if nullish(&value) { rquickjs::String::from_str(value.ctx().clone(), "0")?.into_value() } else { value };
+    validate_argument(&value, &[Arg::String, Arg::Number, Arg::Bson(Kind::Long), Arg::Bson(Kind::Int32)], 0, api)?;
+    Ok(value)
+}
+
 fn number_long<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
-    let value = if nullish(&value) { rquickjs::String::from_str(ctx.clone(), "0")?.into_value() } else { value };
-    assert_arg(&ctx, &value, &["string", "number", "bson:Long", "bson:Int32"], 0, "NumberLong")?;
+    let value = integer_input(argument(&ctx, &args, 0), "NumberLong")?;
     let ctor = constructor(&ctx, "Long")?;
     let ctor = ctor.as_inner().as_inner();
     if value.is_number() {
@@ -34,9 +41,7 @@ fn number_warning(name: &str) {
 }
 
 fn number_int<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
-    let value = if nullish(&value) { rquickjs::String::from_str(ctx.clone(), "0")?.into_value() } else { value };
-    assert_arg(&ctx, &value, &["string", "number", "bson:Long", "bson:Int32"], 0, "NumberInt")?;
+    let value = integer_input(argument(&ctx, &args, 0), "NumberInt")?;
     let input = value.get::<Coerced<String>>()?.0;
     let number: Value = ctx.globals().get::<_, Function>("parseInt")?.call((input, 10))?;
     constructor(&ctx, "Int32")?.construct((number,))
@@ -45,7 +50,12 @@ fn number_int<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
 fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let value = argument(&ctx, &args, 0);
     let value = if value.is_undefined() { rquickjs::String::from_str(ctx.clone(), "0")?.into_value() } else { value };
-    assert_arg(&ctx, &value, &["string", "number", "bson:Long", "bson:Int32", "bson:Decimal128"], 0, "NumberDecimal")?;
+    validate_argument(
+        &value,
+        &[Arg::String, Arg::Number, Arg::Bson(Kind::Long), Arg::Bson(Kind::Int32), Arg::Bson(Kind::Decimal128)],
+        0,
+        "NumberDecimal",
+    )?;
     let ctor = constructor(&ctx, "Decimal128")?;
     let ctor = ctor.as_inner().as_inner();
     let text: Value = if value.is_number() {
@@ -62,8 +72,8 @@ fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Ob
 fn timestamp<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let t = argument(&ctx, &args, 0);
     let i = argument(&ctx, &args, 1);
-    assert_arg(&ctx, &t, &["number", "object", "undefined"], 0, "Timestamp")?;
-    assert_arg(&ctx, &i, &["number", "undefined"], 1, "Timestamp")?;
+    validate_argument(&t, &[Arg::Number, Arg::Object, Arg::Undefined], 0, "Timestamp")?;
+    validate_argument(&i, &[Arg::Number, Arg::Undefined], 1, "Timestamp")?;
     let ctor = constructor(&ctx, "Timestamp")?;
     if let Some(object) = t.as_object() {
         if object.contains_key("t")? && object.contains_key("i")? {
@@ -85,7 +95,7 @@ fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>>
     if hex.is_undefined() {
         return ctor.construct((binary::uuid_bytes(ctx)?, 4));
     }
-    assert_arg(&ctx, &hex, &["string"], 0, "UUID")?;
+    validate_argument(&hex, &[Arg::String], 0, "UUID")?;
     let text = js_string(&ctx, hex)?.replace('-', "");
     let text = rquickjs::String::from_str(ctx.clone(), &text)?;
     ctor.construct((TypedArray::new(ctx.clone(), shell_core::from_hex(text)?)?, 4))
@@ -93,7 +103,7 @@ fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>>
 
 fn md5<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let hex = argument(&ctx, &args, 0);
-    assert_arg(&ctx, &hex, &["string"], 0, "MD5")?;
+    validate_argument(&hex, &[Arg::String], 0, "MD5")?;
     binary::decoded_binary(&ctx, hex, Value::new_int(ctx.clone(), 5), false)
 }
 
@@ -101,8 +111,8 @@ fn bin_data<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, base64: bool) -> R
     let kind = argument(&ctx, &args, 0);
     let text = argument(&ctx, &args, 1);
     let name = if base64 { "BinData" } else { "HexData" };
-    assert_arg(&ctx, &kind, &["number"], 0, name)?;
-    assert_arg(&ctx, &text, &["string"], 1, name)?;
+    validate_argument(&kind, &[Arg::Number], 0, name)?;
+    validate_argument(&text, &[Arg::String], 1, name)?;
     binary::decoded_binary(&ctx, text, kind, base64)
 }
 
@@ -118,7 +128,7 @@ fn legacy_uuid<'js>(
         let bytes = unsafe { data.as_bytes() }.unwrap_or_default();
         hex::encode(bytes)
     } else {
-        assert_arg(&ctx, &hex, &["string"], 0, name)?;
+        validate_argument(&hex, &[Arg::String], 0, name)?;
         hex.get::<String>()?.replace(['{', '}', '-'], "")
     };
     let hex = if let Some(order) = order {
@@ -135,7 +145,7 @@ fn legacy_uuid<'js>(
 
 fn bsonsize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<f64> {
     let document = argument(&ctx, &args, 0);
-    assert_arg(&ctx, &document, &["object"], 0, "bsonsize")?;
+    validate_argument(&document, &[Arg::Object], 0, "bsonsize")?;
     native::bson_size(&ctx, &document)
 }
 

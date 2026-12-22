@@ -6,7 +6,9 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, call, typeof_name};
+use crate::errors::ArgumentType as Arg;
+
+use crate::js::{argument, call};
 use crate::{
     engine::{self, msh},
     errors, help, native,
@@ -82,7 +84,7 @@ fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
 
 fn exit<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let code = argument(&ctx, &args, 0);
-    crate::bson_bindings::assert_arg(&ctx, &code, &["number", "undefined"], 0, "exit")?;
+    crate::errors::validate_argument(&code, &[Arg::Number, Arg::Undefined], 0, "exit")?;
     let code = code.as_number().unwrap_or_default();
     native::exit_process(code as i32)
 }
@@ -133,24 +135,7 @@ pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
 
 fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
     let filename = argument(&ctx, &args, 0);
-    if filename.is_undefined() {
-        return Err(shell_error(&ctx, "Missing required argument at position 0 (load)", "COMMON-10001"));
-    }
-    if !filename.is_string() {
-        let kind = if filename.is_number() {
-            "number"
-        } else if filename.is_function() {
-            "function"
-        } else if filename.is_object() || filename.is_null() {
-            "object"
-        } else if filename.is_bool() {
-            "boolean"
-        } else {
-            filename.type_name()
-        };
-        let message = format!("Argument at position 0 must be of type string, got {kind} instead (load)");
-        return Err(shell_error(&ctx, &message, "COMMON-10001"));
-    }
+    crate::errors::validate_argument(&filename, &[Arg::String], 0, "load")?;
     load_file(&ctx, &filename.get::<String>()?)
 }
 
@@ -168,14 +153,7 @@ pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<(
 
 fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let uri = argument(&ctx, &args, 0);
-    if uri.is_undefined() {
-        return Err(shell_error(&ctx, "Missing required argument at position 0 (connect)", "COMMON-10001"));
-    }
-    if !uri.is_string() {
-        let kind = typeof_name(&uri);
-        let message = format!("Argument at position 0 must be of type string, got {kind} instead (connect)");
-        return Err(shell_error(&ctx, &message, "COMMON-10001"));
-    }
+    crate::errors::validate_argument(&uri, &[Arg::String], 0, "connect")?;
     let mongo: Object = msh(&ctx).get::<_, Constructor>("Mongo")?.construct((uri,))?;
     let username = argument(&ctx, &args, 1);
     let password = argument(&ctx, &args, 2);

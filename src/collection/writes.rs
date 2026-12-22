@@ -353,7 +353,7 @@ fn delete_method<'js>(
     let method = if limit == 0 { "deleteMany" } else { "deleteOne" };
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
     if options.is_null() {
-        return Err(Exception::throw_type(collection.ctx(), "Cannot read properties of null (reading 'explain')"));
+        return Err(crate::errors::nullish_property(&options, "explain"));
     }
     reject_operation_session(&options)?;
     let command = if crate::js::nullish(&get(&options, "explain")?) { "_delete" } else { "_explainDelete" };

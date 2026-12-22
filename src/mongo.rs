@@ -27,24 +27,10 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: impl Into<String>) -> Error {
     errors::raise(ctx, class, (message, code))
 }
 
-fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<Value<'js>> {
-    crate::errors::required_first(ctx, args, "Mongo", method)
-}
-
-fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<String> {
-    let name = required(ctx, args, method)?;
-    if let Some(name) = name.as_string() {
-        Ok(name.to_string()?)
-    } else {
-        Err(thrown(
-            ctx,
-            "MongoshInvalidInputError",
-            format!(
-                "Argument at position 0 must be of type string, got {} instead (Mongo.{method})",
-                crate::js::typeof_name(&name)
-            ),
-        ))
-    }
+fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], api: &str) -> Result<String> {
+    let name = argument(ctx, args, 0);
+    errors::validate_argument(&name, &[errors::ArgumentType::String], 0, api)?;
+    name.get()
 }
 
 fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -86,7 +72,7 @@ fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
 
 fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
-    let db = required_name(ctx, &args, "getDB")?;
+    let db = required_name(ctx, &args, "Mongo.getDB")?;
     let internals = msh(ctx);
     let valid: Function = internals.get("isValidDatabaseName")?;
     if !valid.call::<_, bool>((db.as_str(),))? {
@@ -97,15 +83,7 @@ fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
 
 fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
-    let name = argument(ctx, &args, 0);
-    if name.is_undefined() {
-        return Err(errors::invalid(ctx, "Missing required argument at position 0"));
-    }
-    let Some(name) = name.as_string() else {
-        let kind = crate::js::typeof_name(&name);
-        return Err(errors::invalid(ctx, format!("Argument at position 0 must be of type string, got {kind} instead")));
-    };
-    let name = name.to_string()?;
+    let name = required_name(ctx, &args, "")?;
     let Some((database, collection)) = name.split_once('.').filter(|(db, coll)| !db.is_empty() && !coll.is_empty())
     else {
         return Err(thrown(ctx, "MongoshInvalidInputError", "Collection must be of the format <db>.<collection>"));
@@ -116,7 +94,7 @@ fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'j
 
 fn use_database<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let ctx = mongo.ctx();
-    let name = required_name(ctx, &args, "use")?;
+    let name = required_name(ctx, &args, "Mongo.use")?;
     let prev: Option<Object> = msh(ctx).get("currentDb")?;
     let db: Object = call(&mongo, "getDB", (name.as_str(),))?;
     shell::set_current_db(ctx.clone(), db)?;
@@ -150,20 +128,13 @@ fn get_db_names<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>
 }
 
 fn watch<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    use crate::cursor::{WatchArguments, WatchTarget};
+
     let ctx = mongo.ctx();
-    let (pipeline, options) = crate::cursor::watch_arguments(ctx, argument(ctx, &args, 0), argument(ctx, &args, 1))?;
+    let arguments = WatchArguments::parse(argument(ctx, &args, 0), argument(ctx, &args, 1))?;
     let database: Object = call(&mongo, "getDB", ("admin",))?;
-    let opt = assign(ctx, (object!(ctx; "allChangesForCluster" => true), options))?;
-    crate::cursor::open_watch(ctx, crate::cursor::WatchScope::Deployment, || {
-        Ok((
-            mongo.clone(),
-            database,
-            Value::new_null(ctx.clone()),
-            pipeline,
-            opt,
-            mongo.get::<_, Value>("_redactedUri")?,
-        ))
-    })
+    let target = WatchTarget::Deployment(mongo.get("_redactedUri")?);
+    arguments.open(mongo, database.into_value(), target)
 }
 
 fn hashed<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

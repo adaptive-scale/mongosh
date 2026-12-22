@@ -12,7 +12,7 @@ use crate::{
     native,
 };
 
-use super::{lifecycle::end_sessions, required, thrown};
+use super::{lifecycle::end_sessions, thrown};
 
 pub(crate) mod driver;
 
@@ -280,7 +280,7 @@ pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) 
         }, "Returns the read preference of the connection.";
         "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
-            required(ctx, &args, "setReadPref")?;
+            crate::errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
             let preference = normalize_read_preference(ctx.clone(), Rest(args))?;
             driver::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
@@ -289,7 +289,7 @@ pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) 
         "getReadConcern"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readConcern", "level", Value::new_undefined(mongo.ctx().clone())), "Returns the read concern level of the connection.";
         "setReadConcern"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
-            let level = required(ctx, &args, "setReadConcern")?;
+            let level = crate::errors::required_first(ctx, &args, "Mongo", "setReadConcern")?;
             let concern = if level.is_null() {
                 Value::new_undefined(ctx.clone())
             } else {

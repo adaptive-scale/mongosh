@@ -34,12 +34,11 @@ fn find<'js>(
 
 fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = explain.ctx();
-    let (pipeline, options) = reads::pipeline_options(ctx, args)?;
+    let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     for stage in pipeline.iter::<Value>() {
         let stage = stage?;
         if crate::js::nullish(&stage) {
-            let value = if stage.is_null() { "null" } else { "undefined" };
-            return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '$out')")));
+            return Err(crate::errors::nullish_property(&stage, "$out"));
         }
     }
     let options = without(&options, &["explain"])?;

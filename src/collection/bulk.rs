@@ -178,8 +178,7 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
     let spec: Value = operation.get(key)?;
     if key == "insertOne" {
         if crate::js::nullish(&spec) {
-            let value = if spec.is_null() { "null" } else { "undefined" };
-            return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading 'document')")));
+            return Err(crate::errors::nullish_property(&spec, "document"));
         }
         let document: Value = get(&spec, "document")?;
         let document = if crate::js::nullish(&document) { spec } else { document };
@@ -228,7 +227,7 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
         return Err(argument_error(ctx, "Operation passed in cannot be an Array"));
     }
     if document.is_null() {
-        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading '_id')"));
+        return Err(crate::errors::nullish_property(&document, "_id"));
     }
     if !document.is_object() {
         let kind = crate::js::typeof_name(&document);

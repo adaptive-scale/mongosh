@@ -31,7 +31,8 @@ pub(crate) use runtime::{
     clear_interrupt, evaluation_in_progress, install_interrupt_handler, interrupt_requested, runtime, Evaluating,
 };
 pub(crate) use sessions::{
-    session_advance, session_end, session_start, session_state, session_transaction, SessionTime, TransactionAction,
+    advance_cluster_time, advance_operation_time, finish_transaction, session_end, session_start, session_state,
+    start_transaction, OperationTimeUpdate, SessionTime, TransactionEnd,
 };
 
 #[derive(Default)]

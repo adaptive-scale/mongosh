@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
+    Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
 use super::{
@@ -87,7 +87,7 @@ fn query_filter(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 fn find_option<'js>(ctx: &Ctx<'js>, key: &str, value: Value<'js>) -> Result<Value<'js>> {
-    if !super::read_command_option(key, &value) {
+    if !crate::command::accepts_read_option(key, &value) {
         return Ok(Value::new_undefined(ctx.clone()));
     }
     match key {
@@ -340,7 +340,7 @@ fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
 fn tailable<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let options = argument(cursor.ctx(), &args, 0);
     if options.is_null() {
-        return Err(Exception::throw_type(cursor.ctx(), "Cannot read properties of null (reading 'awaitData')"));
+        return Err(crate::errors::nullish_property(&options, "awaitData"));
     }
     call::<Value>(&cursor, "_set", ("tailable", true))?;
     if crate::js::property::<Coerced<bool>>(&options, "awaitData")?.0 {

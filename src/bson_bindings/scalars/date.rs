@@ -3,7 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use rquickjs::{function::Rest, Constructor, Ctx, Object, Result, Value};
 
-use super::super::{argument, call, invalid_input};
+use super::super::{argument, call};
+use crate::errors::invalid as invalid_input;
 
 pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| {

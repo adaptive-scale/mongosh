@@ -6,9 +6,11 @@ use rquickjs::{
     Atom, Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
+use crate::errors::{validate_argument, ArgumentType as Arg};
+
 use super::{
-    argument, assert_arg, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show,
-    static_method, tagged,
+    argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
+    tagged,
 };
 use crate::engine::msh;
 
@@ -126,8 +128,8 @@ fn register_symbol<'js>(bson: &Object<'js>) -> Result<()> {
 fn new_code<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let code = argument(&ctx, &args, 0);
     let scope = argument(&ctx, &args, 1);
-    assert_arg(&ctx, &code, &["string", "function", "undefined"], 0, "Code")?;
-    assert_arg(&ctx, &scope, &["object", "undefined"], 1, "Code")?;
+    validate_argument(&code, &[Arg::String, Arg::Function, Arg::Undefined], 0, "Code")?;
+    validate_argument(&scope, &[Arg::Object, Arg::Undefined], 1, "Code")?;
     let code = if code.is_undefined() {
         String::new()
     } else if let Some(receiver) = code.as_object() {
@@ -171,12 +173,12 @@ fn dbref<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>
     let id = argument(&ctx, &args, 1);
     let mut db = argument(&ctx, &args, 2);
     let fields = argument(&ctx, &args, 3);
-    assert_arg(&ctx, &collection, &["string"], 0, "DBRef")?;
+    validate_argument(&collection, &[Arg::String], 0, "DBRef")?;
     if id.is_undefined() {
         return Err(crate::errors::invalid(&ctx, "Missing required argument at position 1 (DBRef)"));
     }
-    assert_arg(&ctx, &db, &["string", "undefined"], 2, "DBRef")?;
-    assert_arg(&ctx, &fields, &["object", "undefined"], 3, "DBRef")?;
+    validate_argument(&db, &[Arg::String, Arg::Undefined], 2, "DBRef")?;
+    validate_argument(&fields, &[Arg::Object, Arg::Undefined], 3, "DBRef")?;
     let name = js_string(&ctx, collection.clone())?;
     if let Some((database, coll)) = name.split_once('.').filter(|(_, coll)| !coll.contains('.')) {
         db = rquickjs::String::from_str(ctx.clone(), database)?.into_value();

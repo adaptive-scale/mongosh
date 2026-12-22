@@ -6,8 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
-use crate::engine::msh;
-use crate::js::argument;
+use crate::{engine::msh, js::argument};
 
 macro_rules! regex {
     ($pattern:literal) => {{
@@ -17,8 +16,13 @@ macro_rules! regex {
     }};
 }
 
+mod arguments;
 pub(crate) mod driver;
 pub mod format;
+
+pub(crate) use arguments::{
+    missing_argument, nullish_property, require_arguments, required_first, validate_argument, ArgumentType,
+};
 
 #[derive(Clone, Copy)]
 enum Fields {
@@ -169,35 +173,6 @@ pub(crate) fn raise<'js>(ctx: &Ctx<'js>, name: &str, args: impl rquickjs::functi
 
 pub(crate) fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error {
     raise(ctx, "MongoshInvalidInputError", (message.into(), "COMMON-10001"))
-}
-
-pub(crate) fn missing_argument(ctx: &Ctx<'_>, class: &str, method: &str, index: usize) -> rquickjs::Error {
-    invalid(ctx, format!("Missing required argument at position {index} ({class}.{method})"))
-}
-
-pub(crate) fn require_arguments(
-    ctx: &Ctx<'_>,
-    args: &[Value<'_>],
-    class: &str,
-    method: &str,
-    count: usize,
-) -> Result<()> {
-    for index in 0..count {
-        if args.get(index).is_none_or(Value::is_undefined) {
-            return Err(missing_argument(ctx, class, method, index));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn required_first<'js>(
-    ctx: &Ctx<'js>,
-    args: &[Value<'js>],
-    class: &str,
-    method: &str,
-) -> Result<Value<'js>> {
-    require_arguments(ctx, args, class, method, 1)?;
-    Ok(argument(ctx, args, 0))
 }
 
 pub fn interrupted(ctx: Ctx<'_>) -> Result<Object<'_>> {

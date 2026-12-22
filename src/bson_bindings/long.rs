@@ -190,8 +190,7 @@ fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
         return call(ctor.as_inner().as_inner(), method, (value, unsigned));
     }
     if nullish(&value) {
-        let name = if value.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading 'low')")));
+        return Err(crate::errors::nullish_property(&value, "low"));
     }
     let object: Object = ctx.globals().get::<_, Function>("Object")?.call((value,))?;
     let unsigned = if unsigned.is_bool() { unsigned } else { object.get("unsigned")? };

@@ -14,9 +14,34 @@ use crate::{
 };
 
 const RETRY_WINDOW: Duration = Duration::from_secs(120);
+pub(super) const ENDED_TRANSACTION_FIELD: &str = "_endedTransaction";
 
-fn txn_action<'js>(session: &Object<'js>, action: native::TransactionAction, options: Value<'js>) -> Result<()> {
-    native::session_transaction(session.ctx(), session.get("_handle")?, action, &options)
+#[derive(Clone, Copy)]
+enum EndedTransaction {
+    Started,
+    Committed,
+    Aborted,
+}
+
+impl EndedTransaction {
+    fn read(session: &Object<'_>) -> Result<Option<Self>> {
+        let value: Option<String> = session.get(ENDED_TRANSACTION_FIELD)?;
+        Ok(match value.as_deref() {
+            Some("started") => Some(Self::Started),
+            Some("committed") => Some(Self::Committed),
+            Some("aborted") => Some(Self::Aborted),
+            _ => None,
+        })
+    }
+
+    fn save(self, session: &Object<'_>) -> Result<()> {
+        let value = match self {
+            Self::Started => "started",
+            Self::Committed => "committed",
+            Self::Aborted => "aborted",
+        };
+        session.set(ENDED_TRANSACTION_FIELD, value)
+    }
 }
 
 pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
@@ -35,41 +60,42 @@ pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Valu
                 ("Transactions are not supported in snapshot sessions",),
             ));
         }
-        session.set("_endedTransaction", "started")?;
+        EndedTransaction::Started.save(&session)?;
         return session.set("_inTransaction", true);
     }
     let opts = argument(ctx, &args, 0);
     let opts = if opts.get::<Coerced<bool>>()?.0 { opts } else { Value::new_null(ctx.clone()) };
-    txn_action(&session, native::TransactionAction::Start, opts)?;
+    native::start_transaction(ctx, session.get("_handle")?, &opts)?;
     session.set("_inTransaction", true)
 }
 
-pub(super) fn finish(session: Object<'_>, operation: native::TransactionAction) -> Result<()> {
+pub(super) fn finish(session: Object<'_>, operation: native::TransactionEnd) -> Result<()> {
     let ctx = session.ctx();
     if session.get::<_, bool>("_ended")? {
         return finish_ended(&session, operation);
     }
     // The driver retains the committed or aborted state after the transaction
     // stops being active, including when a commit returns a write concern error.
-    let result = txn_action(&session, operation, Value::new_null(ctx.clone())).catch(ctx);
+    let result =
+        session.get("_handle").and_then(|handle| native::finish_transaction(ctx, handle, operation)).catch(ctx);
     session.set("_inTransaction", false)?;
     result.throw(ctx)
 }
 
-fn finish_ended(session: &Object<'_>, operation: native::TransactionAction) -> Result<()> {
-    use native::TransactionAction::{Abort, Commit};
+fn finish_ended(session: &Object<'_>, operation: native::TransactionEnd) -> Result<()> {
+    use native::TransactionEnd::{Abort, Commit};
+    use EndedTransaction::{Aborted, Committed, Started};
 
-    let state: Option<String> = session.get("_endedTransaction")?;
-    let outcome = match (state.as_deref(), operation) {
-        (Some("started" | "committed"), Commit) => Ok("committed"),
-        (Some("started"), Abort) => Ok("aborted"),
-        (Some("committed"), Abort) => Err("Cannot call abortTransaction after calling commitTransaction"),
-        (Some("aborted"), Commit) => Err("Cannot call commitTransaction after calling abortTransaction"),
-        (Some("aborted"), Abort) => Err("Cannot call abortTransaction twice"),
-        _ => Err("No transaction started"),
+    let outcome = match (EndedTransaction::read(session)?, operation) {
+        (Some(Started | Committed), Commit) => Ok(Committed),
+        (Some(Started), Abort) => Ok(Aborted),
+        (Some(Committed), Abort) => Err("Cannot call abortTransaction after calling commitTransaction"),
+        (Some(Aborted), Commit) => Err("Cannot call commitTransaction after calling abortTransaction"),
+        (Some(Aborted), Abort) => Err("Cannot call abortTransaction twice"),
+        (None, _) => Err("No transaction started"),
     }
     .map_err(|message| errors::raise(session.ctx(), "MongoTransactionError", (message,)))?;
-    session.set("_endedTransaction", outcome)?;
+    outcome.save(session)?;
     session.set("_inTransaction", false)
 }
 
@@ -187,14 +213,8 @@ pub(super) fn with_transaction<'js>(
 ) -> Result<Value<'js>> {
     let ctx = session.ctx();
     let callback = argument(ctx, &args, 0);
-    let kind = crate::js::typeof_name(&callback);
-    let callback = if callback.is_undefined() {
-        return Err(errors::invalid(ctx, "Missing required argument at position 0"));
-    } else {
-        callback.into_function().ok_or_else(|| {
-            errors::invalid(ctx, format!("Argument at position 0 must be of type function, got {kind} instead"))
-        })?
-    };
+    errors::validate_argument(&callback, &[errors::ArgumentType::Function], 0, "")?;
+    let callback: Function = callback.get()?;
     Transaction { callback, options: argument(ctx, &args, 1), deadline: Instant::now() + RETRY_WINDOW, session }.run()
 }
 

@@ -31,7 +31,7 @@ pub(crate) fn from_parts<'js>(
 
 fn timestamp_part<'js>(ctx: &Ctx<'js>, value: Value<'js>, name: &str) -> Result<i32> {
     if value.is_null() {
-        return Err(rquickjs::Exception::throw_type(ctx, "Cannot read properties of null (reading '_bsontype')"));
+        return Err(crate::errors::nullish_property(&value, "_bsontype"));
     }
     let number: Function = ctx.globals().get("Number")?;
     let part: f64 = number.call((value.clone(),))?;

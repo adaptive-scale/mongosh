@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, pick};
@@ -32,7 +32,7 @@ fn new_session<'js>(
     let mongo: Object = required(&ctx, &args, "constructor")?.get()?;
     let options = argument(&ctx, &args, 1);
     if options.is_null() {
-        return Err(Exception::throw_type(&ctx, "Cannot read properties of null (reading 'readConcern')"));
+        return Err(crate::errors::nullish_property(&options, "readConcern"));
     }
     let defaults = pick(&ctx, options.clone(), &["readConcern", "writeConcern", "readPreference", "maxCommitTimeMS"])?;
     let opts = Object::new(ctx.clone())?;
@@ -82,21 +82,15 @@ fn assert_active(This(session): This<Object<'_>>) -> Result<()> {
 
 fn get_database<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = session.ctx();
-    let name = required(ctx, &args, "getDatabase")?;
-    let Some(name) = name.as_string() else {
-        let kind = crate::js::typeof_name(&name);
-        return Err(thrown(
-            ctx,
-            "MongoshInvalidInputError",
-            format!("Argument at position 0 must be of type string, got {kind} instead (Session.getDatabase)"),
-        ));
-    };
+    let name = argument(ctx, &args, 0);
+    errors::validate_argument(&name, &[errors::ArgumentType::String], 0, "Session.getDatabase")?;
+    let name: String = name.get()?;
     let internals = msh(ctx);
     let valid: Function = internals.get("isValidDatabaseName")?;
     if !valid.call::<_, bool>((name.clone(),))? {
-        return Err(thrown(ctx, "MongoshInvalidInputError", format!("Invalid database name: {}", name.to_string()?)));
+        return Err(thrown(ctx, "MongoshInvalidInputError", format!("Invalid database name: {name}")));
     }
-    crate::database::cached(crate::database::Owner::Session(&session), &name.to_string()?)
+    crate::database::cached(crate::database::Owner::Session(&session), &name)
 }
 
 fn end_session(This(session): This<Object<'_>>) -> Result<()> {
@@ -110,7 +104,7 @@ fn end_session(This(session): This<Object<'_>>) -> Result<()> {
         ctx.catch();
     }
     let transaction = native::session_end(session.get("_handle")?);
-    session.prop("_endedTransaction", Property::from(transaction).writable().configurable())?;
+    session.prop(transaction::ENDED_TRANSACTION_FIELD, Property::from(transaction).writable().configurable())?;
     session.set("_ended", true)?;
     let mongo: Object = session.get("_mongo")?;
     let sessions: Object = mongo.get("_sessions")?;
@@ -130,19 +124,23 @@ fn session_time<'js>(session: Object<'js>, field: native::SessionTime) -> Result
     Ok(time)
 }
 
-fn advance<'js>(session: Object<'js>, Rest(args): Rest<Value<'js>>, field: native::SessionTime) -> Result<()> {
+fn advance_operation_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = session.ctx();
     call::<()>(&session, "_assertActive", ())?;
     let time = argument(ctx, &args, 0);
-    if matches!(field, native::SessionTime::Operation) {
-        let previous: Value = session.get("_untypedOperationTime")?;
-        let advanced =
-            native::session_advance(ctx, session.get("_handle")?, field, &time, crate::js::nullish(&previous))?;
-        let local = if advanced { Value::new_undefined(ctx.clone()) } else { time };
-        session.set("_untypedOperationTime", local)
-    } else {
-        native::session_advance(ctx, session.get("_handle")?, field, &time, false).map(drop)
-    }
+    let previous: Value = session.get("_untypedOperationTime")?;
+    let update = native::advance_operation_time(ctx, session.get("_handle")?, &time, crate::js::nullish(&previous))?;
+    let local = match update {
+        native::OperationTimeUpdate::Applied => Value::new_undefined(ctx.clone()),
+        native::OperationTimeUpdate::StoreLocally => time,
+    };
+    session.set("_untypedOperationTime", local)
+}
+
+fn advance_cluster_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let ctx = session.ctx();
+    call::<()>(&session, "_assertActive", ())?;
+    native::advance_cluster_time(ctx, session.get("_handle")?, &argument(ctx, &args, 0))
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
@@ -161,16 +159,16 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_assertActive"(0) => assert_active;
         "getDatabase"(1) => get_database, "Returns a database whose operations run inside this session.";
         "bulkWrite"(1) => crate::mongo::bulk::session_bulk_write, "Runs write operations across several collections within this session (MongoDB 8.0+).";
-        "advanceOperationTime"(1) => |This(session), args| advance(session, args, native::SessionTime::Operation), "Moves the operation time of the session forward.";
-        "advanceClusterTime"(1) => |This(session), args| advance(session, args, native::SessionTime::Cluster), "Moves the cluster time of the session forward.";
+        "advanceOperationTime"(1) => advance_operation_time, "Moves the operation time of the session forward.";
+        "advanceClusterTime"(1) => advance_cluster_time, "Moves the cluster time of the session forward.";
         "endSession"(0) => end_session, "Ends the session, aborting a transaction that is still open.";
         "hasEnded"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_ended"), "Returns true once the session has ended.";
         "getClusterTime"(0) => |This(session)| session_time(session, native::SessionTime::Cluster), "Returns the latest cluster time seen by the session.";
         "getOperationTime"(0) => |This(session)| session_time(session, native::SessionTime::Operation), "Returns the time of the last acknowledged operation in the session.";
         "getOptions"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_options"), "Returns the options the session was started with.";
         "startTransaction"(1) => transaction::start, "Starts a multi-document transaction in the session.";
-        "commitTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionAction::Commit), "Commits the open transaction.";
-        "abortTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionAction::Abort), "Rolls the open transaction back.";
+        "commitTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionEnd::Commit), "Commits the open transaction.";
+        "abortTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionEnd::Abort), "Rolls the open transaction back.";
         "withTransaction"(2) => transaction::with_transaction, "Runs a function in a transaction, retrying on transient errors.";
     }
     let ctor =

@@ -6,8 +6,9 @@ use rquickjs::{
     Constructor, Ctx, Object, Proxy, Result, Value,
 };
 
+use crate::errors::ArgumentType as Arg;
+
 use crate::{
-    bson_bindings,
     engine::msh,
     js::{argument, call, constructor_prototype, hidden},
 };
@@ -108,7 +109,7 @@ pub(super) fn new_database<'js>(
 
 pub(super) fn sibling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let name = argument(db.ctx(), &args, 0);
-    bson_bindings::assert_arg(db.ctx(), &name, &["string"], 0, "Database.getSiblingDB")?;
+    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.getSiblingDB")?;
     if let Some(session) = db.get::<_, Option<Object>>("_session")? {
         call(&session, "getDatabase", (name,))
     } else {
@@ -119,7 +120,7 @@ pub(super) fn sibling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
 pub(super) fn collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
-    bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.getColl")?;
+    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.getColl")?;
     let name: String = name.get()?;
     collection_named(&db, &name)
 }

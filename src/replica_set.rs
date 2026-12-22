@@ -6,7 +6,9 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, call, strict_equal, typeof_name};
+use crate::errors::ArgumentType as Arg;
+
+use crate::js::{argument, call, strict_equal};
 use crate::{engine::msh, errors, help, native};
 
 fn database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
@@ -34,20 +36,6 @@ fn thrown(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
 fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result<()> {
     if value.is_undefined() {
         return Err(errors::missing_argument(ctx, "ReplicaSet", name, index));
-    }
-    Ok(())
-}
-
-fn require_type(ctx: &Ctx<'_>, value: &Value<'_>, expected: &str, index: usize, name: &str) -> Result<()> {
-    require(ctx, value, index, name)?;
-    let actual = typeof_name(value);
-    if actual != expected {
-        return Err(invalid_input(
-            ctx,
-            format!(
-                "Argument at position {index} must be of type {expected}, got {actual} instead (ReplicaSet.{name})"
-            ),
-        ));
     }
     Ok(())
 }
@@ -152,10 +140,10 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
     let index = argument(ctx, &args, 0);
     let config = argument(ctx, &args, 1);
     let options = argument(ctx, &args, 2);
-    require_type(ctx, &index, "number", 0, "reconfigForPSASet")?;
-    require_type(ctx, &config, "object", 1, "reconfigForPSASet")?;
+    errors::validate_argument(&index, &[Arg::Number], 0, "ReplicaSet.reconfigForPSASet")?;
+    errors::validate_argument(&config, &[Arg::Object], 1, "ReplicaSet.reconfigForPSASet")?;
     if !options.is_undefined() {
-        require_type(ctx, &options, "object", 2, "reconfigForPSASet")?;
+        errors::validate_argument(&options, &[Arg::Object], 2, "ReplicaSet.reconfigForPSASet")?;
     }
     let index = index.get::<Coerced<String>>()?.0;
     let config = config
@@ -252,9 +240,9 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let ctx = receiver.ctx();
     let input = argument(ctx, &args, 0);
     let arbiter = argument(ctx, &args, 1);
-    crate::bson_bindings::assert_arg(ctx, &input, &["string", "object"], 0, "ReplicaSet.add")?;
+    crate::errors::validate_argument(&input, &[Arg::String, Arg::Object], 0, "ReplicaSet.add")?;
     if !arbiter.is_undefined() {
-        require_type(ctx, &arbiter, "boolean", 1, "add")?;
+        errors::validate_argument(&arbiter, &[Arg::Boolean], 1, "ReplicaSet.add")?;
     }
     let (config, members) = config_members(&receiver)?;
     let mut max = f64::NEG_INFINITY;
@@ -298,24 +286,7 @@ fn add_arbiter<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'j
 fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
     let hostname = argument(ctx, &args, 0);
-    require(ctx, &hostname, 0, "remove")?;
-    if !hostname.is_string() {
-        let kind = if hostname.is_number() {
-            "number"
-        } else if hostname.is_function() {
-            "function"
-        } else if hostname.is_object() || hostname.is_null() {
-            "object"
-        } else if hostname.is_bool() {
-            "boolean"
-        } else {
-            hostname.type_name()
-        };
-        return Err(invalid_input(
-            ctx,
-            format!("Argument at position 0 must be of type string, got {kind} instead (ReplicaSet.remove)"),
-        ));
-    }
+    errors::validate_argument(&hostname, &[Arg::String], 0, "ReplicaSet.remove")?;
     let (config, members) = config_members(&receiver)?;
     for (index, member) in members.iter::<Object>().enumerate() {
         if strict_equal(&member?.get::<_, Value>("host")?, &hostname) {
@@ -331,7 +302,7 @@ fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
 fn freeze<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
     let seconds = argument(ctx, &args, 0);
-    require_type(ctx, &seconds, "number", 0, "freeze")?;
+    errors::validate_argument(&seconds, &[Arg::Number], 0, "ReplicaSet.freeze")?;
     call(&receiver, "_admin", (command(ctx, "replSetFreeze", seconds)?,))
 }
 
@@ -342,12 +313,12 @@ fn step_down<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>
     let seconds = if seconds.is_undefined() {
         Value::new_int(ctx.clone(), 60)
     } else {
-        require_type(ctx, &seconds, "number", 0, "stepDown")?;
+        errors::validate_argument(&seconds, &[Arg::Number], 0, "ReplicaSet.stepDown")?;
         seconds
     };
     let cmd = command(ctx, "replSetStepDown", seconds)?;
     if !period.is_undefined() {
-        require_type(ctx, &period, "number", 1, "stepDown")?;
+        errors::validate_argument(&period, &[Arg::Number], 1, "ReplicaSet.stepDown")?;
         cmd.set("secondaryCatchUpPeriodSecs", period)?;
     }
     call(&receiver, "_admin", (cmd,))

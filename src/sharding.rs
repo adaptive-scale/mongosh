@@ -6,6 +6,8 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
+use crate::errors::ArgumentType as Arg;
+
 use crate::js::{argument, call, object};
 use crate::{engine::msh, errors, help};
 
@@ -127,9 +129,30 @@ fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 struct RawCommand {
     method: &'static str,
     command: &'static str,
-    required: usize,
+    arguments: CommandArguments,
     fields: &'static [&'static str],
     constants: &'static [(&'static str, Constant)],
+}
+
+#[derive(Clone, Copy)]
+enum CommandArguments {
+    Required(usize),
+    Typed(&'static [Arg]),
+}
+
+impl CommandArguments {
+    fn validate<'js>(self, ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<()> {
+        match self {
+            Self::Required(count) => require(ctx, args, count, method),
+            Self::Typed(types) => {
+                let api = format!("Shard.{method}");
+                for (index, &kind) in types.iter().enumerate() {
+                    crate::errors::validate_argument(&argument(ctx, args, index), &[kind], index, &api)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -140,23 +163,15 @@ enum Constant {
 
 fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    let types: &[&str] = match spec.method {
-        "addShard" => &["string"],
-        "moveChunk" => &["string", "object", "string"],
-        _ => &[],
-    };
-    if types.is_empty() {
-        require(ctx, &args.0, spec.required, spec.method)?;
-    } else {
-        let api = format!("Shard.{}", spec.method);
-        for (index, expected) in types.iter().enumerate() {
-            crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args.0, index), &[*expected], index, &api)?;
-        }
-    }
+    spec.arguments.validate(ctx, &args.0, spec.method)?;
     if spec.command != "enableSharding" {
         call::<Object>(&shard, "_config", ())?;
     }
-    let primary = if spec.required == 0 { Value::new_int(ctx.clone(), 1) } else { argument(ctx, &args.0, 0) };
+    let primary = if matches!(spec.arguments, CommandArguments::Required(0)) {
+        Value::new_int(ctx.clone(), 1)
+    } else {
+        argument(ctx, &args.0, 0)
+    };
     let cmd = object!(ctx; spec.command => primary);
     for (index, key) in spec.fields.iter().enumerate() {
         let value = argument(ctx, &args.0, index + 1);
@@ -187,14 +202,16 @@ fn list_shards<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>> {
 fn move_range<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     for (index, expected) in
-        [&["string"][..], &["string"], &["object", "undefined"], &["object", "undefined"]].into_iter().enumerate()
+        [&[Arg::String][..], &[Arg::String], &[Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]]
+            .into_iter()
+            .enumerate()
     {
-        crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args, index), expected, index, "Shard.moveRange")?;
+        crate::errors::validate_argument(&argument(ctx, &args, index), expected, index, "Shard.moveRange")?;
     }
     let spec = RawCommand {
         method: "moveRange",
         command: "moveRange",
-        required: 2,
+        arguments: CommandArguments::Required(2),
         fields: &["toShard", "min", "max"],
         constants: &[],
     };
@@ -245,10 +262,10 @@ fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, metho
     let api = format!("Shard.{method}");
     let namespace = argument(ctx, &args, 0);
     let key = argument(ctx, &args, 1);
-    crate::bson_bindings::assert_arg(ctx, &namespace, &["string"], 0, &api)?;
-    crate::bson_bindings::assert_arg(ctx, &key, &["object"], 1, &api)?;
-    crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args, 2), &["boolean", "object", "undefined"], 2, &api)?;
-    crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args, 3), &["object", "undefined"], 3, &api)?;
+    crate::errors::validate_argument(&namespace, &[Arg::String], 0, &api)?;
+    crate::errors::validate_argument(&key, &[Arg::Object], 1, &api)?;
+    crate::errors::validate_argument(&argument(ctx, &args, 2), &[Arg::Boolean, Arg::Object, Arg::Undefined], 2, &api)?;
+    crate::errors::validate_argument(&argument(ctx, &args, 3), &[Arg::Object, Arg::Undefined], 3, &api)?;
     let (unique, options) = collection_args(ctx, &args);
     let command = object!(ctx; method => namespace, "key" => key);
     if !unique.is_undefined() {
@@ -312,7 +329,7 @@ fn balancer<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str
 
 fn set_balancer_state<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let enabled = argument(shard.ctx(), &args, 0);
-    crate::bson_bindings::assert_arg(shard.ctx(), &enabled, &["boolean"], 0, "Shard.setBalancerState")?;
+    crate::errors::validate_argument(&enabled, &[Arg::Boolean], 0, "Shard.setBalancerState")?;
     let enabled = enabled.get::<bool>()?;
     call(&shard, if enabled { "startBalancer" } else { "stopBalancer" }, ())
 }
@@ -430,7 +447,10 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     }
     macro_rules! cmd {
         ($name:literal($length:literal, $required:literal), $wire:literal, $fields:expr, $constants:expr, $description:literal) => {{
-            let spec = RawCommand { method: $name, command: $wire, required: $required, fields: $fields, constants: $constants };
+            cmd!($name($length), CommandArguments::Required($required), $wire, $fields, $constants, $description);
+        }};
+        ($name:literal($length:literal), $arguments:expr, $wire:literal, $fields:expr, $constants:expr, $description:literal) => {{
+            let spec = RawCommand { method: $name, command: $wire, arguments: $arguments, fields: $fields, constants: $constants };
             def!($name($length) => move |This(shard), args| raw_command(shard, args, spec), $description);
         }};
     }
@@ -462,7 +482,14 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("shardCollection"(4) => |This(shard), args| shard_collection(shard, args, "shardCollection"), "Shards a collection on the given shard key.");
     def!("reshardCollection"(4) => |This(shard), args| shard_collection(shard, args, "reshardCollection"), "Changes the shard key of a sharded collection.");
     def!("status"(2) => get_status, "Prints the sharding configuration, balancer state and chunk distribution. Pass true for more detail.");
-    cmd!("addShard"(2, 1), "addShard", &["name"], &[], "Adds a shard (replica set connection string) to the cluster.");
+    cmd!(
+        "addShard"(2),
+        CommandArguments::Typed(&[Arg::String]),
+        "addShard",
+        &["name"],
+        &[],
+        "Adds a shard (replica set connection string) to the cluster."
+    );
     cmd!("addShardToZone"(2, 2), "addShardToZone", &["zone"], &[], "Assigns a shard to a zone.");
     def!("addShardTag"(2) => |This(shard), args| zone_alias(shard, args, "addShardTag", "addShardToZone", "addShardToZone", 2), "Alias of addShardToZone.");
     cmd!(
@@ -494,7 +521,8 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         "Splits the chunk containing the matching document at its median."
     );
     cmd!(
-        "moveChunk"(3, 3),
+        "moveChunk"(3),
+        CommandArguments::Typed(&[Arg::String, Arg::Object, Arg::String]),
         "moveChunk",
         &["find", "to"],
         &[],

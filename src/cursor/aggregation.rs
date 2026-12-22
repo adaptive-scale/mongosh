@@ -87,7 +87,7 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
             "bypassDocumentValidation" if value.as_bool() != Some(true) => continue,
             _ => {}
         }
-        if super::read_command_option(key, &value) && (key != "hint" || truthy(&value)?) {
+        if crate::command::accepts_read_option(key, &value) && (key != "hint" || truthy(&value)?) {
             set_defined(&cmd, key, value)?;
         }
     }

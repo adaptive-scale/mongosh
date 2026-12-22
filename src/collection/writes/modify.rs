@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Exception, Object, Result, Value,
+    Object, Result, Value,
 };
 
 use crate::js::{argument, assign, call, method, object, pick, truthy};
@@ -60,7 +60,7 @@ fn modify_command<'js>(
     };
     let wire_options = pick(ctx, options.clone(), fields)?;
     omit_empty_hint(&wire_options)?;
-    if !crate::cursor::read_command_option("collation", &wire_options.get("collation")?) {
+    if !crate::command::accepts_read_option("collation", &wire_options.get("collation")?) {
         wire_options.remove("collation")?;
     }
     let command = assign(
@@ -155,7 +155,7 @@ fn modify_method<'js>(
         check_update(update, replacement)?;
     }
     if options.is_null() {
-        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'explain')"));
+        return Err(crate::errors::nullish_property(&options, "explain"));
     }
     let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
     let body = if let Some(update) = update {

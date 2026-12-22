@@ -6,15 +6,18 @@ use rquickjs::{
     Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, TypedArray, Value,
 };
 
+use crate::errors::{validate_argument, ArgumentType as Arg};
+
 use super::super::{
-    argument, assert_arg, bson_error, call, class, constructor, describe, js_string, method, nullish, show,
-    static_method, tagged,
+    argument, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method, tagged,
 };
 use crate::engine::msh;
 
+const OBJECT_ID_BYTES: usize = 12;
+
 fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
-    assert_arg(&ctx, &input, &["undefined", "string", "number", "object"], 0, "ObjectId")?;
+    validate_argument(&input, &[Arg::Undefined, Arg::String, Arg::Number, Arg::Object], 0, "ObjectId")?;
     let views: Object = ctx.globals().get("ArrayBuffer")?;
     let mut id = input.clone();
     if let Some(obj) = input.as_object().filter(|_| !input.is_function()) {
@@ -92,32 +95,37 @@ fn oid_serialize<'js>(
     Rest(args): Rest<Value<'js>>,
 ) -> Result<i32> {
     let ctx = oid.ctx();
-    let offset = argument(ctx, &args, 0);
-    let add: Function = msh(ctx).get("objectIdOffset")?;
+    let keys = byte_keys(argument(ctx, &args, 0))?;
     let buffer: Object = buffer(&oid)?;
-    for index in 0..12 {
-        let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
-        let key = Atom::from_value(ctx.clone(), &position)?;
-        destination.set(key, buffer.get::<_, Value>(index)?)?;
+    for (index, key) in keys.enumerate() {
+        destination.set(key?, buffer.get::<_, Value>(index as u32)?)?;
     }
-    Ok(12)
+    Ok(OBJECT_ID_BYTES as i32)
+}
+
+fn byte_keys<'js>(offset: Value<'js>) -> Result<impl Iterator<Item = Result<Atom<'js>>>> {
+    let ctx = offset.ctx().clone();
+    let add: Function = msh(&ctx).get("objectIdOffset")?;
+    // The first access uses the offset itself. Subsequent accesses apply JS addition.
+    Ok((0..OBJECT_ID_BYTES).map(move |index| {
+        let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
+        Atom::from_value(ctx.clone(), &position)
+    }))
 }
 
 fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = oid.ctx();
     let input = argument(ctx, &args, 0);
     let Some(text) = input.as_string() else {
-        let message = if nullish(&input) {
-            let value = if input.is_null() { "null" } else { "undefined" };
-            format!("Cannot read properties of {value} (reading 'charCodeAt')")
+        return Err(if nullish(&input) {
+            crate::errors::nullish_property(&input, "charCodeAt")
         } else {
-            "e.charCodeAt is not a function".into()
-        };
-        return Err(Exception::throw_type(ctx, &message));
+            Exception::throw_type(ctx, "e.charCodeAt is not a function")
+        });
     };
     let units = crate::shell_core::code_units(text.clone())?;
-    let mut bytes = [0u8; 12];
-    for (index, unit) in units.into_iter().take(24).enumerate() {
+    let mut bytes = [0u8; OBJECT_ID_BYTES];
+    for (index, unit) in units.into_iter().take(2 * OBJECT_ID_BYTES).enumerate() {
         let nibble = char::from_u32(u32::from(unit)).and_then(|ch| ch.to_digit(16)).unwrap_or_default() as u8;
         bytes[index / 2] |= nibble << if index % 2 == 0 { 4 } else { 0 };
     }
@@ -130,22 +138,19 @@ fn oid_set_from_bytes<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<
     let offset = argument(ctx, &args, 1);
     let offset = if offset.is_undefined() { Value::new_int(ctx.clone(), 0) } else { offset };
     if nullish(&input) {
-        let value = if input.is_null() { "null" } else { "undefined" };
         let position = offset.get::<Coerced<String>>()?.0;
-        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '{position}')")));
+        return Err(crate::errors::nullish_property(&input, &position));
     }
-    let add: Function = msh(ctx).get("objectIdOffset")?;
+    let keys = byte_keys(offset)?;
     let input: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
-    let mut bytes = [0u8; 12];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
-        let key = Atom::from_value(ctx.clone(), &position)?;
-        *byte = input.get::<_, Coerced<i32>>(key)?.0 as u8;
+    let mut bytes = [0u8; OBJECT_ID_BYTES];
+    for (byte, key) in bytes.iter_mut().zip(keys) {
+        *byte = input.get::<_, Coerced<i32>>(key?)?.0 as u8;
     }
     oid_replace_bytes(&oid, bytes)
 }
 
-fn oid_replace_bytes(oid: &Object<'_>, bytes: [u8; 12]) -> Result<()> {
+fn oid_replace_bytes(oid: &Object<'_>, bytes: [u8; OBJECT_ID_BYTES]) -> Result<()> {
     let ctx = oid.ctx();
     oid.set("buffer", TypedArray::new_copy(ctx.clone(), bytes)?)?;
     if oid_cache_enabled(ctx)?.get::<Coerced<bool>>()?.0 {

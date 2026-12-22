@@ -6,8 +6,8 @@ use rquickjs::{
     Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
+use crate::engine::msh;
 use crate::js::{argument, call, method, nullish, typeof_name};
-use crate::{engine::msh, errors::invalid as invalid_input};
 
 mod aliases;
 pub(crate) mod binary;
@@ -23,39 +23,6 @@ pub(crate) const BSON_MAJOR_VERSION: i32 = 7;
 
 pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
     msh(ctx).get::<_, Object>("bson")?.get(name)
-}
-
-pub(crate) fn assert_arg<'js>(
-    ctx: &Ctx<'js>,
-    value: &Value<'js>,
-    expected: &[&str],
-    index: usize,
-    api: &str,
-) -> Result<()> {
-    let js = typeof_name(value);
-    if expected.contains(&js) {
-        return Ok(());
-    }
-    if js == "undefined" {
-        return Err(invalid_input(ctx, format!("Missing required argument at position {index} ({api})")));
-    }
-    if expected.iter().any(|kind| kind.starts_with("bson:")) {
-        if let Some(object) = value.as_object().filter(|_| !value.is_function()) {
-            if let Some(tag) = object.get::<_, Value>("_bsontype")?.as_string() {
-                let tag = tag.to_string()?;
-                if expected.iter().any(|kind| kind.strip_prefix("bson:") == Some(tag.as_str())) {
-                    return Ok(());
-                }
-            }
-        }
-    }
-    let options = expected
-        .iter()
-        .filter(|&&kind| kind != "undefined")
-        .map(|&kind| kind.strip_prefix("bson:").unwrap_or(kind))
-        .collect::<Vec<_>>()
-        .join(" or ");
-    Err(invalid_input(ctx, format!("Argument at position {index} must be of type {options}, got {js} instead ({api})")))
 }
 
 pub fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {

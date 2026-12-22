@@ -5,7 +5,7 @@ use mongodb::bson::{spec::BinarySubtype, Binary, Uuid};
 use rquickjs::{
     function::{Rest, This},
     object::Accessor,
-    Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, TypedArray, Value,
+    Coerced, Constructor, Ctx, Error, Function, Object, Result, TypedArray, Value,
 };
 
 use super::{
@@ -188,8 +188,7 @@ fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         return Err(bson_error(ctx, "input cannot be string"));
     }
     if nullish(&sequence) {
-        let name = if sequence.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {name} (reading 'length')")));
+        return Err(crate::errors::nullish_property(&sequence, "length"));
     }
     let input: Object = ctx.globals().get::<_, Function>("Object")?.call((sequence,))?;
     let input_length = input.get::<_, Coerced<f64>>("length")?.0;

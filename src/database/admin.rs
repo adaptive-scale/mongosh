@@ -3,8 +3,10 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Error, Exception, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Error, Function, Object, Result, Value,
 };
+
+use crate::errors::ArgumentType as Arg;
 
 use super::{argument, assign, call, command_result, invalid, mongo, pick, runtime_error, truthy, without};
 use super::{run_raw, CommandTarget};
@@ -19,8 +21,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     } else if let Some(object) = options.as_object() {
         (object.get::<_, Coerced<bool>>("$all")?.0, object.get::<_, Coerced<bool>>("$ownOps")?.0)
     } else if options.is_null() || options.is_undefined() {
-        let value = if options.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '$all')")));
+        return Err(crate::errors::nullish_property(&options, "$all"));
     } else {
         (false, false)
     };
@@ -113,9 +114,9 @@ fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
 fn stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let value = argument(ctx, &args, 0);
-    crate::bson_bindings::assert_arg(ctx, &value, &["number", "object", "undefined"], 0, "Database.stats")?;
+    crate::errors::validate_argument(&value, &[Arg::Number, Arg::Object, Arg::Undefined], 0, "Database.stats")?;
     if value.is_null() {
-        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'scale')"));
+        return Err(crate::errors::nullish_property(&value, "scale"));
     }
     let options = if value.is_number() {
         object!(ctx; "scale" => value)
@@ -163,7 +164,7 @@ fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
 fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let level = argument(ctx, &args, 0);
-    crate::bson_bindings::assert_arg(ctx, &level, &["number"], 0, "Database.setProfilingLevel")?;
+    crate::errors::validate_argument(&level, &[Arg::Number], 0, "Database.setProfilingLevel")?;
     if level.as_number().is_some_and(|number| number < 0.0 || number > 2.0) {
         return Err(invalid(ctx, format!("Input level {} is out of range [0..2]", level.get::<Coerced<String>>()?.0)));
     }
@@ -181,7 +182,7 @@ fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let level = argument(ctx, &args, 0);
-    crate::bson_bindings::assert_arg(ctx, &level, &["number"], 0, "Database.setLogLevel")?;
+    crate::errors::validate_argument(&level, &[Arg::Number], 0, "Database.setLogLevel")?;
     let component = argument(ctx, &args, 1);
     let mut doc = object!(ctx; "verbosity" => level);
     if let Some(component) = component.as_string() {
@@ -202,7 +203,7 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 fn command_help<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
-    crate::bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.commandHelp")?;
+    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.commandHelp")?;
     let cmd = Object::new(ctx.clone())?;
     let name = Atom::from_value(ctx.clone(), &name)?;
     cmd.prop(name, Property::from(1).writable().enumerable().configurable())?;

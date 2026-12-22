@@ -1,9 +1,9 @@
 //! Change stream cursor behavior.
 
 use rquickjs::{
-    function::{IntoArgs, Rest, This},
+    function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
 use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass, thrown};
@@ -43,41 +43,59 @@ const DRIVER_OPTIONS: &[&str] = &[
     "useBigInt64",
 ];
 
-pub(crate) fn watch_arguments<'js>(
-    ctx: &Ctx<'js>,
-    pipeline: Value<'js>,
-    options: Value<'js>,
-) -> Result<(Array<'js>, Object<'js>)> {
-    let (pipeline, options) = if let Some(array) = pipeline.as_array() {
-        (array.clone(), options)
-    } else {
-        (Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline })
-    };
-    if options.is_null() {
-        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'resumeAfter')"));
-    }
-    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
-    Ok((pipeline, options))
+pub(crate) struct WatchArguments<'js> {
+    pipeline: Array<'js>,
+    options: Object<'js>,
 }
 
-pub(crate) enum WatchScope {
-    CollectionOrDatabase,
-    Deployment,
+pub(crate) enum WatchTarget<'js> {
+    Collection(Value<'js>),
+    Database(Value<'js>),
+    Deployment(Value<'js>),
 }
 
-pub(crate) fn open_watch<'js, A: IntoArgs<'js>>(
-    ctx: &Ctx<'js>,
-    scope: WatchScope,
-    arguments: impl FnOnce() -> Result<A>,
-) -> Result<Object<'js>> {
-    let constructor: Constructor = msh(ctx).get("ChangeStreamCursor")?;
-    let cursor: Object = constructor.construct(arguments()?)?;
-    let batch: Object = call(&cursor, "_cursor", ())?;
-    call::<()>(&batch, "start", ())?;
-    if matches!(scope, WatchScope::CollectionOrDatabase) {
-        msh(ctx).set("currentCursor", cursor.clone())?;
+impl<'js> WatchArguments<'js> {
+    pub(crate) fn parse(pipeline: Value<'js>, options: Value<'js>) -> Result<Self> {
+        let ctx = pipeline.ctx().clone();
+        let (pipeline, options) = if let Some(array) = pipeline.as_array() {
+            (array.clone(), options)
+        } else {
+            (Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline })
+        };
+        if options.is_null() {
+            return Err(crate::errors::nullish_property(&options, "resumeAfter"));
+        }
+        let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
+        Ok(Self { pipeline, options })
     }
-    Ok(cursor)
+
+    pub(crate) fn open(
+        self,
+        mongo: Object<'js>,
+        database: Value<'js>,
+        target: WatchTarget<'js>,
+    ) -> Result<Object<'js>> {
+        let ctx = mongo.ctx().clone();
+        let null = Value::new_null(ctx.clone());
+        let (collection, description, options, current) = match target {
+            WatchTarget::Collection(name) => (name.clone(), name, self.options, true),
+            WatchTarget::Database(name) => (null, name, self.options, true),
+            WatchTarget::Deployment(uri) => {
+                let options = assign(&ctx, (object!(ctx; "allChangesForCluster" => true), self.options))?;
+                (null, uri, options, false)
+            }
+        };
+        let internals = msh(&ctx);
+        let constructor: Constructor = internals.get("ChangeStreamCursor")?;
+        let cursor: Object =
+            constructor.construct((mongo, database, collection, self.pipeline, options, description))?;
+        let batch: Object = call(&cursor, "_cursor", ())?;
+        call::<()>(&batch, "start", ())?;
+        if current {
+            internals.set("currentCursor", cursor.clone())?;
+        }
+        Ok(cursor)
+    }
 }
 
 fn new_change_stream<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -120,7 +138,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let command = object!(ctx; "aggregate" => name, "pipeline" => pipeline, "cursor" => batch);
     for &key in AGGREGATE_OPTIONS {
         let value: Value = opts.get(key)?;
-        if super::read_command_option(key, &value) {
+        if crate::command::accepts_read_option(key, &value) {
             set_defined(&command, key, value)?;
         }
     }

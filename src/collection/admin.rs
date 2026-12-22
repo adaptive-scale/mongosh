@@ -3,6 +3,8 @@ use super::*;
 mod shards;
 pub(super) mod stats;
 
+use crate::errors::ArgumentType as Arg;
+
 use shards::{admin_run, shard_distribution, shard_location};
 use stats::{aggregated_stats, latency_stats, size_stat};
 
@@ -15,7 +17,7 @@ fn active_namespace<'js>(ctx: &Ctx<'js>, ns: &str) -> Result<Object<'js>> {
 fn drop_collection<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<bool> {
     let ctx = collection.ctx();
     if options.is_null() {
-        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'encryptedFields')"));
+        return Err(crate::errors::nullish_property(&options, "encryptedFields"));
     }
     let command =
         assign(ctx, (object!(ctx; "drop" => name(&collection)?), pick(ctx, options, &["writeConcern", "comment"])?))?;
@@ -61,7 +63,7 @@ fn rename<'js>(
     drop_target: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    crate::bson_bindings::assert_arg(ctx, &new_name, &["string"], 0, "Collection.renameCollection")?;
+    crate::errors::validate_argument(&new_name, &[Arg::String], 0, "Collection.renameCollection")?;
     let db = text(database(&collection)?.get("_name")?)?;
     let command = object!(ctx; "renameCollection" => full_name(&collection)?,
         "to" => format!("{db}.{}", text(new_name)?), "dropTarget" => truthy(&drop_target)?);
@@ -95,7 +97,7 @@ fn run_command<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    crate::bson_bindings::assert_arg(ctx, &command, &["string", "object"], 0, "Collection.runCommand")?;
+    crate::errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, "Collection.runCommand")?;
     let command = if let Some(key) = command.as_string() {
         let key = key.to_string()?;
         if truthy(&options)? {
@@ -143,8 +145,7 @@ pub(super) fn map_reduce_command<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     if crate::js::nullish(&options) {
-        let value = if options.is_null() { "null" } else { "undefined" };
-        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading 'out')")));
+        return Err(crate::errors::nullish_property(&options, "out"));
     }
     let options = if options.is_string() {
         object!(ctx; "out" => options)
@@ -207,11 +208,13 @@ fn map_reduce<'js>(
 }
 
 fn watch<'js>(This(collection): This<Object<'js>>, pipeline: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
-    let ctx = collection.ctx();
-    let (pipeline, options) = crate::cursor::watch_arguments(ctx, pipeline, options)?;
-    let arguments =
-        (mongo(&collection)?, database(&collection)?, name(&collection)?, pipeline, options, name(&collection)?);
-    crate::cursor::open_watch(ctx, crate::cursor::WatchScope::CollectionOrDatabase, || Ok(arguments))
+    use crate::cursor::{WatchArguments, WatchTarget};
+
+    WatchArguments::parse(pipeline, options)?.open(
+        mongo(&collection)?,
+        database(&collection)?.into_value(),
+        WatchTarget::Collection(name(&collection)?),
+    )
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {

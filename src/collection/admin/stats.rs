@@ -151,7 +151,7 @@ pub(in crate::collection) fn stats<'js>(
     let options = if options.is_number() {
         object!(ctx; "scale" => options)
     } else if options.is_null() {
-        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'indexDetailsKey')"));
+        return Err(crate::errors::nullish_property(&options, "indexDetailsKey"));
     } else {
         if !options.is_undefined() && !options.is_object() {
             let kind = typeof_name(&options);

@@ -1,16 +1,16 @@
 use super::*;
 
 fn read_options<'js>(ctx: &Ctx<'js>, options: Value<'js>, fields: &[&str]) -> Result<Object<'js>> {
-    let options = pick(ctx, options, fields)?;
-    for key in ["maxTimeMS", "collation", "limit", "skip"] {
-        if !crate::cursor::read_command_option(key, &options.get(key)?) {
-            options.remove(key)?;
+    let command_options = Object::new(ctx.clone())?;
+    if let Some(options) = options.as_object().filter(|_| !options.is_function()) {
+        for &key in fields {
+            let value: Value = options.get(key)?;
+            if crate::command::accepts_read_option(key, &value) && (key != "hint" || !value.is_null()) {
+                crate::js::set_defined(&command_options, key, value)?;
+            }
         }
     }
-    if options.get::<_, Value>("hint")?.is_null() {
-        options.remove("hint")?;
-    }
-    Ok(options)
+    Ok(command_options)
 }
 
 pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
@@ -79,12 +79,6 @@ fn find_one<'js>(
     Ok(result)
 }
 
-pub(super) fn pipeline_options<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Object<'js>)> {
-    let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
-    let options = crate::cursor::aggregation_options(ctx, options)?;
-    Ok((pipeline, options))
-}
-
 pub(super) fn aggregation_cursor<'js>(
     collection: &Object<'js>,
     pipeline: Array<'js>,
@@ -99,7 +93,7 @@ pub(super) fn aggregation_cursor<'js>(
 
 fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    let (pipeline, options) = pipeline_options(ctx, args)?;
+    let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     reject_operation_session(options.as_value())?;
     let explain: Value = options.get("explain")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
