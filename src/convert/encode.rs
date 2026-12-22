@@ -11,9 +11,9 @@ use super::{
 };
 use crate::{
     bson_bindings::{
-        binary, bson_error, long,
+        binary, bson_error, bson_version_error, long,
         scalars::{decimal, number, object_id},
-        timestamp, Kind,
+        timestamp, Kind, BSON_MAJOR_VERSION,
     },
     js::{instance_of, stack::StackBudget, Intrinsics},
 };
@@ -102,9 +102,14 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                 let arr = value.as_array().expect("type checked");
                 let len = arr.len();
                 let mut out = O::Array::default();
+                let mut written = 0;
                 for i in 0..len {
                     let item: Value = arr.get(i)?;
-                    O::push(&mut out, i, self.value(&item)?.unwrap_or_else(|| O::scalar(RawBson::Null)));
+                    let encoded = if item.is_undefined() { Some(O::scalar(RawBson::Null)) } else { self.value(&item)? };
+                    if let Some(encoded) = encoded {
+                        O::push(&mut out, written, encoded);
+                        written += 1;
+                    }
                 }
                 return Ok(Some(O::array(out)));
             }
@@ -135,14 +140,6 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
     }
 
     fn object_to_bson(&mut self, obj: &Object<'js>) -> JsResult<O::Value> {
-        let tag: Value = obj.get("_bsontype")?;
-        if let Some(tag) = tag.as_string() {
-            let tag = tag.to_string()?;
-            if let Some(bson) = self.wrapper_to_bson(obj, &tag)? {
-                return Ok(bson);
-            }
-        }
-
         if instance_of(obj, self.conv.date_ctor.as_inner())? {
             let get_time: Function = obj.get("getTime")?;
             let ms: f64 = get_time.call((This(obj.clone()),))?;
@@ -176,6 +173,26 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             if self.has_bson_hook(obj)? {
                 let replaced: Value = f.call((This(obj.clone()),))?;
                 return Ok(self.value(&replaced)?.unwrap_or_else(|| O::scalar(RawBson::Null)));
+            }
+        }
+        let tag: Value = obj.get("_bsontype")?;
+        if !self.size_helper && !crate::js::nullish(&tag) {
+            let version: Value = obj.get(self.conv.bson_version.clone())?;
+            if version.as_number() != Some(f64::from(BSON_MAJOR_VERSION)) {
+                return Err(bson_version_error(&self.conv.ctx));
+            }
+            let text = tag.get::<rquickjs::Coerced<String>>()?.0;
+            let invalid = || bson_error(&self.conv.ctx, format!("Unrecognized or invalid _bsontype: {text}"));
+            let kind = Kind::from_tag(&text).ok_or_else(&invalid)?;
+            let constructor: Object = self.conv.bson_classes.get(kind.name())?;
+            if !instance_of(obj, &constructor)? {
+                return Err(invalid());
+            }
+            return self.wrapper_to_bson(obj, kind);
+        }
+        if let Some(tag) = tag.as_string() {
+            if let Some(kind) = Kind::from_tag(&tag.to_string()?) {
+                return self.wrapper_to_bson(obj, kind);
             }
         }
 
@@ -238,8 +255,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         Ok(RawBson::RegularExpression(Regex { pattern, options }))
     }
 
-    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str) -> JsResult<Option<O::Value>> {
-        let Some(kind) = Kind::from_tag(tag) else { return Ok(None) };
+    fn wrapper_to_bson(&mut self, obj: &Object<'js>, kind: Kind) -> JsResult<O::Value> {
         let raw = match kind {
             Kind::ObjectId => RawBson::ObjectId(object_id::to_bson(obj)?),
             Kind::Long => RawBson::Int64(long::to_bson(obj)?),
@@ -260,7 +276,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                 let code: rquickjs::Coerced<String> = obj.get("code")?;
                 let scope: Value = obj.get("scope")?;
                 if scope.is_object() {
-                    return Ok(Some(O::scope(code.0, self.document(&scope)?)));
+                    return Ok(O::scope(code.0, self.document(&scope)?));
                 } else {
                     RawBson::JavaScriptCode(code.0)
                 }
@@ -280,10 +296,10 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                     O::append_fields(&mut doc, self.document(&fields)?)
                         .map_err(|error| Exception::throw_message(&self.conv.ctx, &error.to_string()))?;
                 }
-                return Ok(Some(O::document(doc)));
+                return Ok(O::document(doc));
             }
         };
-        Ok(Some(O::scalar(raw)))
+        Ok(O::scalar(raw))
     }
 }
 

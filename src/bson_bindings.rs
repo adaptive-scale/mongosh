@@ -19,6 +19,8 @@ pub(crate) mod timestamp;
 
 pub(crate) use kind::Kind;
 
+pub(crate) const BSON_MAJOR_VERSION: i32 = 7;
+
 pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
     msh(ctx).get::<_, Object>("bson")?.get(name)
 }
@@ -64,7 +66,19 @@ pub(crate) fn assert_arg<'js>(
 }
 
 pub fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
-    match constructor(ctx, "BSONError").and_then(|ctor| ctor.construct::<_, Value>((message.into(),))) {
+    bson_error_named(ctx, "BSONError", message.into())
+}
+
+pub(crate) fn bson_version_error(ctx: &Ctx<'_>) -> Error {
+    bson_error_named(
+        ctx,
+        "BSONVersionError",
+        format!("Unsupported BSON version, bson types must be from bson {BSON_MAJOR_VERSION}.x.x"),
+    )
+}
+
+fn bson_error_named(ctx: &Ctx<'_>, name: &str, message: String) -> Error {
+    match constructor(ctx, name).and_then(|ctor| ctor.construct::<_, Value>((message,))) {
         Ok(error) => ctx.throw(error),
         Err(error) => error,
     }
@@ -173,15 +187,29 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             Ok(value.get::<_, Value>("bsonError")?.as_bool() == Some(true))
         },
     )?;
+    let version_error = Object::new_proto(ctx.clone(), Some(&ctor.get("prototype")?))?;
+    version_error.prop("name", Accessor::from(|| "BSONVersionError").configurable())?;
+    class(&bson, "BSONVersionError", 0, version_error, create_error)?.set_prototype(Some(&ctor))?;
+
     scalars::register(&bson)?;
     let long = long::register_long(&bson)?;
     timestamp::register(&bson, &long)?;
     let binary = binary::register_binary(&bson)?;
     binary::register_uuid(&bson, &binary)?;
+    let symbol: Symbol = call(&ctx.globals().get("Symbol")?, "for", ("@@mdb.bson.version",))?;
+    internals.prop("bsonVersionSymbol", Property::from(symbol.clone()))?;
+    let base = Object::new(ctx.clone())?;
+    base.prop(symbol, Accessor::from(|| BSON_MAJOR_VERSION).configurable())?;
+    let object_prototype: Object = ctx.globals().get::<_, Object>("Object")?.get("prototype")?;
     let classes = Object::new(ctx.clone())?;
     for &kind in Kind::ALL {
         let name = kind.name();
-        classes.set(name, bson.get::<_, Value>(name)?)?;
+        let constructor: Object = bson.get(name)?;
+        let prototype: Object = constructor.get("prototype")?;
+        if prototype.get_prototype().as_ref() == Some(&object_prototype) {
+            prototype.set_prototype(Some(&base))?;
+        }
+        classes.set(name, constructor)?;
     }
     internals.set("bsonClasses", classes)?;
     aliases::register(ctx, &bson)

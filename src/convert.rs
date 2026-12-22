@@ -15,7 +15,8 @@ use mongodb::bson::{
     Bson, Document,
 };
 use rquickjs::{
-    object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, TypedArray, Value,
+    object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol, TypedArray,
+    Value,
 };
 
 use crate::{
@@ -41,11 +42,14 @@ pub struct Conv<'js> {
     server_regexp_ctor: Constructor<'js>,
     map_ctor: Object<'js>,
     map_entries: Function<'js>,
+    bson_classes: Object<'js>,
+    bson_version: Symbol<'js>,
 }
 
 impl<'js> Conv<'js> {
     pub fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
         let intrinsics = Intrinsics::get(ctx)?;
+        let internals = crate::engine::msh(ctx);
         Ok(Conv {
             ctx: ctx.clone(),
             date_ctor: intrinsics.date()?,
@@ -53,6 +57,8 @@ impl<'js> Conv<'js> {
             server_regexp_ctor: intrinsics.server_regexp()?,
             map_ctor: intrinsics.map()?,
             map_entries: intrinsics.map_entries()?,
+            bson_classes: internals.get("bsonClasses")?,
+            bson_version: internals.get("bsonVersionSymbol")?,
         })
     }
 
