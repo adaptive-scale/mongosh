@@ -1,0 +1,19 @@
+all cursor
+all 0
+database cursor
+database 0
+collection cursor
+collection 0
+ignored cluster options cursor
+ignored cluster options 0
+database helper cursor
+database helper 0
+collection helper cursor
+collection helper 0
+database options reach server cursor
+database options reach server MongoServerError 14
+collection options reach server cursor
+collection options reach server MongoServerError 14
+string is spread into command cursor
+string is spread into command MongoServerError 59
+[exit 0]

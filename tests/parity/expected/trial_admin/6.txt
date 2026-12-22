@@ -1,0 +1,9 @@
+external SCRAM MongoServerError 334 MechanismUnavailable
+missing password MongoshInvalidInputError COMMON-10001 [COMMON-10001] auth expects user document with at least 'user' and 'pwd' or 'mechanism' fields
+empty password MongoshInvalidInputError COMMON-10001 [COMMON-10001] auth expects user document with at least 'user' and 'pwd' or 'mechanism' fields
+external password MongoshInvalidInputError COMMON-10001 [COMMON-10001] Cannot set password for users on the $external database
+external null password MongoshInvalidInputError COMMON-10001 [COMMON-10001] Cannot set password for users on the $external database
+X509 auth password MongoAPIError  Password not allowed for mechanism MONGODB-X509
+X509 source MongoParseError  authMechanism MONGODB-X509 requires an authSource of '$external'
+bad mechanism MongoParseError  authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got BOGUS
+[exit 0]

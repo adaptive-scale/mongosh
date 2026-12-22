@@ -1,0 +1,7 @@
+Setting "browser" has been changed
+Cannot set option "disableLogging": disableLogging must be a boolean
+Cannot set option "logRetentionDays": logRetentionDays must be a positive integer
+Cannot set option "snippetAutoload": snippetAutoload must be a boolean
+Cannot set option "updateURL": updateURL must be a valid URL or empty
+Setting "browser" has been reset to its default value
+[exit 0]

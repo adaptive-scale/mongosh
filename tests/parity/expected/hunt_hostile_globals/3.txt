@@ -1,0 +1,2 @@
+[ ISODate('nope'), '{"$date":"Z"}' ]
+[exit 0]

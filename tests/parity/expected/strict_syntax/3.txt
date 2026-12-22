@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Deleting local variable in strict mode. (1:14)
+
+> 1 | "use strict"; delete abc
+    |               ^
+[exit 1]

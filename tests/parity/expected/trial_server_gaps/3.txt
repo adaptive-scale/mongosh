@@ -1,0 +1,5 @@
+list search indexes MongoServerError 31082
+create named search index MongoServerError 31082
+update search index MongoServerError 31082
+drop named search index MongoServerError 31082
+[exit 0]

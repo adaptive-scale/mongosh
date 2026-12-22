@@ -1,0 +1,136 @@
+batchSize [
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'AggregationCursor',
+  'AggregationCursor',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer',
+  'MongoInvalidArgumentError Operation "batchSize" requires an integer'
+]
+close [
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined',
+  'undefined', 'undefined'
+]
+forEach [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError'
+]
+hasNext [
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true'
+]
+isClosed [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false'
+]
+isExhausted [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false'
+]
+itcount [
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2'
+]
+map [
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor'
+]
+maxTimeMS [
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'AggregationCursor',
+  'AggregationCursor',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number',
+  'MongoInvalidArgumentError Argument for maxTimeMS must be a number'
+]
+next [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+objsLeftInBatch [
+  '0', '0', '0', '0',
+  '0', '0', '0', '0',
+  '0', '0', '0', '0',
+  '0', '0'
+]
+pretty [
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor'
+]
+[exit 0]

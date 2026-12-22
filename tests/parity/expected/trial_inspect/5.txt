@@ -1,0 +1,4 @@
+timeout object function function
+interval object function function
+immediate object function function
+[exit 0]

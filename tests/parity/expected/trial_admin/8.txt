@@ -1,0 +1,6 @@
+logout on another database 1
+still authenticated { _id: 1 }
+first logout 1
+read after logout MongoServerError 13
+second logout MongoServerError 13
+[exit 0]

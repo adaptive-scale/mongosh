@@ -1,36 +1,20 @@
-//! The JavaScript engine: boots QuickJS, installs the native bridge and the
-//! embedded shell sources, and evaluates user input.
-
-use std::time::Duration;
+//! The QuickJS runtime, Rust shell bindings, and evaluation of user scripts.
 
 use rquickjs::{
-    context::EvalOptions, CatchResultExt, Context, Ctx, Exception, Function, Object, Promise, Runtime, Value,
+    context::EvalOptions, qjs, CatchResultExt, Class, Context, Ctx, Exception, Object, Promise, Runtime, Value,
 };
 
-use crate::{lexer, native};
+use crate::{
+    bson_bindings, cursor, database, ejson, errors, help, lexer, mongo, native, replica_set, scheduler, session,
+    sharding, shell, shell_core, timers,
+};
 
-/// The shell itself, in evaluation order. Each file is an IIFE that hangs its
-/// internals off the hidden `__msh` object and publishes the user-facing
-/// globals.
-const SOURCES: &[(&str, &str)] = &[
-    ("mongo-sh:core", include_str!("js/core.js")),
-    ("mongo-sh:inspect", include_str!("js/inspect.js")),
-    ("mongo-sh:bson", include_str!("js/bson.js")),
-    ("mongo-sh:ejson", include_str!("js/ejson.js")),
-    ("mongo-sh:errors", include_str!("js/errors.js")),
-    ("mongo-sh:help", include_str!("js/help.js")),
-    ("mongo-sh:cursor", include_str!("js/cursor.js")),
-    ("mongo-sh:collection", include_str!("js/collection.js")),
-    ("mongo-sh:database", include_str!("js/database.js")),
-    ("mongo-sh:mongo", include_str!("js/mongo.js")),
-    ("mongo-sh:replica-set", include_str!("js/rs.js")),
-    ("mongo-sh:sharding", include_str!("js/sh.js")),
-    ("mongo-sh:shell", include_str!("js/shell.js")),
-];
+pub(crate) mod source;
+use source::SourceFrame;
 
-/// JS call depth is bounded by this much native stack. The engine runs on a
-/// thread created with more room than this (see `main`).
-pub const JS_STACK_SIZE: usize = 48 * 1024 * 1024;
+// Leave space for the interpreter to unwind and for Rust bindings that
+// re-enter JavaScript on the same thread.
+const JS_STACK_SIZE: usize = if cfg!(test) { 512 * 1024 } else { 24 * 1024 * 1024 };
 
 pub struct Engine {
     // Field order matters: the context must be dropped before its runtime.
@@ -41,20 +25,41 @@ pub struct Engine {
 impl Engine {
     pub fn new() -> Result<Engine, String> {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
-        runtime.set_max_stack_size(JS_STACK_SIZE);
         runtime.set_interrupt_handler(Some(Box::new(native::interrupt_requested)));
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(scheduler::track_rejection)));
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
 
         context.with(|ctx| -> Result<(), String> {
-            native::register(&ctx).map_err(|e| e.to_string())?;
-            for (name, source) in SOURCES {
-                let mut options = EvalOptions::default();
-                options.global = true;
-                options.strict = false;
-                options.filename = Some((*name).to_string());
-                ctx.eval_with_options::<(), _>(*source, options)
-                    .catch(&ctx)
-                    .map_err(|e| format!("failed to load {name}: {e}"))?;
+            // rquickjs disables its stack check for limits above 16 MiB. The
+            // shell owns this thread's 64 MiB stack, so it can safely give
+            // QuickJS enough room to parse deeply nested JSON as well.
+            unsafe {
+                qjs::JS_SetMaxStackSize(qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), JS_STACK_SIZE as _);
+            }
+            // Bindings that depend on other classes or intrinsics are installed
+            // after their dependencies.
+            type Register = for<'js> fn(&Ctx<'js>) -> rquickjs::Result<()>;
+            let bindings: &[(&str, Register)] = &[
+                ("shell", shell_core::register),
+                ("locale formatting", crate::locale::register),
+                ("value formatting", crate::inspect::register),
+                ("BSON", bson_bindings::register),
+                ("errors", errors::register),
+                ("help", help::register),
+                ("EJSON", ejson::register),
+                ("sessions", session::register),
+                ("Mongo", mongo::register),
+                ("cursors", cursor::register),
+                ("collections", crate::collection::register),
+                ("Database", database::register),
+                ("replica set helpers", replica_set::register),
+                ("sharding helpers", sharding::register),
+                ("shell commands", shell::register),
+                ("timers", timers::register),
+                ("runtime globals", crate::runtime_globals::register),
+            ];
+            for (name, register) in bindings {
+                register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize {name}: {e}"))?;
             }
             Ok(())
         })?;
@@ -65,10 +70,15 @@ impl Engine {
     pub fn context(&self) -> &Context {
         &self.context
     }
+
+    #[cfg(test)]
+    pub(crate) fn collect_garbage(&self) {
+        self._runtime.run_gc();
+    }
 }
 
 /// Take the pending exception off the context as a JS value.
-fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'js> {
+pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'js> {
     if err.is_exception() {
         return ctx.catch();
     }
@@ -82,79 +92,140 @@ pub fn msh<'js>(ctx: &Ctx<'js>) -> Object<'js> {
     ctx.globals().get("__msh").expect("shell internals are installed at startup")
 }
 
-/// Call a function on the shell internals object, e.g. `__msh.formatResult`.
-pub fn call_msh<'js, A, R>(ctx: &Ctx<'js>, name: &str, args: A) -> Result<R, Value<'js>>
-where
-    A: rquickjs::function::IntoArgs<'js>,
-    R: rquickjs::FromJs<'js>,
-{
-    let f: Function = msh(ctx).get(name).map_err(|e| thrown_value(ctx, e))?;
-    f.call(args).map_err(|e| thrown_value(ctx, e))
-}
+fn eval_script<'js>(ctx: &Ctx<'js>, code: &str, filename: &str) -> rquickjs::Result<Promise<'js>> {
+    if code.as_bytes().contains(&0) {
+        // The high-level binding requires a CString. QuickJS accepts a byte
+        // length and can lex literal NULs without rewriting the source.
+        let filename = std::ffi::CString::new(filename)?;
+        let mut bytes = code.as_bytes().to_vec();
+        let len = bytes.len();
+        bytes.push(0);
+        let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_ASYNC | qjs::JS_EVAL_FLAG_BACKTRACE_BARRIER;
+        // The buffers stay alive through evaluation. The source has a trailing
+        // terminator and the returned value belongs to this context.
+        let raw = unsafe {
+            qjs::JS_Eval(ctx.as_raw().as_ptr(), bytes.as_ptr().cast(), len as _, filename.as_ptr(), flags as _)
+        };
+        if unsafe { qjs::JS_IsException(raw) } {
+            return Err(rquickjs::Error::Exception);
+        }
+        let value = unsafe { Value::from_raw(ctx.clone(), raw) };
+        return value.get();
+    }
 
-/// Evaluate user code in the global scope and return its completion value.
-///
-/// The code runs as an async script so top-level `await` works; the job queue
-/// and any pending timers are driven until the script settles. `Err` carries
-/// the thrown value.
-pub fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
-    let code = lexer::rewrite_toplevel(source);
     let mut options = EvalOptions::default();
     options.global = true;
     options.strict = false;
     options.promise = true;
     options.backtrace_barrier = true;
     options.filename = Some(filename.to_string());
+    ctx.eval_with_options(code, options)
+}
 
-    let promise: Promise = ctx.eval_with_options(code, options).map_err(|e| thrown_value(ctx, e))?;
-    let completion: Object = settle(ctx, &promise)?;
-    let value: Value = completion.get("value").map_err(|e| thrown_value(ctx, e))?;
+pub(crate) enum Input<'a> {
+    Eval(&'a str),
+    Repl(&'a str, Option<lexer::Scan>),
+    File { source: &'a str, filename: &'a str },
+}
 
-    // Like mongosh, a promise (or any thenable) that ends a line is awaited
-    // and its result becomes the value of the line.
-    let awaited: Value = call_msh(ctx, "thenableToPromise", (value.clone(),))?;
+impl<'a> Input<'a> {
+    fn text_and_name(&self) -> (&'a str, &'a str) {
+        match self {
+            Self::Eval(source) => (source, "@(shell eval)"),
+            Self::Repl(source, _) => (source, "REPL"),
+            Self::File { source, filename } => (source, filename),
+        }
+    }
+
+    fn is_file(&self) -> bool {
+        matches!(self, Self::File { .. })
+    }
+}
+
+pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'js>, Value<'js>> {
+    let (text, filename) = input.text_and_name();
+    let frame = SourceFrame::install(ctx, filename, text, input.is_file()).map_err(|error| thrown_value(ctx, error))?;
+    let result = evaluate_source(ctx, input, &frame);
+    if let Err(thrown) = &result {
+        if let Some(error) = thrown.as_object() {
+            source::record_error(ctx, error, frame);
+        }
+    }
+    result
+}
+
+fn evaluate_source<'js>(
+    ctx: &Ctx<'js>,
+    input: Input<'_>,
+    frame: &Class<'js, SourceFrame>,
+) -> Result<Value<'js>, Value<'js>> {
+    let (source, filename) = input.text_and_name();
+    if !input.is_file() || shell::is_file_shell_command(source) {
+        if let Some(value) = shell::run_direct_command(ctx, source).map_err(|error| thrown_value(ctx, error))? {
+            if input.is_file() {
+                shell::output::print_result(ctx, value.clone())?;
+            }
+            return Ok(value);
+        }
+    }
+
+    let repl = matches!(input, Input::Repl(..));
+    let scan = match input {
+        Input::Repl(_, scan) => scan,
+        _ => None,
+    };
+    let prepared = lexer::prepare(source, repl, scan).map_err(|message| {
+        if let Ok(mut frame) = frame.try_borrow_mut() {
+            frame.syntax_error = true;
+        }
+        Exception::throw_syntax(ctx, "");
+        let error = ctx.catch();
+        if let Some(object) = error.as_object() {
+            if let Err(error) = object.set("message", message).and_then(|()| object.set("stack", "")) {
+                return thrown_value(ctx, error);
+            }
+        }
+        error
+    })?;
+    frame.try_borrow_mut().map_err(|error| thrown_value(ctx, error))?.map = prepared.map;
+    let promise = eval_script(ctx, &prepared.code, filename).map_err(|error| {
+        if let Ok(mut frame) = frame.try_borrow_mut() {
+            frame.syntax_error = true;
+        }
+        thrown_value(ctx, error)
+    })?;
+    let completion: Object = scheduler::settle(ctx, &promise)?;
+    let value: Value = completion.get("value").map_err(|error| thrown_value(ctx, error))?;
+
+    // A promise or thenable at the end of the input supplies its result.
+    let awaited = crate::js::completion_value(value.clone()).map_err(|e| thrown_value(ctx, e))?;
     match awaited.as_promise() {
-        Some(pending) => settle(ctx, pending),
+        Some(pending) => scheduler::settle(ctx, pending),
         None => Ok(value),
     }
 }
 
-/// Drive the job queue and pending timers until `promise` settles.
-fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Promise<'js>) -> Result<T, Value<'js>> {
-    loop {
-        if let Some(result) = promise.result::<T>() {
-            return result.map_err(|e| thrown_value(ctx, e));
-        }
-        if ctx.execute_pending_job() {
-            continue;
-        }
-        // Nothing left on the job queue: the script is waiting on a timer.
-        let wait: f64 = call_msh(ctx, "runTimers", ())?;
-        if wait < 0.0 {
-            let message = "Promise never settled: no pending timers or operations remain";
-            return Err(match Exception::from_message(ctx.clone(), message) {
-                Ok(exception) => exception.into_object().into_value(),
-                Err(_) => Value::new_undefined(ctx.clone()),
-            });
-        }
-        if wait > 0.0 {
-            let pause = Duration::from_secs_f64(wait.min(50.0) / 1000.0);
-            native::runtime().block_on(async { tokio::time::sleep(pause).await });
-        }
-        if native::interrupt_requested() {
-            return Err(call_msh(ctx, "interruptedError", ()).unwrap_or_else(|e| e));
-        }
-    }
+#[cfg(test)]
+pub(crate) fn eval_user<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
+    evaluate(ctx, Input::File { source, filename })
 }
 
-/// Evaluate one piece of shell input: either a direct command such as
-/// `use db` / `show dbs` / `it`, or JavaScript.
-pub fn eval_input<'js>(ctx: &Ctx<'js>, source: &str, filename: &str) -> Result<Value<'js>, Value<'js>> {
-    let internals = msh(ctx);
-    let not_a_command: Value = internals.get("NOT_A_COMMAND").map_err(|e| thrown_value(ctx, e))?;
-    let direct: Value = call_msh(ctx, "runDirectCommand", (source,))?;
-    if direct != not_a_command {
-        return Ok(direct);
+#[cfg(test)]
+mod tests {
+    use super::{eval_user, evaluate, Engine, Input};
+
+    #[test]
+    fn strict_scripts_keep_strict_runtime_semantics() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let source = r#""use strict";
+                let caught = false;
+                try { strictUndeclared = 1; } catch (error) { caught = error.name === "ReferenceError"; }
+                caught && (function () { return this; })() === undefined
+            "#;
+            assert_eq!(evaluate(&ctx, Input::Eval(source)).unwrap().as_bool(), Some(true));
+            assert_eq!(evaluate(&ctx, Input::Repl(source, None)).unwrap().as_bool(), Some(true));
+            assert_eq!(eval_user(&ctx, source, "strict.js").unwrap().as_bool(), Some(true));
+        });
     }
-    eval_user(ctx, source, filename)
 }

@@ -1,0 +1,10 @@
+first 0 buffered 4
+old documents remaining 0
+read 1 buffered 3
+read 2 buffered 2
+read 3 buffered 1
+read 4 buffered 0
+MongoServerError 136 CappedPositionLost
+after rollover true true
+after close true true
+[exit 0]

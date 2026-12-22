@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] If concern is given as an object no other arguments must be specified
+[exit 1]

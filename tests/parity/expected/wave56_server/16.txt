@@ -1,0 +1,6 @@
+batchSize Not available on change streams
+MongoshUnimplementedError Cannot call batchSize on a change stream cursor
+maxTimeMS Not available on change streams
+MongoshUnimplementedError Cannot call maxTimeMS on a change stream cursor
+batch inspection help function
+[exit 0]

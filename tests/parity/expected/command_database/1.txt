@@ -1,0 +1,5 @@
+current parity_command_database_1.$cmd.aggregate [ { value: 42 } ] input preserved true
+profile destination parity_command_database_1.$cmd.aggregate database fields [ { k: '$db', v: 'parity_command_database_1' } ]
+other parity_command_database_1.$cmd.aggregate [ { value: 42 } ] input preserved true
+profile destination parity_command_database_1.$cmd.aggregate database fields [ { k: '$db', v: 'parity_command_database_1' } ]
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: After applying the update, the (immutable) field '_id' was found to have been altered to _id: 2
+[exit 1]

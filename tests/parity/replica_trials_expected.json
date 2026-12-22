@@ -1,0 +1,7 @@
+{
+  "secondary-seed": [["read MongoTransactionError", "write true", "committed", "2"]],
+  "secondary-loss": [["read 1"]],
+  "primary-query-loss": [["read MongoServerSelectionError"], ["read MongoNetworkError"]],
+  "primary-watch-loss": [["interrupted MongoNetworkError", "closed MongoshRuntimeError"]],
+  "interop": [{"reference to reference": ["exchange true", "key fffd,78 9007199254740993"], "reference to candidate": ["exchange true", "key fffd,78 9007199254740993"], "candidate to reference": ["exchange true", "key fffd,78 9007199254740993"], "candidate to candidate": ["exchange true", "key fffd,78 9007199254740993"]}]
+}

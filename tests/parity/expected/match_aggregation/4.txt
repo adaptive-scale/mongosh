@@ -1,0 +1,5 @@
+DeprecationWarning: Collection.mapReduce() is deprecated. Use an aggregation instead.
+See https://mongodb.com/docs/manual/core/map-reduce for details.
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] Missing 'out' option
+[exit 1]

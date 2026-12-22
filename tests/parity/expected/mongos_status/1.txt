@@ -1,0 +1,30 @@
+default [
+  'shardKey',
+  'unique',
+  'balancing',
+  'allowMigrations',
+  'chunkMetadata'
+] true true
+migrations off [
+  'shardKey',
+  'unique',
+  'balancing',
+  'allowMigrations',
+  'chunkMetadata'
+] true false
+migrations on [
+  'shardKey',
+  'unique',
+  'balancing',
+  'allowMigrations',
+  'chunkMetadata'
+] true true
+balancing off [
+  'shardKey',
+  'unique',
+  'balancing',
+  'allowMigrations',
+  'chunkMetadata'
+] false true
+{ ok: 1, dropped: 'parity_mongos_status_1' }
+[exit 0]

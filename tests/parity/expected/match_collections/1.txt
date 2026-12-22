@@ -1,0 +1,2 @@
+[ [ 'system.views', 'collection' ], [ 'v', 'view' ], [ 'vv', 'view' ] ]
+[exit 0]

@@ -1,0 +1,61 @@
+fromBits [
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number',
+  'Timestamp{"$timestamp":{"t":2,"i":1}}',
+  'BSONError Timestamp constructed from { t, i } must provide t as a number'
+]
+fromInt [
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":4294967295,"i":4294967295}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":3}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}'
+]
+fromNumber [
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'Timestamp{"$timestamp":{"t":0,"i":3}}',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}'
+]
+fromString [
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Timestamp{"$timestamp":{"t":0,"i":1}}',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Timestamp{"$timestamp":{"t":0,"i":0}}'
+]
+[exit 0]

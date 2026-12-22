@@ -1,0 +1,3 @@
+{ top: [Object], list: [Array] }
+{ top: [Object] }
+[exit 0]

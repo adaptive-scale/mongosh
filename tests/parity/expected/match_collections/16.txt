@@ -1,0 +1,4 @@
+[ { _id: 1, a: 1 } ]
+[stderr]
+MongoServerError: Namespace parity_match_collections_16.vv is a view, not a collection
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+ReferenceError: DBCollection is not defined
+[exit 1]

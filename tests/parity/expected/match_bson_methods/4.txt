@@ -1,0 +1,52 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}',
+  'Object{"$numberInt":"7"}'
+]
+toJSON [
+  '7', '7', '7', '7',
+  '7', '7', '7', '7',
+  '7', '7', '7', '7',
+  '7'
+]
+toLocaleString [
+  '7', '7', '7', '7',
+  '7', '7', '7', '7',
+  '7', '7', '7', '7',
+  '7'
+]
+toString [
+  '7',          'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  'RangeError', 'RangeError',
+  '21',         'RangeError',
+  'RangeError'
+]
+valueOf [
+  '7', '7', '7', '7',
+  '7', '7', '7', '7',
+  '7', '7', '7', '7',
+  '7'
+]
+[exit 0]

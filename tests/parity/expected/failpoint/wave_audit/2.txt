@@ -1,0 +1,10 @@
+shutdown retry true
+next ping 1
+failed attempts 1
+stored 1
+retry wire true true
+shutdown no retry MongoServerError 11600 [ 'ResetPool' ] false
+next ping 1
+failed attempts 1
+stored 0
+[exit 0]

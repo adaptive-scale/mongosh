@@ -1,0 +1,5 @@
+unsharded location false 1 true
+MongoshRuntimeError COMMON-10004 [COMMON-10004] Error finding location information for parity_mongos_wave_2.missing
+MongoshInvalidInputError SHAPI-10001 [SHAPI-10001] Collection c is not sharded
+{ _id: 1 }
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Unknown expression $foo
+[exit 1]

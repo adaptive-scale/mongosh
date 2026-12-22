@@ -1,0 +1,8 @@
+find true
+findOne true
+aggregate true
+countDocuments true
+before abort true
+after abort true after read
+without signal [ 1 ]
+[exit 0]

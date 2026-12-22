@@ -1,0 +1,5 @@
+cloneDatabase MongoshDeprecatedError COMMON-10003 [ 'code', 'metadata', 'name', 'scope' ]
+cloneCollection MongoshDeprecatedError COMMON-10003 [ 'code', 'metadata', 'name', 'scope' ]
+copyDatabase MongoshDeprecatedError COMMON-10003 [ 'code', 'metadata', 'name', 'scope' ]
+printSlaveReplicationInfo MongoshDeprecatedError COMMON-10003 [ 'code', 'metadata', 'name', 'scope' ]
+[exit 0]

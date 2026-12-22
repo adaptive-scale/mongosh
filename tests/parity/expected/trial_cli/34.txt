@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: Invalid server API version=2; must be in the following enum: ["1"]
+[exit 1]

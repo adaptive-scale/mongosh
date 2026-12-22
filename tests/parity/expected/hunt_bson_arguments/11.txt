@@ -1,0 +1,7 @@
+[COMMON-10001] Argument at position 0 must be of type string or number or Long or Int32, got object instead (NumberLong)
+[COMMON-10001] Argument at position 0 must be of type number, got object instead (BinData)
+[COMMON-10001] Argument at position 0 must be of type number, got object instead (HexData)
+[COMMON-10001] Argument at position 0 must be of type string, got object instead (UUID)
+[COMMON-10001] Argument at position 0 must be of type string, got object instead (DBRef)
+[COMMON-10001] Argument at position 0 must be of type string or function, got object instead (Code)
+[exit 0]

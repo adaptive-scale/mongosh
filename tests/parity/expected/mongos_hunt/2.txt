@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] Argument at position 2 must be of type boolean or object, got number instead (Shard.shardCollection)
+[exit 1]

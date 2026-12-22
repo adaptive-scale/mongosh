@@ -1,0 +1,3 @@
+{ present: 1, throws: [Getter] }
+property access
+[exit 0]

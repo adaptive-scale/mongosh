@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Unexpected Binary Extended JSON format {"$binary":"AA==","$type":"00"}
+[exit 1]

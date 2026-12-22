@@ -1,0 +1,10 @@
+unopened false null null []
+first 1
+final batch has next true
+after close [ 2, 3, 4, 5, 6 ]
+exhausted true null
+active first 1
+closed active batch 1 false []
+next MongoCursorExhaustedError
+tryNext MongoCursorExhaustedError
+[exit 0]

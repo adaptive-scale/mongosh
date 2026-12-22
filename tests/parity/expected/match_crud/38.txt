@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: The array filter for identifier 'x' was not used in the update { $set: { a: 1 } }
+[exit 1]

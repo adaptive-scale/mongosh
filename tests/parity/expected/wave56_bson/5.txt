@@ -1,0 +1,8 @@
+number 1000
+boolean 1000
+string BSONError
+object 1005a0
+object 1005a0
+object BSONError
+object 100640
+[exit 0]

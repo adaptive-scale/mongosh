@@ -1,0 +1,5 @@
+use __DB__
+db.c.insertMany(Array.from({ length: 25 }, (_, i) => ({ _id: i })))
+db.c.find()
+db.c.countDocuments()
+it

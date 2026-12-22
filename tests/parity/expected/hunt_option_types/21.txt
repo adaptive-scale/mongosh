@@ -1,0 +1,17 @@
+MongoInvalidArgumentError Invalid read preference mode "x"
+DeprecationWarning: Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.
+MongoInvalidArgumentError Invalid read preference mode "x"
+MongoInvalidArgumentError Invalid read preference mode "x"
+MongoInvalidArgumentError Invalid read preference mode ""
+MongoInvalidArgumentError Invalid read preference mode ""
+MongoInvalidArgumentError Invalid read preference mode ""
+2
+MongoInvalidArgumentError Option "readPreference" must be a ReadPreference instance
+true
+2
+2
+true
+2
+MongoInvalidArgumentError Option "readPreference" must be a ReadPreference instance
+true
+[exit 0]

@@ -1,0 +1,14 @@
+hedge in tag position MongoInvalidArgumentError undefined ReadPreference tags must be an array
+plain object MongoInvalidArgumentError undefined Invalid read preference: [object Object]
+primary hedge MongoInvalidArgumentError undefined Primary read preference cannot be combined with hedge
+nested hedge set
+nested hedge MongoServerError 40415 BSON field 'readPreference.hedge.hedge' is an unknown field.
+bad hedge flag set
+bad hedge flag MongoServerError 14 BSON field 'readPreference.hedge.enabled' is the wrong type 'int', expected type 'bool'
+null hedge flag set
+null hedge flag count 1
+valid hedge set
+valid hedge count 1
+explain MongoServerError 14 BSON field 'readPreference.hedge.enabled' is the wrong type 'int', expected type 'bool'
+size MongoServerError 14 BSON field 'readPreference.hedge.enabled' is the wrong type 'int', expected type 'bool'
+[exit 0]

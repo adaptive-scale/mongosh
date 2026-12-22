@@ -1,0 +1,8 @@
+function ratio() {
+  return 12 /
+    3
+}
+ratio()
+/(?<=prefix:)\p{Script=Greek}+/u.test("prefix:αβ")
+`value ${ratio() +
+  1}`

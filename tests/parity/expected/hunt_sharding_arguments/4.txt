@@ -1,0 +1,4 @@
+listShards MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type object, got number instead (Shard.listShards)
+startBalancer MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type number, got string instead (Shard.startBalancer)
+stopBalancer MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type number, got string instead (Shard.stopBalancer)
+[exit 0]

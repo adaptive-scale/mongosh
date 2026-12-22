@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> switched to db parity_match_repl_14
+rs0 [direct: primary] parity_match_repl_14> 
+rs0 [direct: primary] parity_match_repl_14> [exit 0]

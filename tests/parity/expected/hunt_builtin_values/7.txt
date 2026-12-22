@@ -1,0 +1,10 @@
+{
+  f: [Function: f],
+  g: [Function: g],
+  h: [AsyncFunction: h],
+  i: [GeneratorFunction: i],
+  j: [AsyncGeneratorFunction: j],
+  k: [class k],
+  l: [class L]
+}
+[exit 0]

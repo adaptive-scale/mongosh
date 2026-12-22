@@ -1,0 +1,2 @@
+MongoshInvalidInputError COMMON-10001 [COMMON-10001] Argument at position 0 must be of type number, got string instead (ReplicaSet.freeze)
+[exit 0]

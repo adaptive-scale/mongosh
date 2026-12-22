@@ -1,0 +1,35 @@
+--quiet --eval 1 'mongodb://'
+###
+--quiet --eval 1 'mongodb://:'
+###
+--quiet --eval 1 'mongodb://a:b:c@127.0.0.1:1/?serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://%zz@127.0.0.1:1'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:0'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?tls=maybe'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?tls=true&tls=false'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?w=-1&serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?readPreferenceTags=dc:ny&serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?authMechanism=SCRAM-SHA-256'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?replicaSet=&serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/a%20b?serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1,127.0.0.1:2/?directConnection=true'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:1/?srvServiceName=x'
+###
+--quiet --eval 1 'mongodb+srv://a.b.c,d.e.f'
+###
+--quiet --eval 1 -u admin -p password --authenticationMechanism MONGODB-X509 mongodb://127.0.0.1:__PORT__
+###
+--quiet --eval 1 'mongodb://127.0.0.1:__PORT__/?replicaSet=wrong&serverSelectionTimeoutMS=500'
+###
+--quiet --eval 1 'mongodb://127.0.0.1:__PORT__/?tls=true&serverSelectionTimeoutMS=500'

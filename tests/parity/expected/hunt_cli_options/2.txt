@@ -1,0 +1,3 @@
+[stderr]
+MongoshUnimplementedError: [COMMON-10001] --json can only have the values relaxed, canonical
+[exit 1]

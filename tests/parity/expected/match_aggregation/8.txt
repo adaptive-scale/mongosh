@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Each element of the 'pipeline' array must be an object
+[exit 1]

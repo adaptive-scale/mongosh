@@ -1,0 +1,6 @@
+first 1
+after async break [ 2, 3, 4, 5, 6 ]
+active first 1
+after active async break 1 false []
+active next MongoCursorExhaustedError
+[exit 0]

@@ -1,0 +1,6 @@
+trial: 1
+trial: 2
+reset return undefined
+trial: 1
+unknown reset return undefined
+[exit 0]

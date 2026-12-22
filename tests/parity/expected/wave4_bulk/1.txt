@@ -1,0 +1,11 @@
+unordered counts 4 4 2 2
+[ { _id: 1, n: 50, color: 'blue' }, { _id: 3, n: 14, color: 'gold' } ]
+ordered counts 2 2 2 1
+[
+  { _id: 1, n: 50, color: 'blue' },
+  { _id: 2, n: 23, color: 'gray' },
+  { _id: 3, n: 14, color: 'green' }
+]
+insertFirst counts 4 4 2 2
+[ { _id: 1, n: 50, color: 'blue' }, { _id: 3, n: 14, color: 'gold' } ]
+[exit 0]

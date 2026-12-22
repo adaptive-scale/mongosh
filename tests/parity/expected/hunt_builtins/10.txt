@@ -1,0 +1,7 @@
+[
+  '<a name="undefined">x</a>',
+  '<font color="undefined">x</font>',
+  '<font size="undefined">x</font>',
+  '<a href="undefined">x</a>'
+]
+[exit 0]

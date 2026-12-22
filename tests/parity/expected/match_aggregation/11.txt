@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: $geoNear requires a 'near' argument
+[exit 1]

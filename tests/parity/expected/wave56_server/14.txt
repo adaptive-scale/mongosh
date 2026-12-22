@@ -1,0 +1,4 @@
+abc im false [object RegExp]
+a.b g false [object RegExp]
+matches [ 3 ]
+[exit 0]

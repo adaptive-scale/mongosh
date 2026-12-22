@@ -1,0 +1,46 @@
+comment [
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}'
+]
+writeConcern [
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}'
+]
+ordered [
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}',
+  'InsertOneResult{"acknowledged":true,"insertedId":5}'
+]
+[exit 0]

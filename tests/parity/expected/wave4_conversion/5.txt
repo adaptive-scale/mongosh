@@ -1,0 +1,5 @@
+false false true {"$regularExpression":{"pattern":"sample","options":"im"}}
+false false true {"$regularExpression":{"pattern":"sample","options":"im"}}
+BSON regex count 1
+reinserted true 2
+[exit 0]

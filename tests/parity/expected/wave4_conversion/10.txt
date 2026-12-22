@@ -1,0 +1,12 @@
+TypeError
+Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Object'
+    --- property 'link' closes the circle
+BSONError
+Converting circular structure to EJSON:
+    (root) -> items -> index 0 -> link
+                \------------------/
+BSONError Cannot convert circular structure to BSON
+stored 0
+[exit 0]

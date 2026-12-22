@@ -1,0 +1,7 @@
+MD5 function function true function 00112233445566778899aabbccddeeff
+BinData function function true function 0102
+HexData function function true function 0102
+LegacyJavaUUID function function true function 7766554433221100ffeeddccbbaa9988
+LegacyCSharpUUID function function true function 33221100554477668899aabbccddeeff
+LegacyPythonUUID function function true function 00112233445566778899aabbccddeeff
+[exit 0]

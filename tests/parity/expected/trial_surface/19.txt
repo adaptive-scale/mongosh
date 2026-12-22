@@ -1,0 +1,6 @@
+config defaults object
+undefined undefined
+own true
+defaults {"displayBatchSize":20,"maxTimeMS":null,"enableTelemetry":false,"editor":null,"disableSchemaSampling":false}
+reset 20
+[exit 0]

@@ -1,0 +1,3 @@
+normal 2
+explain 0
+[exit 0]

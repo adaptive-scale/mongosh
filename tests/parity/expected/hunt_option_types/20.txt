@@ -1,0 +1,10 @@
+TypeError Cannot use 'in' operator to search for 'level' in 1
+TypeError Cannot use 'in' operator to search for 'level' in 1
+TypeError Cannot use 'in' operator to search for 'level' in true
+TypeError Cannot use 'in' operator to search for 'level' in true
+2
+2
+2
+MongoServerError Enumeration value 'x' for field 'readConcern.level' is not a valid value.
+2
+[exit 0]

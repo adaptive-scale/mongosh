@@ -1,0 +1,7 @@
+config.get MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (config.get)
+config.reset MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got boolean instead (config.reset)
+config.set MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (config.set)
+missing key MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (config.get)
+unchanged 13
+Setting "inspectDepth" has been reset to its default value 6
+[exit 0]

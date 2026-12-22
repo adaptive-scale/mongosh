@@ -1,0 +1,3 @@
+[stderr]
+TypeError: o.a.f is not a function
+[exit 1]

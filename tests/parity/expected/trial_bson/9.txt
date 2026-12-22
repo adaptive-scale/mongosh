@@ -1,0 +1,2 @@
+{"min":{"$minKey":1},"max":{"$maxKey":1}}
+[exit 0]

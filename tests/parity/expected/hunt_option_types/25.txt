@@ -1,0 +1,9 @@
+2
+{"_id":1,"a":1}
+2
+MongoServerError BSON field 'findAndModify.writeConcern' is the wrong type 'int', expected type 'object'
+2
+MongoServerError BSON field 'findAndModify.writeConcern' is the wrong type 'string', expected type 'object'
+2
+MongoServerError BSON field 'WriteConcernOptions.a' is an unknown field.
+[exit 0]

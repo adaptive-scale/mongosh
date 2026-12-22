@@ -1,0 +1,30 @@
+insertMany TypeError o?.inTransaction is not a function
+DeprecationWarning: Collection.insert() is deprecated. Use insertOne, insertMany, or bulkWrite.
+insert TypeError o?.inTransaction is not a function
+updateOne TypeError o?.inTransaction is not a function
+updateMany TypeError o?.inTransaction is not a function
+DeprecationWarning: Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.
+update TypeError o?.inTransaction is not a function
+replaceOne TypeError o?.inTransaction is not a function
+deleteOne TypeError o?.inTransaction is not a function
+deleteMany TypeError o?.inTransaction is not a function
+DeprecationWarning: Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.
+remove TypeError o?.inTransaction is not a function
+findOneAndUpdate TypeError o?.inTransaction is not a function
+findOneAndReplace TypeError o?.inTransaction is not a function
+findOneAndDelete TypeError o?.inTransaction is not a function
+findAndModify TypeError o?.inTransaction is not a function
+bulkWrite TypeError o?.inTransaction is not a function
+find TypeError o?.inTransaction is not a function
+findOne TypeError o?.inTransaction is not a function
+aggregate TypeError o?.inTransaction is not a function
+countDocuments TypeError o?.inTransaction is not a function
+DeprecationWarning: Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.
+count TypeError o?.inTransaction is not a function
+estimatedDocumentCount TypeError o?.inTransaction is not a function
+distinct TypeError o?.inTransaction is not a function
+scoped update TypeError o?.inTransaction is not a function
+inside [ { _id: 0, state: 'pending' }, { _id: 1, state: 'committed' } ]
+outside before abort [ { _id: 1, state: 'committed' } ] [ 'c' ]
+outside after abort [ { _id: 1, state: 'committed' } ] [ 'c' ]
+[exit 0]

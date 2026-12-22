@@ -1,0 +1,3 @@
+[stderr]
+TypeError: unknown file: Cannot destructure property 'expressionHolder' of 'o' as it is undefined.
+[exit 1]

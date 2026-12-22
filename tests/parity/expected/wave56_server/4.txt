@@ -1,0 +1,8 @@
+DeprecationWarning: Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.
+update true
+DeprecationWarning: Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.
+remove true
+unordered update false
+unordered remove false
+after { _id: 1, x: 0 }
+[exit 0]

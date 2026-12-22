@@ -1,0 +1,5 @@
+TypeError Cannot create property 'projection' on number '5'
+TypeError Cannot create property 'projection' on number '5'
+TypeError Cannot create property 'projection' on number '5'
+TypeError Cannot use 'in' operator to search for 'background' in 5
+[exit 0]

@@ -1,0 +1,11 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got number instead (Collection.runCommand)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got number instead (Database.runCommand)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got boolean instead (Collection.runCommand)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got boolean instead (Database.runCommand)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got function instead (Collection.runCommand)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got function instead (Database.runCommand)
+MongoServerError no such command: 'lsid'
+MongoServerError no such command: 'lsid'
+MongoServerError no such command: '0'
+MongoServerError no such command: '0'
+[exit 0]

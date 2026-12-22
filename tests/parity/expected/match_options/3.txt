@@ -1,0 +1,52 @@
+hint [
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'MongoServerError error processing query: ns=parity_match_options_3.cTree: a $eq 1\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'MongoServerError error processing query: ns=parity_match_options_3.cTree: a $eq 1\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object'
+]
+comment [
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}'
+]
+writeConcern [
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}',
+  'DeleteResult{"acknowledged":true,"deletedCount":1}'
+]
+[exit 0]

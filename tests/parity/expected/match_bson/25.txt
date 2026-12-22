@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Binary datatype field is not Int8
+[exit 1]

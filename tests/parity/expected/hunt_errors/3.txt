@@ -1,0 +1,2 @@
+[Error: m] { [cause]: [Error: c] }
+[exit 0]

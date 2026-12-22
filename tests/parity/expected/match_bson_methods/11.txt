@@ -1,0 +1,85 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}'
+]
+toJSON [
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}',
+  'Object{"$ref":"a","$id":1,"$db":"d"}'
+]
+toLocaleString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+toString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+valueOf [
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}',
+  'DBRef{"$ref":"a","$id":1,"$db":"d"}'
+]
+[exit 0]

@@ -1,0 +1,8 @@
+true MongoClientBulkWriteError Mongo client ordered bulk write encountered a write error. 1
+write errors [ [ 1, 11000 ] ]
+partial results [ [ 0, { insertedId: 10 } ] ]
+false MongoClientBulkWriteError Mongo client bulk write encountered errors during execution. 2
+write errors [ [ 1, 11000 ] ]
+partial results [ [ 0, { insertedId: 20 } ], [ 2, { insertedId: 21 } ] ]
+stored [ 1, 10, 20, 21 ]
+[exit 0]

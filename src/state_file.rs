@@ -1,0 +1,143 @@
+//! Atomic persistence for shell-owned state files.
+
+use std::{
+    fs::{self, File, Metadata, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+pub(crate) fn home_directory() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn shell_directory() -> Option<PathBuf> {
+    Some(home_directory()?.join(".mongodb").join("mongo-sh"))
+}
+
+pub(crate) fn legacy_directory() -> Option<PathBuf> {
+    Some(home_directory()?.join(".mongodb").join("mongosh"))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Permissions {
+    Preserve,
+    Private,
+}
+
+#[cfg(unix)]
+fn is_null_device(metadata: &Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    metadata.file_type().is_char_device()
+        && fs::metadata("/dev/null")
+            .is_ok_and(|null| null.file_type().is_char_device() && metadata.rdev() == null.rdev())
+}
+
+#[cfg(not(unix))]
+fn is_null_device(_: &Metadata) -> bool {
+    false
+}
+
+fn open_state_file(path: &Path, options: &mut OpenOptions, allow_null: bool) -> io::Result<File> {
+    // Opening a FIFO can block before the handle is available for inspection.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.is_file() || (allow_null && is_null_device(&metadata)) {
+        Ok(file)
+    } else if metadata.is_dir() {
+        Err(io::ErrorKind::IsADirectory.into())
+    } else {
+        Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"))
+    }
+}
+
+pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+    open_state_file(path, OpenOptions::new().read(true), true)
+}
+
+pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
+    let mut contents = Vec::new();
+    open_read(path)?.read_to_end(&mut contents)?;
+    Ok(String::from_utf8(contents).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
+pub(crate) fn lock(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = open_state_file(path, &mut options, false)?;
+    file.lock()?;
+    Ok(file)
+}
+
+// Replace a complete snapshot while retaining the existing last-writer-wins policy.
+pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if metadata.as_ref().is_some_and(|metadata| metadata.is_symlink()) {
+        // Honor symlinks to regular files or to the null device. Validate
+        // the open handle before truncating a regular destination.
+        let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;
+        if file.metadata()?.is_file() {
+            #[cfg(unix)]
+            if policy == Permissions::Private {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+            file.set_len(0)?;
+        }
+        return file.write_all(contents);
+    }
+    let permissions = if metadata.is_some() {
+        Some(open_state_file(path, OpenOptions::new().write(true), false)?.metadata()?.permissions())
+    } else {
+        None
+    };
+    let (temporary, mut file) = loop {
+        let index = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_extension(format!("{}.{index}.tmp", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if policy == Permissions::Private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = (|| {
+        if let Some(permissions) = permissions.filter(|_| policy == Permissions::Preserve) {
+            file.set_permissions(permissions)?;
+        }
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}

@@ -1,0 +1,5 @@
+distribution 1 1
+automerge setting true
+failed before returning MongoServerError 6789100
+failed before returning MongoServerError 6789100
+[exit 0]

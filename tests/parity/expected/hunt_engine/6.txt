@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Expected double-quoted property name in JSON at position 7 (line 1 column 8)
+[exit 1]

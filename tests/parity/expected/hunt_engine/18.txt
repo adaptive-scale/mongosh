@@ -1,0 +1,19 @@
+freeze push TypeError | Cannot add property 1, object is not extensible
+freeze define TypeError | Cannot define property a, object is not extensible
+getter TypeError | Getter must be a function: 5
+proto TypeError | #<Object> is not extensible
+cycle TypeError | Cyclic __proto__ value
+create TypeError | Object prototype may only be an Object or null: 5
+fromEntries TypeError | Iterator value 5 is not an entry object
+Map entry TypeError | Iterator value 5 is not an entry object
+Set TypeError | number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+WeakMap TypeError | Invalid value used as weak map key
+WeakSet TypeError | Invalid value used in weak set
+symbol TypeError | Cannot convert a Symbol value to a string
+keyFor TypeError | a is not a symbol
+proxy TypeError | Cannot create proxy with a non-object as target or handler
+ownKeys TypeError | Reflect.ownKeys called on non-object
+receiver TypeError | Method Map.prototype.get called on incompatible receiver #<Object>
+getTime TypeError | this is not a Date object.
+promise TypeError | Promise resolver 5 is not a function
+[exit 0]

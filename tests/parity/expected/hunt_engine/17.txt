@@ -1,0 +1,16 @@
+mix TypeError | Cannot mix BigInt and other types, use explicit conversions
+divide RangeError | Division by zero
+exponent RangeError | undefined must be positive
+unary TypeError | Cannot convert a BigInt value to a number
+Math TypeError | Cannot convert a BigInt value to a number
+fraction RangeError | The number 1.5 cannot be converted to a BigInt because it is not an integer
+string SyntaxError | Cannot convert x to a BigInt
+toFixed RangeError | toFixed() digits argument must be between 0 and 100
+toPrecision RangeError | toPrecision() argument must be between 1 and 100
+array RangeError | Invalid array length
+typed RangeError | Invalid typed array length: -1
+alignment RangeError | byte length of Uint16Array should be a multiple of 2
+view RangeError | Offset is outside the bounds of the DataView
+with RangeError | Invalid index : 9
+date RangeError | Invalid time value
+[exit 0]

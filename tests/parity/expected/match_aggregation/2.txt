@@ -1,0 +1,3 @@
+[stderr]
+TypeError: db.c.aggregate([]).project is not a function
+[exit 1]

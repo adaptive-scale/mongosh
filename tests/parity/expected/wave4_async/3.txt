@@ -1,0 +1,5 @@
+before rejection
+after rejection
+[stderr]
+Error: unhandled parity rejection
+[exit 1]

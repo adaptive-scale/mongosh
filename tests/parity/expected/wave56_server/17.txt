@@ -1,0 +1,7 @@
+find mapped
+find TypeError null
+aggregate mapped
+aggregate TypeError null
+empty mapped null
+null transform 1
+[exit 0]

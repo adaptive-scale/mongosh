@@ -1,0 +1,5 @@
+after first sleep initial microtask,first timer,timer microtask
+after second sleep initial microtask,first timer,timer microtask,second timer
+after microtask await initial microtask,first timer,timer microtask,second timer,final microtask
+after timer await initial microtask,first timer,timer microtask,second timer,final microtask,awaited timer
+[exit 0]

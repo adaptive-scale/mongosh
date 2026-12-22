@@ -1,0 +1,6 @@
+MongoBulkWriteError 100  [ 'code', 'message' ]
+0 1 1 100
+MongoWriteConcernError 100 UnsatisfiableWriteConcern 1 1 true 100 1
+MongoWriteConcernError 100 UnsatisfiableWriteConcern 1
+[ { _id: 1 }, { _id: 2, wrote: true } ]
+[exit 0]

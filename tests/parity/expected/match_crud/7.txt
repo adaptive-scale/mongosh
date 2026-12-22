@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Unknown modifier: b. Expected a valid update modifier or pipeline-style update specified as an array
+[exit 1]

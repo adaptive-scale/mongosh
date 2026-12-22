@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Identifier 'a' has already been declared. (1:22)
+
+> 1 | let a; async function a() {}
+    |                       ^
+[exit 1]

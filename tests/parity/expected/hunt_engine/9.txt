@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Cannot convert x to a BigInt
+[exit 1]

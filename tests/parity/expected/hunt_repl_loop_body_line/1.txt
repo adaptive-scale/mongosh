@@ -1,0 +1,6 @@
+rs0 [direct: primary] test> | 0
+1
+
+rs0 [direct: primary] test> 
+rs0 [direct: primary] test> after
+rs0 [direct: primary] test> [exit 0]

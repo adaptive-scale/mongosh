@@ -1,99 +1,57 @@
-//! The `__native` bridge: the small set of blocking primitives the JS shell
-//! layer is built on.
+//! Blocking MongoDB driver operations and process helpers used by the shell.
 //!
-//! Everything the shell does against a server goes through raw commands
-//! (`runCommand`) or driver-managed cursors (`cursorOpen` / `cursorMore`), so
-//! options pass through untouched and results keep the server's shape. JS runs
-//! on a single thread; each primitive blocks that thread on the tokio runtime
-//! until the driver call finishes or the user interrupts it.
+//! The shell runs on one thread. Driver operations block it until the Tokio
+//! runtime returns a result or the user interrupts the operation.
 
 use std::{
     cell::RefCell,
     collections::HashMap,
-    future::Future,
-    io::Write,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        OnceLock,
-    },
+    future::{Future, IntoFuture},
     time::Duration,
 };
 
-use futures_util::StreamExt;
-use mongodb::{
-    bson::{self, Bson, Document},
-    error::{Error as MongoError, ErrorKind},
-    options::{
-        ClientOptions, CursorType, ReadConcern, ReadPreference, ReadPreferenceOptions, SelectionCriteria, ServerApi,
-        ServerApiVersion, SessionOptions, TagSet, TransactionOptions, WriteConcern,
-    },
-    raw_batch_cursor::{RawBatch, RawBatchCursor, SessionRawBatchCursor},
-    Client, ClientSession,
+use futures_util::future::join_all;
+use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
+use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
+
+use crate::{
+    command::Request,
+    convert::Conv,
+    mongo::preferences::driver::{parse_read_preference, selection_criteria},
 };
-use rquickjs::{function::Rest, Array, Ctx, Exception, Function, Object, Result as JsResult, TypedArray, Value};
-use tokio::sync::Notify;
 
-use crate::convert::{uint8_bytes, Conv};
+mod change_stream;
+mod connection;
+mod cursors;
+mod deadline;
+mod handles;
+mod process;
+mod runtime;
+mod sessions;
 
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-static INTERRUPT_NOTIFY: Notify = Notify::const_new();
-
-pub fn runtime() -> &'static tokio::runtime::Runtime {
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("failed to start the async runtime")
-    })
-}
-
-/// Ask the running evaluation to stop (Ctrl-C in the REPL).
-pub fn request_interrupt() {
-    INTERRUPTED.store(true, Ordering::SeqCst);
-    INTERRUPT_NOTIFY.notify_waiters();
-}
-
-pub fn clear_interrupt() {
-    INTERRUPTED.store(false, Ordering::SeqCst);
-}
-
-pub fn interrupt_requested() -> bool {
-    INTERRUPTED.load(Ordering::SeqCst)
-}
-
-struct WasInterrupted;
-
-/// Block the JS thread on a driver future, giving up early on Ctrl-C.
-fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
-    runtime().block_on(async {
-        let interrupted = INTERRUPT_NOTIFY.notified();
-        tokio::pin!(interrupted);
-        // Register before checking the flag so a signal cannot slip between.
-        interrupted.as_mut().enable();
-        if interrupt_requested() {
-            return Err(WasInterrupted);
-        }
-        tokio::select! {
-            biased;
-            _ = &mut interrupted => Err(WasInterrupted),
-            out = fut => Ok(out),
-        }
-    })
-}
-
-enum CursorEntry {
-    Implicit(RawBatchCursor),
-    WithSession { cursor: SessionRawBatchCursor, session: u32 },
-}
+pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
+pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
+pub(crate) use deadline::TimeoutError;
+use deadline::{run_until, Deadline};
+pub(crate) use handles::{ClientId, CursorId, SessionId};
+use handles::{Completion, Registry};
+pub(crate) use process::*;
+#[cfg(unix)]
+pub(crate) use runtime::restore_terminal_on_termination;
+pub(crate) use runtime::{block_on, WasInterrupted};
+pub(crate) use runtime::{
+    clear_interrupt, evaluation_in_progress, install_interrupt_handler, interrupt_requested, runtime, Evaluating,
+};
+pub(crate) use sessions::{
+    advance_cluster_time, advance_operation_time, finish_transaction, session_end, session_start, session_state,
+    start_transaction, OperationTimeUpdate, SessionTime, TransactionEnd,
+};
 
 #[derive(Default)]
 struct State {
     next_id: u32,
-    clients: HashMap<u32, Client>,
-    cursors: HashMap<u32, CursorEntry>,
-    sessions: HashMap<u32, ClientSession>,
+    clients: HashMap<ClientId, connection::ClientEntry>,
+    sessions: Registry<SessionId, ClientSession>,
 }
 
 impl State {
@@ -107,47 +65,56 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// Drop every driver handle. Called before the process exits so cursors and
-/// sessions are released while the runtime is still alive.
-pub fn shutdown() {
-    let (cursors, sessions, clients) = STATE.with(|s| {
+/// Release driver handles when the shell leaves its execution scope.
+pub(crate) struct DriverScope;
+
+impl Drop for DriverScope {
+    fn drop(&mut self) {
+        shutdown();
+    }
+}
+
+/// End the server work this shell started and drop its driver handles.
+fn shutdown() {
+    // An unreachable server must not hold up the exit.
+    const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
+    let (mut sessions, mut clients) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        (std::mem::take(&mut s.cursors), std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
+        (std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
     });
-    let _guard = runtime().enter();
-    drop(cursors);
-    drop(sessions);
-    drop(clients);
+    if sessions.is_empty() && clients.is_empty() {
+        return;
+    }
+    // Dropping a handle only schedules its cleanup, and the process would
+    // exit before that runs.
+    let cleanup = async { tokio::time::timeout(CLEANUP_LIMIT, end_server_work(&mut sessions, &mut clients)).await };
+    let _ = runtime().block_on(cleanup);
+    drop_driver_resource((clients, sessions));
+}
+
+async fn end_server_work(
+    sessions: &mut Registry<SessionId, ClientSession>,
+    clients: &mut HashMap<ClientId, connection::ClientEntry>,
+) {
+    // The driver answers locally for a session without an open transaction.
+    join_all(sessions.available_mut().map(|session| session.abort_transaction().into_future())).await;
+    for client in clients.values_mut() {
+        cursors::close_all(client.cursors.available_mut(), sessions).await;
+    }
+}
+
+fn drop_driver_resource(resource: impl Sized) {
+    // Driver Drop implementations can schedule their asynchronous cleanup.
+    let _runtime = runtime().enter();
+    drop(resource);
 }
 
 // --------------------------------------------------------------------
 // Argument helpers
 // --------------------------------------------------------------------
 
-fn arg<'js>(ctx: &Ctx<'js>, args: &Rest<Value<'js>>, i: usize) -> Value<'js> {
-    args.0.get(i).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
-}
-
-fn arg_string<'js>(ctx: &Ctx<'js>, args: &Rest<Value<'js>>, i: usize, what: &str) -> JsResult<String> {
-    match args.0.get(i).and_then(|v| v.as_string()) {
-        Some(s) => s.to_string(),
-        None => Err(Exception::throw_type(ctx, &format!("{what} must be a string"))),
-    }
-}
-
-fn arg_u32<'js>(ctx: &Ctx<'js>, args: &Rest<Value<'js>>, i: usize, what: &str) -> JsResult<u32> {
-    match args.0.get(i).and_then(|v| v.as_number()) {
-        Some(n) if n >= 0.0 => Ok(n as u32),
-        _ => Err(Exception::throw_type(ctx, &format!("{what} must be a handle"))),
-    }
-}
-
 fn opt_object<'js>(value: &Value<'js>) -> Option<Object<'js>> {
-    if value.is_null() || value.is_undefined() {
-        None
-    } else {
-        value.as_object().cloned()
-    }
+    value.as_object().cloned()
 }
 
 fn opt_number<'js>(obj: &Object<'js>, key: &str) -> JsResult<Option<f64>> {
@@ -155,78 +122,63 @@ fn opt_number<'js>(obj: &Object<'js>, key: &str) -> JsResult<Option<f64>> {
     Ok(v.as_number())
 }
 
-fn client_for<'js>(ctx: &Ctx<'js>, id: u32) -> JsResult<Client> {
+fn client_for<'js>(ctx: &Ctx<'js>, id: ClientId) -> JsResult<Client> {
     STATE
-        .with(|s| s.borrow().clients.get(&id).cloned())
+        .with(|s| s.borrow().clients.get(&id).map(|entry| entry.client.clone()))
         .ok_or_else(|| Exception::throw_message(ctx, "This connection has been closed"))
 }
 
-fn take_session<'js>(ctx: &Ctx<'js>, id: u32) -> JsResult<ClientSession> {
-    STATE
-        .with(|s| s.borrow_mut().sessions.remove(&id))
-        .ok_or_else(|| Exception::throw_message(ctx, "Cannot use a session that has ended"))
+pub(crate) fn prompt_topology(id: ClientId) -> Option<crate::mongo::topology::Topology> {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let topology = state.clients.get(&id)?.prompt_topology.lock().ok()?.clone();
+        topology
+    })
 }
 
-fn put_session(id: u32, session: ClientSession) {
-    STATE.with(|s| s.borrow_mut().sessions.insert(id, session));
+fn with_session<T>(
+    ctx: &Ctx<'_>,
+    id: SessionId,
+    operation: impl FnOnce(&mut ClientSession) -> JsResult<T>,
+) -> JsResult<T> {
+    let Some(mut session) = STATE.with(|state| state.borrow_mut().sessions.checkout(id)) else {
+        if STATE.with(|state| state.borrow().sessions.is_active(id)) {
+            return Err(Exception::throw_message(ctx, "Cannot use a session while another operation is in progress"));
+        }
+        return Err(crate::errors::raise(
+            ctx,
+            "MongoExpiredSessionError",
+            ("Use of expired sessions is not permitted",),
+        ));
+    };
+    let result = operation(&mut session);
+    let release = STATE.with(|state| state.borrow_mut().sessions.complete(id, session, Completion::Restore));
+    if let Some(session) = release {
+        drop_driver_resource(session);
+    }
+    result
 }
 
 // --------------------------------------------------------------------
 // Errors
 // --------------------------------------------------------------------
 
-/// Turn a driver error into the JS error mongosh users expect. The shaping
-/// (MongoServerError, MongoNetworkError, ...) happens in js/errors.js.
+/// Turn a driver error into the shell error mongosh users expect.
 fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) -> rquickjs::Error {
-    match driver_error_value(ctx, conv, &err) {
-        Ok(value) => ctx.throw(value),
-        Err(e) => e,
+    match crate::errors::driver::translate(ctx, conv, &err) {
+        Ok(error) => ctx.throw(error.into_value()),
+        Err(error) => error,
     }
 }
 
-fn driver_error_value<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: &MongoError) -> JsResult<Value<'js>> {
-    let info = Object::new(ctx.clone())?;
-    let kind = match err.kind.as_ref() {
-        ErrorKind::Command(cmd) => {
-            info.set("code", cmd.code)?;
-            info.set("codeName", cmd.code_name.as_str())?;
-            info.set("message", cmd.message.as_str())?;
-            "command"
+pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
+    match crate::errors::interrupted(ctx.clone()) {
+        Ok(value) => {
+            // QuickJS owns the active context and recognizes this Error as an
+            // interruption while unwinding JavaScript catch/finally blocks.
+            unsafe { rquickjs::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw()) };
+            ctx.throw(value.into_value())
         }
-        ErrorKind::Authentication { .. } => "authentication",
-        ErrorKind::ServerSelection { .. } => "serverSelection",
-        ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => "network",
-        ErrorKind::DnsResolve { .. } => "dns",
-        ErrorKind::InvalidArgument { message, .. } => {
-            info.set("message", message.as_str())?;
-            "invalidArgument"
-        }
-        ErrorKind::Transaction { .. } => "transaction",
-        ErrorKind::InvalidTlsConfig { .. } => "tls",
-        _ => "other",
-    };
-    info.set("kind", kind)?;
-    if !info.contains_key("message")? {
-        info.set("message", err.kind.to_string())?;
-    }
-    let labels = Array::new(ctx.clone())?;
-    for (i, label) in err.labels().iter().enumerate() {
-        labels.set(i, label.as_str())?;
-    }
-    info.set("errorLabels", labels)?;
-    if let Some(raw) = err.server_response() {
-        if let Ok(doc) = Document::try_from(raw.as_ref()) {
-            info.set("response", conv.document_to_js(&doc)?)?;
-        }
-    }
-    let make: Function = ctx.globals().get::<_, Object>("__msh")?.get("driverError")?;
-    make.call((info,))
-}
-
-fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
-    let make: JsResult<Function> = ctx.globals().get::<_, Object>("__msh").and_then(|m| m.get("interruptedError"));
-    match make.and_then(|f| f.call::<_, Value>(())) {
-        Ok(value) => ctx.throw(value),
         Err(e) => e,
     }
 }
@@ -244,742 +196,90 @@ where
 }
 
 // --------------------------------------------------------------------
-// Option parsing
-// --------------------------------------------------------------------
-
-fn parse_read_preference<'js>(
-    ctx: &Ctx<'js>,
-    conv: &Conv<'js>,
-    value: &Value<'js>,
-) -> JsResult<Option<SelectionCriteria>> {
-    let Some(obj) = opt_object(value) else { return Ok(None) };
-    let mode: Value = obj.get("mode")?;
-    let Some(mode) = mode.as_string() else { return Ok(None) };
-    let mode = mode.to_string()?;
-
-    let mut tag_sets: Option<Vec<TagSet>> = None;
-    for key in ["tagSet", "tags", "tagSets"] {
-        let raw: Value = obj.get(key)?;
-        if let Some(arr) = raw.as_array() {
-            let mut sets = Vec::new();
-            for i in 0..arr.len() {
-                let item: Value = arr.get(i)?;
-                let doc = conv.to_document(&item)?;
-                sets.push(doc.into_iter().map(|(k, v)| (k, bson_to_plain_string(&v))).collect::<TagSet>());
-            }
-            tag_sets = Some(sets);
-            break;
-        }
-    }
-    let max_staleness = opt_number(&obj, "maxStalenessSeconds")?.filter(|n| *n > 0.0).map(Duration::from_secs_f64);
-    let options = if tag_sets.is_some() || max_staleness.is_some() {
-        Some(ReadPreferenceOptions::builder().tag_sets(tag_sets).max_staleness(max_staleness).build())
-    } else {
-        None
-    };
-    let pref = match mode.as_str() {
-        "primary" => ReadPreference::Primary,
-        "primaryPreferred" => ReadPreference::PrimaryPreferred { options },
-        "secondary" => ReadPreference::Secondary { options },
-        "secondaryPreferred" => ReadPreference::SecondaryPreferred { options },
-        "nearest" => ReadPreference::Nearest { options },
-        other => return Err(Exception::throw_type(ctx, &format!("Invalid read preference mode \"{other}\""))),
-    };
-    Ok(Some(SelectionCriteria::ReadPreference(pref)))
-}
-
-fn bson_to_plain_string(value: &Bson) -> String {
-    match value {
-        Bson::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-struct CommandOpts {
-    session: Option<u32>,
-    criteria: Option<SelectionCriteria>,
-}
-
-fn parse_command_opts<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, value: &Value<'js>) -> JsResult<CommandOpts> {
-    let Some(obj) = opt_object(value) else {
-        return Ok(CommandOpts { session: None, criteria: None });
-    };
-    let session = opt_number(&obj, "session")?.map(|n| n as u32);
-    let read_pref: Value = obj.get("readPreference")?;
-    Ok(CommandOpts { session, criteria: parse_read_preference(ctx, conv, &read_pref)? })
-}
-
-// --------------------------------------------------------------------
 // Connections and commands
 // --------------------------------------------------------------------
 
-/// connect(uri, { serverApi }) -> { id, hosts, defaultDatabase }
-fn connect<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let uri = arg_string(&ctx, &args, 0, "connection string")?;
-    let mut options = drive(&ctx, &conv, async { ClientOptions::parse(&uri).await })?;
-    if let Some(opts) = opt_object(&arg(&ctx, &args, 1)) {
-        let api: Value = opts.get("serverApi")?;
-        if let Some(api) = opt_object(&api) {
-            let version: String = api.get("version")?;
-            if version != "1" {
-                return Err(Exception::throw_type(
-                    &ctx,
-                    &format!("Invalid server API version={version}; must be in the following enum: [\"1\"]"),
-                ));
-            }
-            let strict: Value = api.get("strict")?;
-            let deprecation_errors: Value = api.get("deprecationErrors")?;
-            let mut server_api = ServerApi::builder().version(ServerApiVersion::V1).build();
-            server_api.strict = strict.as_bool();
-            server_api.deprecation_errors = deprecation_errors.as_bool();
-            options.server_api = Some(server_api);
+fn command_document<'js>(conv: &Conv<'js>, document: &Value<'js>) -> JsResult<bson::RawDocumentBuf> {
+    let command = conv.to_raw_document(document)?;
+    // Both driver command paths append the database from the request.
+    if command.get("$db").ok().flatten().is_none() {
+        return Ok(command);
+    }
+    let mut without_db = bson::RawDocumentBuf::new();
+    for field in &command {
+        let (key, value) = field.map_err(|error| Exception::throw_message(document.ctx(), &error.to_string()))?;
+        if key != "$db" {
+            without_db.append_ref(key, value);
         }
     }
-
-    let out = Object::new(ctx.clone())?;
-    let hosts = Array::new(ctx.clone())?;
-    for (i, host) in options.hosts.iter().enumerate() {
-        hosts.set(i, host.to_string())?;
-    }
-    out.set("hosts", hosts)?;
-    if let Some(db) = &options.default_database {
-        out.set("defaultDatabase", db.as_str())?;
-    }
-
-    let client = {
-        let _guard = runtime().enter();
-        Client::with_options(options)
-    };
-    let client = match client {
-        Ok(client) => client,
-        Err(err) => return Err(throw_driver_error(&ctx, &conv, err)),
-    };
-    let id = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let id = s.new_id();
-        s.clients.insert(id, client);
-        id
-    });
-    out.set("id", id)?;
-    Ok(out.into_value())
+    Ok(without_db)
 }
 
-/// clientClose(clientId)
-fn client_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let id = arg_u32(&ctx, &args, 0, "client")?;
-    let client = STATE.with(|s| s.borrow_mut().clients.remove(&id));
-    if let Some(client) = client {
-        let _ = block_on(async { client.shutdown().await });
-    }
-    Ok(Value::new_undefined(ctx))
+fn prepare_driver_command<'js>(request: &Request<'js>) -> JsResult<(Conv<'js>, Database, bson::RawDocumentBuf)> {
+    let ctx = request.document.ctx();
+    let conv = Conv::new(ctx)?.with_decoding(request.execution.decoding);
+    let database = client_for(ctx, request.client)?.database(&request.database);
+    let command = command_document(&conv, &request.document)?;
+    Ok((conv, database, command))
 }
 
-/// runCommand(clientId, dbName, command, { session, readPreference }) -> reply
-fn run_command<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let client = client_for(&ctx, arg_u32(&ctx, &args, 0, "client")?)?;
-    let db = client.database(&arg_string(&ctx, &args, 1, "database name")?);
-    let command = conv.to_document(&arg(&ctx, &args, 2))?;
-    let opts = parse_command_opts(&ctx, &conv, &arg(&ctx, &args, 3))?;
-
-    let reply = match opts.session {
-        Some(sid) => {
-            let mut session = take_session(&ctx, sid)?;
-            let result = {
-                let mut action = db.run_command(command).session(&mut session);
-                if let Some(criteria) = opts.criteria {
-                    action = action.selection_criteria(criteria);
-                }
-                drive(&ctx, &conv, async { action.await })
-            };
-            put_session(sid, session);
-            result?
-        }
-        None => {
-            let mut action = db.run_command(command);
-            if let Some(criteria) = opts.criteria {
-                action = action.selection_criteria(criteria);
-            }
-            drive(&ctx, &conv, async { action.await })?
-        }
+pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
+    let (conv, db, mut command) = prepare_driver_command(&request)?;
+    let Request { document, operation, session, selection, execution, .. } = request;
+    let ctx = document.ctx();
+    let deadline = execution.timeout.map(Deadline::after);
+    if let Some(deadline) = deadline {
+        command = deadline.limit_command(&command).map_err(|error| throw_driver_error(ctx, &conv, error))?;
+    }
+    let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
+    let retryable = operation.retries_write(&command);
+    let retryable_read = operation.retries_read(&command);
+    // Node's BSON serializer uses a 17 MiB command buffer.
+    const INSERT_BUFFER_SIZE: usize = 17 * 1024 * 1024;
+    if insert && command.as_bytes().len() > INSERT_BUFFER_SIZE {
+        let overflow_offset = insert_overflow_offset(&command, INSERT_BUFFER_SIZE);
+        let message = format!(
+            "The value of \"offset\" is out of range. It must be >= 0 && <= {INSERT_BUFFER_SIZE}. Received {overflow_offset}"
+        );
+        let constructor: Constructor = ctx.globals().get("RangeError")?;
+        let error: Object = constructor.construct((message,))?;
+        error.set("code", "ERR_OUT_OF_RANGE")?;
+        return Err(ctx.throw(error.into_value()));
+    }
+    let mut action = db.run_raw_command(command).shell_retryable_write(retryable).shell_retryable_read(retryable_read);
+    if let Some(criteria) = selection_criteria(ctx, &conv, selection)? {
+        action = action.selection_criteria(criteria);
+    }
+    let reply = match session {
+        Some(id) => with_session(ctx, id, |session| {
+            drive(ctx, &conv, run_until(deadline, async { action.session(session).await }))
+        })?,
+        None => drive(ctx, &conv, run_until(deadline, async { action.await }))?,
     };
+    crate::errors::driver::check_write_concern(ctx, &reply)?;
     conv.document_to_js(&reply)
 }
 
-fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch) -> JsResult<Value<'js>> {
-    match Document::try_from(batch.as_raw_document()) {
-        Ok(doc) => conv.document_to_js(&doc),
-        Err(err) => Err(Exception::throw_message(ctx, &format!("invalid server reply: {err}"))),
-    }
-}
-
-/// cursorOpen(clientId, dbName, command, opts) -> { handle, reply }
-///
-/// `command` is any cursor-producing command (find, aggregate, listIndexes,
-/// ...). `opts` may carry `session`, `readPreference` and the settings the
-/// driver applies to follow-up getMores: `batchSize`, `maxTimeMS`, `comment`,
-/// `tailable`, `awaitData`.
-fn cursor_open<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let client = client_for(&ctx, arg_u32(&ctx, &args, 0, "client")?)?;
-    let db = client.database(&arg_string(&ctx, &args, 1, "database name")?);
-    let command = conv.to_document(&arg(&ctx, &args, 2))?;
-    let opts_value = arg(&ctx, &args, 3);
-    let opts = parse_command_opts(&ctx, &conv, &opts_value)?;
-
-    let mut cursor_type = None;
-    let mut batch_size = None;
-    let mut max_time = None;
-    let mut comment = None;
-    if let Some(obj) = opt_object(&opts_value) {
-        let tailable: Value = obj.get("tailable")?;
-        let await_data: Value = obj.get("awaitData")?;
-        if tailable.as_bool() == Some(true) {
-            cursor_type =
-                Some(if await_data.as_bool() == Some(true) { CursorType::TailableAwait } else { CursorType::Tailable });
-        }
-        batch_size = opt_number(&obj, "batchSize")?.filter(|n| *n > 0.0).map(|n| n as u32);
-        max_time = opt_number(&obj, "maxTimeMS")?.filter(|n| *n > 0.0).map(|n| Duration::from_millis(n as u64));
-        let c: Value = obj.get("comment")?;
-        if !c.is_undefined() && !c.is_null() {
-            comment = Some(conv.to_bson_value(&c)?);
-        }
-    }
-
-    macro_rules! configure {
-        ($action:expr) => {{
-            let mut action = $action;
-            if let Some(criteria) = opts.criteria.clone() {
-                action = action.selection_criteria(criteria);
-            }
-            if let Some(t) = cursor_type {
-                action = action.cursor_type(t);
-            }
-            if let Some(n) = batch_size {
-                action = action.batch_size(n);
-            }
-            if let Some(d) = max_time {
-                action = action.max_time(d);
-            }
-            if let Some(c) = comment.clone() {
-                action = action.comment(c);
-            }
-            action
-        }};
-    }
-
-    let (entry, first) = match opts.session {
-        Some(sid) => {
-            let mut session = take_session(&ctx, sid)?;
-            let result = drive(&ctx, &conv, async {
-                let mut cursor = configure!(db.run_cursor_command(command)).session(&mut session).batch().await?;
-                let first = cursor.stream(&mut session).next().await.transpose()?;
-                Ok((cursor, first))
-            });
-            put_session(sid, session);
-            let (cursor, first) = result?;
-            (CursorEntry::WithSession { cursor, session: sid }, first)
-        }
-        None => {
-            let (cursor, first) = drive(&ctx, &conv, async {
-                let mut cursor = configure!(db.run_cursor_command(command)).batch().await?;
-                let first = cursor.next().await.transpose()?;
-                Ok((cursor, first))
-            })?;
-            (CursorEntry::Implicit(cursor), first)
-        }
-    };
-
-    let out = Object::new(ctx.clone())?;
-    match first {
-        Some(batch) => out.set("reply", batch_to_js(&ctx, &conv, &batch)?)?,
-        None => out.set("reply", Value::new_null(ctx.clone()))?,
-    }
-    let handle = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let id = s.new_id();
-        s.cursors.insert(id, entry);
-        id
-    });
-    out.set("handle", handle)?;
-    Ok(out.into_value())
-}
-
-/// cursorMore(handle) -> reply | null
-///
-/// Fetches the next server batch. Returns null once the cursor is exhausted;
-/// a tailable cursor instead yields replies with an empty batch.
-fn cursor_more<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let handle = arg_u32(&ctx, &args, 0, "cursor")?;
-    let Some(entry) = STATE.with(|s| s.borrow_mut().cursors.remove(&handle)) else {
-        return Ok(Value::new_null(ctx));
-    };
-    let (entry, result) = match entry {
-        CursorEntry::Implicit(mut cursor) => {
-            let result = drive(&ctx, &conv, async { cursor.next().await.transpose() });
-            (CursorEntry::Implicit(cursor), result)
-        }
-        CursorEntry::WithSession { mut cursor, session: sid } => {
-            let mut session = take_session(&ctx, sid)?;
-            let result = drive(&ctx, &conv, async { cursor.stream(&mut session).next().await.transpose() });
-            put_session(sid, session);
-            (CursorEntry::WithSession { cursor, session: sid }, result)
-        }
-    };
-    match result {
-        Ok(Some(batch)) => {
-            STATE.with(|s| s.borrow_mut().cursors.insert(handle, entry));
-            batch_to_js(&ctx, &conv, &batch)
-        }
-        Ok(None) => {
-            let _guard = runtime().enter();
-            drop(entry);
-            Ok(Value::new_null(ctx))
-        }
-        Err(e) => {
-            let _guard = runtime().enter();
-            drop(entry);
-            Err(e)
-        }
-    }
-}
-
-/// cursorClose(handle) -- dropping the driver cursor kills it server-side.
-fn cursor_close<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let handle = arg_u32(&ctx, &args, 0, "cursor")?;
-    let entry = STATE.with(|s| s.borrow_mut().cursors.remove(&handle));
-    let _guard = runtime().enter();
-    drop(entry);
-    Ok(Value::new_undefined(ctx.clone()))
-}
-
-fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &crate::cli::ConnString) -> JsResult<Value<'js>> {
-    let out = Object::new(ctx.clone())?;
-    out.set("uri", conn.to_uri())?;
-    out.set("redacted", conn.to_redacted())?;
-    out.set("__normalized", true)?;
-    Ok(out.into_value())
-}
-
-/// normalizeUri(address) -> { uri, redacted }
-///
-/// Applies the same rules as the command line to a db address or URI, for
-/// `new Mongo(...)` and `connect(...)`.
-fn normalize_uri<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let address = arg_string(&ctx, &args, 0, "connection string")?;
-    let cli =
-        crate::cli::Cli { connection: if address.is_empty() { None } else { Some(address) }, ..Default::default() };
-    match crate::cli::build_conn_string(&cli) {
-        Ok(conn) => conn_string_result(&ctx, &conn),
-        Err(message) => {
-            let make: Function = ctx.globals().get::<_, Object>("__msh")?.get("invalidInput")?;
-            let message = message.trim_start_matches("MongoshInvalidInputError: [COMMON-10001] ").to_string();
-            let error: Value = make.call((message,))?;
-            Err(ctx.throw(error))
-        }
-    }
-}
-
-/// withCredentials(uri, username, password, authSource, authMechanism)
-///
-/// A string sets the value, null clears it, undefined leaves it alone.
-fn with_credentials<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let uri = arg_string(&ctx, &args, 0, "connection string")?;
-    let mut conn = crate::cli::ConnString::parse(&uri).map_err(|m| Exception::throw_message(&ctx, &m))?;
-    let text = |i: usize| -> JsResult<Option<Option<String>>> {
-        let value = arg(&ctx, &args, i);
-        if value.is_undefined() {
-            Ok(None)
-        } else if value.is_null() {
-            Ok(Some(None))
-        } else {
-            Ok(Some(Some(value.get::<rquickjs::Coerced<String>>()?.0)))
-        }
-    };
-    if let Some(username) = text(1)? {
-        if username.is_none() {
-            conn.password = None;
-        }
-        conn.username = username;
-    }
-    if let Some(password) = text(2)? {
-        conn.password = password;
-    }
-    for (index, key) in [(3, "authSource"), (4, "authMechanism")] {
-        match text(index)? {
-            Some(Some(value)) => conn.set(key, &crate::cli::encode_param(&value)),
-            Some(None) if index == 3 && conn.username.is_none() => {
-                conn.params.retain(|(k, _)| !k.eq_ignore_ascii_case(key))
-            }
-            _ => {}
-        }
-    }
-    conn_string_result(&ctx, &conn)
-}
-
-// --------------------------------------------------------------------
-// Sessions and transactions
-// --------------------------------------------------------------------
-
-fn parse_transaction_options<'js>(
-    ctx: &Ctx<'js>,
-    conv: &Conv<'js>,
-    value: &Value<'js>,
-) -> JsResult<Option<TransactionOptions>> {
-    let Some(obj) = opt_object(value) else { return Ok(None) };
-    let mut options = TransactionOptions::default();
-    let read_concern: Value = obj.get("readConcern")?;
-    if read_concern.is_object() {
-        let doc = conv.to_document(&read_concern)?;
-        options.read_concern = Some(
-            bson::from_document::<ReadConcern>(doc)
-                .map_err(|e| Exception::throw_type(ctx, &format!("Invalid readConcern: {e}")))?,
-        );
-    }
-    let write_concern: Value = obj.get("writeConcern")?;
-    if write_concern.is_object() {
-        let doc = conv.to_document(&write_concern)?;
-        options.write_concern = Some(
-            bson::from_document::<WriteConcern>(doc)
-                .map_err(|e| Exception::throw_type(ctx, &format!("Invalid writeConcern: {e}")))?,
-        );
-    }
-    let read_pref: Value = obj.get("readPreference")?;
-    options.selection_criteria = parse_read_preference(ctx, conv, &read_pref)?;
-    options.max_commit_time = opt_number(&obj, "maxCommitTimeMS")?.map(|n| Duration::from_millis(n as u64));
-    Ok(Some(options))
-}
-
-/// sessionStart(clientId, { causalConsistency, snapshot, defaultTransactionOptions }) -> { handle, id }
-fn session_start<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let client = client_for(&ctx, arg_u32(&ctx, &args, 0, "client")?)?;
-    let mut options = SessionOptions::default();
-    if let Some(obj) = opt_object(&arg(&ctx, &args, 1)) {
-        let causal: Value = obj.get("causalConsistency")?;
-        options.causal_consistency = causal.as_bool();
-        let snapshot: Value = obj.get("snapshot")?;
-        options.snapshot = snapshot.as_bool();
-        let txn: Value = obj.get("defaultTransactionOptions")?;
-        options.default_transaction_options = parse_transaction_options(&ctx, &conv, &txn)?;
-    }
-    let session = drive(&ctx, &conv, async { client.start_session().with_options(options).await })?;
-    let out = Object::new(ctx.clone())?;
-    out.set("id", conv.document_to_js(session.id())?)?;
-    let handle = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let id = s.new_id();
-        s.sessions.insert(id, session);
-        id
-    });
-    out.set("handle", handle)?;
-    Ok(out.into_value())
-}
-
-/// sessionEnd(handle)
-fn session_end<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let handle = arg_u32(&ctx, &args, 0, "session")?;
-    let session = STATE.with(|s| s.borrow_mut().sessions.remove(&handle));
-    let _guard = runtime().enter();
-    drop(session);
-    Ok(Value::new_undefined(ctx.clone()))
-}
-
-/// sessionTransaction(handle, "start" | "commit" | "abort", options)
-fn session_transaction<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let handle = arg_u32(&ctx, &args, 0, "session")?;
-    let op = arg_string(&ctx, &args, 1, "operation")?;
-    let options = parse_transaction_options(&ctx, &conv, &arg(&ctx, &args, 2))?;
-    let mut session = take_session(&ctx, handle)?;
-    let result = drive(&ctx, &conv, async {
-        match op.as_str() {
-            "start" => match options {
-                Some(options) => session.start_transaction().with_options(options).await,
-                None => session.start_transaction().await,
-            },
-            "commit" => session.commit_transaction().await,
-            _ => session.abort_transaction().await,
-        }
-    });
-    put_session(handle, session);
-    result?;
-    Ok(Value::new_undefined(ctx))
-}
-
-/// sessionState(handle) -> { clusterTime, operationTime }
-fn session_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let handle = arg_u32(&ctx, &args, 0, "session")?;
-    let out = Object::new(ctx.clone())?;
-    let (cluster_time, operation_time) = STATE.with(|s| {
-        let s = s.borrow();
-        match s.sessions.get(&handle) {
-            Some(session) => {
-                (session.cluster_time().and_then(|ct| bson::to_document(ct).ok()), session.operation_time())
-            }
-            None => (None, None),
-        }
-    });
-    if let Some(ct) = cluster_time {
-        out.set("clusterTime", conv.document_to_js(&ct)?)?;
-    }
-    if let Some(ts) = operation_time {
-        out.set("operationTime", conv.to_js(&Bson::Timestamp(ts))?)?;
-    }
-    Ok(out.into_value())
-}
-
-/// sessionAdvance(handle, clusterTime | null, operationTime | null)
-fn session_advance<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let handle = arg_u32(&ctx, &args, 0, "session")?;
-    let cluster_time = arg(&ctx, &args, 1);
-    let operation_time = arg(&ctx, &args, 2);
-    let cluster_time =
-        if cluster_time.is_object() { bson::from_document(conv.to_document(&cluster_time)?).ok() } else { None };
-    let operation_time = match conv.to_bson_value(&operation_time)? {
-        Bson::Timestamp(ts) => Some(ts),
-        _ => None,
-    };
-    STATE.with(|s| {
-        if let Some(session) = s.borrow_mut().sessions.get_mut(&handle) {
-            if let Some(ct) = &cluster_time {
-                session.advance_cluster_time(ct);
-            }
-            if let Some(ts) = operation_time {
-                session.advance_operation_time(ts);
+fn insert_overflow_offset(command: &bson::RawDocument, capacity: usize) -> usize {
+    // The string write fills the buffer. A following element writes the type
+    // byte and tries to start its key after the string terminator.
+    if let Ok(documents) = command.get_array("documents") {
+        for document in documents.into_iter().filter_map(|value| value.ok()?.as_document()) {
+            let mut fields = document.iter().peekable();
+            while let Some(field) = fields.next() {
+                if let Ok((_, bson::RawBsonRef::String(text))) = field {
+                    let start = text.as_ptr().addr() - command.as_bytes().as_ptr().addr();
+                    if start < capacity && text.len() >= capacity - start && fields.peek().is_some() {
+                        return capacity + 2;
+                    }
+                }
             }
         }
-    });
-    Ok(Value::new_undefined(ctx))
-}
-
-// --------------------------------------------------------------------
-// BSON helpers
-// --------------------------------------------------------------------
-
-fn new_object_id<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
-    Ok(bson::oid::ObjectId::new().to_hex())
-}
-
-fn new_uuid<'js>(ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    Ok(TypedArray::<u8>::new(ctx, bson::Uuid::new().bytes().to_vec())?.into_value())
-}
-
-/// decimalFromString(str) -> Uint8Array(16), or null when it does not parse.
-fn decimal_from_string<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let text = arg_string(&ctx, &args, 0, "decimal")?;
-    match text.parse::<bson::Decimal128>() {
-        Ok(d) => Ok(TypedArray::<u8>::new(ctx, d.bytes().to_vec())?.into_value()),
-        Err(_) => Ok(Value::new_null(ctx)),
     }
+    capacity + std::mem::size_of::<i32>()
 }
 
-fn decimal_to_string<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
-    let bytes = arg(&ctx, &args, 0).as_object().and_then(uint8_bytes).and_then(|b| <[u8; 16]>::try_from(b).ok());
-    match bytes {
-        Some(raw) => Ok(bson::Decimal128::from_bytes(raw).to_string()),
-        None => Err(Exception::throw_type(&ctx, "expected the 16 bytes of a Decimal128")),
-    }
-}
-
-/// bsonSize(document) -> size in bytes of its BSON encoding
-fn bson_size<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<f64> {
-    let conv = Conv::new(&ctx)?;
-    let doc = conv.to_document(&arg(&ctx, &args, 0))?;
-    match bson::to_vec(&doc) {
-        Ok(bytes) => Ok(bytes.len() as f64),
-        Err(err) => Err(Exception::throw_message(&ctx, &err.to_string())),
-    }
-}
-
-/// bsonRoundTrip(value) -> the value as it would come back from the server
-fn bson_round_trip<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let conv = Conv::new(&ctx)?;
-    let value = conv.to_bson_value(&arg(&ctx, &args, 0))?;
-    conv.to_js(&value)
-}
-
-// --------------------------------------------------------------------
-// Process and I/O helpers
-// --------------------------------------------------------------------
-
-/// write(text, toStderr)
-fn write<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let text = arg_string(&ctx, &args, 0, "text")?;
-    let to_stderr = arg(&ctx, &args, 1).as_bool().unwrap_or(false);
-    // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
-    if to_stderr {
-        let mut err = std::io::stderr().lock();
-        let _ = err.write_all(text.as_bytes());
-        let _ = err.flush();
-    } else {
-        let mut out = std::io::stdout().lock();
-        if out.write_all(text.as_bytes()).is_err() || out.flush().is_err() {
-            std::process::exit(0);
-        }
-    }
-    Ok(Value::new_undefined(ctx))
-}
-
-/// sleep(ms) -- interruptible
-fn sleep<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let ms = arg(&ctx, &args, 0).as_number().unwrap_or(0.0).max(0.0);
-    match block_on(async { tokio::time::sleep(Duration::from_secs_f64(ms / 1000.0)).await }) {
-        Ok(()) => Ok(Value::new_undefined(ctx)),
-        Err(WasInterrupted) => Err(throw_interrupted(&ctx)),
-    }
-}
-
-fn read_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
-    let path = arg_string(&ctx, &args, 0, "path")?;
-    // Worded like Node's fs errors, which is what mongosh reports.
-    std::fs::read_to_string(&path).map_err(|err| {
-        let reason = match err.kind() {
-            std::io::ErrorKind::NotFound => "ENOENT: no such file or directory, open".to_string(),
-            std::io::ErrorKind::PermissionDenied => "EACCES: permission denied, open".to_string(),
-            std::io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_string(),
-            std::io::ErrorKind::InvalidData => "EILSEQ: file is not valid UTF-8, read".to_string(),
-            _ => format!("EIO: {err}, open"),
-        };
-        Exception::throw_message(&ctx, &format!("{reason} '{path}'"))
-    })
-}
-
-/// writeFile(path, text) -> true when the file was written
-fn write_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<bool> {
-    let path = arg_string(&ctx, &args, 0, "path")?;
-    let text = arg_string(&ctx, &args, 1, "text")?;
-    Ok(std::fs::write(&path, text).is_ok())
-}
-
-/// stateFile(name) -> path of a file in the shell's per-user directory
-/// (~/.mongodb/mongo-sh), or null when there is no home directory.
-fn state_file<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let name = arg_string(&ctx, &args, 0, "name")?;
-    match crate::state_dir() {
-        Some(dir) => Ok(rquickjs::String::from_str(ctx, &dir.join(name).to_string_lossy())?.into_value()),
-        None => Ok(Value::new_null(ctx)),
-    }
-}
-
-fn cwd<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
-    Ok(std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
-}
-
-fn chdir<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let path = arg_string(&ctx, &args, 0, "path")?;
-    std::env::set_current_dir(&path)
-        .map_err(|err| Exception::throw_message(&ctx, &format!("cannot change directory to '{path}': {err}")))?;
-    Ok(Value::new_undefined(ctx))
-}
-
-fn env_var<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let name = arg_string(&ctx, &args, 0, "name")?;
-    match std::env::var(&name) {
-        Ok(value) => Ok(rquickjs::String::from_str(ctx, &value)?.into_value()),
-        Err(_) => Ok(Value::new_undefined(ctx)),
-    }
-}
-
-fn password_prompt<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<String> {
-    let prompt = args.0.first().and_then(|v| v.as_string()).and_then(|s| s.to_string().ok());
-    rpassword::prompt_password(prompt.unwrap_or_else(|| "Enter password: ".into()))
-        .map_err(|err| Exception::throw_message(&ctx, &format!("could not read password: {err}")))
-}
-
-fn exit<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let code = arg(&ctx, &args, 0).as_number().unwrap_or(0.0) as i32;
-    let _ = std::io::stdout().flush();
-    shutdown();
-    std::process::exit(code);
-}
-
-/// promiseState(promise) -> ["pending"] | ["fulfilled", value] | ["rejected", reason]
-fn promise_state<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let out = Array::new(ctx.clone())?;
-    let value = arg(&ctx, &args, 0);
-    let Some(promise) = value.as_promise() else {
-        out.set(0, "pending")?;
-        return Ok(out.into_value());
-    };
-    match promise.state() {
-        rquickjs::promise::PromiseState::Pending => out.set(0, "pending")?,
-        rquickjs::promise::PromiseState::Resolved => {
-            out.set(0, "fulfilled")?;
-            out.set(1, promise.result::<Value>().transpose()?)?;
-        }
-        rquickjs::promise::PromiseState::Rejected => {
-            out.set(0, "rejected")?;
-            // `result` re-throws the rejection; take it back off the context.
-            let _ = promise.result::<Value>();
-            out.set(1, ctx.catch())?;
-        }
-    }
-    Ok(out.into_value())
-}
-
-/// evalScript(source, filename) -- used by load().
-fn eval_script<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>) -> JsResult<Value<'js>> {
-    let source = arg_string(&ctx, &args, 0, "source")?;
-    let filename = arg_string(&ctx, &args, 1, "filename")?;
-    match crate::engine::eval_user(&ctx, &source, &filename) {
-        Ok(value) => Ok(value),
-        Err(thrown) => Err(ctx.throw(thrown)),
-    }
-}
-
-fn hostname<'js>(_ctx: Ctx<'js>, _args: Rest<Value<'js>>) -> JsResult<String> {
-    Ok(crate::os_hostname())
-}
-
-pub fn register<'js>(ctx: &Ctx<'js>) -> JsResult<()> {
-    let native = Object::new(ctx.clone())?;
-    macro_rules! def {
-        ($($name:literal => $f:expr),* $(,)?) => {
-            $( native.set($name, Function::new(ctx.clone(), $f)?.with_name($name)?)?; )*
-        };
-    }
-    def! {
-        "connect" => connect,
-        "normalizeUri" => normalize_uri,
-        "withCredentials" => with_credentials,
-        "clientClose" => client_close,
-        "runCommand" => run_command,
-        "cursorOpen" => cursor_open,
-        "cursorMore" => cursor_more,
-        "cursorClose" => cursor_close,
-        "sessionStart" => session_start,
-        "sessionEnd" => session_end,
-        "sessionTransaction" => session_transaction,
-        "sessionState" => session_state,
-        "sessionAdvance" => session_advance,
-        "newObjectId" => new_object_id,
-        "newUuid" => new_uuid,
-        "decimalFromString" => decimal_from_string,
-        "decimalToString" => decimal_to_string,
-        "bsonSize" => bson_size,
-        "bsonRoundTrip" => bson_round_trip,
-        "write" => write,
-        "sleep" => sleep,
-        "readFile" => read_file,
-        "writeFile" => write_file,
-        "stateFile" => state_file,
-        "cwd" => cwd,
-        "chdir" => chdir,
-        "env" => env_var,
-        "passwordPrompt" => password_prompt,
-        "exit" => exit,
-        "promiseState" => promise_state,
-        "evalScript" => eval_script,
-        "hostname" => hostname,
-    }
-    native.set("version", env!("CARGO_PKG_VERSION"))?;
-    native.set("platform", std::env::consts::OS)?;
-    native.set("arch", std::env::consts::ARCH)?;
-    ctx.globals().set("__native", native)?;
-    Ok(())
+/// Size in bytes of a document's BSON encoding.
+pub(crate) fn bson_size<'js>(_ctx: &Ctx<'js>, document: &Value<'js>) -> JsResult<f64> {
+    crate::convert::encoded_size(document, true).map(|size| size as f64)
 }

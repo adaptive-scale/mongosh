@@ -1,0 +1,3 @@
+print("before incomplete function header")
+function pending
+()

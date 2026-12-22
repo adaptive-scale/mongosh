@@ -1,0 +1,2 @@
+MongoClientBulkWriteError Mongo client bulk write encountered an error during execution 0
+[exit 0]

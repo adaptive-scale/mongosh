@@ -1,0 +1,13 @@
+DeprecationWarning: Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.
+MongoServerError BSON field 'count.query' is the wrong type 'int', expected type 'object'
+MongoServerError BSON field 'count.query' is the wrong type 'int', expected type 'object'
+DeprecationWarning: Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.
+MongoServerError BSON field 'delete.deletes.q' is the wrong type 'int', expected type 'object'
+MongoServerError BSON field 'listCollections.filter' is the wrong type 'int', expected type 'object'
+MongoInvalidArgumentError Bulk find operation must specify a selector
+MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'
+MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'
+MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'
+MongoServerError BSON field 'listCollections.filter' is the wrong type 'string', expected type 'object'
+MongoInvalidArgumentError Bulk find operation must specify a selector
+[exit 0]

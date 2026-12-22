@@ -1,0 +1,3 @@
+[stderr]
+TypeError: t is not iterable
+[exit 1]

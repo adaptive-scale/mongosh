@@ -1,0 +1,97 @@
+projection [
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor'
+]
+skip [
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor'
+]
+sort [
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor',
+  'AggregationCursor'
+]
+toArray [
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}',
+  'Array{"0":{"_id":1,"a":1},"1":{"_id":2,"a":2}}'
+]
+tryNext [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+explain [
+  'plan',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  "MongoServerError Enumeration value 'x' for field 'explain.verbosity' is not a valid value.",
+  "MongoServerError Enumeration value '' for field 'explain.verbosity' is not a valid value.",
+  'plan',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  "MongoServerError Enumeration value 'a' for field 'explain.verbosity' is not a valid value.",
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string'
+]
+[exit 0]

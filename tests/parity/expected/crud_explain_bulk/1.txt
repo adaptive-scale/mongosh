@@ -1,0 +1,10 @@
+count/distinct 0 true true
+writes true true true   false
+count/distinct 0 true false
+writes false false false false  true
+count/distinct 0 true false
+writes true true true   false
+delete command false explain-only parity_crud_explain_bulk_1
+modify command false false true { hits: 1 }
+{ _id: 1, hits: 0 }
+[exit 0]

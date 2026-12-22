@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Cannot create Buffer from the passed potentialBuffer.
+[exit 1]

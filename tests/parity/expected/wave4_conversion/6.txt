@@ -1,0 +1,2 @@
+{"_id":1,"subarray":{"$binary":{"base64":"AgME","subType":"00"}},"view":{}}
+[exit 0]

@@ -1,0 +1,21 @@
+diff --git a/src/client/session.rs b/src/client/session.rs
+index b0155963808c85d2e33553799e0699d3962eb46b..0e7843a5b0206340fccf58707e44ce53bdd4222a 100644
+--- a/src/client/session.rs
++++ b/src/client/session.rs
+@@ -279,6 +279,16 @@ impl ClientSession {
+         )
+     }
+ 
++    /// State to retain for local transaction commands after the shell ends a session.
++    #[doc(hidden)]
++    pub fn mongosh_finished_transaction(&self) -> Option<&'static str> {
++        match self.transaction.state {
++            TransactionState::Committed { .. } => Some("committed"),
++            TransactionState::Aborted => Some("aborted"),
++            _ => None,
++        }
++    }
++
+     /// The highest seen cluster time this session has seen so far.
+     /// This will be `None` if this session has not been used in an operation yet.
+     pub fn cluster_time(&self) -> Option<&ClusterTime> {

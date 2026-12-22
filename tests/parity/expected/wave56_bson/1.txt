@@ -1,0 +1,19 @@
+fromBytes number 0
+fromBytes number 0
+fromBytes string 72623859790382856
+fromBytes boolean 0
+fromBytes object 72620543991349248
+fromBytes object 72623859790382856
+fromBytesLE number 0
+fromBytesLE number 0
+fromBytesLE string 578437695752307201
+fromBytesLE boolean 0
+fromBytesLE object 513
+fromBytesLE object 578437695752307201
+fromBytesBE number 0
+fromBytesBE number 0
+fromBytesBE string 72623859790382856
+fromBytesBE boolean 0
+fromBytesBE object 72620543991349248
+fromBytesBE object 72623859790382856
+[exit 0]

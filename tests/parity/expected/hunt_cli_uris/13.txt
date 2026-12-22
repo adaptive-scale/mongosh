@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: directConnection option requires exactly one host
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+MongoshUnimplementedError: [COMMON-90002] digestPassword is not supported for authentication.
+[exit 1]

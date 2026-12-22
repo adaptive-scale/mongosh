@@ -1,0 +1,3 @@
+[stderr]
+Error: [ASYNC-10012] Result of expression "compareFn(...args)" cannot be used in this context
+[exit 1]

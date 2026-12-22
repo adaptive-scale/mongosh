@@ -1,0 +1,16 @@
+trailing comma SyntaxError | Expected double-quoted property name in JSON at position 7 (line 1 column 8)
+bad literal SyntaxError | Unexpected token '}', "{"a":tru}" is not valid JSON
+undefined SyntaxError | "undefined" is not valid JSON
+prose SyntaxError | Unexpected token 'a', "a very lon"... is not valid JSON
+bigint TypeError | Do not know how to serialize a BigInt
+class SyntaxError | Invalid regular expression: /[/: Unterminated character class
+flags SyntaxError | Invalid flags supplied to RegExp constructor 'gg'
+matchAll TypeError | String.prototype.matchAll called with a non-global RegExp argument
+replaceAll TypeError | String.prototype.replaceAll called with a non-global RegExp argument
+startsWith TypeError | First argument to String.prototype.startsWith must not be a regular expression
+repeat RangeError | Invalid count value: -1
+normalize RangeError | The normalization form should be one of NFC, NFD, NFKC, NFKD.
+fromCodePoint RangeError | Invalid code point -1
+decode URIError | URI malformed
+encode URIError | URI malformed
+[exit 0]

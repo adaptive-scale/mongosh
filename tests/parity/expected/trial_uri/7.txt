@@ -1,0 +1,5 @@
+majority ping 1
+write concern {"w":"majority"}
+JSON MongoParseError Invalid WriteConcern cannot parse: "{\"w\":\"majority\"}"
+empty MongoAPIError URI option "writeConcern" cannot be specified with no value
+[exit 0]

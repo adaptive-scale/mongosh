@@ -1,0 +1,3 @@
+[stderr]
+MongoServerSelectionError: Server selection timed out after 500 ms
+[exit 1]

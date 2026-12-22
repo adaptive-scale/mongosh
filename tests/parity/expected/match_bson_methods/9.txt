@@ -1,0 +1,646 @@
+add [
+  'TypeError',
+  'TypeError',
+  'Long21474836486',
+  'Long21474836485',
+  'Long21474836487',
+  'Long21474836487',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836489',
+  'Long21474836487',
+  'Long21474836486'
+]
+and [
+  'TypeError', 'TypeError',
+  'Long0',     'Long21474836486',
+  'Long0',     'Long0',
+  'Long0',     'Long0',
+  'Long0',     'Long0',
+  'Long2',     'Long0',
+  'Long0'
+]
+comp [
+  'TypeError', 'TypeError',
+  '1',         '1',
+  '1',         '1',
+  '1',         '1',
+  '1',         '1',
+  '1',         '1',
+  '1'
+]
+compare [
+  'TypeError', 'TypeError',
+  '1',         '1',
+  '1',         '1',
+  '1',         '1',
+  '1',         '1',
+  '1',         '1',
+  '1'
+]
+div [
+  'TypeError',
+  'TypeError',
+  'BSONError division by zero',
+  'Long0',
+  'Long21474836486',
+  'Long21474836486',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'Long7158278828',
+  'Long21474836486',
+  'BSONError division by zero'
+]
+divide [
+  'TypeError',
+  'TypeError',
+  'BSONError division by zero',
+  'Long0',
+  'Long21474836486',
+  'Long21474836486',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'Long7158278828',
+  'Long21474836486',
+  'BSONError division by zero'
+]
+eq [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+equals [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+eqz [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+ge [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+getHighBits [
+  '5', '5', '5', '5',
+  '5', '5', '5', '5',
+  '5', '5', '5', '5',
+  '5'
+]
+getHighBitsUnsigned [
+  '5', '5', '5', '5',
+  '5', '5', '5', '5',
+  '5', '5', '5', '5',
+  '5'
+]
+getLowBits [
+  '6', '6', '6', '6',
+  '6', '6', '6', '6',
+  '6', '6', '6', '6',
+  '6'
+]
+getLowBitsUnsigned [
+  '6', '6', '6', '6',
+  '6', '6', '6', '6',
+  '6', '6', '6', '6',
+  '6'
+]
+getNumBitsAbs [
+  '35', '35', '35',
+  '35', '35', '35',
+  '35', '35', '35',
+  '35', '35', '35',
+  '35'
+]
+greaterThan [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+greaterThanOrEqual [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+gt [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+gte [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+isEven [
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true'
+]
+isNegative [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+isOdd [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+isPositive [
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true', 'true', 'true',
+  'true'
+]
+isZero [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+le [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+lessThan [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+lessThanOrEqual [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+lt [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+lte [
+  'TypeError', 'TypeError',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false',     'false',
+  'false'
+]
+mod [
+  'TypeError',
+  'TypeError',
+  'BSONError division by zero',
+  'Long21474836486',
+  'Long0',
+  'Long0',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'Long2',
+  'Long0',
+  'BSONError division by zero'
+]
+modulo [
+  'TypeError',
+  'TypeError',
+  'BSONError division by zero',
+  'Long21474836486',
+  'Long0',
+  'Long0',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'Long2',
+  'Long0',
+  'BSONError division by zero'
+]
+mul [
+  'TypeError',
+  'TypeError',
+  'Long0',
+  'Long18446744052234715000',
+  'Long21474836486',
+  'Long21474836486',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long64424509458',
+  'Long21474836486',
+  'Long0'
+]
+multiply [
+  'TypeError',
+  'TypeError',
+  'Long0',
+  'Long18446744052234715000',
+  'Long21474836486',
+  'Long21474836486',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long0',
+  'Long64424509458',
+  'Long21474836486',
+  'Long0'
+]
+ne [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+neg [
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000'
+]
+negate [
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000'
+]
+neq [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+not [
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000',
+  'Long18446744052234715000'
+]
+notEquals [
+  'TypeError', 'TypeError',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true',      'true',
+  'true'
+]
+or [
+  'TypeError',
+  'TypeError',
+  'Long21474836486',
+  'Long18446744073709552000',
+  'Long21474836487',
+  'Long21474836487',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836487',
+  'Long21474836487',
+  'Long21474836486'
+]
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+rem [
+  'TypeError',
+  'TypeError',
+  'BSONError division by zero',
+  'Long21474836486',
+  'Long0',
+  'Long0',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  'Long2',
+  'Long0',
+  'BSONError division by zero'
+]
+sub [
+  'TypeError',
+  'TypeError',
+  'Long21474836486',
+  'Long21474836487',
+  'Long21474836485',
+  'Long21474836485',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836483',
+  'Long21474836485',
+  'Long21474836486'
+]
+subtract [
+  'TypeError',
+  'TypeError',
+  'Long21474836486',
+  'Long21474836487',
+  'Long21474836485',
+  'Long21474836485',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836483',
+  'Long21474836485',
+  'Long21474836486'
+]
+toBigInt [
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486'
+]
+toBytes [
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]'
+]
+toBytesBE [
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]',
+  'Array[0,0,0,5,0,0,0,6]'
+]
+toBytesLE [
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]',
+  'Array[6,0,0,0,5,0,0,0]'
+]
+toExtendedJSON [
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}',
+  'Object{"$timestamp":{"t":5,"i":6}}'
+]
+toInt [
+  '6', '6', '6', '6',
+  '6', '6', '6', '6',
+  '6', '6', '6', '6',
+  '6'
+]
+toJSON [
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}',
+  'Object{"$timestamp":"21474836486"}'
+]
+toLocaleString [
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486'
+]
+toNumber [
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486', '21474836486',
+  '21474836486'
+]
+toSigned [
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486'
+]
+toString [
+  '21474836486',
+  '21474836486',
+  '21474836486',
+  'BSONError radix',
+  'BSONError radix',
+  'BSONError radix',
+  'BSONError division by zero',
+  'BSONError radix',
+  'BSONError division by zero',
+  'BSONError division by zero',
+  '2001102121200201120022',
+  'BSONError radix',
+  'BSONError division by zero'
+]
+toUnsigned [
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}'
+]
+valueOf [
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}',
+  'Timestamp{"$timestamp":{"t":5,"i":6}}'
+]
+xor [
+  'TypeError',
+  'TypeError',
+  'Long21474836486',
+  'Long18446744052234715000',
+  'Long21474836487',
+  'Long21474836487',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836486',
+  'Long21474836485',
+  'Long21474836487',
+  'Long21474836486'
+]
+[exit 0]

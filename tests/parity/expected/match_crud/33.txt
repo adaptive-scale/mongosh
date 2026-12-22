@@ -1,0 +1,11 @@
+MongoBulkWriteError 100 Not enough data-bearing nodes
+BulkWriteResult {
+  insertedCount: 1,
+  matchedCount: 0,
+  modifiedCount: 0,
+  deletedCount: 0,
+  upsertedCount: 0,
+  upsertedIds: {},
+  insertedIds: { '0': 1 }
+}
+[exit 0]

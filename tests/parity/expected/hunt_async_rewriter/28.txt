@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Illegal continue statement: 'label' does not denote an iteration statement
+[exit 1]

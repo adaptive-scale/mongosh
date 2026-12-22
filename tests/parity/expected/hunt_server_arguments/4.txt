@@ -1,0 +1,4 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type number, got string instead (Database.setProfilingLevel)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type number, got string instead (Database.setLogLevel)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type number or object, got string instead (Database.stats)
+[exit 0]

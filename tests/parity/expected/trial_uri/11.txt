@@ -1,0 +1,9 @@
+zlib true 4096
+zlib,snappy true 4096
+none true 4096
+none,zlib true 4096
+ZLIB constructor MongoInvalidArgumentError null
+bogus constructor MongoInvalidArgumentError null
+(empty) constructor MongoAPIError null
+stored ids [ 1, 4, 6, 7 ]
+[exit 0]

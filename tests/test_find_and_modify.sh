@@ -105,6 +105,18 @@ assert_contains "$output" "status: 'done'" "findAndModify with new: true returns
 assert_contains "$output" "name: 'Bob'" "findAndModify returns the matched document"
 assert_contains "$output" "done" "findAndModify updated document has new status"
 
+print_group "Malformed write concern"
+output=$(run_eval "
+    let errorName;
+    try {
+        ${COLL}.findOneAndUpdate({name: 'Bob'}, {\$set: {unexpected: true}}, {writeConcern: 'majority'});
+    } catch (error) {
+        errorName = error.name;
+    }
+    [errorName, ${COLL}.countDocuments({unexpected: true})].join(',');
+")
+assert_equals "$output" "MongoServerError,0" "findOneAndUpdate rejects an invalid write concern before writing"
+
 teardown_test_db
 
 print_summary

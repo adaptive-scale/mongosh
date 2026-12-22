@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: BSON field 'cursor.batchSize' is the wrong type 'string', expected types '[int, decimal, long, double']
+[exit 1]

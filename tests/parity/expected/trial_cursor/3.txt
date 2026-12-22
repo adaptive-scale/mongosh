@@ -1,0 +1,6 @@
+collection null TypeError undefined Cannot convert undefined or null to object
+database null TypeError undefined Cannot convert undefined or null to object
+null stage TypeError undefined Cannot convert undefined or null to object
+number stage constructed
+number stage MongoServerError 14 Each element of the 'pipeline' array must be an object
+[exit 0]

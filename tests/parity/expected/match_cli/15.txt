@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: only the 'count' option to $collStats is supported in API Version 1
+[exit 1]

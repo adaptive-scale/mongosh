@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Flag noTimeout is not one of tailable,oplogReplay,noCursorTimeout,awaitData,exhaust,partial
+[exit 1]

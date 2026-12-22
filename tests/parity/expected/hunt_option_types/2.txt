@@ -1,0 +1,3 @@
+MongoRuntimeError Unrecognized options
+MongoRuntimeError Unrecognized options
+[exit 0]

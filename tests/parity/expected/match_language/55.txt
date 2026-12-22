@@ -1,0 +1,2 @@
+Symbol(Symbol.dispose)
+[exit 0]

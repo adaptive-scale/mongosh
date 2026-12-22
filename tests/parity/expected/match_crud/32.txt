@@ -1,0 +1,24 @@
+MongoWriteConcernError 100 Not enough data-bearing nodes
+{
+  n: 1,
+  electionId: ObjectId('<oid>'),
+  opTime: { ts: Timestamp(<ts>), t: 1 },
+  writeConcernError: {
+    code: 100,
+    codeName: 'UnsatisfiableWriteConcern',
+    errmsg: 'Not enough data-bearing nodes',
+    errInfo: {
+      writeConcern: { w: 50, wtimeout: 50, provenance: 'clientSupplied' }
+    }
+  },
+  ok: 1,
+  '$clusterTime': {
+    clusterTime: Timestamp(<ts>),
+    signature: {
+      hash: Binary.createFromBase64('<hash>', 0),
+      keyId: Long('<keyId>')
+    }
+  },
+  operationTime: Timestamp(<ts>)
+}
+[exit 0]

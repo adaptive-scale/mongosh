@@ -1,0 +1,3 @@
+[stderr]
+TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+[exit 1]

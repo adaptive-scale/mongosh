@@ -1,0 +1,3 @@
+[stderr]
+Error: { name: 'X', message: 'fake' }
+[exit 1]

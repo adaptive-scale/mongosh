@@ -1,7 +1,8 @@
 [package]
 name = "mongo-sh"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
+rust-version = "1.94.1"
 description = "A MongoDB shell (mongosh) implementation written in Rust"
 license = "MIT"
 repository = "https://github.com/adaptive-scale/mongo-sh"
@@ -14,12 +15,69 @@ name = "mongo-sh"
 path = "src/main.rs"
 
 [dependencies]
-mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression"] }
-rquickjs = { version = "0.14", features = ["properties"] }
-rustyline = "18"
+base64 = "0.22"
+hex = "0.4"
+fixed_decimal = "0.7"
+icu_casemap = "2.4"
+icu_collator = "2.4"
+icu_decimal = { version = "2.4", features = ["unstable"] }
+icu_datetime = { version = "2.4", features = ["unstable", "unstable_jiff_0_2"] }
+icu_experimental = "0.7"
+icu_list = "2.4"
+icu_locale = "2.4"
+icu_locale_core = "2.4"
+icu_plurals = "2.4"
+icu_provider = { version = "2.4", features = ["logging"] }
+icu_segmenter = "2.4"
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+writeable = "0.6"
+unicode-width = "0.2"
+regex = "1"
+oxc_allocator = "0.90"
+oxc_ast = "0.90"
+oxc_parser = { version = "0.90", default-features = false }
+oxc_semantic = "0.90"
+oxc_span = "0.90"
+mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "zstd-compression", "cert-key-password"] }
+rquickjs = { version = "0.15", features = ["properties"] }
+# Preserve unread terminal input between readline calls on Unix.
+rustyline = { version = "18", features = ["buffer-redux"] }
 tokio = { version = "1", features = ["rt-multi-thread", "signal", "time", "macros", "sync"] }
 futures-util = { version = "0.3", default-features = false }
 rpassword = "7"
+# TLS: mongo-sh builds the rustls configuration itself (see src/tls) and hands
+# it to the driver. The versions follow the ones the driver uses.
+rustls = { version = "0.23.20", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
+ring = "0.17"
+pkcs8 = { version = "0.11", features = ["encryption", "pem", "3des", "des-insecure", "sha1-insecure"] }
+md-5 = "0.11"
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+des = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(windows)'.dependencies]
+rustls-cng = { version = "0.8", default-features = false }
+
+[features]
+default = ["aws-auth"]
+aws-auth = ["mongodb/aws-auth"]
+kerberos = ["mongodb/gssapi-auth"]
+# FIPS-validated cryptography (aws-lc FIPS) for --tlsFIPSMode. Building it needs
+# CMake, Go and a C compiler; builds without it reject --tlsFIPSMode.
+fips = ["rustls/fips"]
+
+# The driver and line editor carry shell compatibility patches.
+# See the MONGO_SH_PATCHES.md inventory in each vendor directory.
+[patch.crates-io]
+mongodb = { path = "vendor/mongodb" }
+rustyline = { path = "vendor/rustyline" }
 
 [profile.release]
 opt-level = 3
@@ -30,4 +88,4 @@ strip = true
 # The QuickJS bindings are pre-generated for every release target except
 # Windows on ARM64 (gnullvm), where they are generated at build time.
 [target.'cfg(all(windows, target_arch = "aarch64", target_env = "gnu"))'.dependencies]
-rquickjs = { version = "0.14", features = ["bindgen"] }
+rquickjs = { version = "0.15", features = ["bindgen"] }

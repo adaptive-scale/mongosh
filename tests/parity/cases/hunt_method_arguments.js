@@ -1,0 +1,33 @@
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.c.deleteMany({ a: 1 }, null)); t(() => db.c.deleteOne({ a: 1 }, null)); t(() => db.c.findOneAndDelete({ a: 1 }, null)); t(() => db.c.drop(null)); t(() => db.c.find().tailable(null)); print(db.getCollectionNames().length)
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const q of [0, '']) { t(() => db.c.count(q)); t(() => db.c.explain().count(q)); t(() => db.c.explain().remove(q)); t(() => db.getCollectionInfos(q)); t(() => db.c.initializeOrderedBulkOp().find(q)) }
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.c.find({}, { b: 1 }, 5)); t(() => db.c.find({}, { $set: { b: 1 } }, 5)); t(() => db.c.explain().find({}, { b: 1 }, 5)); t(() => db.aggregate([{ $documents: [] }], 5))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.c.createIndex({ a: 1 }, { $set: { b: 1 } })); t(() => db.c.createIndex({ b: 1 }, { nope: 1 }))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const k of [0, 1.5, true]) t(() => db.c.createIndex(k)); t(() => db.c.createIndexes([1]))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.c.createIndexes()); t(() => db.c.createIndexes(null)); t(() => db.c.createIndexes({ a: 1 })); t(() => db.c.createIndexes({ a: 1 }, 5)); t(() => db.c.ensureIndex()); t(() => db.c.bulkWrite()); t(() => db.c.findAndModify(null))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const v of [5, true, () => 1, [], [1]]) { t(() => db.c.runCommand(v)); t(() => db.runCommand(v)) }
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.c.find().forEach()); t(() => db.c.find().forEach(5)); t(() => db.c.aggregate([]).forEach({}))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const v of [0, true, { a: {} }, 'x']) t(() => db.c.aggregate([]).sort(v)); for (const v of [undefined, 'x', {}, 1.5]) t(() => db.c.aggregate([]).skip(v))
+###
+db = db.getSiblingDB('__DB__'); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const m of ['commandHelp', 'getUser', 'getRole', 'dropRole']) for (const v of [null, 5, {}]) t(() => db[m](v))
+###
+db = db.getSiblingDB('__DB__'); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const m of ['grantPrivilegesToRole', 'revokePrivilegesFromRole', 'grantRolesToRole', 'revokeRolesFromRole', 'updateRole', 'grantRolesToUser', 'revokeRolesFromUser']) { t(() => db[m](5)); t(() => db[m]({}, {})) }
+###
+db = db.getSiblingDB('__DB__'); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; for (const v of [5, 'x', true, () => 1]) t(() => db.createRole(v)); for (const v of [null, 0, 5, 'x']) t(() => db.dropAllRoles(v))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; const f = () => db.c.initializeOrderedBulkOp().find({}); t(() => f().hint()); for (const v of [undefined, null, 5]) for (const m of ['replaceOne', 'update', 'updateOne']) t(() => f()[m](v)); t(() => f().update({ b: 1 }))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; const x = db.c.explain(); t(() => x.remove()); t(() => x.remove(null)); t(() => x.update()); t(() => x.update(5)); t(() => x.update({}, {})); t(() => x.update({}, 5)); t(() => x.update('a', { $set: { b: 1 } })); t(() => x.count({ a: 1 }, { nope: 1 }))
+###
+db = db.getSiblingDB('__DB__'); db.c.insertMany([{ _id: 1, a: 1 }, { _id: 2, a: 2 }]); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; const x = db.c.explain(); t(() => x.mapReduce()); t(() => x.mapReduce({}, {})); t(() => x.mapReduce(function () {}, function () {}, {}))
+###
+db = db.getSiblingDB('__DB__'); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.getMongo().convertShardKeyToHashed({ a: 1 })); print(db.getMongo().convertShardKeyToHashed('x'))
+###
+db = db.getSiblingDB('__DB__'); const t = f => { try { const r = f(); print(typeof r === 'object' && r !== null ? r.constructor.name : r) } catch (e) { print(e.name, e.message) } }; t(() => db.getMongo().getCollection()); t(() => db.getMongo().getCollection(5)); t(() => db.getMongo().startSession().advanceOperationTime(5)); t(() => db.getMongo().bulkWrite({}))

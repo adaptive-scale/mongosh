@@ -11,7 +11,10 @@
 # `make release` wraps both steps. Archives are written to dist/.
 FROM ghcr.io/rust-cross/cargo-zigbuild:latest
 
-RUN rustup target add \
+# The base image can lag behind the Rust version that the dependencies need.
+ENV RUSTUP_TOOLCHAIN=1.100.1
+RUN rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+    && rustup target add \
         x86_64-unknown-linux-musl \
         aarch64-unknown-linux-musl \
         x86_64-apple-darwin \

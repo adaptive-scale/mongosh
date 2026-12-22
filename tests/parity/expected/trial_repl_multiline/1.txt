@@ -1,0 +1,5 @@
+rs0 [direct: primary] test> | | [Function: shift]
+rs0 [direct: primary] test> 42
+rs0 [direct: primary] test> | | | [Function: pair]
+rs0 [direct: primary] test> [ 2, 3 ]
+rs0 [direct: primary] test> [exit 0]

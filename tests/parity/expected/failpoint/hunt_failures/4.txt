@@ -1,0 +1,5 @@
+find MongoNetworkError connection N to HOST closed [ 'RetryableWriteError', 'ResetPool' ]
+insert MongoNetworkError connection N to HOST closed [ 'RetryableWriteError', 'ResetPool' ]
+drop MongoNetworkError connection N to HOST closed [ 'RetryableWriteError', 'ResetPool' ]
+done
+[exit 0]

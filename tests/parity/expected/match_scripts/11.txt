@@ -1,0 +1,8 @@
+[
+  'object',
+  'DBRef',
+  undefined,
+  'a',
+  [ 'collection', 'oid', 'db', 'fields' ]
+]
+[exit 0]

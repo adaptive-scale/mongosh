@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Invalid namespace specified: parity_match_collections_19
+[exit 1]

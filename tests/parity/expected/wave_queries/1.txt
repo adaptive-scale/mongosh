@@ -1,0 +1,7 @@
+[
+  {
+    available: [ { _id: 1, sku: 'a' } ],
+    unavailable: [ { _id: 2, sku: 'b' } ]
+  }
+]
+[exit 0]

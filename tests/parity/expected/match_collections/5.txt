@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.
+[exit 1]

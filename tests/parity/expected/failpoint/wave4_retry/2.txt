@@ -1,0 +1,14 @@
+1 acknowledged true
+failed attempts 1
+2 MongoServerError 10107 [ 'RetryableWriteError' ]
+failed attempts 2
+3 MongoServerError 10003 []
+failed attempts 1
+4 acknowledged true
+failed attempts 1
+5 acknowledged true
+failed attempts 1
+6 MongoServerError 13436 [ 'RetryableWriteError' ]
+failed attempts 2
+[ { _id: 1 }, { _id: 4 }, { _id: 5 } ]
+[exit 0]

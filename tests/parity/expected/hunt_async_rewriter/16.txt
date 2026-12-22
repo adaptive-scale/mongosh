@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Unexpected reserved word
+[exit 1]

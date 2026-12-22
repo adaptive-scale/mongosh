@@ -119,6 +119,59 @@ assert_contains "$output" "upsertedCount" "bulkWrite upsert returns upsertedCoun
 output=$(run_eval "${COLL}.findOne({name: 'NewDoc'}).v")
 assert_contains "$output" "999" "bulkWrite upsert created document with correct value"
 
+print_group "Write option validation"
+output=$(run_eval "
+    const c = ${COLL};
+    c.insertOne({_id: 'keep'});
+    const errors = [];
+    for (const operation of [
+        () => c.bulkWrite([{deleteMany: {filter: {_id: 'keep'}}}], {explain: true}),
+        () => c.insertOne({_id: 'reject1'}, {explain: true}),
+        () => c.insertMany([{_id: 'reject2'}], {explain: false})
+    ]) {
+        try { operation(); } catch (error) { errors.push(error.name); }
+    }
+    const counts = [c.countDocuments({_id: 'keep'}), c.countDocuments({_id: {\$in: ['reject1', 'reject2']}})];
+    [...errors, ...counts].join(',');
+")
+assert_equals "$output" "MongoInvalidArgumentError,MongoInvalidArgumentError,MongoInvalidArgumentError,1,0" \
+    "Unsupported explain options cause no writes"
+
+output=$(run_eval "
+    const c = ${COLL};
+    const bulk = c.initializeOrderedBulkOp();
+    const finder = bulk.find({_id: 'new-upsert'}).upsert();
+    finder.updateOne({\$set: {reused: false}});
+    let errorName;
+    try { finder.updateOne({\$set: {reused: true}}); } catch (error) { errorName = error.name; }
+    bulk.execute();
+    [errorName, c.findOne({_id: 'new-upsert'}).reused].join(',');
+")
+assert_equals "$output" "MongoInvalidArgumentError,false" "A used bulk finder cannot enqueue a second update"
+
+print_group "BSON batch limits"
+output=$(run_eval "
+    const c = ${COLL};
+    const payload = 'x'.repeat(430);
+    const documents = Array.from({length: 40000}, (_, i) => ({_id: i, p: payload}));
+    const result = c.insertMany(documents);
+    [Object.keys(result.insertedIds).length, c.countDocuments({p: payload})].join(',');
+")
+assert_equals "$output" "40000,40000" "Insert batches include each BSON array element key in the size limit"
+
+output=$(run_eval "
+    const c = ${COLL};
+    const oversized = {_id: 'too-large', p: 'x'.repeat(16 * 1024 * 1024)};
+    const errors = [];
+    for (const ordered of [true, false]) {
+        try { c.insertMany([{_id: 'before-oversized'}, oversized], {ordered}); }
+        catch (error) { errors.push(error.name); }
+    }
+    [...errors, c.countDocuments({_id: 'before-oversized'})].join(',');
+")
+assert_equals "$output" "MongoInvalidArgumentError,MongoInvalidArgumentError,0" \
+    "An oversized insert is rejected before earlier documents are sent"
+
 teardown_test_db
 
 print_summary

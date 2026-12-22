@@ -1,0 +1,9 @@
+function shift(n) {
+  return n + 2
+}
+shift(40)
+function pair(left,
+              right) {
+  return [left, right]
+}
+pair(shift(0), 3)

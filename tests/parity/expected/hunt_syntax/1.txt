@@ -1,0 +1,3 @@
+function
+[Function: hoist]
+[exit 0]

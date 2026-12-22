@@ -1,0 +1,3 @@
+[stderr]
+Error: 'x\x07y'
+[exit 1]

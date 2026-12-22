@@ -1,0 +1,7 @@
+MongoServerError 50 [ 'UnknownTransactionCommitResult' ]
+failed attempts 1
+callbacks 1 stored 0
+manual MongoServerError 50 [ 'UnknownTransactionCommitResult' ]
+manual failed attempts 1
+stored after manual commit []
+[exit 0]

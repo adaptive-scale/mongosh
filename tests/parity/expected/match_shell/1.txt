@@ -1,0 +1,3 @@
+[stderr]
+ReferenceError: __filename is not defined
+[exit 1]

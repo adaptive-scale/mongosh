@@ -1,0 +1,21 @@
+--nodb --quiet --eval 'print("unreachable"); let a = 1; let a = 2'
+###
+--nodb --quiet --eval 'const a = 1; var a = 2'
+###
+--nodb --quiet --eval 'function a() {} let a = 2'
+###
+--nodb --quiet --eval 'let a; async function a() {}'
+###
+--nodb --quiet --eval 'var a = 1; let a = 2'
+###
+--nodb --quiet --eval 'let {a: name} = {}; const [name] = []'
+###
+--nodb --quiet --eval 'const item = 1; if (false) { var item; }'
+###
+--nodb --quiet --eval 'let a = 1; { let a = 2; print(a) } function b() {} var b = 3; print(a, b)'
+###
+--nodb --quiet --eval 'let value = 1' --eval 'const value = 2; print(value)'
+###
+--nodb --quiet __FIX__/trial_declaration_conflict.js
+###
+--nodb --quiet __FIX__/trial_declaration_valid.js __FIX__/trial_declaration_valid.js

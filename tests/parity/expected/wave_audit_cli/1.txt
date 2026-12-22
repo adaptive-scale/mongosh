@@ -1,0 +1,3 @@
+edit function s undefined
+stream processing object
+[exit 0]

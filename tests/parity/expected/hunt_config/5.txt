@@ -1,0 +1,2 @@
+Cannot set option "showStackTraces": showStackTraces must be a boolean
+[exit 0]

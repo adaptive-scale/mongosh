@@ -1,0 +1,2 @@
+yesterday
+[exit 0]

@@ -1,0 +1,4 @@
+MongoServerError -1 value for maxTimeMS is out of range [0, 2147483647]
+MongoServerError maxTimeMS has non-integral value
+MongoServerError maxTimeMS has non-integral value
+[exit 0]

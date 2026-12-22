@@ -1,0 +1,7 @@
+[
+  "name",
+  "code",
+  "scope",
+  "metadata"
+]
+[exit 0]

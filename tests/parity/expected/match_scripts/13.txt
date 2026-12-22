@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: $and argument must be a non-empty array
+[exit 1]

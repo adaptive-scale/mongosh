@@ -1,0 +1,3 @@
+{"acknowledged":true,"deletedCount":1}
+[Function: tojsonSafe]
+[exit 0]

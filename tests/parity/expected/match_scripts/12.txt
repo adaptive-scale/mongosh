@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: $in needs an array
+[exit 1]

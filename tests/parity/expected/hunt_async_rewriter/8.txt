@@ -1,0 +1,2 @@
+a[object Promise]c
+[exit 0]

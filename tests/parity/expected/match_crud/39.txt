@@ -1,0 +1,6 @@
+[
+  { _id: 1, a: DBRef('x', 5, 'd', { extra: 1 }) },
+  'undefined',
+  'DBRef'
+]
+[exit 0]

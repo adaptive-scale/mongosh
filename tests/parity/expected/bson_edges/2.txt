@@ -1,0 +1,7 @@
+[
+  { _id: 1 },
+  { _id: 2, ref: { '$ref': 'c', '$id': 1, '$db': null } },
+  { _id: 3, ref: DBRef('c', 1, 'other') }
+]
+{ ok: 1, dropped: 'parity_bson_edges_2' }
+[exit 0]

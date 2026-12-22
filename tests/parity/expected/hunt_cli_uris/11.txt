@@ -1,0 +1,3 @@
+[stderr]
+MongoAPIError: URI option "replicaSet" cannot be specified with no value
+[exit 1]

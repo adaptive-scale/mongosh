@@ -1,0 +1,85 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}',
+  'Object{"$code":"x","$scope":{"a":1}}'
+]
+toJSON [
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}',
+  'Object{"code":"x","scope":{"a":1}}'
+]
+toLocaleString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+toString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+valueOf [
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}',
+  'Code{"$code":"x","$scope":{"a":1}}'
+]
+[exit 0]

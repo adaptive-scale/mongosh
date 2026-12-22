@@ -1,0 +1,12 @@
+"iims"
+"gy"
+""
+""
+TypeError e.split is not a function
+undefined undefined
+false true ABCDEFABCDEFABCDEFABCDEF
+abcdefabcdefabcdefabcdef true
+12 0,0,171,205
+0123456789abcdef01234567
+BSONError base64 string must be 16 characters
+[exit 0]

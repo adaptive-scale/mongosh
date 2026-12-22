@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Must specify at least one field to update in updateUser
+[exit 1]

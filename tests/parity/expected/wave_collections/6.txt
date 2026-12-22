@@ -1,0 +1,5 @@
+strict insert 121
+invalid to invalid 1
+valid to invalid 121
+moderate error [ { _id: 1, value: 'still invalid' }, { _id: 2, value: 2 } ]
+[exit 0]

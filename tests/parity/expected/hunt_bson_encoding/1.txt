@@ -1,0 +1,2 @@
+{ _id: 1, b: Code('() => 1'), c: null, d: [ null, Code('() => 1') ] }
+[exit 0]

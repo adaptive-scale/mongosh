@@ -1,0 +1,4 @@
+unknown read preference MongoInvalidArgumentError Invalid read preference mode "bogusPref"
+unknown auth mechanism MongoParseError authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got NOT_A_MECHANISM
+incompatible load balancing MongoParseError loadBalanced option not supported with a replicaSet option
+[exit 0]

@@ -1,0 +1,6 @@
+1 false [ 'command.aggregate' ]
+1 true
+1 true
+1 true
+TypeError Cannot read properties of null (reading '$all')
+[exit 0]

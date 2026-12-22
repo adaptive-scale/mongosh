@@ -1,0 +1,3 @@
+throwing Proxy outer catch TypeError proxy trap failure
+stored 0
+[exit 0]

@@ -1,0 +1,2 @@
+BSONRegExp('a', 'ix')
+[exit 0]

@@ -1,0 +1,4 @@
+0 0
+NaN NaN
+undefined 6
+[exit 0]

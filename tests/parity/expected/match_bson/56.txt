@@ -1,0 +1,2 @@
+DBRef('a', ObjectId('<oid>'))
+[exit 0]

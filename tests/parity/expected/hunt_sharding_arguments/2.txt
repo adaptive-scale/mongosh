@@ -1,0 +1,12 @@
+addShardToZone MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Shard.addShardToZone)
+addShardToZone MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type string, got number instead (Shard.addShardToZone)
+moveCollection MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Shard.moveCollection)
+moveCollection MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type string, got number instead (Shard.moveCollection)
+removeShardFromZone MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Shard.removeShardFromZone)
+removeShardFromZone MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type string, got number instead (Shard.removeShardFromZone)
+removeShardTag MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Shard.removeShardTag)
+removeShardTag MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type string, got number instead (Shard.removeShardTag)
+unshardCollection MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Shard.unshardCollection)
+unshardCollection MongoshInvalidInputError [COMMON-10001] Argument at position 1 must be of type string, got number instead (Shard.unshardCollection)
+unshardCollection MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Shard.unshardCollection)
+[exit 0]

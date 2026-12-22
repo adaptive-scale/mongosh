@@ -1,0 +1,5 @@
+{"$regularExpression":{"pattern":"a","options":"u"}}
+{"$regularExpression":{"pattern":"a","options":"s"}}
+BSONError The regular expression option [g] is not supported
+[object RegExp] g
+[exit 0]

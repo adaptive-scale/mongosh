@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Input: ' 7' contains leading and/or trailing whitespace
+[exit 1]

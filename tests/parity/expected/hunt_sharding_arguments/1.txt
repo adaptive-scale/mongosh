@@ -1,0 +1,9 @@
+abortReshardCollection MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.abortReshardCollection)
+balancerCollectionStatus MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.balancerCollectionStatus)
+commitReshardCollection MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.commitReshardCollection)
+disableBalancing MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.disableBalancing)
+enableBalancing MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.enableBalancing)
+disableAutoMerger MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.disableAutoMerger)
+enableAutoMerger MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.enableAutoMerger)
+abortMoveCollection MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.abortMoveCollection)
+[exit 0]

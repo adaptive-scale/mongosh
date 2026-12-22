@@ -1,0 +1,18 @@
+21 * 2
+_
+throw new Error("trial error")
+_error.message
+typeof history
+print("piped history", JSON.stringify(history()))
+print("empty completion")
+print("last result", typeof _)
+_ = 100
+42
+print("assigned result", _)
+_error = "saved error"
+throw 7
+print("assigned error", _error)
+config.set("historyLength", 0)
+config.set("historyLength", -1)
+config.set("historyLength", 1000001)
+config.reset("historyLength")

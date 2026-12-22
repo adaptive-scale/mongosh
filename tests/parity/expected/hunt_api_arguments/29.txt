@@ -1,0 +1,3 @@
+[stderr]
+TypeError: e.map is not a function
+[exit 1]

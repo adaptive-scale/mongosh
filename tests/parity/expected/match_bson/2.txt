@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Argument passed in must have an id that is of type string or Buffer
+[exit 1]

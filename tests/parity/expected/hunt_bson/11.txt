@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Invalid Vector: Float32 vector must contain a multiple of 4 bytes
+[exit 1]

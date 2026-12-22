@@ -1,0 +1,3 @@
+[stderr]
+MongoshDeprecatedError: [COMMON-10003] Method deprecated, use db.printSecondaryReplicationInfo instead
+[exit 1]

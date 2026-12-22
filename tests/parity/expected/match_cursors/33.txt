@@ -1,0 +1,4 @@
+MongoCursorInUseError Cursor is already initialized
+MongoCursorInUseError Cursor is already initialized
+MongoCursorInUseError Cursor is already initialized
+[exit 0]

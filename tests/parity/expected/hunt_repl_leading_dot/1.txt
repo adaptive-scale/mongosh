@@ -1,0 +1,4 @@
+rs0 [direct: primary] test> [ 1, 2 ]
+rs0 [direct: primary] test> Invalid REPL keyword
+rs0 [direct: primary] test> 1
+rs0 [direct: primary] test> [exit 0]

@@ -1,0 +1,2 @@
+Cannot set option "inspectDepth": inspectDepth must be a positive integer
+[exit 0]

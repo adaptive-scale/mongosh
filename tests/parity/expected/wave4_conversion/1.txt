@@ -1,0 +1,6 @@
+at construction 1
+matched [ 2 ] reads 2
+filter on wire { value: { x: 999 } }
+update reads 2 1 1
+updated [ [ 2, 1 ] ]
+[exit 0]

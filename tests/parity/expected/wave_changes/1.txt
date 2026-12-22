@@ -1,0 +1,6 @@
+before writes null
+[
+  [ 'replace', { _id: 1, value: 'old' }, { _id: 1, value: 'new' } ],
+  [ 'delete', { _id: 1, value: 'new' }, undefined ]
+]
+[exit 0]

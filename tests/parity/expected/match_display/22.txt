@@ -1,0 +1,3 @@
+[stderr]
+Error: EISDIR: illegal operation on a directory, read
+[exit 1]

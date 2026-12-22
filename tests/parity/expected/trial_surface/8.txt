@@ -1,0 +1,3 @@
+connect function platforms object
+shell method help string string
+[exit 0]

@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Legacy octal literals are not allowed in strict mode. (1:20)
+
+> 1 | "use strict"; print(08)
+    |                     ^
+[exit 1]

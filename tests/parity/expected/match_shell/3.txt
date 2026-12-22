@@ -1,0 +1,4 @@
+g
+in
+out
+[exit 0]

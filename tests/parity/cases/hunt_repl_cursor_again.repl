@@ -1,0 +1,5 @@
+db = db.getSiblingDB('__DB__'); 1
+db.c.insertMany(Array.from({ length: 25 }, (_, i) => ({ _id: i }))).acknowledged
+var c = db.c.find({}, { _id: 1 }).sort({ _id: 1 })
+c
+c

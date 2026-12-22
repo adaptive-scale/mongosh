@@ -1,0 +1,3 @@
+[stderr]
+BSONError: input cannot be string
+[exit 1]

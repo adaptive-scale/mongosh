@@ -1,0 +1,6 @@
+[stderr]
+MongoServerError: error processing query: ns=parity_match_cursors_21.cTree: $and
+Sort: {}
+Proj: {}
+ planner returned error :: caused by :: When using min()/max() a hint of which index to use must be provided
+[exit 1]

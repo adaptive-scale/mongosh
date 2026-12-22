@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: Cannot use srvMaxHosts or srvServiceName with a non-srv connection string
+[exit 1]

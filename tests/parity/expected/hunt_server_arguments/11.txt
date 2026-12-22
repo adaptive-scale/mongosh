@@ -1,0 +1,3 @@
+started
+true
+[exit 0]

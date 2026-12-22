@@ -1,0 +1,16 @@
+fromString [
+  'BSONError Input: undefined is not representable as a Double',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'TypeError',
+  'Double1',
+  'BSONError Input: x is not representable as a Double',
+  'TypeError',
+  'BSONError Input: [object Object] is not representable as a Double',
+  'BSONError Input: 1,2 is not representable as a Double',
+  'TypeError',
+  'TypeError',
+  'BSONError Input: a is not representable as a Double'
+]
+[exit 0]

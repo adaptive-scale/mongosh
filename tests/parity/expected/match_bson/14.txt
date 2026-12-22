@@ -1,0 +1,3 @@
+[stderr]
+BSONError: ..5 not a valid Decimal128 string
+[exit 1]

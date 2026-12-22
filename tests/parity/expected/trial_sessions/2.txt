@@ -1,0 +1,2 @@
+rejected async rollback 0 0
+[exit 0]

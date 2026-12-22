@@ -1,0 +1,6 @@
+[
+  [GeneratorFunction: j],
+  [AsyncGeneratorFunction: k],
+  { m: [GeneratorFunction: m] }
+]
+[exit 0]

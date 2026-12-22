@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Invalid collection name: $x
+[exit 1]

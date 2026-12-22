@@ -1,0 +1,14 @@
+explain sent sort false
+updateMany acknowledged true matched 2 modified 2
+[
+  { _id: 1, group: 1, updated: true },
+  { _id: 2, group: 1, updated: true },
+  { _id: 3, group: 0 }
+]
+bulkWrite acknowledged true matched 2 modified 2
+[
+  { _id: 1, group: 1, updated: true },
+  { _id: 2, group: 1, updated: true },
+  { _id: 3, group: 0 }
+]
+[exit 0]

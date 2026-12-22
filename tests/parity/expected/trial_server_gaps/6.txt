@@ -1,0 +1,4 @@
+valid primaryPreferred 1
+nested hedge MongoServerSelectionError 40415
+hedge in tag position MongoInvalidArgumentError undefined
+[exit 0]

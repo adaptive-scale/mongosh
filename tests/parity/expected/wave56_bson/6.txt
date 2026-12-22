@@ -1,0 +1,9 @@
+-1 255 {"$binary":{"base64":"q80=","subType":"ff"}}
+256 0 {"$binary":{"base64":"q80=","subType":"00"}}
+1.5 1 {"$binary":{"base64":"q80=","subType":"01"}}
+NaN 0 {"$binary":{"base64":"q80=","subType":"00"}}
+128 128 {"$binary":{"base64":"q80=","subType":"80"}}
+2 2 {"$binary":{"base64":"q80=","subType":"02"}}
+true 1 {"$binary":{"base64":"q80=","subType":"01"}}
+2 TypeError
+[exit 0]

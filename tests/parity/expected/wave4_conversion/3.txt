@@ -1,0 +1,7 @@
+stringify 1 "\ud800x\udc00" "\ud800x\udc00"
+acknowledged 1 true
+stored code points 1 [ 65533, 120, 65533 ]
+stringify 2 "\ud800𐀀\udc00" "\ud800𐀀\udc00"
+acknowledged 2 true
+stored code points 2 [ 65533, 65536, 65533 ]
+[exit 0]

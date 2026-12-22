@@ -1,0 +1,3 @@
+TypeError argument must be a string
+[]
+[exit 0]

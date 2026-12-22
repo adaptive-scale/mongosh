@@ -1,0 +1,7 @@
+false MongoServerError   This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.
+original 20 IllegalOperation Can't rename a collection to itself
+[ 'c' ] { _id: 1 }
+true MongoServerError   This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.
+original 20 IllegalOperation Can't rename a collection to itself
+[ 'c' ] { _id: 1 }
+[exit 0]

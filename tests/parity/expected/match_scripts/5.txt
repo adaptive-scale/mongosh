@@ -1,0 +1,4 @@
+{"nInsertOps":1,"nUpdateOps":0,"nRemoveOps":0,"nBatches":1}
+[stderr]
+TypeError: bulk.tojson is not a function
+[exit 1]

@@ -1,7 +1,8 @@
-//! Command-line parsing and connection-string construction, following
-//! mongosh's rules (`mongosh [options] [db address] [file names]`).
+//! Command-line options and positional arguments, following mongosh's rules (`mongosh [options] [db address] [file names]`).
 
-use std::fmt::Write as _;
+mod connection;
+
+pub(crate) use connection::build_conn_string;
 
 pub const USAGE: &str = r#"
   $ mongo-sh [options] [db address] [file names (ending in .js or .mongodb)]
@@ -18,6 +19,8 @@ pub const USAGE: &str = r#"
         --shell                                Run the shell after executing files
         --nodb                                 Don't connect to mongod on startup - no 'db address' [arg] expected
         --norc                                 Will not run the '.mongoshrc.js' file on start up
+        --skipStartupWarnings                  Skip warnings from the server at startup
+        --ipv6                                 Accept the legacy IPv6 switch. IPv6 is available by default.
         --eval [arg]                           Evaluate javascript
         --json[=canonical|relaxed]             Print result of --eval as Extended JSON, including errors
         --retryWrites[=true|false]             Automatically retry write operations upon transient network errors (Default: true)
@@ -40,6 +43,10 @@ pub const USAGE: &str = r#"
         --tlsCAFile [arg]                      Certificate Authority file for TLS
         --tlsAllowInvalidHostnames             Allow connections to servers with non-matching hostnames
         --tlsAllowInvalidCertificates          Allow connections to servers with invalid certificates
+        --tlsCertificateSelector [arg]         TLS Certificate in system store (Windows and macOS only)
+        --tlsCRLFile [arg]                     Specifies the .pem file that contains the Certificate Revocation List
+        --tlsDisabledProtocols [arg]           Comma separated list of TLS protocols to disable [TLS1_0,TLS1_1,TLS1_2]
+        --tlsFIPSMode                          Enable the system TLS library's FIPS mode
 
   API version options:
 
@@ -66,15 +73,18 @@ pub const USAGE: &str = r#"
   For more information on usage: https://github.com/adaptive-scale/mongo-sh
 "#;
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default)]
 pub struct Cli {
     pub help: bool,
     pub version: bool,
     pub build_info: bool,
     pub quiet: bool,
+    pub quiet_explicit: bool,
+    pub verbose: bool,
     pub shell: bool,
     pub nodb: bool,
     pub norc: bool,
+    pub skip_startup_warnings: bool,
     pub evals: Vec<String>,
     pub files: Vec<String>,
     pub host: Option<String>,
@@ -94,66 +104,24 @@ pub struct Cli {
     pub tls_ca_file: Option<String>,
     pub tls_allow_invalid_hostnames: bool,
     pub tls_allow_invalid_certificates: bool,
+    pub tls_certificate_selector: Option<String>,
+    pub tls_crl_file: Option<String>,
+    pub tls_disabled_protocols: Option<String>,
+    pub tls_fips_mode: bool,
+    /// Deprecation warnings for the `--ssl*` spellings, printed at startup.
+    pub warnings: Vec<String>,
     pub api_version: Option<String>,
-    pub api_strict: bool,
-    pub api_deprecation_errors: bool,
+    pub api_strict: Option<bool>,
+    pub api_deprecation_errors: Option<bool>,
     /// `canonical` or `relaxed` when --json is set.
-    pub json: Option<String>,
+    pub json: Option<JsonMode>,
     pub retry_writes: Option<bool>,
     pub deep_inspect: Option<bool>,
+    pub(crate) browser_missing: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Flag,
-    /// Takes a value, from `--opt=value` or the next argument.
-    Value,
-    /// Value is optional and only read from `--opt=value`.
-    OptionalValue,
-    /// Value is optional; the next argument is used unless it is an option.
-    OptionalNext,
-}
-
-const OPTIONS: &[(&str, Kind)] = &[
-    ("help", Kind::Flag),
-    ("version", Kind::Flag),
-    ("build-info", Kind::Flag),
-    ("buildInfo", Kind::Flag),
-    ("quiet", Kind::Flag),
-    ("shell", Kind::Flag),
-    ("nodb", Kind::Flag),
-    ("norc", Kind::Flag),
-    ("eval", Kind::Value),
-    ("file", Kind::Value),
-    ("host", Kind::Value),
-    ("port", Kind::Value),
-    // Accepted for compatibility with go-mongosh 1.x; mongosh takes the
-    // connection string as a positional argument.
-    ("uri", Kind::Value),
-    ("username", Kind::Value),
-    ("password", Kind::OptionalNext),
-    ("authenticationDatabase", Kind::Value),
-    ("authenticationMechanism", Kind::Value),
-    ("awsIamSessionToken", Kind::Value),
-    ("gssapiServiceName", Kind::Value),
-    ("tls", Kind::Flag),
-    ("tlsCertificateKeyFile", Kind::Value),
-    ("tlsCertificateKeyFilePassword", Kind::Value),
-    ("tlsCAFile", Kind::Value),
-    ("tlsAllowInvalidHostnames", Kind::Flag),
-    ("tlsAllowInvalidCertificates", Kind::Flag),
-    ("apiVersion", Kind::Value),
-    ("apiStrict", Kind::Flag),
-    ("apiDeprecationErrors", Kind::Flag),
-    ("json", Kind::OptionalValue),
-    ("retryWrites", Kind::OptionalValue),
-    ("deep-inspect", Kind::OptionalValue),
-    ("deepInspect", Kind::OptionalValue),
-];
-
-fn lookup(name: &str) -> Option<(&'static str, Kind)> {
-    OPTIONS.iter().find(|(n, _)| *n == name).copied()
-}
+mod options;
+use options::{Kind, OptionId, OptionToken};
 
 /// mongosh's argument parser drops one pair of matching outer quotes from
 /// string values, which is what makes `--eval 'db.c.find()'` work from shells
@@ -181,502 +149,218 @@ fn parse_bool(name: &str, value: &str) -> Result<bool, String> {
     }
 }
 
-pub fn parse(args: &[String]) -> Result<Cli, String> {
+#[derive(Debug)]
+pub(crate) enum ParseError {
+    Usage(String),
+    Invalid(&'static str),
+}
+
+impl From<String> for ParseError {
+    fn from(message: String) -> Self {
+        Self::Usage(message)
+    }
+}
+
+pub fn parse(args: &[String]) -> Result<Cli, ParseError> {
     let mut cli = Cli::default();
-    let mut positionals: Vec<String> = Vec::new();
-    let mut i = 0;
+    let mut positionals = Vec::new();
+    let mut arguments = args.iter().map(String::as_str).peekable();
 
-    while i < args.len() {
-        let arg = &args[i];
-        i += 1;
-
-        if arg == "--" {
-            positionals.extend(args[i..].iter().cloned());
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            positionals.extend(arguments);
             break;
         }
-
-        let (name, inline): (String, Option<String>) = if let Some(rest) = arg.strip_prefix("--") {
-            match rest.split_once('=') {
-                Some((n, v)) => (n.to_string(), Some(v.to_string())),
-                None => (rest.to_string(), None),
-            }
-        } else if arg.starts_with('-') && arg.len() > 1 {
-            let rest = &arg[1..];
-            let (n, v) = match rest.split_once('=') {
-                Some((n, v)) => (n, Some(v.to_string())),
-                None => (rest, None),
-            };
-            let long = match n {
-                "h" => "help",
-                "f" => "file",
-                "u" => "username",
-                "p" => "password",
-                // Single-dash long options (`-eval`) are how go-mongosh 1.x
-                // spelled them; keep accepting them.
-                other if lookup(other).is_some() => other,
-                _ => return Err(format!("Error parsing command line: unrecognized option: {arg}")),
-            };
-            (long.to_string(), v)
-        } else {
-            positionals.push(arg.clone());
+        let Some(token) = OptionToken::parse(argument)? else {
+            positionals.push(argument);
             continue;
         };
-
-        let Some((name, kind)) = lookup(&name) else {
-            return Err(format!("Error parsing command line: unrecognized option: {arg}"));
-        };
-
-        let value: Option<String> = match kind {
-            Kind::Flag => inline,
-            Kind::OptionalValue => inline,
-            Kind::Value => match inline {
-                Some(v) => Some(v),
-                // An option left without a value is ignored, as mongosh does.
-                None => match args.get(i) {
-                    Some(next) => {
-                        i += 1;
-                        Some(next.clone())
-                    }
-                    None => continue,
-                },
-            },
-            Kind::OptionalNext => match inline {
-                Some(v) => Some(v),
-                None => match args.get(i) {
-                    Some(next) if !next.starts_with('-') => {
-                        i += 1;
-                        Some(next.clone())
-                    }
-                    _ => None,
-                },
-            },
-        };
-        let text = value.as_deref().map(strip_outer_quotes);
-        let flag = |v: &Option<String>| parse_bool(name, v.as_deref().unwrap_or(""));
-
-        match name {
-            "help" => cli.help = flag(&text)?,
-            "version" => cli.version = flag(&text)?,
-            "build-info" | "buildInfo" => cli.build_info = flag(&text)?,
-            "quiet" => cli.quiet = flag(&text)?,
-            "shell" => cli.shell = flag(&text)?,
-            "nodb" => cli.nodb = flag(&text)?,
-            "norc" => cli.norc = flag(&text)?,
-            "eval" => cli.evals.push(text.unwrap_or_default()),
-            "file" => cli.files.push(text.unwrap_or_default()),
-            "host" => cli.host = text,
-            "port" => cli.port = text,
-            "uri" => cli.connection = text,
-            "username" => cli.username = text,
-            "password" => match text {
-                Some(p) => cli.password = Some(p),
-                None => cli.password_prompt = true,
-            },
-            "authenticationDatabase" => cli.auth_db = text,
-            "authenticationMechanism" => cli.auth_mechanism = text,
-            "awsIamSessionToken" => cli.aws_session_token = text,
-            "gssapiServiceName" => cli.gssapi_service_name = text,
-            "tls" => cli.tls = flag(&text)?,
-            "tlsCertificateKeyFile" => cli.tls_cert_key_file = text,
-            "tlsCertificateKeyFilePassword" => cli.tls_cert_key_password = text,
-            "tlsCAFile" => cli.tls_ca_file = text,
-            "tlsAllowInvalidHostnames" => cli.tls_allow_invalid_hostnames = flag(&text)?,
-            "tlsAllowInvalidCertificates" => cli.tls_allow_invalid_certificates = flag(&text)?,
-            "apiVersion" => cli.api_version = text,
-            "apiStrict" => cli.api_strict = flag(&text)?,
-            "apiDeprecationErrors" => cli.api_deprecation_errors = flag(&text)?,
-            "json" => {
-                let mode = text.unwrap_or_else(|| "canonical".into());
-                cli.json = Some(match mode.as_str() {
-                    "" | "true" | "canonical" => "canonical".to_string(),
-                    "relaxed" => "relaxed".to_string(),
-                    other => {
-                        return Err(format!(
-                            "Error parsing command line: --json must be 'canonical' or 'relaxed', got '{other}'"
-                        ))
-                    }
-                });
-            }
-            "retryWrites" => cli.retry_writes = Some(flag(&text)?),
-            "deep-inspect" | "deepInspect" => cli.deep_inspect = Some(flag(&text)?),
-            _ => unreachable!("option table and match arms are kept in sync"),
+        let name = token.spec.diagnostic_name(token.spelling);
+        if token.spec.deprecated == Some(token.spelling) {
+            cli.warnings.push(format!(
+                "WARNING: argument --{} is deprecated and will be removed. Use --{name} instead.",
+                token.spelling,
+            ));
         }
+
+        let value = match (token.inline, token.spec.kind) {
+            (Some(value), _) => Some(value),
+            (None, _) if matches!(token.spec.id, OptionId::Json) => arguments.next_if(|next| !next.starts_with('-')),
+            (None, Kind::Flag | Kind::OptionalValue) => None,
+            (None, Kind::Value) => {
+                // A required value missing at EOF leaves the option unapplied.
+                let Some(next) = arguments.next() else { continue };
+                Some(next)
+            }
+            (None, Kind::OptionalNext) => arguments.next_if(|next| !next.starts_with('-')),
+        };
+        cli.apply_option(token.spec.id, name, value.map(strip_outer_quotes))?;
+    }
+
+    if positionals.contains(&"-") {
+        return Err(ParseError::Usage("Error parsing command line: unrecognized option: -".into()));
     }
 
     // The first positional is the db address unless it names a script.
     let mut positionals = positionals.into_iter();
     if !cli.nodb && cli.connection.is_none() {
         if let Some(first) = positionals.next() {
-            if is_connection_specifier(&first) {
-                cli.connection = Some(first);
+            if is_connection_specifier(first) {
+                cli.connection = Some(first.to_owned());
             } else {
-                cli.files.push(first);
+                cli.files.push(first.to_owned());
             }
         }
     }
-    cli.files.extend(positionals);
+    cli.files.extend(positionals.map(str::to_owned));
     Ok(cli)
+}
+
+impl Cli {
+    fn apply_option(&mut self, id: OptionId, name: &str, text: Option<String>) -> Result<(), ParseError> {
+        let flag = |value: &Option<String>| parse_bool(name, value.as_deref().unwrap_or(""));
+        match id {
+            OptionId::Help => self.help = flag(&text)?,
+            OptionId::Version => self.version = flag(&text)?,
+            OptionId::BuildInfo => self.build_info = flag(&text)?,
+            OptionId::Quiet => {
+                self.quiet = flag(&text)?;
+                self.quiet_explicit = true;
+            }
+            OptionId::Verbose => self.verbose = flag(&text)?,
+            OptionId::Browser => self.browser_missing = text.as_deref().is_none_or(str::is_empty),
+            // mongosh accepts --locale without changing the JS runtime locale.
+            OptionId::Locale => (),
+            OptionId::Ipv6 => {
+                flag(&text)?;
+            }
+            OptionId::JsContext => {
+                if !matches!(text.as_deref(), Some("repl" | "plain-vm" | "auto")) {
+                    return Err(ParseError::Invalid("--jsContext can only have the values repl, plain-vm, auto"));
+                }
+            }
+            OptionId::GssapiHostName => {
+                return Err(ParseError::Invalid("Argument --gssapiHostName is not supported in mongosh"))
+            }
+            OptionId::SkipStartupWarnings => self.skip_startup_warnings = flag(&text)?,
+            OptionId::Shell => self.shell = flag(&text)?,
+            OptionId::Nodb => self.nodb = flag(&text)?,
+            OptionId::Norc => self.norc = flag(&text)?,
+            OptionId::Eval => self.evals.push(text.unwrap_or_default()),
+            OptionId::File => self.files.push(text.unwrap_or_default()),
+            OptionId::Host => self.host = text,
+            OptionId::Port => self.port = text,
+            OptionId::Username => self.username = text,
+            OptionId::Password => match text {
+                Some(p) => self.password = Some(p),
+                None => self.password_prompt = true,
+            },
+            OptionId::AuthenticationDatabase => self.auth_db = text,
+            OptionId::AuthenticationMechanism => self.auth_mechanism = text,
+            OptionId::AwsIamSessionToken => self.aws_session_token = text,
+            OptionId::GssapiServiceName => self.gssapi_service_name = text,
+            OptionId::Tls => self.tls = flag(&text)?,
+            OptionId::TlsCertificateKeyFile => self.tls_cert_key_file = text,
+            OptionId::TlsCertificateKeyFilePassword => self.tls_cert_key_password = text,
+            OptionId::TlsCAFile => self.tls_ca_file = text,
+            OptionId::TlsAllowInvalidHostnames => self.tls_allow_invalid_hostnames = flag(&text)?,
+            OptionId::TlsAllowInvalidCertificates => self.tls_allow_invalid_certificates = flag(&text)?,
+            OptionId::TlsCertificateSelector => self.tls_certificate_selector = text,
+            OptionId::TlsCRLFile => self.tls_crl_file = text,
+            OptionId::TlsDisabledProtocols => self.tls_disabled_protocols = text,
+            OptionId::TlsFIPSMode => self.tls_fips_mode = flag(&text)?,
+            OptionId::ApiVersion => self.api_version = text.filter(|version| !version.is_empty()),
+            OptionId::ApiStrict => self.api_strict = Some(flag(&text)?),
+            OptionId::ApiDeprecationErrors => self.api_deprecation_errors = Some(flag(&text)?),
+            OptionId::Json => {
+                self.json = match text.as_deref().unwrap_or("canonical") {
+                    "false" => None,
+                    "" | "true" | "canonical" => Some(JsonMode::Canonical),
+                    "relaxed" => Some(JsonMode::Relaxed),
+                    _ => return Err(ParseError::Invalid("--json can only have the values relaxed, canonical")),
+                };
+            }
+            OptionId::RetryWrites => self.retry_writes = Some(text.as_deref().is_none_or(|value| value == "true")),
+            OptionId::DeepInspect => self.deep_inspect = Some(flag(&text)?),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JsonMode {
+    Canonical,
+    Relaxed,
+}
+
+impl JsonMode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Canonical => "canonical",
+            Self::Relaxed => "relaxed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaunchMode {
+    Batch,
+    Interactive,
+}
+
+impl Cli {
+    pub(crate) fn launch_mode(&self) -> LaunchMode {
+        if self.shell || (self.evals.is_empty() && self.files.is_empty()) {
+            LaunchMode::Interactive
+        } else {
+            LaunchMode::Batch
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.browser_missing {
+            return Err("MongoshUnimplementedError: [COMMON-10001] --browser can only be true or a string".into());
+        }
+        if self.json.is_some() && (self.evals.is_empty() || self.shell || !self.files.is_empty()) {
+            return Err(
+                "MongoshRuntimeError: Cannot use --json without --eval or with --shell or with extra files".into()
+            );
+        }
+        if self.nodb
+            && (self.retry_writes.is_some()
+                || [
+                    &self.username,
+                    &self.password,
+                    &self.auth_db,
+                    &self.auth_mechanism,
+                    &self.aws_session_token,
+                    &self.gssapi_service_name,
+                ]
+                .into_iter()
+                .any(|value| value.as_ref().is_some_and(|text| !text.is_empty())))
+        {
+            return Err("MongoParseError: Invalid connection string".into());
+        }
+        match self.api_version.as_deref() {
+            Some("1") => {}
+            Some(version) => {
+                return Err(format!(
+                    "MongoParseError: Invalid server API version={version}; must be in the following enum: [\"1\"]"
+                ))
+            }
+            None if self.api_strict.is_some() || self.api_deprecation_errors.is_some() => {
+                return Err("MongoParseError: Invalid `serverApi` property; must specify a version from the following enum: [\"1\"]".into());
+            }
+            None => {}
+        }
+        Ok(())
+    }
 }
 
 fn is_connection_specifier(arg: &str) -> bool {
     arg.starts_with("mongodb://")
         || arg.starts_with("mongodb+srv://")
         || !(arg.ends_with(".js") || arg.ends_with(".mongodb"))
-}
-
-// --------------------------------------------------------------------
-// Connection strings
-// --------------------------------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct ConnString {
-    pub srv: bool,
-    pub username: Option<String>,
-    pub password: Option<String>,
-    pub hosts: String,
-    pub database: String,
-    pub params: Vec<(String, String)>,
-}
-
-fn percent_encode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for b in input.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
-/// Encoding for query values: like `percent_encode`, but leaves the
-/// characters mongosh leaves alone and writes spaces as `+`.
-pub fn encode_param(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for b in input.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b':' | b',' | b'/' | b'@') {
-            out.push(b as char);
-        } else if b == b' ' {
-            out.push('+');
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                out.push(hi * 16 + lo);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-impl ConnString {
-    pub fn parse(uri: &str) -> Result<ConnString, String> {
-        let (srv, rest) = if let Some(rest) = uri.strip_prefix("mongodb+srv://") {
-            (true, rest)
-        } else if let Some(rest) = uri.strip_prefix("mongodb://") {
-            (false, rest)
-        } else {
-            return Err(format!("Invalid connection string \"{uri}\""));
-        };
-        let (rest, query) = match rest.split_once('?') {
-            Some((r, q)) => (r, q),
-            None => (rest, ""),
-        };
-        let (authority, database) = match rest.split_once('/') {
-            Some((a, d)) => (a, d),
-            None => (rest, ""),
-        };
-        let (userinfo, hosts) = match authority.rsplit_once('@') {
-            Some((u, h)) => (Some(u), h),
-            None => (None, authority),
-        };
-        if hosts.is_empty() {
-            return Err(format!("Invalid connection string \"{uri}\""));
-        }
-        let (username, password) = match userinfo {
-            Some(info) => match info.split_once(':') {
-                Some((u, p)) => (Some(percent_decode(u)), Some(percent_decode(p))),
-                None => (Some(percent_decode(info)), None),
-            },
-            None => (None, None),
-        };
-        let params = query
-            .split('&')
-            .filter(|p| !p.is_empty())
-            .map(|p| match p.split_once('=') {
-                Some((k, v)) => (k.to_string(), v.to_string()),
-                None => (p.to_string(), String::new()),
-            })
-            .collect();
-        Ok(ConnString {
-            srv,
-            username: username.filter(|u| !u.is_empty()),
-            password,
-            hosts: hosts.to_string(),
-            database: database.to_string(),
-            params,
-        })
-    }
-
-    pub fn has(&self, key: &str) -> bool {
-        self.params.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
-    }
-
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.params.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
-    }
-
-    /// Set a parameter, replacing an existing one. `value` must already be
-    /// safe to place in a query string.
-    pub fn set(&mut self, key: &str, value: &str) {
-        match self.params.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
-            Some(entry) => entry.1 = value.to_string(),
-            None => self.params.push((key.to_string(), value.to_string())),
-        }
-    }
-
-    fn render(&self, credentials: Option<String>) -> String {
-        let mut out = String::from(if self.srv { "mongodb+srv://" } else { "mongodb://" });
-        if let Some(credentials) = credentials {
-            out.push_str(&credentials);
-            out.push('@');
-        }
-        out.push_str(&self.hosts);
-        out.push('/');
-        out.push_str(&self.database);
-        if !self.params.is_empty() {
-            out.push('?');
-            let query: Vec<String> = self.params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-            out.push_str(&query.join("&"));
-        }
-        out
-    }
-
-    /// The string handed to the driver.
-    pub fn to_uri(&self) -> String {
-        let credentials = self.username.as_ref().map(|user| match &self.password {
-            Some(password) => format!("{}:{}", percent_encode(user), percent_encode(password)),
-            None => percent_encode(user),
-        });
-        self.render(credentials)
-    }
-
-    /// The string shown to the user, with credentials hidden.
-    pub fn to_redacted(&self) -> String {
-        self.render(self.username.as_ref().map(|_| "<credentials>".to_string()))
-    }
-
-    fn host_list(&self) -> Vec<&str> {
-        self.hosts.split(',').collect()
-    }
-
-    fn all_hosts_loopback(&self) -> bool {
-        !self.srv
-            && self.host_list().iter().all(|h| {
-                let host = if h.starts_with('[') {
-                    h.split(']').next().unwrap_or("").trim_start_matches('[')
-                } else {
-                    h.rsplit_once(':').map(|(host, _)| host).unwrap_or(h)
-                };
-                host == "localhost" || host == "::1" || host.starts_with("127.") || host == "0.0.0.0"
-            })
-    }
-
-    pub fn needs_password(&self) -> bool {
-        if self.username.is_none() || self.password.is_some() {
-            return false;
-        }
-        let mechanism = self.get("authMechanism").unwrap_or("").to_ascii_uppercase();
-        !matches!(mechanism.as_str(), "GSSAPI" | "MONGODB-X509" | "MONGODB-AWS" | "MONGODB-OIDC")
-    }
-}
-
-fn is_plain_host_list(value: &str) -> bool {
-    !value.is_empty()
-        && value.split(',').all(|part| {
-            let (host, port) = match part.rsplit_once(':') {
-                Some((h, p)) => (h, Some(p)),
-                None => (part, None),
-            };
-            !host.is_empty()
-                && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-                && port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
-        })
-}
-
-fn conflict_check(cli: &Cli) -> Result<(), String> {
-    if cli.host.is_some() || cli.port.is_some() {
-        return Err("MongoshInvalidInputError: [COMMON-10001] If a full URI is provided, you cannot also specify --host or --port".to_string());
-    }
-    Ok(())
-}
-
-/// Build the connection string from the db address and --host/--port, the
-/// way mongosh does, without the credential and TLS options applied yet.
-fn base_conn_string(cli: &Cli) -> Result<ConnString, String> {
-    let address = cli.connection.as_deref().unwrap_or("");
-    let default_host = cli.host.clone().unwrap_or_else(|| "127.0.0.1".into());
-    let default_port = cli.port.clone().unwrap_or_else(|| "27017".into());
-
-    // --host replSet/host1:port,host2:port
-    if let Some(host) = &cli.host {
-        if let Some((set_name, hosts)) = host.split_once('/') {
-            if !set_name.is_empty() && is_plain_host_list(hosts) {
-                let mut conn = ConnString::parse(&format!("mongodb://{hosts}/{}", percent_encode(address)))?;
-                conn.set("replicaSet", &percent_encode(set_name));
-                return Ok(conn);
-            }
-        }
-        // --host host1:port,host2:port
-        if host.contains(',') && is_plain_host_list(host) {
-            return ConnString::parse(&format!("mongodb://{host}/{}", percent_encode(address)));
-        }
-    }
-
-    if address.is_empty() {
-        let host = if default_host.contains(':') && cli.port.is_none() {
-            default_host.clone()
-        } else {
-            format!("{default_host}:{default_port}")
-        };
-        let mut conn = ConnString::parse(&format!("mongodb://{host}/"))?;
-        conn.set("directConnection", "true");
-        return Ok(conn);
-    }
-
-    if address.starts_with("mongodb+srv://") {
-        conflict_check(cli)?;
-        return ConnString::parse(address);
-    }
-    if address.starts_with("mongodb://") {
-        conflict_check(cli)?;
-        let mut conn = ConnString::parse(address)?;
-        add_direct_connection(&mut conn);
-        return Ok(conn);
-    }
-
-    // host[:port][/db], or just a database name.
-    let (host_port, db) = match address.split_once('/') {
-        Some((h, d)) => (h, Some(d)),
-        None => (address, None),
-    };
-    let (mut host, port) = match host_port.rsplit_once(':') {
-        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => {
-            (Some(h.to_string()), Some(p.to_string()))
-        }
-        _ => (Some(host_port.to_string()), None),
-    };
-    let host_ok = host.as_deref().is_some_and(|h| {
-        h.len() >= 2
-            && h.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-            && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    });
-    let mut database = db.map(|d| d.to_string());
-    if !host_ok || db.is_some_and(|d| d.chars().any(char::is_whitespace)) {
-        if address.chars().any(|c| matches!(c, '/' | '\\' | '.' | ' ' | '"' | '$')) {
-            return Err(format!("MongoshInvalidInputError: [COMMON-10001] Invalid URI: {address}"));
-        }
-        host = None;
-        database = Some(address.to_string());
-    } else if port.is_none() && database.is_none() && !host.as_deref().unwrap_or("").contains('.') {
-        // No port, no db and no dot: "foo" is a database, "foo.bar" a host.
-        database = host.take();
-    }
-    if host.is_some() || port.is_some() {
-        conflict_check(cli)?;
-    }
-    let mut conn = ConnString::parse(&format!(
-        "mongodb://{}:{}/{}",
-        host.unwrap_or(default_host),
-        port.unwrap_or(default_port),
-        percent_encode(&database.unwrap_or_default())
-    ))?;
-    add_direct_connection(&mut conn);
-    Ok(conn)
-}
-
-/// A single host without a replica set name is connected to directly instead
-/// of being used as a seed for discovery.
-fn add_direct_connection(conn: &mut ConnString) {
-    if !conn.srv
-        && !conn.has("replicaSet")
-        && !conn.has("directConnection")
-        && !conn.has("loadBalanced")
-        && conn.host_list().len() == 1
-    {
-        conn.set("directConnection", "true");
-    }
-}
-
-pub fn build_conn_string(cli: &Cli) -> Result<ConnString, String> {
-    let mut conn = base_conn_string(cli)?;
-
-    if !conn.has("serverSelectionTimeoutMS") && conn.all_hosts_loopback() {
-        conn.set("serverSelectionTimeoutMS", "2000");
-    }
-    if let Some(user) = &cli.username {
-        conn.username = Some(user.clone());
-    }
-    if let Some(password) = &cli.password {
-        conn.password = Some(password.clone());
-    }
-    if let Some(db) = &cli.auth_db {
-        conn.set("authSource", &encode_param(db));
-    }
-    if let Some(mechanism) = &cli.auth_mechanism {
-        conn.set("authMechanism", &encode_param(mechanism));
-    }
-    let mut mechanism_properties: Vec<String> = Vec::new();
-    if let Some(token) = &cli.aws_session_token {
-        mechanism_properties.push(format!("AWS_SESSION_TOKEN:{}", encode_param(token)));
-    }
-    if let Some(service) = &cli.gssapi_service_name {
-        mechanism_properties.push(format!("SERVICE_NAME:{}", encode_param(service)));
-    }
-    if !mechanism_properties.is_empty() {
-        conn.set("authMechanismProperties", &mechanism_properties.join(","));
-    }
-    if cli.tls {
-        conn.set("tls", "true");
-    }
-    if let Some(path) = &cli.tls_cert_key_file {
-        conn.set("tlsCertificateKeyFile", &percent_encode(path));
-    }
-    if let Some(password) = &cli.tls_cert_key_password {
-        conn.set("tlsCertificateKeyFilePassword", &percent_encode(password));
-    }
-    if let Some(path) = &cli.tls_ca_file {
-        conn.set("tlsCAFile", &percent_encode(path));
-    }
-    if cli.tls_allow_invalid_hostnames {
-        conn.set("tlsAllowInvalidHostnames", "true");
-    }
-    if cli.tls_allow_invalid_certificates {
-        conn.set("tlsAllowInvalidCertificates", "true");
-    }
-    if let Some(retry) = cli.retry_writes {
-        conn.set("retryWrites", if retry { "true" } else { "false" });
-    }
-    if !conn.has("appName") {
-        conn.set("appName", &format!("mongo-sh+{}", env!("CARGO_PKG_VERSION")));
-    }
-    Ok(conn)
 }
 
 #[cfg(test)]
@@ -689,7 +373,7 @@ mod tests {
 
     fn uri(args: &[&str]) -> String {
         let mut conn = build_conn_string(&cli(args)).unwrap();
-        conn.params.retain(|(k, _)| k != "appName");
+        conn.remove("appName");
         conn.to_uri()
     }
 
@@ -715,6 +399,18 @@ mod tests {
     fn host_port_and_database() {
         assert_eq!(uri(&["192.168.0.5:9999/foo"]), "mongodb://192.168.0.5:9999/foo?directConnection=true");
         assert_eq!(uri(&["192.168.0.5/foo"]), "mongodb://192.168.0.5:27017/foo?directConnection=true");
+    }
+
+    #[test]
+    fn full_uri_conflicts_with_replica_set_and_multi_host_flags() {
+        for host in ["rs0/mongo1,mongo2", "mongo1,mongo2"] {
+            let error = build_conn_string(&cli(&["mongodb://alice:secret@server/test", "--host", host])).unwrap_err();
+            let crate::connection_string::AddressError::InvalidInput(error) = error else {
+                panic!("expected a host option conflict");
+            };
+            assert!(error.contains("cannot also specify --host or --port"));
+            assert!(!error.contains("secret"));
+        }
     }
 
     #[test]
@@ -764,7 +460,7 @@ mod tests {
 
     #[test]
     fn go_mongosh_flag_spellings_still_work() {
-        let c = cli(&["-uri", "mongodb://h:1", "-quiet", "-eval", "1"]);
+        let c = cli(&["mongodb://h:1", "-quiet", "-eval", "1"]);
         assert_eq!(c.connection.as_deref(), Some("mongodb://h:1"));
         assert!(c.quiet);
         assert_eq!(c.evals, vec!["1"]);
@@ -772,8 +468,50 @@ mod tests {
 
     #[test]
     fn json_modes() {
-        assert_eq!(cli(&["--json"]).json.as_deref(), Some("canonical"));
-        assert_eq!(cli(&["--json=relaxed"]).json.as_deref(), Some("relaxed"));
+        assert_eq!(cli(&["--json"]).json, Some(JsonMode::Canonical));
+        assert_eq!(cli(&["--json=relaxed"]).json, Some(JsonMode::Relaxed));
+        assert!(cli(&["--json=false"]).json.is_none());
+    }
+
+    #[test]
+    fn tls_options_go_into_the_connection_string() {
+        assert_eq!(
+            uri(&["--tls", "--tlsCAFile", "/ca dir/ca.pem", "--tlsCRLFile=/crl.pem", "--tlsAllowInvalidHostnames"]),
+            "mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=2000&tls=true&tlsCAFile=%2Fca%20dir%2Fca.pem&tlsAllowInvalidHostnames=true&tlsCRLFile=%2Fcrl.pem"
+        );
+        let c = cli(&[
+            "--tlsCertificateSelector",
+            "subject=Jane",
+            "--tlsDisabledProtocols",
+            "TLS1_0,TLS1_1",
+            "--tlsFIPSMode",
+        ]);
+        assert_eq!(c.tls_certificate_selector.as_deref(), Some("subject=Jane"));
+        assert_eq!(c.tls_disabled_protocols.as_deref(), Some("TLS1_0,TLS1_1"));
+        assert!(c.tls_fips_mode);
+        assert!(c.warnings.is_empty());
+    }
+
+    #[test]
+    fn ssl_spellings_are_deprecated_aliases() {
+        let c = cli(&["--ssl", "--sslPEMKeyFile", "/k.pem", "--sslPEMKeyPassword", "pw", "--sslCAFile", "/ca.pem"]);
+        assert!(c.tls);
+        assert_eq!(c.tls_cert_key_file.as_deref(), Some("/k.pem"));
+        assert_eq!(c.tls_cert_key_password.as_deref(), Some("pw"));
+        assert_eq!(c.tls_ca_file.as_deref(), Some("/ca.pem"));
+        assert_eq!(c.warnings[0], "WARNING: argument --ssl is deprecated and will be removed. Use --tls instead.");
+        assert_eq!(
+            c.warnings[1],
+            "WARNING: argument --sslPEMKeyFile is deprecated and will be removed. Use --tlsCertificateKeyFile instead."
+        );
+    }
+
+    #[test]
+    fn tls_key_password_is_redacted() {
+        let conn = build_conn_string(&cli(&["--tls", "--tlsCertificateKeyFilePassword", "s3cret&x"])).unwrap();
+        assert!(conn.to_uri().contains("tlsCertificateKeyFilePassword=s3cret%26x"));
+        assert!(conn.to_redacted().contains("tlsCertificateKeyFilePassword=<credentials>"));
+        assert!(!conn.to_redacted().contains("s3cret"));
     }
 
     #[test]

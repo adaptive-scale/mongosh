@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Missing initializer in const declaration. (1:7)
+
+> 1 | const c
+    |        ^
+[exit 1]

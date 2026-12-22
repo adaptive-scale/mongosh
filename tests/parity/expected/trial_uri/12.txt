@@ -1,0 +1,5 @@
+snappy operation MongoMissingDependencyError snappy
+zstd operation MongoMissingDependencyError zstd
+snappy,zlib operation MongoMissingDependencyError snappy
+stored ids []
+[exit 0]

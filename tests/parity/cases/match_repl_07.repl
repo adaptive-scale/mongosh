@@ -1,0 +1,2 @@
+use __DB__
+show collections;

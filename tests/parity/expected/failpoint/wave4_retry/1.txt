@@ -1,0 +1,7 @@
+find 1 result 1
+find 2 MongoServerError 13436
+aggregate 1 result 1
+aggregate 2 MongoServerError 13436
+count 1 result 1
+count 2 MongoServerError 13436
+[exit 0]

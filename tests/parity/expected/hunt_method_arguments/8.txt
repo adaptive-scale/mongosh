@@ -1,0 +1,4 @@
+TypeError e is not a function
+TypeError e is not a function
+TypeError e is not a function
+[exit 0]

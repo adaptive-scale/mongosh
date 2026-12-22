@@ -1,0 +1,4 @@
+before null null
+database insert 1
+deployment insert 1
+[exit 0]

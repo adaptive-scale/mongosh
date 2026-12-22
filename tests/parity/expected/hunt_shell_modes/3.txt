@@ -1,0 +1,9 @@
+{
+  "code": {
+    "$numberInt": "5"
+  },
+  "name": "Zed",
+  "message": "q",
+  "stack": "Zed: q"
+}
+[exit 0]

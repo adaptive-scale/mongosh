@@ -1,0 +1,3 @@
+MongoshInvalidInputError true
+MongoshInvalidInputError [COMMON-10001] Missing required property: "kmsProviders"
+[exit 0]

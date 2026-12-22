@@ -1,0 +1,13 @@
+fromBytesBE false -9151314442816847873
+fromBytesBE true 9295429630892703743
+fromBytesLE false -128
+fromBytesLE true 18446744073709551488
+-9223372036854775808
+18446744073709551615
+255
+BSONError Input: 9223372036854775808 is not representable as a signed 64-bit Long with radix: 10
+BSONError Input: 18446744073709551616 is not representable as an unsigned 64-bit Long with radix: 10
+BSONError Input: -0 is not representable as a signed 64-bit Long with radix: 10
+BSONError Input: ' 42' contains leading and/or trailing whitespace
+BSONError Input: '12z' contains invalid characters for radix: 10
+[exit 0]

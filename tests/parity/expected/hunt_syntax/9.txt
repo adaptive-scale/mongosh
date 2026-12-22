@@ -1,0 +1,2 @@
+function max() { [native code] }
+[exit 0]

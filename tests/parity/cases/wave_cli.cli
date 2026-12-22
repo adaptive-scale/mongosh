@@ -1,0 +1,7 @@
+--nodb --quiet --retryWrites=true --eval 'print("ran")'
+###
+--nodb --quiet --eval "'use strict'; waveStrictValue = 5; print(waveStrictValue, (function () { return this; })() === undefined)"
+###
+--nodb --quiet --eval "'use strict'; print(010)"
+###
+--nodb --quiet --eval 'try { print(typeof rs, rs === rs); } catch (error) { print(error.name, error.code, error.message); }'

@@ -1,0 +1,4 @@
+option object secondaryPreferred null
+hedge without tags MongoInvalidArgumentError null ReadPreference tags must be an array
+valid mode and tags secondaryPreferred []
+[exit 0]

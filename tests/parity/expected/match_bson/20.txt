@@ -1,0 +1,3 @@
+[stderr]
+BSONError: A Timestamp can only be constructed with: bigint, Long, or { t: number; i: number }
+[exit 1]

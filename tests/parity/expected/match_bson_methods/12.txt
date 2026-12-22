@@ -1,0 +1,70 @@
+propertyIsEnumerable [
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false', 'false',
+  'false'
+]
+toExtendedJSON [
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'Object{"$regularExpression":{"pattern":"a","options":"i"}}'
+]
+toLocaleString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+toString [
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]',
+  '[object Object]'
+]
+valueOf [
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}',
+  'BSONRegExp{"$regularExpression":{"pattern":"a","options":"i"}}'
+]
+[exit 0]

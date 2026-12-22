@@ -1,0 +1,9 @@
+find TypeError o?.inTransaction is not a function
+updateOne TypeError o?.inTransaction is not a function
+deleteOne TypeError o?.inTransaction is not a function
+findOneAndUpdate TypeError o?.inTransaction is not a function
+aggregate TypeError o?.inTransaction is not a function
+bulkWrite TypeError o?.inTransaction is not a function
+insertMany TypeError o?.inTransaction is not a function
+stored { _id: 1, state: 'old' }
+[exit 0]

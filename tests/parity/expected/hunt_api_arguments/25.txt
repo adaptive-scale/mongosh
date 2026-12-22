@@ -1,0 +1,3 @@
+[stderr]
+TypeError: e.replace is not a function
+[exit 1]

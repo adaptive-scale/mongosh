@@ -1,0 +1,34 @@
+setVerbosity [
+  'undefined',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'undefined',
+  'undefined',
+  'undefined',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string',
+  'undefined',
+  'MongoshInvalidInputError [COMMON-10001] verbosity must be a string'
+]
+DeprecationWarning: Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.
+update [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 1 (Collection.update)',
+  'MongoInvalidArgumentError Document must be a valid JavaScript object',
+  'plan',
+  'MongoInvalidArgumentError Selector must be a valid JavaScript object',
+  'MongoInvalidArgumentError Update document requires atomic operators'
+]
+[exit 0]

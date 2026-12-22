@@ -1,0 +1,8 @@
+[
+  [ '$ref', '$id', '$db' ],
+  [ '$ref', '$id', '$db', 'extra' ],
+  [ '$ref', '$id' ],
+  [ '$ref', '$db' ]
+]
+{ ok: 1, dropped: 'parity_bson_edges_1' }
+[exit 0]

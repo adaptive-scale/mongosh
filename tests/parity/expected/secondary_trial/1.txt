@@ -1,0 +1,11 @@
+secondary read 1
+transaction read MongoTransactionError
+transaction write true
+transaction bulk write 1
+transaction read after write MongoTransactionError
+raw transaction write MongoTransactionError
+primary sees uncommitted write false
+commit undefined
+primary ids [ 1, 2 ]
+committed update true
+[exit 0]

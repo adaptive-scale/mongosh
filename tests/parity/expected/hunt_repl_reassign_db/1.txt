@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> Uncaught <CR>MongoshInvalidInputError: [COMMON-10002] Cannot reassign 'db' to non-Database type
+rs0 [direct: primary] test> object
+rs0 [direct: primary] test> [exit 0]

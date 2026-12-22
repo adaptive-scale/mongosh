@@ -1,0 +1,3 @@
+TypeError null
+MongoshDeprecatedError COMMON-10003
+[exit 0]

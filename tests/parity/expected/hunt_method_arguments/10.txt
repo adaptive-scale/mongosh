@@ -1,0 +1,13 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.commandHelp)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.getUser)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.getUser)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.getUser)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.getRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.getRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.getRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.dropRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)
+[exit 0]

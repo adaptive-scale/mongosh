@@ -1,0 +1,3 @@
+[stderr]
+MongoAPIError: Password not allowed for mechanism MONGODB-X509
+[exit 1]

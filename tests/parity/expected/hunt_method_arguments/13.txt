@@ -1,0 +1,12 @@
+MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (BulkFindOp.hint)
+MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (BulkFindOp.replacement)
+MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (BulkFindOp.update)
+MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (BulkFindOp.update)
+TypeError Cannot convert undefined or null to object
+MongoInvalidArgumentError Document must be a valid JavaScript object
+TypeError Cannot convert undefined or null to object
+MongoInvalidArgumentError Document must be a valid JavaScript object
+MongoInvalidArgumentError Document must be a valid JavaScript object
+MongoInvalidArgumentError Update document requires atomic operators
+Bulk
+[exit 0]

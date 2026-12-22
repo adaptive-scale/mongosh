@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: URI option "tls" cannot appear more than once in the connection string
+[exit 1]

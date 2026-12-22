@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Error in specification { name: "", key: {} } :: caused by :: Index keys cannot be empty.
+[exit 1]

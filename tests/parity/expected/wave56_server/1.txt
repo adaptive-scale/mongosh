@@ -1,0 +1,11 @@
+session control 1 0
+per-operation insert TypeError o?.inTransaction is not a function
+outside before abort 0
+outside after abort []
+undefined true
+null true
+false TypeError o?.inTransaction is not a function
+inherited true
+non-enumerable true
+stored [ 'inherited', 'non-enumerable', 'null', 'undefined' ]
+[exit 0]

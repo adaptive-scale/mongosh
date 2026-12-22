@@ -6,301 +6,134 @@
 //! * JS numbers become Int32 when they are integers in the int32 range and
 //!   Double otherwise; `undefined` is stored as null.
 //! * Int64 comes back as a `Long` object, Int32/Double as plain numbers.
-//! * Wrapper classes (ObjectId, Long, Decimal128, ...) are implemented in
-//!   `js/bson.js` and recognised here through their `_bsontype` tag.
+//! * The shell's BSON wrapper classes expose a `_bsontype` tag.
 
 use mongodb::bson::{
-    oid::ObjectId, spec::BinarySubtype, Binary, Bson, DateTime, Decimal128, Document, JavaScriptCodeWithScope, Regex,
-    Timestamp,
+    oid::ObjectId,
+    raw::{RawBson, RawDocumentBuf},
+    spec::ElementType,
+    Bson, Document,
 };
 use rquickjs::{
-    object::Property, Array, Ctx, Exception, Function, Object, Result as JsResult, Type, TypedArray, Value,
+    object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol, TypedArray,
+    Value,
 };
 
-/// BSON nesting deeper than this is treated as a circular structure.
-const MAX_DEPTH: usize = 200;
+use crate::{
+    bson_bindings::{binary, buffer, constructor, long, object_id_from_bytes, timestamp},
+    js::{nullish, property, stack::StackBudget, truthy, Intrinsics},
+};
 
-// Tags understood by `__msh.fromBson` in js/bson.js.
-const TAG_OBJECT_ID: i32 = 1;
-const TAG_LONG: i32 = 2;
-const TAG_DECIMAL: i32 = 3;
-const TAG_TIMESTAMP: i32 = 4;
-const TAG_BINARY: i32 = 5;
-const TAG_MIN_KEY: i32 = 6;
-const TAG_MAX_KEY: i32 = 7;
-const TAG_REGEXP: i32 = 8;
-const TAG_CODE: i32 = 9;
-const TAG_DB_POINTER: i32 = 11;
-const TAG_DATE: i32 = 12;
-const TAG_DB_REF: i32 = 14;
+mod encode;
+mod output;
+mod raw_decode;
+pub(crate) use encode::prepare_query;
+pub(crate) use output::array_entry_size;
+pub(crate) use raw_decode::CursorReply;
+
+// Integers in this inclusive range convert exactly to JavaScript numbers.
+const EXACT_LONG_LIMIT: i64 = 1 << 53;
+
+/// How reply values become JavaScript values.
+#[derive(Clone, Copy)]
+pub(crate) struct Decoding {
+    /// Return result documents as BSON bytes.
+    raw: bool,
+    /// Return numbers and symbols as JavaScript primitives.
+    promote_values: bool,
+    /// Return 64-bit integers as numbers when that loses no precision.
+    promote_longs: bool,
+}
+
+impl Default for Decoding {
+    fn default() -> Self {
+        Self { raw: false, promote_values: true, promote_longs: false }
+    }
+}
+
+impl Decoding {
+    pub(crate) const PROMOTED_LONGS: Self = Self { raw: false, promote_values: true, promote_longs: true };
+
+    pub(crate) fn from_options(options: &Value<'_>) -> JsResult<Self> {
+        let flag = |name, default| -> JsResult<bool> {
+            let value: Value = property(options, name)?;
+            if nullish(&value) {
+                Ok(default)
+            } else {
+                truthy(&value)
+            }
+        };
+        let defaults = Self::default();
+        Ok(Self {
+            raw: flag("raw", defaults.raw)?,
+            promote_values: flag("promoteValues", defaults.promote_values)?,
+            promote_longs: flag("promoteLongs", defaults.promote_longs)?,
+        })
+    }
+}
 
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
 pub struct Conv<'js> {
     ctx: Ctx<'js>,
-    from_bson: Function<'js>,
-    date_ctor: Object<'js>,
-    regexp_ctor: Object<'js>,
+    date_ctor: Constructor<'js>,
+    regexp_ctor: Constructor<'js>,
+    server_regexp_ctor: Constructor<'js>,
     map_ctor: Object<'js>,
     map_entries: Function<'js>,
+    bson_classes: Object<'js>,
+    bson_version: Symbol<'js>,
+    decoding: Decoding,
 }
 
 impl<'js> Conv<'js> {
     pub fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
-        let msh: Object = ctx.globals().get("__msh")?;
-        let intrinsics: Object = msh.get("intrinsics")?;
+        let intrinsics = Intrinsics::get(ctx)?;
+        let internals = crate::engine::msh(ctx);
         Ok(Conv {
             ctx: ctx.clone(),
-            from_bson: msh.get("fromBson")?,
-            date_ctor: intrinsics.get("Date")?,
-            regexp_ctor: intrinsics.get("RegExp")?,
-            map_ctor: intrinsics.get("Map")?,
-            map_entries: intrinsics.get("mapEntries")?,
+            date_ctor: intrinsics.date()?,
+            regexp_ctor: intrinsics.regexp()?,
+            server_regexp_ctor: intrinsics.server_regexp()?,
+            map_ctor: intrinsics.map()?,
+            map_entries: intrinsics.map_entries()?,
+            bson_classes: internals.get("bsonClasses")?,
+            bson_version: internals.get("bsonVersionSymbol")?,
+            decoding: Decoding::default(),
         })
     }
 
-    fn type_error<T>(&self, msg: &str) -> JsResult<T> {
-        Err(Exception::throw_type(&self.ctx, msg))
+    pub(crate) fn with_decoding(self, decoding: Decoding) -> Self {
+        Self { decoding, ..self }
     }
 
-    /// Throw a `BSONError`, the class the BSON library reports problems with.
-    fn bson_error<T>(&self, msg: &str) -> JsResult<T> {
-        let make: Function = self.ctx.globals().get::<_, Object>("__msh")?.get("bsonError")?;
-        let error: Value = make.call((msg,))?;
-        Err(self.ctx.throw(error))
+    /// Keep field order and repeated keys after UTF-16 names normalize to UTF-8.
+    pub fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        encode::Encoder::<output::Wire>::new(self).document(value)
     }
 
-    // ----------------------------------------------------------------
-    // JS -> BSON
-    // ----------------------------------------------------------------
-
-    /// Convert a JS value that must be a document (plain object, Map, ...).
     pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
-        match self.to_bson(value, 0)? {
-            Some(Bson::Document(doc)) => Ok(doc),
-            _ => self.type_error("expected a document (plain object)"),
-        }
+        self.to_raw_document(value)?
+            .to_document()
+            .map_err(|error| Exception::throw_message(&self.ctx, &error.to_string()))
+    }
+
+    pub(crate) fn measure_bulk_document(&self, value: &Value<'js>) -> JsResult<usize> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        Ok(encode::Encoder::<output::Measure>::new(self).document(value)?.0)
     }
 
     pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
-        Ok(self.to_bson(value, 0)?.unwrap_or(Bson::Null))
-    }
-
-    /// Returns `None` for values that are left out of documents (symbols).
-    fn to_bson(&self, value: &Value<'js>, depth: usize) -> JsResult<Option<Bson>> {
-        if depth > MAX_DEPTH {
-            return self.bson_error("Cannot convert circular structure to BSON");
-        }
-        Ok(Some(match value.type_of() {
-            Type::Uninitialized | Type::Undefined | Type::Null => Bson::Null,
-            Type::Bool => Bson::Boolean(value.as_bool().unwrap_or(false)),
-            Type::Int => Bson::Int32(value.as_int().unwrap_or(0)),
-            Type::Float => number_to_bson(value.as_float().unwrap_or(f64::NAN)),
-            Type::String => Bson::String(value.get::<String>()?),
-            Type::BigInt => {
-                let big = value.as_big_int().cloned().expect("type checked");
-                match big.to_i64() {
-                    Ok(v) => Bson::Int64(v),
-                    Err(_) => return self.bson_error("BigInt is too large to be stored as a 64-bit integer"),
-                }
-            }
-            Type::Symbol => return Ok(None),
-            Type::Array => {
-                let arr = value.as_array().expect("type checked");
-                let len = arr.len();
-                let mut out = Vec::with_capacity(len);
-                for i in 0..len {
-                    let item: Value = arr.get(i)?;
-                    out.push(self.to_bson(&item, depth + 1)?.unwrap_or(Bson::Null));
-                }
-                Bson::Array(out)
-            }
-            Type::Function | Type::Constructor => {
-                // `{ a: MinKey }` passes the constructor itself; it knows how
-                // to turn into a value.
-                if let Some(obj) = value.as_object() {
-                    let to_bson: Value = obj.get("toBSON")?;
-                    if let Some(f) = to_bson.as_function() {
-                        let replaced: Value = f.call((rquickjs::function::This(obj.clone()),))?;
-                        return self.to_bson(&replaced, depth + 1);
-                    }
-                }
-                // serializeFunctions: true -- functions are stored as Code.
-                let to_string: Function = self.ctx.globals().get("String")?;
-                let code: String = to_string.call((value.clone(),))?;
-                Bson::JavaScriptCode(code)
-            }
-            _ => match value.as_object() {
-                Some(obj) => return self.object_to_bson(obj, depth).map(Some),
-                None => Bson::Null,
-            },
-        }))
-    }
-
-    fn object_to_bson(&self, obj: &Object<'js>, depth: usize) -> JsResult<Bson> {
-        let tag: Value = obj.get("_bsontype")?;
-        if let Some(tag) = tag.as_string() {
-            let tag = tag.to_string()?;
-            if let Some(bson) = self.wrapper_to_bson(obj, &tag, depth)? {
-                return Ok(bson);
-            }
-        }
-
-        if obj.is_instance_of(&self.date_ctor) {
-            let get_time: Function = obj.get("getTime")?;
-            let ms: f64 = get_time.call((rquickjs::function::This(obj.clone()),))?;
-            // An invalid Date is stored as the epoch, as the Node driver does.
-            let ms = if ms.is_nan() { 0.0 } else { ms };
-            return Ok(Bson::DateTime(DateTime::from_millis(ms as i64)));
-        }
-        if obj.is_instance_of(&self.regexp_ctor) {
-            let pattern: String = obj.get("source")?;
-            let flags: String = obj.get("flags")?;
-            // Same mapping the Node driver uses: `g` is stored as `s`.
-            let mut options = String::new();
-            if flags.contains('i') {
-                options.push('i');
-            }
-            if flags.contains('m') {
-                options.push('m');
-            }
-            if flags.contains('g') || flags.contains('s') {
-                options.push('s');
-            }
-            return Ok(Bson::RegularExpression(Regex { pattern, options }));
-        }
-        if let Some(bytes) = uint8_bytes(obj) {
-            return Ok(Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
-        }
-        if let Some(buf) = obj.as_array_buffer() {
-            // SAFETY: the bytes are copied out before any JS can run and
-            // detach or resize the buffer.
-            let bytes = unsafe { buf.as_bytes() }.map(|b| b.to_vec()).unwrap_or_default();
-            return Ok(Bson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
-        }
-
-        let to_bson: Value = obj.get("toBSON")?;
-        if let Some(f) = to_bson.as_function() {
-            let replaced: Value = f.call((rquickjs::function::This(obj.clone()),))?;
-            return Ok(self.to_bson(&replaced, depth + 1)?.unwrap_or(Bson::Null));
-        }
-
-        let mut doc = Document::new();
-        if obj.is_instance_of(&self.map_ctor) {
-            let entries: Array = self.map_entries.call((obj.clone(),))?;
-            for i in 0..entries.len() {
-                let pair: Array = entries.get(i)?;
-                let key: rquickjs::Coerced<String> = pair.get(0)?;
-                let value: Value = pair.get(1)?;
-                if let Some(bson) = self.to_bson(&value, depth + 1)? {
-                    self.check_key(&key.0)?;
-                    doc.insert(key.0, bson);
-                }
-            }
-            return Ok(Bson::Document(doc));
-        }
-        for key in obj.keys::<String>() {
-            let key = key?;
-            let value: Value = obj.get(key.as_str())?;
-            if let Some(bson) = self.to_bson(&value, depth + 1)? {
-                self.check_key(&key)?;
-                doc.insert(key, bson);
-            }
-        }
-        Ok(Bson::Document(doc))
-    }
-
-    fn check_key(&self, key: &str) -> JsResult<()> {
-        if key.contains('\0') {
-            return self.bson_error(&format!("BSON keys cannot contain null bytes, found: {key:?}"));
-        }
-        Ok(())
-    }
-
-    fn wrapper_to_bson(&self, obj: &Object<'js>, tag: &str, depth: usize) -> JsResult<Option<Bson>> {
-        Ok(Some(match tag {
-            "ObjectId" | "ObjectID" => {
-                let buffer: Object = obj.get("buffer")?;
-                match uint8_bytes(&buffer).and_then(|b| <[u8; 12]>::try_from(b).ok()) {
-                    Some(raw) => Bson::ObjectId(ObjectId::from_bytes(raw)),
-                    None => return self.bson_error("invalid ObjectId"),
-                }
-            }
-            "Long" => {
-                let low: i32 = obj.get("low")?;
-                let high: i32 = obj.get("high")?;
-                Bson::Int64(((high as i64) << 32) | (low as u32 as i64))
-            }
-            "Timestamp" => {
-                let low: i32 = obj.get("low")?;
-                let high: i32 = obj.get("high")?;
-                Bson::Timestamp(Timestamp { time: high as u32, increment: low as u32 })
-            }
-            "Int32" => {
-                let v: f64 = obj.get("value")?;
-                Bson::Int32(v as i32)
-            }
-            "Double" => {
-                let v: f64 = obj.get("value")?;
-                Bson::Double(v)
-            }
-            "Decimal128" => {
-                let bytes: Object = obj.get("bytes")?;
-                match uint8_bytes(&bytes).and_then(|b| <[u8; 16]>::try_from(b).ok()) {
-                    Some(raw) => Bson::Decimal128(Decimal128::from_bytes(raw)),
-                    None => return self.bson_error("invalid Decimal128"),
-                }
-            }
-            "Binary" | "UUID" => {
-                let buffer: Object = obj.get("buffer")?;
-                let subtype: i32 = obj.get("sub_type")?;
-                let position: Value = obj.get("position")?;
-                let mut bytes = uint8_bytes(&buffer).unwrap_or_default();
-                if let Some(pos) = position.as_number() {
-                    bytes.truncate(pos.max(0.0) as usize);
-                }
-                Bson::Binary(Binary { subtype: BinarySubtype::from(subtype as u8), bytes })
-            }
-            "MinKey" => Bson::MinKey,
-            "MaxKey" => Bson::MaxKey,
-            "BSONRegExp" => {
-                let pattern: String = obj.get("pattern")?;
-                let options: String = obj.get("options")?;
-                Bson::RegularExpression(Regex { pattern, options })
-            }
-            "BSONSymbol" => Bson::Symbol(obj.get("value")?),
-            "Code" => {
-                let code: rquickjs::Coerced<String> = obj.get("code")?;
-                let scope: Value = obj.get("scope")?;
-                if scope.is_object() {
-                    Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
-                        code: code.0,
-                        scope: self.to_document(&scope)?,
-                    })
-                } else {
-                    Bson::JavaScriptCode(code.0)
-                }
-            }
-            "DBRef" => {
-                let mut doc = Document::new();
-                let collection: String = obj.get("collection")?;
-                doc.insert("$ref", collection);
-                let oid: Value = obj.get("oid")?;
-                doc.insert("$id", self.to_bson(&oid, depth + 1)?.unwrap_or(Bson::Null));
-                let db: Value = obj.get("db")?;
-                if let Some(db) = db.as_string() {
-                    doc.insert("$db", db.to_string()?);
-                }
-                let fields: Value = obj.get("fields")?;
-                if fields.is_object() {
-                    for (k, v) in self.to_document(&fields)? {
-                        doc.insert(k, v);
-                    }
-                }
-                Bson::Document(doc)
-            }
-            _ => return Ok(None),
-        }))
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        encode::Encoder::<output::Wire>::new(self)
+            .value(value)?
+            .unwrap_or(RawBson::Null)
+            .try_into()
+            .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))
     }
 
     // ----------------------------------------------------------------
@@ -308,66 +141,119 @@ impl<'js> Conv<'js> {
     // ----------------------------------------------------------------
 
     pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        self.decode_document(doc)
+    }
+
+    fn decode_document(&self, doc: &Document) -> JsResult<Value<'js>> {
+        StackBudget::check(&self.ctx)?;
         let obj = Object::new(self.ctx.clone())?;
+        let mut reference = DbRefFields::default();
         for (key, value) in doc {
-            let value = self.to_js(value)?;
-            if key == "__proto__" {
-                // A plain assignment would replace the prototype.
-                obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
-            } else {
-                obj.set(key.as_str(), value)?;
+            if key.starts_with('$') {
+                reference.observe(key, value.element_type());
             }
+            let value = self.decode_value(value)?;
+            // Define an own field without invoking a setter on the prototype.
+            obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
         }
-        if is_db_ref(doc) {
-            return self.from_bson.call((TAG_DB_REF, obj));
+        if reference.complete() {
+            self.decode_db_ref(obj)
+        } else {
+            Ok(obj.into_value())
         }
-        Ok(obj.into_value())
+    }
+
+    fn decode_db_ref(&self, obj: Object<'js>) -> JsResult<Value<'js>> {
+        let collection: Value = obj.get("$ref")?;
+        let id: Value = obj.get("$id")?;
+        let database: Value = obj.get("$db")?;
+        for name in ["$ref", "$id", "$db"] {
+            obj.remove(name)?;
+        }
+        constructor(&self.ctx, "DBRef")?.construct((collection, id, database, obj))
     }
 
     pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        self.decode_value(value)
+    }
+
+    fn promotes_long(&self, value: i64) -> bool {
+        self.decoding.promote_values && self.decoding.promote_longs && is_exact(value)
+    }
+
+    fn decode_value(&self, value: &Bson) -> JsResult<Value<'js>> {
         let ctx = &self.ctx;
         Ok(match value {
             // new_float keeps negative zero, which new_number would fold to 0.
+            Bson::Double(v) if !self.decoding.promote_values => constructor(ctx, "Double")?.construct((*v,))?,
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
             Bson::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
-            Bson::Document(doc) => self.document_to_js(doc)?,
+            Bson::Document(doc) if self.decoding.raw => {
+                let bytes =
+                    RawDocumentBuf::try_from(doc).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+                buffer::from_bytes(ctx, bytes.as_bytes())?.into_value()
+            }
+            Bson::Document(doc) => self.decode_document(doc)?,
             Bson::Array(items) => {
+                StackBudget::check(ctx)?;
                 let arr = Array::new(ctx.clone())?;
                 for (i, item) in items.iter().enumerate() {
-                    arr.set(i, self.to_js(item)?)?;
+                    arr.set(i, self.decode_value(item)?)?;
                 }
                 arr.into_value()
             }
             Bson::Boolean(b) => Value::new_bool(ctx.clone(), *b),
             Bson::Null => Value::new_null(ctx.clone()),
             Bson::Undefined => Value::new_undefined(ctx.clone()),
+            Bson::Int32(v) if !self.decoding.promote_values => constructor(ctx, "Int32")?.construct((*v,))?,
             Bson::Int32(v) => Value::new_int(ctx.clone(), *v),
-            Bson::Int64(v) => self.from_bson.call((TAG_LONG, *v as i32, (*v >> 32) as i32))?,
-            Bson::ObjectId(oid) => {
-                let bytes = TypedArray::<u8>::new(ctx.clone(), oid.bytes().to_vec())?;
-                self.from_bson.call((TAG_OBJECT_ID, bytes))?
-            }
-            Bson::DateTime(dt) => self.from_bson.call((TAG_DATE, dt.timestamp_millis() as f64))?,
+            Bson::Int64(v) if self.promotes_long(*v) => Value::new_float(ctx.clone(), *v as f64),
+            Bson::Int64(v) => long::from_bson(ctx, *v)?,
+            Bson::ObjectId(oid) => object_id_from_bytes(ctx, &oid.bytes())?,
+            Bson::DateTime(dt) => self.date_ctor.construct((dt.timestamp_millis() as f64,))?,
             Bson::Decimal128(d) => {
-                let bytes = TypedArray::<u8>::new(ctx.clone(), d.bytes().to_vec())?;
-                self.from_bson.call((TAG_DECIMAL, bytes))?
+                let bytes = TypedArray::<u8>::new_copy(ctx.clone(), d.bytes())?;
+                constructor(ctx, "Decimal128")?.construct((bytes,))?
             }
-            Bson::Timestamp(ts) => self.from_bson.call((TAG_TIMESTAMP, ts.time as f64, ts.increment as f64))?,
-            Bson::Binary(bin) => {
-                let bytes = TypedArray::<u8>::new(ctx.clone(), bin.bytes.clone())?;
-                self.from_bson.call((TAG_BINARY, bytes, u8::from(bin.subtype) as i32))?
-            }
-            Bson::MinKey => self.from_bson.call((TAG_MIN_KEY,))?,
-            Bson::MaxKey => self.from_bson.call((TAG_MAX_KEY,))?,
+            Bson::Timestamp(ts) => timestamp::from_bson(ctx, *ts)?,
+            Bson::Binary(bin) => binary::from_bson(ctx, bin)?,
+            Bson::MinKey => constructor(ctx, "MinKey")?.construct(())?,
+            Bson::MaxKey => constructor(ctx, "MaxKey")?.construct(())?,
             Bson::RegularExpression(re) => {
-                self.from_bson.call((TAG_REGEXP, re.pattern.as_str(), re.options.as_str()))?
+                // BSON's legacy 's' maps to JavaScript's global flag when decoding.
+                let options: String = re
+                    .options
+                    .chars()
+                    .filter_map(|flag| match flag {
+                        's' => Some('g'),
+                        'i' | 'm' => Some(flag),
+                        _ => None,
+                    })
+                    .collect();
+                let mut seen = Vec::new();
+                for flag in options.chars() {
+                    if seen.contains(&flag) {
+                        return Err(Exception::throw_syntax(
+                            ctx,
+                            &format!("Invalid flags supplied to RegExp constructor '{options}'"),
+                        ));
+                    }
+                    seen.push(flag);
+                }
+                self.server_regexp_ctor.construct((re.pattern.as_str(), options))?
             }
-            Bson::JavaScriptCode(code) => self.from_bson.call((TAG_CODE, code.as_str()))?,
+            Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
-                let scope = self.document_to_js(&cws.scope)?;
-                self.from_bson.call((TAG_CODE, cws.code.as_str(), scope))?
+                let scope = self.decode_document(&cws.scope)?;
+                constructor(ctx, "Code")?.construct((cws.code.as_str(), scope))?
             }
-            // promoteValues: deprecated symbols come back as plain strings.
+            Bson::Symbol(s) if !self.decoding.promote_values => {
+                constructor(ctx, "BSONSymbol")?.construct((s.as_str(),))?
+            }
             Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
             Bson::DbPointer(_) => {
                 // The driver type keeps its fields private; go through its
@@ -375,42 +261,165 @@ impl<'js> Conv<'js> {
                 let ext = value.clone().into_canonical_extjson();
                 let ns = ext["$dbPointer"]["$ref"].as_str().unwrap_or_default().to_string();
                 let id = ext["$dbPointer"]["$id"]["$oid"].as_str().unwrap_or_default();
-                let id = ObjectId::parse_str(id).map(|oid| oid.bytes().to_vec()).unwrap_or_else(|_| vec![0; 12]);
-                self.from_bson.call((TAG_DB_POINTER, ns, TypedArray::<u8>::new(ctx.clone(), id)?))?
+                let id = ObjectId::parse_str(id).map(|oid| oid.bytes()).unwrap_or([0; 12]);
+                constructor(ctx, "DBRef")?.construct((ns, object_id_from_bytes(ctx, &id)?))?
             }
         })
     }
 }
 
-fn number_to_bson(v: f64) -> Bson {
-    let is_negative_zero = v == 0.0 && v.is_sign_negative();
-    if !is_negative_zero && v.fract() == 0.0 && v >= i32::MIN as f64 && v <= i32::MAX as f64 {
-        Bson::Int32(v as i32)
+fn is_exact(long: i64) -> bool {
+    (-EXACT_LONG_LIMIT..=EXACT_LONG_LIMIT).contains(&long)
+}
+
+/// Measure the document or array produced by BSON serialization.
+pub(crate) fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usize> {
+    use output::MeasuredValue;
+    let ctx = value.ctx();
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
+    let conv = Conv::new(ctx)?;
+    let mut encoder = if size_helper {
+        encode::Encoder::<output::Measure>::for_size_helper(&conv)
     } else {
-        Bson::Double(v)
+        encode::Encoder::<output::Measure>::new(&conv)
+    };
+    match encoder.value(value)? {
+        Some(MeasuredValue::Document(size) | MeasuredValue::Array(size)) => Ok(size.0),
+        _ => Err(Exception::throw_type(ctx, "expected a document (plain object)")),
     }
 }
 
-/// The bytes of a `Uint8Array`, or `None` when the object is something else.
-pub fn uint8_bytes(obj: &Object<'_>) -> Option<Vec<u8>> {
-    let arr = obj.as_typed_array::<u8>()?;
-    // SAFETY: the bytes are copied out before any JS can run and detach or
-    // resize the underlying buffer.
-    Some(unsafe { arr.as_bytes() }.map(|b| b.to_vec()).unwrap_or_default())
+/// The field rules shared by owned command documents and borrowed batches.
+#[derive(Default)]
+struct DbRefFields {
+    has_namespace: bool,
+    has_id: bool,
+    invalid_database: bool,
+    other_special_field: bool,
 }
 
-/// Mirrors the BSON library's check for documents that deserialize to DBRef.
-fn is_db_ref(doc: &Document) -> bool {
-    if !matches!(doc.get("$ref"), Some(Bson::String(_))) {
-        return false;
+impl DbRefFields {
+    fn observe(&mut self, key: &str, kind: ElementType) {
+        match key {
+            "$ref" => self.has_namespace = kind == ElementType::String,
+            "$id" => self.has_id = !matches!(kind, ElementType::Null | ElementType::Undefined),
+            "$db" => self.invalid_database = kind != ElementType::String,
+            _ => self.other_special_field = true,
+        }
     }
-    match doc.get("$id") {
-        None | Some(Bson::Null) | Some(Bson::Undefined) => return false,
-        _ => {}
+
+    fn complete(&self) -> bool {
+        self.has_namespace && self.has_id && !self.invalid_database && !self.other_special_field
     }
-    match doc.get("$db") {
-        None | Some(Bson::Null) | Some(Bson::String(_)) => {}
-        _ => return false,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Engine;
+
+    #[test]
+    fn rejects_cycles_through_bson_wrapper_fields_but_allows_shared_references() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let conv = Conv::new(&ctx).unwrap();
+            for script in [
+                "let scope = {}; const code = Code('return 1', scope); scope.code = code; ({code})",
+                "let fields = {}; const ref = DBRef('items', ObjectId(), undefined, fields); fields.ref = ref; ({ref})",
+            ] {
+                let value = ctx.eval::<Value, _>(script).unwrap();
+                assert!(matches!(conv.to_document(&value), Err(rquickjs::Error::Exception)));
+                let error: Object = ctx.catch().get().unwrap();
+                assert_eq!(error.get::<_, String>("message").unwrap(), "Cannot convert circular structure to BSON");
+            }
+            let valid = ctx.eval::<Value, _>("const shared = {n: 2}; ({a: shared, b: shared})").unwrap();
+            let document = conv.to_document(&valid).unwrap();
+            assert_eq!(document.get_document("a").unwrap(), document.get_document("b").unwrap());
+        });
     }
-    doc.keys().filter(|k| k.starts_with('$')).all(|k| matches!(k.as_str(), "$ref" | "$id" | "$db"))
+
+    #[test]
+    fn wire_encoding_keeps_each_normalized_key_in_order() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let value: Value = ctx.eval(r#"({"\ud800x":7, "\ufffdx":8})"#).unwrap();
+            let conv = Conv::new(&ctx).unwrap();
+            let raw = conv.to_raw_document(&value).unwrap();
+            let values: Vec<_> = raw.iter().map(|field| field.unwrap()).collect();
+            use mongodb::bson::RawBsonRef;
+            assert_eq!(values, [("�x", RawBsonRef::Int32(7)), ("�x", RawBsonRef::Int32(8))]);
+            assert_eq!(encoded_size(&value, false).unwrap(), raw.as_bytes().len());
+        });
+    }
+
+    #[test]
+    fn sizing_matches_wire_encoding_and_visits_each_hook_once() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let value: Value = ctx
+                .eval(
+                    r#"
+                globalThis.visits = [];
+                ({
+                    get array() {
+                        visits.push('array');
+                        return [undefined, -0, NumberLong('5'), Symbol('skip'), /abc/im, MaxKey(), MinKey()];
+                    },
+                    unicode: 'a\0🦊\ud800',
+                    ['\ud800key']: 1,
+                    ['\ufffdkey']: 2,
+                    view: new Uint8Array(20).subarray(3, 5),
+                    binary: BinData(2, 'YWJjZA=='),
+                    code: Code('x', {x: 17}),
+                    ref: DBRef('things', 5, 'db', {extra: 9}),
+                    map: new Map([['data', Decimal128('42')]]),
+                    object: {toBSON() { visits.push('hook'); return {a: [1, 2, 3]}; }}
+                })
+            "#,
+                )
+                .unwrap();
+            let conv = Conv::new(&ctx).unwrap();
+            let measured = conv.measure_bulk_document(&value).unwrap();
+            assert_eq!(ctx.eval::<String, _>("visits.join(',')").unwrap(), "array,hook");
+            assert_eq!(measured, conv.to_raw_document(&value).unwrap().as_bytes().len());
+            assert_eq!(ctx.eval::<String, _>("visits.join(',')").unwrap(), "array,hook,array,hook");
+        });
+    }
+
+    #[test]
+    fn owned_reply_decoding_uses_the_native_stack_budget() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let mut document = Document::new();
+            for _ in 0..8192 {
+                document = mongodb::bson::doc! { "nested": document };
+            }
+            let conv = Conv::new(&ctx).unwrap();
+            let result = conv.document_to_js(&document);
+            // Dispose of the input iteratively so BSON's destructor does not
+            // walk this deliberately deep document on the test thread's stack.
+            while let Some(Bson::Document(nested)) = document.remove("nested") {
+                document = nested;
+            }
+            assert!(matches!(result, Err(rquickjs::Error::Exception)));
+            let error: Object = ctx.catch().get().unwrap();
+            assert_eq!(error.get::<_, String>("name").unwrap(), "RangeError");
+        });
+    }
+
+    #[test]
+    fn decoded_document_fields_do_not_invoke_inherited_setters() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            ctx.eval::<(), _>(
+                "Object.defineProperty(Object.prototype, 'payload', {set() { throw Error('unexpected setter'); }});",
+            )
+            .unwrap();
+            let conv = Conv::new(&ctx).unwrap();
+            let doc = mongodb::bson::doc! { "payload": 42 };
+            let decoded = conv.document_to_js(&doc).unwrap();
+            assert_eq!(decoded.get::<Object>().unwrap().get::<_, i32>("payload").unwrap(), 42);
+        });
+    }
 }

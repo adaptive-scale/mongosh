@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Input: '99999999999' is larger than the maximum value for Int32
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+ReferenceError: arguments is not defined
+[exit 1]

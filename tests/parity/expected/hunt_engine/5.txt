@@ -1,0 +1,9 @@
+[
+  'Math.sumPrecise undefined',
+  'Uint8Array.fromBase64 undefined',
+  'Uint8Array.prototype.toHex undefined',
+  'WebAssembly object',
+  'Iterator.concat undefined',
+  'Temporal undefined'
+]
+[exit 0]

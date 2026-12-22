@@ -1,0 +1,4 @@
+0 BSONError Timestamp constructed from { t, i } must provide t as a number
+1 BSONError Timestamp constructed from { t, i } must provide t as a number
+2 {"$timestamp":{"t":2,"i":1}}
+[exit 0]

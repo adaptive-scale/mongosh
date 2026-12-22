@@ -1,0 +1,8 @@
+00 Binary true 3
+03 Binary true 3
+04 BSONError Argument passed in UUID constructor must be a UUID, a 16 byte Buffer or a 32/36 character hex string (dashes excluded/included, format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).
+UUID.isValid undefined
+UUID.createFromHexString undefined
+UUID.createFromBase64 undefined
+UUID.generate undefined
+[exit 0]

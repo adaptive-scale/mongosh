@@ -1,0 +1,9 @@
+fetch function
+TextEncoder function
+TextDecoder function
+Blob function
+crypto object
+WebAssembly object
+navigator object
+6 é😀
+[exit 0]

@@ -1,0 +1,8 @@
+maxTimeMS MongoInvalidArgumentError undefined
+hint 1
+collation 1
+ignored options [ false, false, false ]
+forwarded options 2000 1 simple
+other read results [ 1, 1, 1, [ 1 ] ]
+update with ignored options 1
+[exit 0]

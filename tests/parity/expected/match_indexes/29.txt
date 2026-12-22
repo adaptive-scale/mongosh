@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Must specify either index name or key pattern.
+[exit 1]

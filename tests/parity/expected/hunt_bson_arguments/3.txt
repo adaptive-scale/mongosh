@@ -1,0 +1,13 @@
+createFromBase64  TypeError
+createFromHexString  TypeError
+createFromBase64 null TypeError
+createFromHexString null TypeError
+createFromBase64 5 TypeError
+createFromHexString 5 TypeError
+createFromBase64 true TypeError
+createFromHexString true TypeError
+createFromBase64 { a: 1 } TypeError
+createFromHexString { a: 1 } TypeError
+createFromBase64 [ 1, 2 ] {"$binary":{"base64":"AQI=","subType":"00"}}
+createFromHexString [ 1, 2 ] {"$binary":{"base64":"AQI=","subType":"00"}}
+[exit 0]

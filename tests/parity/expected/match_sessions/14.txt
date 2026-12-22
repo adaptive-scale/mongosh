@@ -1,0 +1,3 @@
+[stderr]
+TypeError: db.setReadPref is not a function
+[exit 1]

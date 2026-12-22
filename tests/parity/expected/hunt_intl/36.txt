@@ -1,0 +1,2 @@
+[ Intl.NumberFormat {}, Intl.DateTimeFormat {}, Object [Intl] {} ]
+[exit 0]

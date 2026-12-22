@@ -1,0 +1,8 @@
+before primary false
+DeprecationWarning: .setSecondaryOk() is deprecated. Use .setReadPref("primaryPreferred") instead
+Setting read preference from "primary" to "primaryPreferred"
+after primaryPreferred true
+MongoExpiredSessionError Use of expired sessions is not permitted
+Leaving read preference unchanged (is already "primaryPreferred")
+later false { _id: 1 }
+[exit 0]

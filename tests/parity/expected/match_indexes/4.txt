@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] The index to drop must be either the index name or the index specification document.
+[exit 1]

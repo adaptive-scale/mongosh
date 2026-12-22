@@ -1,0 +1,16 @@
+db [ false, true, 'function' ]
+Date [ true, true, 'undefined' ]
+atob [ true, true, 'undefined' ]
+btoa [ true, true, 'undefined' ]
+queueMicrotask [ true, true, 'undefined' ]
+rs [ true, true, 'undefined' ]
+sh [ true, true, 'undefined' ]
+history [ true, true, 'undefined' ]
+InternalError undefined
+cd undefined
+pwd undefined
+hostname undefined
+tojson undefined
+tojsononeline undefined
+Math.sumPrecise undefined
+[exit 0]

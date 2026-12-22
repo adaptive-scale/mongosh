@@ -1,0 +1,6 @@
+fromBytesLE function 578437695752307201
+fromBytesBE function 72623859790382856
+fromStringStrict function
+255
+BSONError
+[exit 0]

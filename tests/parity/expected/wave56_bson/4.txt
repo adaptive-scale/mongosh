@@ -1,0 +1,9 @@
+"" BSONError
+"." BSONError
+"e3" BSONError
+"0e3" 0E+3
+"-0" -0
+"0" 0
+"-.0" -0.0
+"Infinity" Infinity
+[exit 0]

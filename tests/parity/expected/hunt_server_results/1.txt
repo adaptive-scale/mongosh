@@ -1,0 +1,3 @@
+[stderr]
+MongoWriteConcernError: Not enough data-bearing nodes
+[exit 1]

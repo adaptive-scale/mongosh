@@ -1,0 +1,2 @@
+print("before incomplete object")
+let pending = {

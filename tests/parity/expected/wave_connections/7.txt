@@ -1,0 +1,12 @@
+MongoServerError 13
+[
+  'insert:',
+  'documents:',
+  'ordered:',
+  'lsid:',
+  'txnNumber:',
+  '$clusterTime:',
+  '$db:'
+]
+[ { _id: 1 } ]
+[exit 0]

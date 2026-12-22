@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: options set in both $regex and $options
+[exit 1]

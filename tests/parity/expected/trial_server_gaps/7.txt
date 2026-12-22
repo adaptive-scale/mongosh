@@ -1,0 +1,7 @@
+TypeError Cannot create property 'scale' on string 'bad scale'
+TypeError Cannot read properties of null (reading 'indexDetailsKey')
+TypeError Cannot create property 'scale' on boolean 'false'
+scale 1 count 1
+scale 2 count 1
+scale 2 count 1
+[exit 0]

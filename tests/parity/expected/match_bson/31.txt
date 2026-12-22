@@ -1,0 +1,3 @@
+[stderr]
+BSONError: only accepts single character Uint8Array or Array
+[exit 1]

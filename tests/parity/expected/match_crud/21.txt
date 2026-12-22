@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: BSON field 'distinctCommandRequest.key' is the wrong type 'int', expected type 'string'
+[exit 1]

@@ -1,0 +1,8 @@
+{
+  acknowledged: false,
+  insertedId: null,
+  matchedCount: undefined,
+  modifiedCount: undefined,
+  upsertedCount: 0
+}
+[exit 0]

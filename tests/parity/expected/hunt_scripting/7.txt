@@ -1,0 +1,7 @@
+[stderr]
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'MongoshMongoClient'
+    |     property 's' -> object with constructor 'Object'
+    |     property 'sessionPool' -> object with constructor 'ServerSessionPool'
+    --- property 'client' closes the circle
+[exit 1]

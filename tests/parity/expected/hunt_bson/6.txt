@@ -1,0 +1,3 @@
+[stderr]
+BSONError: "1E99999999999" is not a valid Decimal128 string - overflow
+[exit 1]

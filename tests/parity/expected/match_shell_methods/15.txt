@@ -1,0 +1,173 @@
+aggregate [
+  'plan',
+  'TypeError',
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  'MongoServerError A pipeline stage specification object must contain exactly one field.',
+  "MongoServerError Unrecognized pipeline stage name: 'a'",
+  'plan',
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  "MongoServerError Unrecognized pipeline stage name: 'a'",
+  "MongoServerError Each element of the 'pipeline' array must be an object",
+  'plan'
+]
+count [
+  'plan',
+  'plan',
+  "MongoServerError BSON field 'count.query' is the wrong type 'int', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'double', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'bool', expected type 'object'",
+  'plan',
+  'plan',
+  "MongoServerError BSON field 'count.query' is the wrong type 'array', expected type 'object'",
+  'plan',
+  "MongoServerError BSON field 'count.$set' is an unknown field.",
+  "MongoServerError BSON field 'count.query' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'count.query' is the wrong type 'array', expected type 'object'"
+]
+distinct [
+  "MongoServerError BSON field 'distinctCommandRequest.key' is missing but a required field",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is missing but a required field",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'int', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'double', expected type 'string'",
+  'plan',
+  'MongoServerError FieldPath cannot be constructed with empty string',
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'bool', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'array', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'object', expected type 'string'",
+  'plan',
+  "MongoServerError BSON field 'distinctCommandRequest.key' is the wrong type 'array', expected type 'string'"
+]
+find [
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor',
+  'ExplainableCursor'
+]
+findAndModify [
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"',
+  'MongoshInvalidInputError [COMMON-10001] Missing required property: "query"'
+]
+findOne [
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError',
+  'TypeError', 'TypeError'
+]
+findOneAndDelete [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.findOneAndDelete)',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'plan',
+  'plan',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'",
+  'plan',
+  'plan',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'"
+]
+findOneAndReplace [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.findOneAndReplace)',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'plan',
+  'plan',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'",
+  'MongoInvalidArgumentError Argument "replacement" must be an object',
+  'MongoInvalidArgumentError Replacement document must not contain atomic operators',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'"
+]
+findOneAndUpdate [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.findOneAndUpdate)',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Update document requires atomic operators',
+  'MongoInvalidArgumentError Update document requires atomic operators',
+  'MongoInvalidArgumentError Update document requires atomic operators',
+  'MongoInvalidArgumentError Argument "update" must be an object',
+  'plan',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Update document requires atomic operators'
+]
+getCollection [
+  'Collection', 'Collection',
+  'Collection', 'Collection',
+  'Collection', 'Collection',
+  'Collection', 'Collection',
+  'Collection', 'Collection',
+  'Collection', 'Collection',
+  'Collection', 'Collection'
+]
+getVerbosity [
+  'queryPlanner', 'queryPlanner',
+  'queryPlanner', 'queryPlanner',
+  'queryPlanner', 'queryPlanner',
+  'queryPlanner', 'queryPlanner',
+  'queryPlanner', 'queryPlanner',
+  'queryPlanner', 'queryPlanner',
+  'queryPlanner', 'queryPlanner'
+]
+DeprecationWarning: Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.
+remove [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.remove)',
+  "MongoServerError BSON field 'delete.deletes.q' is missing but a required field",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'int', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'double', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'bool', expected type 'object'",
+  'plan',
+  'plan',
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'array', expected type 'object'",
+  'plan',
+  'plan',
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'string', expected type 'object'",
+  "MongoServerError BSON field 'delete.deletes.q' is the wrong type 'array', expected type 'object'"
+]
+[exit 0]

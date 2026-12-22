@@ -1,0 +1,71 @@
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Unterminated string constant. (1:0)
+
+> 1 | 'unterminated
+    | ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: A numeric separator is only allowed between two digits. (1:1)
+
+> 1 | 5__0
+    |  ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Duplicate regular expression flag. (1:5)
+
+> 1 | /a/gg
+    |      ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Unterminated regular expression. (1:1)
+
+> 1 | /[
+    |  ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Missing semicolon. (1:1)
+
+> 1 | a b
+    |  ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Missing semicolon. (1:3)
+
+> 1 | 'a' 'b'
+    |    ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Unexpected token (1:0)
+
+> 1 | )
+    | ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Unexpected reserved word 'enum'. (1:0)
+
+> 1 | enum = 5
+    | ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: A class name is required. (1:6)
+
+> 1 | class {}
+    |       ^
+  2 |
+
+rs0 [direct: primary] test> Uncaught:
+<CR>SyntaxError: Identifier directly after number. (1:2)
+
+> 1 | 1.toString()
+    |   ^
+  2 |
+
+rs0 [direct: primary] test> [exit 0]

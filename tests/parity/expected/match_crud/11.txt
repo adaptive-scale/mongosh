@@ -1,0 +1,4 @@
+DeprecationWarning: Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 1 (Collection.update)
+[exit 1]

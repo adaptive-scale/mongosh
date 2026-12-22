@@ -1,0 +1,4 @@
+/ab+c/i {"$regularExpression":{"pattern":"ab+c","options":"i"}}
+/ab+c/g BSONError
+/ab+c/y BSONError
+[exit 0]

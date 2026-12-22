@@ -1,0 +1,5 @@
+empty host MongoParseError Protocol and host list are required in "mongodb://"
+nonnumeric port MongoRuntimeError Unable to parse 127.0.0.1:abc with URL
+out-of-range port MongoRuntimeError Unable to parse 127.0.0.1:<port> with URL
+empty host with user MongoParseError Protocol and host list are required in "mongodb://<credentials>@/"
+[exit 0]

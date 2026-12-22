@@ -1,0 +1,7 @@
+{
+  _id: 1,
+  undef: null,
+  array: [ null, Long('-5047021154770878464') ],
+  set: {}
+}
+[exit 0]

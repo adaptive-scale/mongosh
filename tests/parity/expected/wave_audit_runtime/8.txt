@@ -1,0 +1,8 @@
+decimal exponent BSONError "\"1E\" is not a valid Decimal128 string - missing exponent power"
+decimal overflow BSONError "\"1E+6145\" is not a valid Decimal128 string - overflow"
+decimal underflow BSONError "\"1E-6177\" is not a valid Decimal128 string - exponent underflow"
+decimal inexact BSONError "\"1.2345678901234567890123456789012345\" is not a valid Decimal128 string - inexact rounding"
+long radix BSONError "radix"
+long null operand TypeError "Cannot read properties of null (reading 'low')"
+BSON regex option BSONError "The regular expression option [q] is not supported"
+[exit 0]

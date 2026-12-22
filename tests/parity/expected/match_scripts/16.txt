@@ -1,0 +1,3 @@
+[stderr]
+TypeError: this._transform is not a function
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Illegal $meta sort: $meta: "nope"
+[exit 1]

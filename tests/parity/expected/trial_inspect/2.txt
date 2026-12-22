@@ -1,0 +1,5 @@
+Assertion failed: trial assertion
+Assertion failed
+Assertion failed 123 { value: 1 }
+Assertion failed: %s = %d n 2
+[exit 0]

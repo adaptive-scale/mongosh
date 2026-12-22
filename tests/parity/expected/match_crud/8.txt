@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Document must be a valid JavaScript object
+[exit 1]

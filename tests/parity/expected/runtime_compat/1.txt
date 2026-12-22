@@ -1,0 +1,8 @@
+valid f
+unpadded f
+url alphabet InvalidCharacterError 5
+too much padding InvalidCharacterError 5
+short InvalidCharacterError 5
+missing TypeError ERR_MISSING_ARGS
+non-Latin-1 InvalidCharacterError 5
+[exit 0]

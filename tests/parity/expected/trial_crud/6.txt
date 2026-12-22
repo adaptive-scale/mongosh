@@ -1,0 +1,13 @@
+replaceOne omitted accepted
+{ _id: 'omitted' }
+replaceOne undefined accepted
+{ _id: 'undefined' }
+replaceOne null MongoInvalidArgumentError Document must be a valid JavaScript object
+{ _id: 'null', marker: true }
+findOneAndReplace omitted accepted
+{ _id: 'omitted' }
+findOneAndReplace undefined accepted
+{ _id: 'undefined' }
+findOneAndReplace null MongoInvalidArgumentError Argument "replacement" must be an object
+{ _id: 'null', marker: true }
+[exit 0]

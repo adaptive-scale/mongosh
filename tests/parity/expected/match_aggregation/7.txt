@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: A pipeline stage specification object must contain exactly one field.
+[exit 1]

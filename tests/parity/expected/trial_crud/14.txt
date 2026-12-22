@@ -1,0 +1,2 @@
+[ { _id: 'north', total: 6 }, { _id: 'south', total: 3 } ]
+[exit 0]

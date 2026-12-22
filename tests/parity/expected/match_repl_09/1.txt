@@ -1,0 +1,7 @@
+rs0 [direct: primary] test> a
+b
+c
+d
+e
+
+rs0 [direct: primary] test> [exit 0]

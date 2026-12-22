@@ -1,0 +1,3 @@
+async function g() { return 7 }
+await g()
+'after'

@@ -1,0 +1,3 @@
+trial group
+function function
+[exit 0]

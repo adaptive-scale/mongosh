@@ -1,0 +1,38 @@
+default find 1 [ 1 ]
+failed attempts 1
+default find 2 MongoServerError 13436
+failed attempts 2
+default aggregate 1 [ 1 ]
+failed attempts 1
+default aggregate 2 MongoServerError 13436
+failed attempts 2
+default countDocuments 1 1
+failed attempts 1
+default countDocuments 2 MongoServerError 13436
+failed attempts 2
+retryWrites=false find 1 [ 1 ]
+failed attempts 1
+retryWrites=false find 2 MongoServerError 13436
+failed attempts 2
+retryWrites=false aggregate 1 [ 1 ]
+failed attempts 1
+retryWrites=false aggregate 2 MongoServerError 13436
+failed attempts 2
+retryWrites=false countDocuments 1 1
+failed attempts 1
+retryWrites=false countDocuments 2 MongoServerError 13436
+failed attempts 2
+retryReads=false find 1 MongoServerError 13436
+failed attempts 1
+retryReads=false find 2 MongoServerError 13436
+failed attempts 1
+retryReads=false aggregate 1 MongoServerError 13436
+failed attempts 1
+retryReads=false aggregate 2 MongoServerError 13436
+failed attempts 1
+retryReads=false countDocuments 1 MongoServerError 13436
+failed attempts 1
+retryReads=false countDocuments 2 MongoServerError 13436
+failed attempts 1
+stored [ 1 ]
+[exit 0]

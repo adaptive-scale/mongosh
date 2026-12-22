@@ -1,0 +1,3 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got number instead (Database.runCommand)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string or object, got number instead (ReplicaSet.add)
+[exit 0]

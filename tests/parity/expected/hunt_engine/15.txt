@@ -1,0 +1,4 @@
+
+[stderr]
+TypeError: print() is not a function
+[exit 1]

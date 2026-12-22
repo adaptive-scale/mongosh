@@ -1,0 +1,5 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (ReplicaSet.syncFrom)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (ReplicaSet.syncFrom)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (ReplicaSet.syncFrom)
+TypeError
+[exit 0]

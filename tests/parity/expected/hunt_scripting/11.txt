@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Error in specification { name: "a_foo", key: { a: "foo" } } :: caused by :: Unknown index plugin 'foo'
+[exit 1]

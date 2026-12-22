@@ -1,0 +1,4 @@
+before [ 1, 2 ]
+indexed [ 1, 2 ]
+scan [ 1, 2 ]
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+TypeError: db.foo.bar.baz is not a function
+[exit 1]

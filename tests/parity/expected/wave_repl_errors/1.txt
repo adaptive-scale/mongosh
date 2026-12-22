@@ -1,0 +1,9 @@
+rs0 [direct: primary] test> Uncaught <CR>Error: wave string
+rs0 [direct: primary] test> object Error: wave string
+
+rs0 [direct: primary] test> Uncaught <CR>Error: 17
+rs0 [direct: primary] test> object Error: 17
+
+rs0 [direct: primary] test> recovered
+
+rs0 [direct: primary] test> [exit 0]

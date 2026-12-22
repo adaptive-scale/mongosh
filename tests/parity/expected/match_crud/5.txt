@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: The '_id' value cannot be of type array
+[exit 1]

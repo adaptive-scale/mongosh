@@ -1,0 +1,4 @@
+inside [ 0, 1 ] outside [ 0 ]
+snapshot [ 0, 1 ]
+committed [ 0, 1, 2 ]
+[exit 0]

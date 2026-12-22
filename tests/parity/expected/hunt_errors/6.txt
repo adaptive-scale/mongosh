@@ -1,0 +1,2 @@
+[ [ValidationError [TypeError]: bad] { field: 'f' } ]
+[exit 0]

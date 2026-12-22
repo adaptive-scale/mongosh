@@ -1,0 +1,55 @@
+collation [
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  "MongoServerError BSON field 'collation.a' is an unknown field.",
+  "MongoServerError BSON field 'distinctCommandRequest.collation' is the wrong type 'array', expected type 'object'",
+  "MongoServerError BSON field 'distinctCommandRequest.collation' is the wrong type 'long', expected type 'object'"
+]
+comment [
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}'
+]
+hint [
+  'Array{"0":1,"1":2}',
+  'Array{"0":1,"1":2}',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError error processing query: ns=parity_match_options_11.cTree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError error processing query: ns=parity_match_options_11.cTree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'Array{"0":1,"1":2}',
+  'MongoServerError error processing query: ns=parity_match_options_11.cTree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object'
+]
+[exit 0]

@@ -1,0 +1,10 @@
+before start MongoTransactionError No transaction started
+repeat empty commit accepted
+abort after empty commit MongoTransactionError Cannot call abortTransaction after calling commitTransaction
+repeat commit accepted
+abort after commit MongoTransactionError Cannot call abortTransaction after calling commitTransaction
+stored 1
+commit after session read MongoTransactionError No transaction started
+repeat abort MongoTransactionError Cannot call abortTransaction twice
+commit after abort MongoTransactionError Cannot call commitTransaction after calling abortTransaction
+[exit 0]

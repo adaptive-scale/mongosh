@@ -1,0 +1,3 @@
+rs.printReplicationInfo()
+###
+db.getReplicationInfo()

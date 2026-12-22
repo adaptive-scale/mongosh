@@ -1,0 +1,10 @@
+find filter MongoInvalidArgumentError null
+update filter MongoInvalidArgumentError null
+delete filter MongoServerError 14
+bad projection MongoServerError 14
+bad options TypeError null
+bad hint []
+bad collation []
+command string 1
+ping 1
+[exit 0]

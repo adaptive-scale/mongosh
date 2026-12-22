@@ -1,17 +1,40 @@
 //! mongo-sh: a MongoDB shell compatible with mongosh, written in Rust.
 
+mod bson_bindings;
 mod cli;
+mod collection;
+mod command;
+mod connection_string;
 mod convert;
+mod cursor;
+mod database;
+mod ejson;
 mod engine;
+mod errors;
+mod help;
+mod inspect;
+mod js;
 mod lexer;
+mod locale;
+mod mongo;
 mod native;
 mod repl;
+mod replica_set;
+mod runtime_globals;
+mod scheduler;
+mod session;
+mod sharding;
+mod shell;
+mod shell_core;
+mod state_file;
+mod terminal_color;
+mod timers;
+mod tls;
+mod write_batch;
 
 use std::io::{IsTerminal, Write};
 
-use rquickjs::{Ctx, Object, Value};
-
-use engine::{call_msh, Engine};
+use engine::Engine;
 
 pub fn os_hostname() -> String {
     std::env::var("HOSTNAME")
@@ -27,20 +50,6 @@ pub fn os_hostname() -> String {
         .unwrap_or_else(|| "localhost".to_string())
 }
 
-pub fn home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|home| !home.is_empty())
-        .map(std::path::PathBuf::from)
-}
-
-/// Where the shell keeps its history and settings: ~/.mongodb/mongo-sh.
-pub fn state_dir() -> Option<std::path::PathBuf> {
-    let dir = home_dir()?.join(".mongodb").join("mongo-sh");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
-}
-
 fn build_info() -> String {
     format!(
         "{{\n  \"version\": \"{}\",\n  \"distributionKind\": \"compiled\",\n  \"buildArch\": \"{}\",\n  \"buildPlatform\": \"{}\",\n  \"buildTarget\": \"{}-{}\",\n  \"runtime\": \"QuickJS (rquickjs)\",\n  \"driver\": \"mongodb (Rust)\"\n}}",
@@ -52,76 +61,68 @@ fn build_info() -> String {
     )
 }
 
-/// How a script (--eval, file) reports an error it did not catch.
-pub fn describe_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    call_msh::<_, String>(ctx, "formatUncaught", (thrown,))
-        .unwrap_or_else(|_| "Error: failed to format an error".to_string())
+fn prepare_tls(cli: &cli::Cli) -> Result<(), String> {
+    // Resolve process-wide TLS settings before prompting or opening a connection.
+    let disabled_protocols = cli
+        .tls_disabled_protocols
+        .as_deref()
+        .map(tls::DisabledProtocols::parse)
+        .transpose()
+        .map_err(|message| format!("MongoshInvalidInputError: {message}"))?
+        .unwrap_or_default();
+    let client_cert = cli
+        .tls_certificate_selector
+        .as_deref()
+        .map(tls::resolve_selector)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    tls::set_process_options(tls::ProcessOptions { disabled_protocols, client_cert, fips: cli.tls_fips_mode });
+    Ok(())
 }
 
-/// How the interactive shell reports an error thrown by a line.
-pub fn describe_error_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    call_msh::<_, String>(ctx, "formatUncaughtInteractive", (thrown,))
-        .unwrap_or_else(|_| "Uncaught Error: failed to format an error".to_string())
-}
+fn prepare_connection(cli: &cli::Cli) -> Result<Option<connection_string::ConnString>, String> {
+    use connection_string::AddressError;
 
-/// Print the result of an evaluation; returns false when there was nothing
-/// to print (the value was `undefined`).
-pub fn print_result_or_nothing<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<bool, Value<'js>> {
-    let formatted: Value = call_msh(ctx, "formatResult", (value,))?;
-    match formatted.as_string().and_then(|s| s.to_string().ok()) {
-        Some(text) => {
-            let mut out = std::io::stdout().lock();
-            if writeln!(out, "{text}").is_err() || out.flush().is_err() {
-                std::process::exit(0);
-            }
-            Ok(true)
-        }
-        None => Ok(false),
+    if cli.nodb {
+        return Ok(None);
     }
-}
-
-/// Print the result of an evaluation; `undefined` prints nothing.
-pub fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<(), Value<'js>> {
-    print_result_or_nothing(ctx, value).map(|_| ())
-}
-
-fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
-    if json {
-        // --json reports errors as Extended JSON on stdout.
-        let text = call_msh::<_, String>(ctx, "formatErrorJson", (thrown,)).unwrap_or_default();
-        println!("{text}");
-    } else {
-        eprintln!("{}", describe_error(ctx, thrown));
+    let mut connection = cli::build_conn_string(cli).map_err(|error| match error {
+        AddressError::Parse(message) => format!("MongoParseError: {message}"),
+        AddressError::InvalidInput(message) => format!("MongoshInvalidInputError: [COMMON-10001] {message}"),
+    })?;
+    let has_username = connection.username.as_ref().is_some_and(|username| !username.is_empty());
+    if !has_username && cli.password.as_ref().is_some_and(|password| !password.is_empty()) {
+        let hint = if cli.port.is_none() { " (did you mean '--port' instead of '-p'?)" } else { "" };
+        return Err(format!("MongoshInvalidInputError: [COMMON-10001] Invalid connection information: Password specified but no username provided{hint}"));
     }
-    1
+
+    let prompt_error = |error| format!("Error: could not read password: {error}");
+    if cli.password_prompt && has_username || connection.needs_password() {
+        connection.password = Some(native::read_password("Enter password: ").map_err(prompt_error)?);
+    }
+    if connection.tls_key_needs_password() {
+        let password = rpassword::prompt_password("Enter TLS key file password: ").map_err(prompt_error)?;
+        connection.set_tls_key_password(&password);
+    }
+    Ok(Some(connection))
 }
 
 fn run(cli: cli::Cli) -> i32 {
-    let interactive = cli.shell || (cli.evals.is_empty() && cli.files.is_empty());
+    if let Err(message) = cli.validate() {
+        eprintln!("{message}");
+        return 1;
+    }
+    let interactive = cli.launch_mode() == cli::LaunchMode::Interactive;
     let stdout_tty = std::io::stdout().is_terminal();
     let stdin_tty = std::io::stdin().is_terminal();
-    let colors = interactive && stdout_tty && std::env::var_os("NO_COLOR").is_none();
-
-    let mut conn = None;
-    if !cli.nodb {
-        let mut built = match cli::build_conn_string(&cli) {
-            Ok(conn) => conn,
-            Err(message) => {
-                eprintln!("{message}");
-                return 1;
-            }
-        };
-        if cli.password_prompt || built.needs_password() {
-            match rpassword::prompt_password("Enter password: ") {
-                Ok(password) => built.password = Some(password),
-                Err(err) => {
-                    eprintln!("Error: could not read password: {err}");
-                    return 1;
-                }
-            }
+    let colors = terminal_color::enabled(stdout_tty);
+    let conn = match prepare_tls(&cli).and_then(|()| prepare_connection(&cli)) {
+        Ok(conn) => conn,
+        Err(message) => {
+            eprintln!("{message}");
+            return 1;
         }
-        conn = Some(built);
-    }
+    };
 
     let engine = match Engine::new() {
         Ok(engine) => engine,
@@ -131,95 +132,99 @@ fn run(cli: cli::Cli) -> i32 {
         }
     };
 
-    let json = cli.json.clone();
+    let _driver_scope = native::DriverScope;
+    let json = cli.json.is_some();
+    let options = shell::config::StartupOptions {
+        interactive,
+        quiet: cli.quiet,
+        colors,
+        tty: stdout_tty,
+        json: cli.json,
+        deep_inspect: cli.deep_inspect,
+        skip_startup_warnings: cli.skip_startup_warnings,
+        server_api: cli.api_version.as_deref().map(|version| shell::config::ServerApi {
+            version,
+            strict: cli.api_strict.unwrap_or(false),
+            deprecation_errors: cli.api_deprecation_errors.unwrap_or(false),
+        }),
+    };
     let setup = engine.context().with(|ctx| -> Result<(), i32> {
-        let config = Object::new(ctx.clone()).map_err(|_| 1)?;
-        config.set("interactive", interactive).map_err(|_| 1)?;
-        config.set("quiet", cli.quiet).map_err(|_| 1)?;
-        config.set("colors", colors).map_err(|_| 1)?;
-        config.set("isTTY", stdout_tty).map_err(|_| 1)?;
-        if let Some(mode) = &json {
-            config.set("json", mode.as_str()).map_err(|_| 1)?;
-        }
-        if let Some(deep) = cli.deep_inspect {
-            config.set("deepInspect", deep).map_err(|_| 1)?;
-        }
-        if let Some(version) = &cli.api_version {
-            let api = Object::new(ctx.clone()).map_err(|_| 1)?;
-            api.set("version", version.as_str()).map_err(|_| 1)?;
-            api.set("strict", cli.api_strict).map_err(|_| 1)?;
-            api.set("deprecationErrors", cli.api_deprecation_errors).map_err(|_| 1)?;
-            config.set("serverApi", api).map_err(|_| 1)?;
-        }
-        if let Err(thrown) = call_msh::<_, Value>(&ctx, "setup", (config,)) {
-            return Err(fail(&ctx, thrown, false));
+        if let Err(error) = shell::config::setup(&ctx, options) {
+            return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
         }
         if let Some(conn) = &conn {
-            if let Err(thrown) = call_msh::<_, Value>(&ctx, "connectInitial", (conn.to_uri(), conn.to_redacted())) {
-                return Err(fail(&ctx, thrown, json.is_some()));
+            if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
+                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
             }
         }
         Ok(())
     });
     if let Err(code) = setup {
-        native::shutdown();
         return code;
     }
 
+    let _title = terminal_color::Title::set(stdout_tty);
     let mut code = 0;
-    if !cli.evals.is_empty() || !cli.files.is_empty() {
-        code = engine.context().with(|ctx| {
-            // Only the result of the last --eval is printed.
-            let mut last: Option<Value> = None;
-            for script in &cli.evals {
-                match engine::eval_input(&ctx, script, "@(shell eval)") {
-                    Ok(value) => last = Some(value),
-                    Err(thrown) => return fail(&ctx, thrown, json.is_some()),
-                }
+    if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
+        engine.context().with(|ctx| {
+            if let Ok(banner) = shell::interactive::banner(&ctx) {
+                native::write_stdout(format_args!("{banner}\n"));
             }
-            if let Some(value) = last {
-                if let Err(thrown) = print_result(&ctx, value) {
-                    return fail(&ctx, thrown, json.is_some());
-                }
-            }
-            for file in &cli.files {
-                if let Err(thrown) = call_msh::<_, Value>(&ctx, "loadFile", (file.as_str(),)) {
-                    return fail(&ctx, thrown, json.is_some());
-                }
-            }
-            0
         });
+    }
+    if !cli.evals.is_empty() || !cli.files.is_empty() {
+        code = engine.context().with(|ctx| shell::script::run(&ctx, &cli.evals, &cli.files, json, conn.is_some()));
     }
 
     if code == 0 && interactive {
         code = repl::run(&engine, repl::Options { quiet: cli.quiet, norc: cli.norc, stdin_tty });
     }
+    if code == 0 {
+        code = engine.context().with(|ctx| runtime_globals::exit_code(&ctx).unwrap_or_default());
+    }
 
     let _ = std::io::stdout().flush();
-    native::shutdown();
     code
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let cli = match cli::parse(&args) {
         Ok(cli) => cli,
-        Err(message) => {
+        Err(cli::ParseError::Usage(message)) => {
             // Same shape as mongosh: the problem, then the usage text.
             eprint!("MongoshUnimplementedError: [COMMON-10001]   {message}\n        {}", cli::USAGE);
             std::process::exit(1);
         }
+        Err(cli::ParseError::Invalid(message)) => {
+            eprintln!("MongoshUnimplementedError: [COMMON-10001] {message}");
+            std::process::exit(1);
+        }
     };
+    for warning in &cli.warnings {
+        eprintln!("{warning}");
+    }
+    // mongosh checks FIPS mode before anything else and stops when it cannot
+    // be turned on.
+    if cli.tls_fips_mode {
+        if let Err(details) = tls::check_fips() {
+            eprintln!("Could not enable FIPS mode. This mongo-sh installation does not appear to");
+            eprintln!("support FIPS. Build mongo-sh with `--features fips` to enable it.");
+            eprintln!("Error details:");
+            eprintln!("Error: {details}");
+            std::process::exit(1);
+        }
+    }
     if cli.help {
-        print!("{}", cli::USAGE);
+        native::write_stdout(format_args!("{}", cli::USAGE));
         return;
     }
     if cli.version {
-        println!("{}", env!("CARGO_PKG_VERSION"));
+        native::write_stdout(format_args!("{}\n", env!("CARGO_PKG_VERSION")));
         return;
     }
     if cli.build_info {
-        println!("{}", build_info());
+        native::write_stdout(format_args!("{}\n", build_info()));
         return;
     }
 
@@ -227,7 +232,7 @@ fn main() {
     // converter, so the shell runs on a thread with a generous stack.
     let shell = std::thread::Builder::new()
         .name("mongo-sh".into())
-        .stack_size(engine::JS_STACK_SIZE + 16 * 1024 * 1024)
+        .stack_size(64 * 1024 * 1024)
         .spawn(move || run(cli))
         .expect("failed to start the shell thread");
     let code = shell.join().unwrap_or(1);

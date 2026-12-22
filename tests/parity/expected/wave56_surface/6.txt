@@ -1,0 +1,12 @@
+print print({ some: "value" }) print({ some: "value" }) Prints the contents of an object to the output null
+
+  print({ some: "value" }):
+
+  Prints the contents of an object to the output
+
+connect   Create a new connection and return the Database object. Usage: connect(URI, username [optional], password [optional]) https://mongodb.com/docs/manual/reference/method/connect
+  Create a new connection and return the Database object. Usage: connect(URI, username [optional], password [optional])
+
+  For more information on usage: https://mongodb.com/docs/manual/reference/method/connect
+shell title Shell Help
+[exit 0]

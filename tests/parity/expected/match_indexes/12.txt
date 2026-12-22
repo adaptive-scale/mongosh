@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Not enough data-bearing nodes to satisfy commit quorum
+[exit 1]

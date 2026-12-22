@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Input is an empty string
+[exit 1]

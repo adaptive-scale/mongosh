@@ -1,0 +1,6 @@
+<ref *1> {
+  one: { 'ключ☃': 'значение☃', 'tab\tkey': 'a\tb\nc' },
+  two: { 'ключ☃': 'значение☃', 'tab\tkey': 'a\tb\nc' },
+  self: [Circular *1]
+}
+[exit 0]

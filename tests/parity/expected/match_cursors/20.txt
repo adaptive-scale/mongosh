@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Expected field filterto be of type object
+[exit 1]

@@ -1,0 +1,19 @@
+{
+  locale: 'en-US',
+  numberingSystem: 'latn',
+  style: 'currency',
+  currency: 'EUR',
+  currencyDisplay: 'symbol',
+  currencySign: 'standard',
+  minimumIntegerDigits: 1,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  useGrouping: 'auto',
+  notation: 'standard',
+  signDisplay: 'auto',
+  roundingIncrement: 1,
+  roundingMode: 'halfExpand',
+  roundingPriority: 'auto',
+  trailingZeroDisplay: 'auto'
+}
+[exit 0]

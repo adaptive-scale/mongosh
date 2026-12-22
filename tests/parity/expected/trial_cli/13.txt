@@ -1,0 +1,2 @@
+script exiting
+[exit 4]

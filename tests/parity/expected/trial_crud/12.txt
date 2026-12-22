@@ -1,0 +1,23 @@
+find MongoInvalidArgumentError undefined
+findOne MongoInvalidArgumentError undefined
+deleteOne MongoServerError 14
+updateOne MongoInvalidArgumentError undefined
+countDocuments MongoServerError 15959
+find array MongoInvalidArgumentError Query filter must be a plain object or ObjectId
+find null MongoServerError Expected field filterto be of type object
+delete null MongoServerError BSON field 'delete.deletes.q' is missing but a required field
+count null MongoServerError the match filter must be an expression in an object
+update null filter MongoInvalidArgumentError Selector must be a valid JavaScript object
+update null document MongoInvalidArgumentError Document must be a valid JavaScript object
+update missing document MongoInvalidArgumentError Update document requires atomic operators
+update empty pipeline MongoInvalidArgumentError Update document requires atomic operators
+replace bad filter MongoInvalidArgumentError Selector must be a valid JavaScript object
+replace pipeline MongoInvalidArgumentError Replacement document must not contain atomic operators
+find and update bad filter MongoInvalidArgumentError Argument "filter" must be an object
+find and update bad document MongoInvalidArgumentError Argument "update" must be an object
+find and delete null filter MongoInvalidArgumentError Argument "filter" must be an object
+bulk missing filter MongoInvalidArgumentError Selector must be a valid JavaScript object
+bulk null update MongoInvalidArgumentError Document must be a valid JavaScript object
+bulk invalid insert TypeError Cannot create property '_id' on string 'bad'
+stored [ { _id: 1, value: 0 } ]
+[exit 0]

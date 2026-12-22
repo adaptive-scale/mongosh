@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Hint must be a string or an object
+[exit 1]

@@ -1,0 +1,9 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type object, got number instead (Database.createRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type object, got string instead (Database.createRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type object, got boolean instead (Database.createRole)
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type object, got function instead (Database.createRole)
+Object
+Object
+MongoServerError "writeConcern" had the wrong type. Expected object, found int
+MongoServerError "writeConcern" had the wrong type. Expected object, found string
+[exit 0]

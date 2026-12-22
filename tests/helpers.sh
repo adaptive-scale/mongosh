@@ -34,13 +34,29 @@ fi
 CONN_ARGS=("${MONGO_URI}" -u "${MONGO_USER}" -p "${MONGO_PASS}" --authenticationDatabase "${MONGO_AUTH_DB:-admin}")
 
 # Test database used for all tests (cleaned up at end)
-TEST_DB="mongo_sh_test_db"
+TEST_DB="${TEST_DB:-mongo_sh_test_db}"
 
 # Run a mongosh eval command and capture output
 # Usage: run_eval "js expression"
 run_eval() {
     local expr="$1"
     "${MONGOSH}" "${CONN_ARGS[@]}" --quiet --eval "$expr" 2>&1
+}
+
+supports_failpoints() {
+    [ "$(run_eval 'try { db.adminCommand({getParameter: 1, enableTestCommands: 1}).enableTestCommands } catch { false }')" = "true" ]
+}
+
+# Like run_eval, with failNext(commands, data) to make this connection's next
+# matching command fail. Needs a server with test commands enabled.
+run_failpoint_eval() {
+    local separator='?' name="failpoint-test-$$"
+    [[ "$MONGO_URI" == *\?* ]] && separator='&'
+    "${MONGOSH}" "${MONGO_URI}${separator}appName=${name}" "${CONN_ARGS[@]:1}" --quiet --eval "
+        const failNext = (failCommands, data) => db.adminCommand({
+            configureFailPoint: 'failCommand', mode: {times: 1}, data: {failCommands, appName: '${name}', ...data}
+        });
+        $1" 2>&1
 }
 
 # Assert that output contains expected string

@@ -1,0 +1,8 @@
+{}
+{}
+{}
+{ '0': 'é' }
+{}
+MongoInvalidArgumentError Collection.insertMany() cannot be called with an array that has null/undefined values
+count 5
+[exit 0]

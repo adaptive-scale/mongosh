@@ -1,0 +1,3 @@
+automerge true
+shardedDataDistribution true
+[exit 0]

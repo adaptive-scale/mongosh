@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: foo is not a valid compression mechanism. Must be one of: none,snappy,zlib,zstd.
+[exit 1]

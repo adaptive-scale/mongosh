@@ -1,0 +1,296 @@
+diff --git a/src/client/options/parse.rs b/src/client/options/parse.rs
+index d589a7013fb0495a819d0a3d8bff8b63cf210394..7a6a0c842b6d00ae9c7f98a28e1ab14fddb4635c 100644
+--- a/src/client/options/parse.rs
++++ b/src/client/options/parse.rs
+@@ -12,12 +12,6 @@ impl Action for ParseConnectionString {
+ 
+     async fn execute(self) -> Result<ClientOptions> {
+         let mut conn_str = self.conn_str?;
+-        #[allow(deprecated)]
+-        if conn_str.socket_timeout.is_some() {
+-            return Err(Error::invalid_argument(
+-                "the Rust driver does not support socketTimeoutMS",
+-            ));
+-        }
+         let auth_source_present = conn_str
+             .credential
+             .as_ref()
+@@ -144,6 +138,7 @@ impl ClientOptions {
+             ))]
+             compressors: conn_str.compressors,
+             connect_timeout: conn_str.connect_timeout,
++            socket_timeout: conn_str.socket_timeout,
+             retry_reads: conn_str.retry_reads,
+             retry_writes: conn_str.retry_writes,
+             server_monitoring_mode: conn_str.server_monitoring_mode,
+diff --git a/src/client/options.rs b/src/client/options.rs
+index 6f720fa552c161988347f68205a0c79cea4271dd..e45861faa0d2e9311b4a7038e9647762ab4c910d 100644
+--- a/src/client/options.rs
++++ b/src/client/options.rs
+@@ -531,6 +531,11 @@ pub struct ClientOptions {
+     /// The default value is 10 seconds.
+     pub connect_timeout: Option<Duration>,
+ 
++    /// Maximum inactivity during reads and writes on an established application socket.
++    /// A zero duration disables the timer.
++    #[serde(skip)]
++    pub socket_timeout: Option<Duration>,
++
+     /// The credential to use for authenticating connections made by this client.
+     pub credential: Option<Credential>,
+ 
+@@ -1060,10 +1065,6 @@ pub struct ConnectionString {
+     /// Amount of time spent attempting to send or receive on a socket before timing out; note that
+     /// this only applies to application operations, not server discovery and monitoring.
+     #[serde(serialize_with = "serde_util::serialize_duration_option_as_int_millis")]
+-    #[deprecated(
+-        since = "3.5.0",
+-        note = "the Rust driver does not support socketTimeoutMS"
+-    )]
+     pub socket_timeout: Option<Duration>,
+ 
+     /// Default read preference for the client.
+@@ -1244,6 +1245,37 @@ pub struct TlsOptions {
+     /// If set, the key in `cert_key_file_path` must be encrypted with this password.
+     #[cfg(feature = "cert-key-password")]
+     pub tls_certificate_key_file_password: Option<Vec<u8>>,
++
++    /// A complete rustls client configuration for TLS connections. When set, it is used as is
++    /// instead of the configuration the driver builds from the other options, so root
++    /// certificates, the client certificate and certificate verification must already be part
++    /// of it.
++    ///
++    /// mongo-sh patch: see `vendor/mongodb/MONGO_SH_PATCHES.md`.
++    #[cfg(any(feature = "rustls-tls", feature = "rustls-tls-aws-lc"))]
++    #[serde(skip)]
++    pub rustls_client_config: Option<RustlsClientConfig>,
++}
++
++/// A shared rustls client configuration for [`TlsOptions::rustls_client_config`].
++///
++/// mongo-sh patch: see `vendor/mongodb/MONGO_SH_PATCHES.md`.
++#[cfg(any(feature = "rustls-tls", feature = "rustls-tls-aws-lc"))]
++#[derive(Clone)]
++pub struct RustlsClientConfig(pub std::sync::Arc<rustls::ClientConfig>);
++
++#[cfg(any(feature = "rustls-tls", feature = "rustls-tls-aws-lc"))]
++impl fmt::Debug for RustlsClientConfig {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("RustlsClientConfig(..)")
++    }
++}
++
++#[cfg(any(feature = "rustls-tls", feature = "rustls-tls-aws-lc"))]
++impl PartialEq for RustlsClientConfig {
++    fn eq(&self, other: &Self) -> bool {
++        std::sync::Arc::ptr_eq(&self.0, &other.0)
++    }
+ }
+ 
+ impl TlsOptions {
+diff --git a/src/cmap/conn/socket_timeout.rs b/src/cmap/conn/socket_timeout.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a328ce1ad5c62210b69c5482d8715af822ab9cf
+--- /dev/null
++++ b/src/cmap/conn/socket_timeout.rs
+@@ -0,0 +1,80 @@
++//! Apply an inactivity timeout below the buffered wire layer.
++
++use std::{
++    future::Future,
++    io::{self, IoSlice},
++    pin::Pin,
++    task::{Context, Poll},
++    time::Duration,
++};
++
++use tokio::{
++    io::{AsyncRead, AsyncWrite, ReadBuf},
++    time::{sleep, Sleep},
++};
++
++use crate::runtime::AsyncStream;
++
++#[derive(Debug)]
++pub(super) struct SocketStream {
++    stream: AsyncStream,
++    pub(super) timeout: Option<Duration>,
++    waiting: Option<Pin<Box<Sleep>>>,
++}
++
++impl SocketStream {
++    pub(super) fn new(stream: AsyncStream) -> Self {
++        Self { stream, timeout: None, waiting: None }
++    }
++
++    fn poll_timeout<T>(&mut self, result: Poll<io::Result<T>>, cx: &mut Context<'_>) -> Poll<io::Result<T>> {
++        let Some(timeout) = self.timeout else { return result };
++        if result.is_ready() {
++            self.waiting = None;
++            return result;
++        }
++        let waiting = self.waiting.get_or_insert_with(|| Box::pin(sleep(timeout)));
++        if waiting.as_mut().poll(cx).is_ready() {
++            self.waiting = None;
++            Poll::Ready(Err(io::Error::new(io::ErrorKind::TimedOut, "socket timed out")))
++        } else {
++            Poll::Pending
++        }
++    }
++}
++
++impl AsyncRead for SocketStream {
++    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
++        let result = Pin::new(&mut self.stream).poll_read(cx, buf);
++        self.poll_timeout(result, cx)
++    }
++}
++
++impl AsyncWrite for SocketStream {
++    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
++        let result = Pin::new(&mut self.stream).poll_write(cx, buf);
++        self.poll_timeout(result, cx)
++    }
++
++    fn poll_write_vectored(
++        mut self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        bufs: &[IoSlice<'_>],
++    ) -> Poll<io::Result<usize>> {
++        let result = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
++        self.poll_timeout(result, cx)
++    }
++
++    fn is_write_vectored(&self) -> bool {
++        self.stream.is_write_vectored()
++    }
++
++    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        let result = Pin::new(&mut self.stream).poll_flush(cx);
++        self.poll_timeout(result, cx)
++    }
++
++    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        Pin::new(&mut self.stream).poll_shutdown(cx)
++    }
++}
+diff --git a/src/cmap/conn.rs b/src/cmap/conn.rs
+index e35df8a5949d220c2a312a596e7fee067b06f174..2ca5899caa03cc1d0aac5430080a8f8c359f2800 100644
+--- a/src/cmap/conn.rs
++++ b/src/cmap/conn.rs
+@@ -1,9 +1,13 @@
+ mod command;
+ pub(crate) mod pooled;
++mod socket_timeout;
+ mod stream_description;
+ pub(crate) mod wire;
+ 
+-use std::{sync::Arc, time::Instant};
++use std::{
++    sync::Arc,
++    time::{Duration, Instant},
++};
+ 
+ use derive_where::derive_where;
+ use serde::Serialize;
+@@ -56,7 +60,7 @@ pub struct ConnectionInfo {
+ #[derive_where(Debug)]
+ pub(crate) struct Connection {
+     /// The stream this connection reads from and writes to.
+-    stream: BufStream<AsyncStream>,
++    stream: BufStream<socket_timeout::SocketStream>,
+ 
+     /// The cached stream description from the connection's handshake.
+     pub(crate) stream_description: Option<StreamDescription>,
+@@ -111,7 +115,7 @@ impl Connection {
+         time_created: Instant,
+     ) -> Self {
+         Self {
+-            stream: BufStream::new(stream),
++            stream: BufStream::new(socket_timeout::SocketStream::new(stream)),
+             stream_description: None,
+             address,
+             id,
+@@ -132,7 +136,10 @@ impl Connection {
+ 
+     pub(crate) fn take(&mut self) -> Self {
+         Self {
+-            stream: std::mem::replace(&mut self.stream, BufStream::new(AsyncStream::Null)),
++            stream: std::mem::replace(
++                &mut self.stream,
++                BufStream::new(socket_timeout::SocketStream::new(AsyncStream::Null)),
++            ),
+             stream_description: self.stream_description.take(),
+             address: self.address.clone(),
+             id: self.id,
+@@ -151,6 +158,10 @@ impl Connection {
+         }
+     }
+ 
++    pub(crate) fn set_socket_timeout(&mut self, timeout: Option<Duration>) {
++        self.stream.get_mut().timeout = timeout;
++    }
++
+     pub(crate) fn address(&self) -> &ServerAddress {
+         &self.address
+     }
+diff --git a/src/cmap/establish.rs b/src/cmap/establish.rs
+index cab1dc377b7c51a96ab853aa15f58e47002d011c..b77f539f66ddee9cb1014ee37f84f28d61521ab7 100644
+--- a/src/cmap/establish.rs
++++ b/src/cmap/establish.rs
+@@ -41,6 +41,7 @@ pub(crate) struct ConnectionEstablisher {
+     tls_config: Option<TlsConfig>,
+ 
+     connect_timeout: Duration,
++    socket_timeout: Option<Duration>,
+ 
+     proxy: Option<Socks5Proxy>,
+ 
+@@ -52,6 +53,7 @@ pub(crate) struct EstablisherOptions {
+     handshake_options: HandshakerOptions,
+     tls_options: Option<TlsOptions>,
+     connect_timeout: Duration,
++    socket_timeout: Option<Duration>,
+     #[allow(unused)]
+     proxy: Option<Socks5Proxy>,
+     #[cfg(test)]
+@@ -64,6 +66,7 @@ impl From<&TopologySpec> for EstablisherOptions {
+             handshake_options: HandshakerOptions::from(spec),
+             tls_options: spec.options.tls_options(),
+             connect_timeout: spec.options.connect_timeout(),
++            socket_timeout: spec.options.socket_timeout.filter(|duration| !duration.is_zero()),
+             #[cfg(test)]
+             test_patch_reply: None,
+             #[cfg(feature = "socks5-proxy")]
+@@ -96,6 +99,7 @@ impl ConnectionEstablisher {
+             handshaker,
+             tls_config,
+             connect_timeout: options.connect_timeout,
++            socket_timeout: options.socket_timeout,
+             #[cfg(test)]
+             test_patch_reply: options.test_patch_reply,
+             #[cfg(feature = "socks5-proxy")]
+@@ -175,6 +179,7 @@ impl ConnectionEstablisher {
+             }
+         })?;
+ 
++        connection.set_socket_timeout(self.socket_timeout);
+         Ok(connection)
+     }
+ 
+diff --git a/src/runtime/tls_rustls.rs b/src/runtime/tls_rustls.rs
+index afc6481500fb965705c27581d6081988d15ba2a6..130ad556461aaca6d54bbbc9f579e55f9711bf15 100644
+--- a/src/runtime/tls_rustls.rs
++++ b/src/runtime/tls_rustls.rs
+@@ -68,6 +68,11 @@ pub(crate) async fn tls_connect<T: AsyncRead + AsyncWrite + Unpin>(
+ 
+ /// Converts `TlsOptions` into a rustls::ClientConfig.
+ fn make_rustls_config(cfg: TlsOptions) -> Result<rustls::ClientConfig> {
++    // mongo-sh patch: a caller-supplied configuration replaces the one built below.
++    if let Some(config) = cfg.rustls_client_config {
++        return Ok((*config.0).clone());
++    }
++
+     let mut store = RootCertStore::empty();
+     if let Some(path) = cfg.ca_file_path {
+         let ders = CertificateDer::pem_file_iter(&path)

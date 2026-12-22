@@ -1,0 +1,27 @@
+arity 1 1
+Mongo omitted TypeError Cannot read properties of undefined (reading 'length') undefined undefined
+Session omitted TypeError Cannot read properties of undefined (reading 'length') undefined undefined
+Mongo null TypeError Cannot read properties of null (reading 'length') undefined undefined
+Session null TypeError Cannot read properties of null (reading 'length') undefined undefined
+Mongo empty MongoClientBulkWriteExecutionError No client bulk write models were provided. undefined undefined
+Session empty MongoClientBulkWriteExecutionError No client bulk write models were provided. undefined undefined
+Mongo null model TypeError Cannot read properties of null (reading 'namespace') undefined undefined
+Session null model TypeError Cannot read properties of null (reading 'namespace') undefined undefined
+Mongo missing document TypeError Cannot read properties of undefined (reading '_id') undefined undefined
+Session missing document TypeError Cannot read properties of undefined (reading '_id') undefined undefined
+Mongo missing namespace MongoClientBulkWriteError Mongo client bulk write encountered an error during execution MongoServerError 40414
+Session missing namespace MongoClientBulkWriteError Mongo client bulk write encountered an error during execution MongoServerError 40414
+Mongo missing filter MongoClientBulkWriteError Mongo client bulk write encountered an error during execution MongoServerError 40414
+Session missing filter MongoClientBulkWriteError Mongo client bulk write encountered an error during execution MongoServerError 40414
+Mongo non-atomic update MongoAPIError Client bulk write update models must only contain atomic modifiers (start with $) and must not be empty. undefined undefined
+Session non-atomic update MongoAPIError Client bulk write update models must only contain atomic modifiers (start with $) and must not be empty. undefined undefined
+Mongo atomic replacement MongoAPIError Client bulk write replace models must not contain atomic modifiers (start with $) and must not be empty. undefined undefined
+Session atomic replacement MongoAPIError Client bulk write replace models must not contain atomic modifiers (start with $) and must not be empty. undefined undefined
+Mongo ordered unacknowledged MongoInvalidArgumentError Cannot request unacknowledged write concern and ordered writes undefined undefined
+Session ordered unacknowledged MongoInvalidArgumentError Cannot request unacknowledged write concern and ordered writes undefined undefined
+Mongo verbose unacknowledged MongoInvalidArgumentError Cannot request unacknowledged write concern and verbose results undefined undefined
+Session verbose unacknowledged MongoInvalidArgumentError Cannot request unacknowledged write concern and verbose results undefined undefined
+empty array-like 0
+ended MongoExpiredSessionError Use of expired sessions is not permitted
+stored 0
+[exit 0]

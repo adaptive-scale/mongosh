@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Binary sub_type is not Vector
+[exit 1]

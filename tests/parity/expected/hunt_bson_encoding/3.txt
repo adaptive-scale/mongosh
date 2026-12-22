@@ -1,0 +1,3 @@
+[stderr]
+BSONVersionError: Unsupported BSON version, bson types must be from bson 7.x.x
+[exit 1]

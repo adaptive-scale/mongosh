@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Binary sub_type "3" (number) is not supported for converting to UUID. Only 0x04 is currently supported.
+[exit 1]

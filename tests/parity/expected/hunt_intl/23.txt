@@ -1,0 +1,3 @@
+[stderr]
+RangeError: Invalid time zone specified: Mars/Base
+[exit 1]

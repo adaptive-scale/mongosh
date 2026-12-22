@@ -1,0 +1,3 @@
+[stderr]
+TypeError: r.getUpsertedIds is not a function
+[exit 1]

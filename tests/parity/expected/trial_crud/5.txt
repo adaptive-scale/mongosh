@@ -1,0 +1,7 @@
+null ObjectId {}
+"str" ObjectId {"0":"s","1":"t","2":"r"}
+"" ObjectId {}
+"é😀" ObjectId {"0":"é","1":"�","2":"�"}
+{"__proto__":{"marker":1},"own":2} ObjectId {"__proto__":{"marker":1},"own":2}
+count 5
+[exit 0]

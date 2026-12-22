@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: index not found with name [zz]
+[exit 1]

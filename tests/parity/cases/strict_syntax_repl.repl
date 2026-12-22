@@ -1,0 +1,3 @@
+"use strict"; print(010)
+"use strict"; with ({}) {}
+print("recovered")

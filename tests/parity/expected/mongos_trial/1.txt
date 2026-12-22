@@ -1,0 +1,3 @@
+two or more shards true
+filter ignored true
+[exit 0]

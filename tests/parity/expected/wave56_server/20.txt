@@ -1,0 +1,3 @@
+insert TypeError ERR_INVALID_ARG_TYPE
+after 0
+[exit 0]

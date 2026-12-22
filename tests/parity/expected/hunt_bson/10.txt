@@ -1,0 +1,3 @@
+[stderr]
+BSONError: Invalid Vector: padding must be zero for int8 and float32 vectors
+[exit 1]

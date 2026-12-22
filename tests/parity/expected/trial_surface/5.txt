@@ -1,0 +1,9 @@
+ObjectId object,object,object
+Long object,object,object
+Decimal128 object,object,object
+Binary object,object,object
+BSONRegExp object,object,object
+DBRef object,object,object
+MinKey object,object,object
+MaxKey object,object,object
+[exit 0]

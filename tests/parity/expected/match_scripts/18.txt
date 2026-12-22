@@ -1,0 +1,12 @@
+updated 42
+[
+  {
+    _id: null,
+    n: 8
+  },
+  {
+    _id: 'x.io',
+    n: 42
+  }
+]
+[exit 0]

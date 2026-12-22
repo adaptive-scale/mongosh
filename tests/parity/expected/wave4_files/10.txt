@@ -1,0 +1,9 @@
+[stderr]
+SyntaxError: Missing semicolon. (2:4)
+
+  1 | print("before show");
+> 2 | show dbs
+    |     ^
+  3 | print("after show");
+  4 |
+[exit 1]

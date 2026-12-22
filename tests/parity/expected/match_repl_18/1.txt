@@ -1,0 +1,9 @@
+rs0 [direct: primary] test> switched to db parity_match_repl_18
+rs0 [direct: primary] parity_match_repl_18> Uncaught <CR>MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (Mongo.use)
+rs0 [direct: primary] parity_match_repl_18> switched to db a
+rs0 [direct: primary] a> switched to db 'x'
+rs0 [direct: primary] 'x'> switched to db admin
+rs0 [direct: primary] admin> admin
+rs0 [direct: primary] admin> switched to db $bad
+rs0 [direct: primary] $bad> Uncaught <CR>MongoshInvalidInputError: [COMMON-10001] Invalid database name: a.b
+rs0 [direct: primary] $bad> [exit 0]

@@ -1,0 +1,6 @@
+[stderr]
+SyntaxError: Identifier 'name' has already been declared. (1:27)
+
+> 1 | let {a: name} = {}; const [name] = []
+    |                            ^
+[exit 1]

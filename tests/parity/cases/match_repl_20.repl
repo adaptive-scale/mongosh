@@ -1,0 +1,5 @@
+use __DB__
+db = db.getSiblingDB('zz')
+db
+db = 5
+db

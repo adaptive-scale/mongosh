@@ -1,0 +1,11 @@
+assert function
+sp object
+history function
+writer error function
+TextEncoder function
+ReadableStream function
+WebAssembly object
+fetch function
+TypedArray function
+connect.prototype true
+[exit 0]
