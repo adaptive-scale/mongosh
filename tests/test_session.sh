@@ -127,4 +127,92 @@ output=$(run_eval "
 ")
 assert_equals "$output" "1:true:0:0" "nullish operation options preserve the collection's bound transaction"
 
+print_header "Read concern and transaction options"
+
+# Print the read concern fields the server received for a commented command.
+profiled="
+    const database = db.getSiblingDB('${TEST_DB}');
+    const concernOf = comment => {
+        const {command} = database.system.profile.findOne({'command.comment': comment});
+        return Object.keys(command.readConcern || {}).sort().join('+');
+    };
+"
+
+output=$(run_eval "
+    ${profiled}
+    database.setProfilingLevel(2);
+    const session = db.getMongo().startSession();
+    const scoped = session.getDatabase('${TEST_DB}');
+    scoped.causal.insertOne({_id: 1});
+    scoped.causal.find().comment('causal-plain').toArray();
+    scoped.causal.find().readConcern('majority').comment('causal-level').toArray();
+    session.endSession();
+    const independent = db.getMongo().startSession({causalConsistency: false});
+    const other = independent.getDatabase('${TEST_DB}');
+    other.causal.insertOne({_id: 2});
+    other.causal.find().comment('not-causal').toArray();
+    independent.endSession();
+    database.setProfilingLevel(0);
+    [concernOf('causal-plain'), concernOf('causal-level'), concernOf('not-causal')].join('|');
+")
+assert_equals "$output" "afterClusterTime|afterClusterTime+level|" "causal sessions send afterClusterTime"
+
+output=$(run_eval "
+    db.getMongo().setReadConcern('majority');
+    const session = db.getMongo().startSession({snapshot: true});
+    const count = session.getDatabase('${TEST_DB}').causal.find().toArray().length;
+    session.endSession();
+    count;
+")
+assert_equals "$output" "2" "snapshot sessions accept a connection read concern"
+
+output=$(run_eval "
+    db.getMongo().setReadPref('secondaryPreferred');
+    const session = db.getMongo().startSession();
+    const scoped = session.getDatabase('${TEST_DB}').causal;
+    session.startTransaction({readPreference: {mode: 'primary'}});
+    const count = scoped.find().toArray().length;
+    session.commitTransaction();
+    session.endSession();
+    count;
+")
+assert_equals "$output" "2" "the transaction read preference overrides the connection"
+
+output=$(run_eval "
+    db.getMongo().setWriteConcern({w: 50, wtimeout: 100});
+    const commit = options => {
+        const session = db.getMongo().startSession();
+        let outcome = 'committed';
+        session.startTransaction(options);
+        session.getDatabase('${TEST_DB}').causal.insertOne({});
+        try { session.commitTransaction(); } catch (error) { outcome = error.name; }
+        session.endSession();
+        return outcome;
+    };
+    [commit(), commit({writeConcern: {w: 1}})].join(':');
+")
+assert_equals "$output" "MongoWriteConcernError:committed" "commits use the connection write concern unless overridden"
+
+print_header "Cleanup on exit"
+
+run_eval "
+    const session = db.getMongo().startSession();
+    session.startTransaction();
+    session.getDatabase('${TEST_DB}').causal.updateOne({_id: 1}, {\$set: {locked: true}});
+    globalThis.cursor = db.getSiblingDB('${TEST_DB}').causal.find().batchSize(1);
+    cursor.next();
+    quit(0);
+" >/dev/null
+output=$(run_eval "
+    const cursors = db.getSiblingDB('admin').aggregate([
+        {\$currentOp: {idleCursors: true, allUsers: true}},
+        {\$match: {type: 'idleCursor', ns: '${TEST_DB}.causal'}}
+    ]).toArray().length;
+    const {modifiedCount} = db.getSiblingDB('${TEST_DB}').causal.updateOne(
+        {_id: 1}, {\$set: {free: true}}, {maxTimeMS: 2000}
+    );
+    cursors + ':' + modifiedCount;
+")
+assert_equals "$output" "0:1" "quitting closes cursors and aborts the open transaction"
+
 print_summary

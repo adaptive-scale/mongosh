@@ -3,9 +3,11 @@ use std::collections::HashMap;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::wire::{message::DocumentSequence, Message};
+#[cfg(feature = "bson-3")]
+use crate::bson_compat::RawDocumentBufExt as _;
 use crate::{
-    bson::{Document, RawDocument, RawDocumentBuf},
-    bson_compat::{deserialize_from_slice, Utf8Lossy},
+    bson::{Document, RawBsonRef, RawDocument, RawDocumentBuf, Timestamp},
+    bson_compat::{cstr, deserialize_from_slice, CStr, Utf8Lossy},
     bson_util::get_u64_raw,
     client::{options::ServerApi, ClusterTime},
     error::{
@@ -196,6 +198,9 @@ impl Command {
     /// Sets the read concern level for this command to "snapshot" and sets the `atClusterTime`
     /// field.
     pub(crate) fn set_snapshot_read_concern(&mut self, session: &ClientSession) {
+        if self.extend_body_read_concern(cstr!("atClusterTime"), session.snapshot_time) {
+            return;
+        }
         let inner = self.read_concern.get_or_insert(ReadConcernInternal {
             level: Some(ReadConcernLevel::Snapshot),
             at_cluster_time: None,
@@ -206,6 +211,9 @@ impl Command {
 
     pub(crate) fn set_after_cluster_time(&mut self, session: &ClientSession) {
         if let Some(operation_time) = session.operation_time {
+            if self.extend_body_read_concern(cstr!("afterClusterTime"), Some(operation_time)) {
+                return;
+            }
             let inner = self.read_concern.get_or_insert(ReadConcernInternal {
                 level: None,
                 at_cluster_time: None,
@@ -213,6 +221,30 @@ impl Command {
             });
             inner.after_cluster_time = Some(operation_time);
         }
+    }
+
+    /// Set a timestamp in the read concern a raw command brought along. Returns false if the
+    /// command has none. mongo-sh patch: a second `readConcern` field would be rejected.
+    fn extend_body_read_concern(&mut self, field: &CStr, time: Option<Timestamp>) -> bool {
+        let Ok(Some(RawBsonRef::Document(existing))) = self.body.get("readConcern") else {
+            return false;
+        };
+        let Some(time) = time else { return true };
+        let mut read_concern = RawDocumentBuf::new();
+        for (key, value) in existing.iter().flatten().filter(|(key, _)| *key != field) {
+            read_concern.append_ref(key, value);
+        }
+        read_concern.append(field, time);
+        let mut body = RawDocumentBuf::new();
+        for (key, value) in self.body.iter().flatten() {
+            if key == cstr!("readConcern") {
+                body.append_ref(key, RawBsonRef::Document(&read_concern));
+            } else {
+                body.append_ref(key, value);
+            }
+        }
+        self.body = body;
+        true
     }
 }
 

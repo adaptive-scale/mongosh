@@ -1,5 +1,5 @@
 diff --git a/src/action/run_command.rs b/src/action/run_command.rs
-index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336cdd3cff6 100644
+index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a08c350eb8 100644
 --- a/src/action/run_command.rs
 +++ b/src/action/run_command.rs
 @@ -44,6 +44,7 @@ impl Database {
@@ -34,7 +34,25 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
          }
      }
  }
-@@ -158,11 +162,20 @@ pub struct RunCommand<'a> {
+@@ -151,6 +155,17 @@ impl crate::sync::Database {
+     }
+ }
+ 
++/// Commands in a transaction use its read preference unless they set their own.
++fn transaction_criteria(
++    session: &ClientSession,
++    criteria: Option<SelectionCriteria>,
++) -> Option<SelectionCriteria> {
++    if criteria.is_some() || !session.in_transaction() {
++        return criteria;
++    }
++    session.transaction.options.as_ref()?.selection_criteria.clone()
++}
++
+ /// Run a database-level command.  Create with [`Database::run_command`].
+ #[must_use]
+ pub struct RunCommand<'a> {
+@@ -158,11 +173,20 @@ pub struct RunCommand<'a> {
      command: RawResult<RawDocumentBuf>,
      options: Option<RunCommandOptions>,
      session: Option<&'a mut ClientSession>,
@@ -55,12 +73,30 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
      /// Run the command using the provided [`ClientSession`].
      pub fn session(mut self, value: impl Into<&'a mut ClientSession>) -> Self {
          self.session = Some(value.into());
-@@ -201,8 +214,12 @@ impl<'a> Action for RunCommand<'a> {
+@@ -186,23 +210,20 @@ impl<'a> Action for RunCommand<'a> {
+                         }
+                         .into());
+                     }
+-                    selection_criteria = match selection_criteria {
+-                        Some(selection_criteria) => Some(selection_criteria),
+-                        None => {
+-                            if let Some(ref options) = session.transaction.options {
+-                                options.selection_criteria.clone()
+-                            } else {
+-                                None
+-                            }
+-                        }
+-                    };
+                 }
+                 _ => {}
              }
          }
  
 -        let operation =
 -            run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None);
++        if let Some(session) = &self.session {
++            selection_criteria = transaction_criteria(session, selection_criteria);
++        }
 +        let client = self.db.client();
 +        let retryable_write = self.shell_retryable_write
 +            && client.options().retry_writes != Some(false)
@@ -70,7 +106,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
          self.db
              .client()
              .execute_operation(operation, self.session)
-@@ -218,11 +235,20 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
+@@ -218,11 +239,20 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
      command: RawResult<RawDocumentBuf>,
      options: Option<RunCursorCommandOptions>,
      session: Session,
@@ -92,7 +128,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
  
  impl<'a> RunCursorCommand<'a, ImplicitSession> {
      /// Run the command using the provided [`ClientSession`].
-@@ -235,6 +261,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+@@ -235,6 +265,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
              command: self.command,
              options: self.options,
              session: ExplicitSession(value.into()),
@@ -100,7 +136,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
          }
      }
  }
-@@ -254,8 +281,8 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+@@ -254,8 +285,8 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
              .options
              .as_ref()
              .and_then(|options| options.selection_criteria.clone());
@@ -111,12 +147,13 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..cc93a00420354c2d1e34389cfaa40336
          let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
          let client = self.db.client();
          client.execute_cursor_operation(&mut rc_command, None).await
-@@ -282,8 +309,8 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
+@@ -282,8 +313,9 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
              .options
              .as_ref()
              .and_then(|options| options.selection_criteria.clone());
 -        let rcc =
 -            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None);
++        let selection_criteria = transaction_criteria(self.session.0, selection_criteria);
 +        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
 +            .with_retryable_read(self.shell_retryable_read);
          let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
@@ -246,7 +283,7 @@ index 1bcddbf9b22e676d50d4af2245509994b53c1a55..5e0afd674ea7b73e337d5ad00417bb6a
          &self.state.info.address
      }
 diff --git a/src/operation/run_command.rs b/src/operation/run_command.rs
-index 3156c373a484902095642637d5148a409527af49..9f316447460901d733921de78c16c6ba406a5b58 100644
+index 3156c373a484902095642637d5148a409527af49..6d23bd002567104827b2ad146d7e946bd507c1ed 100644
 --- a/src/operation/run_command.rs
 +++ b/src/operation/run_command.rs
 @@ -5,8 +5,8 @@ use crate::{
@@ -338,11 +375,19 @@ index 3156c373a484902095642637d5148a409527af49..9f316447460901d733921de78c16c6ba
          Ok(response.raw_body().try_into()?)
      }
  
-@@ -92,15 +126,40 @@ impl BaseOperation for RunCommand<'_> {
+@@ -91,16 +125,48 @@ impl BaseOperation for RunCommand<'_> {
+         }
      }
  
-     fn supports_sessions(&self) -> bool {
--        self.command_name()
+-    fn supports_sessions(&self) -> bool {
++    fn is_after_cluster_time_write(&self) -> bool {
++        // mongo-sh patch: the raw commands that take a causal read concern,
++        // as in the Node driver.
+         self.command_name()
++            .is_some_and(|name| [cstr!("aggregate"), cstr!("count"), cstr!("distinct"), cstr!("find")].contains(&name))
++    }
++
++    fn supports_sessions(&self) -> bool {
 +        self.force_session_support || self.command_name()
              .map(|command_name| {
                  !SESSIONS_UNSUPPORTED_COMMANDS.contains(command_name.to_lowercase().as_str())

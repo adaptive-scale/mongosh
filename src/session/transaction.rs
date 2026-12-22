@@ -9,7 +9,7 @@ use rquickjs::{
 
 use crate::{
     errors,
-    js::{argument, call, callback_value},
+    js::{argument, assign, call, callback_value, nullish},
     native,
 };
 
@@ -64,9 +64,35 @@ pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Valu
         return session.set("_inTransaction", true);
     }
     let opts = argument(ctx, &args, 0);
-    let opts = if opts.get::<Coerced<bool>>()?.0 { opts } else { Value::new_null(ctx.clone()) };
-    native::start_transaction(ctx, session.get("_handle")?, &opts)?;
+    let options = Object::new(ctx.clone())?;
+    let options = if opts.is_object() { assign(ctx, (options, opts))? } else { options };
+    inherit_options(&session, &options)?;
+    native::start_transaction(ctx, session.get("_handle")?, options.as_value())?;
     session.set("_inTransaction", true)
+}
+
+/// Fill in what neither the transaction nor its session sets from the current
+/// connection settings. The driver only knows those from the connection string.
+fn inherit_options<'js>(session: &Object<'js>, options: &Object<'js>) -> Result<()> {
+    let mongo: Object = session.get("_mongo")?;
+    let defaults: Option<Object> = session.get::<_, Object>("_options")?.get("defaultTransactionOptions")?;
+    for (key, setting) in
+        [("readConcern", "_readConcern"), ("writeConcern", "_writeConcern"), ("readPreference", "_readPref")]
+    {
+        let explicit: Value = options.get(key)?;
+        let empty = explicit.as_object().is_some_and(|value| value.is_empty());
+        if empty {
+            options.remove(key)?;
+        }
+        let inherited = defaults.as_ref().map(|defaults| defaults.get::<_, Value>(key)).transpose()?;
+        if (empty || nullish(&explicit)) && inherited.is_none_or(|value| nullish(&value)) {
+            let current: Value = mongo.get(setting)?;
+            if !nullish(&current) {
+                options.set(key, current)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn finish(session: Object<'_>, operation: native::TransactionEnd) -> Result<()> {

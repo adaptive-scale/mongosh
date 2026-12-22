@@ -144,7 +144,8 @@ pub(crate) fn prepare<'js>(
         {
             Selection::Primary
         }
-        _ if operation.uses_read_preference() => {
+        // The driver applies the read preference of the transaction.
+        _ if operation.uses_read_preference() && !session.in_transaction => {
             let pref: Value = call(mongo, "_readPreferenceForReads", ())?;
             Selection::Explicit(pref)
         }

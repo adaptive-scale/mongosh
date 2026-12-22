@@ -155,6 +155,17 @@ impl crate::sync::Database {
     }
 }
 
+/// Commands in a transaction use its read preference unless they set their own.
+fn transaction_criteria(
+    session: &ClientSession,
+    criteria: Option<SelectionCriteria>,
+) -> Option<SelectionCriteria> {
+    if criteria.is_some() || !session.in_transaction() {
+        return criteria;
+    }
+    session.transaction.options.as_ref()?.selection_criteria.clone()
+}
+
 /// Run a database-level command.  Create with [`Database::run_command`].
 #[must_use]
 pub struct RunCommand<'a> {
@@ -199,21 +210,14 @@ impl<'a> Action for RunCommand<'a> {
                         }
                         .into());
                     }
-                    selection_criteria = match selection_criteria {
-                        Some(selection_criteria) => Some(selection_criteria),
-                        None => {
-                            if let Some(ref options) = session.transaction.options {
-                                options.selection_criteria.clone()
-                            } else {
-                                None
-                            }
-                        }
-                    };
                 }
                 _ => {}
             }
         }
 
+        if let Some(session) = &self.session {
+            selection_criteria = transaction_criteria(session, selection_criteria);
+        }
         let client = self.db.client();
         let retryable_write = self.shell_retryable_write
             && client.options().retry_writes != Some(false)
@@ -309,6 +313,7 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
             .options
             .as_ref()
             .and_then(|options| options.selection_criteria.clone());
+        let selection_criteria = transaction_criteria(self.session.0, selection_criteria);
         let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
             .with_retryable_read(self.shell_retryable_read);
         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;

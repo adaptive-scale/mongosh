@@ -2,17 +2,18 @@
 
 use std::{future::Future, time::Duration};
 
-use futures_util::StreamExt;
+use futures_util::{future::join_all, StreamExt};
 use mongodb::{
     error::Error as MongoError,
     options::CursorType,
     raw_batch_cursor::{RawBatchCursor, SessionRawBatchCursor},
+    ClientSession,
 };
 use rquickjs::{Ctx, Result as JsResult, Value};
 
 use super::{
     drive, drop_driver_resource,
-    handles::{Completion, Pending},
+    handles::{Completion, Pending, Registry},
     prepare_driver_command, runtime, selection_criteria, with_session, ClientId, CursorId, SessionId, STATE,
 };
 use crate::{
@@ -234,6 +235,25 @@ pub(crate) fn cursor_close(handle: CursorId) {
     if let Some(entry) = remove_cursor(handle) {
         drop_driver_resource(entry);
     }
+}
+
+/// Close every cursor on the server when the shell exits.
+pub(super) async fn close_all(
+    cursors: impl Iterator<Item = &mut CursorEntry>,
+    sessions: &mut Registry<SessionId, ClientSession>,
+) {
+    let mut implicit = Vec::new();
+    for entry in cursors {
+        match &mut entry.driver {
+            DriverCursor::Implicit(cursor) => implicit.push(cursor.shell_close()),
+            DriverCursor::WithSession { cursor, session } => {
+                if let Some(session) = sessions.get_mut(*session) {
+                    let _ = cursor.shell_close(session).await;
+                }
+            }
+        }
+    }
+    join_all(implicit).await;
 }
 
 /// Close an opened cursor before returning to the shell.

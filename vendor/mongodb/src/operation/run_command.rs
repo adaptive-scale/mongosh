@@ -125,6 +125,13 @@ impl BaseOperation for RunCommand<'_> {
         }
     }
 
+    fn is_after_cluster_time_write(&self) -> bool {
+        // mongo-sh patch: the raw commands that take a causal read concern,
+        // as in the Node driver.
+        self.command_name()
+            .is_some_and(|name| [cstr!("aggregate"), cstr!("count"), cstr!("distinct"), cstr!("find")].contains(&name))
+    }
+
     fn supports_sessions(&self) -> bool {
         self.force_session_support || self.command_name()
             .map(|command_name| {

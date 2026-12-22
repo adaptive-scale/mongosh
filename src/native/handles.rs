@@ -147,6 +147,20 @@ impl<K: Copy + Eq + Hash, T> Registry<K, T> {
         }
     }
 
+    pub(super) fn get_mut(&mut self, key: K) -> Option<&mut T> {
+        match self.0.get_mut(&key)? {
+            Slot::Available(value) => Some(value),
+            Slot::InFlight | Slot::Closing => None,
+        }
+    }
+
+    pub(super) fn available_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.values_mut().filter_map(|slot| match slot {
+            Slot::Available(value) => Some(value),
+            Slot::InFlight | Slot::Closing => None,
+        })
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
