@@ -101,10 +101,14 @@ impl<'js> Transaction<'js> {
         if self.session.get::<_, bool>("_inTransaction")? {
             call::<()>(&self.session, "abortTransaction", ())?;
         }
-        if Instant::now() < self.deadline && has_label(&error, "TransientTransactionError")? {
+        let ctx = self.session.ctx();
+        let classes: Object = crate::engine::msh(ctx).get("errors")?;
+        let mongo_error: Object = classes.get("MongoError")?;
+        let driver_error = error.as_object().is_some_and(|error| error.is_instance_of(mongo_error));
+        if driver_error && Instant::now() < self.deadline && has_label(&error, "TransientTransactionError")? {
             Ok(())
         } else {
-            Err(self.session.ctx().throw(error))
+            Err(ctx.throw(error))
         }
     }
 
