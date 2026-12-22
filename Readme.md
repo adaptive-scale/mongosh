@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" alt="mongo-sh" width="800"/>
 </p>
 
-`mongo-sh` is a MongoDB shell that behaves like [`mongosh`](https://www.mongodb.com/docs/mongodb-shell/), written in Rust. It is a single self-contained binary of 8–10 MB with no Node.js runtime: the same commands, the same result shapes and the same output formatting, and it connects and runs a command in about 15 ms.
+`mongo-sh` is a MongoDB shell that behaves like [`mongosh`](https://www.mongodb.com/docs/mongodb-shell/), written in Rust. It has the same commands, result shapes and output formatting, in a single self-contained binary with no Node.js runtime.
 
 ```
 $ mongo-sh "mongodb://localhost:27017" -u admin -p
@@ -24,17 +24,35 @@ rs0 [direct: primary] test> db.users.find({ age: { $gte: 25 } }).sort({ name: 1 
 ]
 ```
 
+## Performance
+
+Median times on our Linux x86-64 development server, against MongoDB 8.0.32:
+
+| | mongo-sh | mongosh 2.14.4 |
+|---|---|---|
+| Start the shell | 22 ms | 2,457 ms |
+| Connect, authenticate and ping | 54 ms | 4,276 ms |
+| Peak memory at startup | 14 MiB | 260 MiB |
+
+Each figure is the median of 15 runs. The two shells were measured a day apart on a shared, busy machine, so read them as a rough comparison.
+
 ## Compatibility with mongosh
 
-Compatibility is measured, not assumed. The [parity suite](tests/parity) runs 546 snippets, command lines and interactive sessions through both the real mongosh (2.12.0, against MongoDB 8.0) and mongo-sh, and compares stdout, stderr and exit codes byte for byte:
+The [parity suite](tests/parity) replays snippets, command lines and interactive sessions, and compares stdout, stderr and exit codes with output recorded from the real mongosh (2.12.0 and 2.14.4). Values that change between runs, such as generated IDs, are normalized first.
 
-| | |
+Results at commit `40db534` against MongoDB 8.0.32, for the default suite plus the sharded cluster cases:
+
+| Result | Snippets |
 |---|---|
-| identical output | **534** |
-| documented differences | 12 — each listed with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) |
-| unexplained differences | 0 |
+| Identical output | 1,183 of 1,390 |
+| Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 176 |
+| Open mismatches | 31 |
 
-What that covers:
+Most of the open mismatches concern invalid or unusual option values passed to CRUD and index methods. The others are argument checks in the sharding helpers and two legacy JavaScript built-ins.
+
+The [compatibility check](tests/compatibility/legacy.sh) covers authenticated replica sets on MongoDB 3.6, 4.0, 4.2, 4.4 and 8.0.
+
+### What is covered
 
 - **Output formatting** — the `util.inspect` layout rules mongosh inherits from Node.js (line breaking, array column grouping, quoting, colours), BSON type rendering, cursors with `Type "it" for more`, full-depth display of server results in the interactive shell.
 - **Collections** — `find`, `findOne`, `insertOne`/`insertMany`, `updateOne`/`updateMany`/`replaceOne`, `deleteOne`/`deleteMany`, `findOneAnd*`, `findAndModify`, `bulkWrite`, `aggregate`, `countDocuments`, `estimatedDocumentCount`, `distinct`, index management, `stats`, `validate`, `renameCollection`, `explain()`, `watch()`, the legacy `Bulk` API, plan cache, map-reduce, Atlas Search index helpers.
@@ -48,39 +66,47 @@ What that covers:
 
 ### Where it differs
 
-mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. That is what makes it small and quick to start, and it is also the source of the differences:
+mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
-- **No Node.js APIs.** `require()`, npm packages, `process`, `Buffer`, `fs` and friends are not available, so neither are mongosh snippets. `load()` works for local scripts.
-- **JavaScript error wording.** Syntax errors are reported by QuickJS rather than Babel, so their text and position differ. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
-- **Not included:** client-side field level encryption, OIDC and Kerberos authentication, the `edit` command, telemetry and the `log` global. SCRAM, X.509 and AWS IAM authentication are supported, along with mongosh TLS options (see [TLS](#tls)).
-- **Writes are not retried automatically.** Operations are sent as plain server commands, which the driver does not retry after a network error.
+- **No Node.js APIs.** `require()`, npm packages, `fs`, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available, and `process` only has `exitCode`. Use `load()` for local scripts.
+- **Not included:** client-side field level encryption, OIDC and Kerberos authentication, the `edit` command, telemetry and the `log` global.
+- **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
+- **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
+- **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it.
 - **Help text** has the same layout as mongosh's, with descriptions written for this project.
-- **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it; mongo-sh turns the listed TLS versions off and rejects values it does not know.
 - **Small extras:** top-level `await` works in `--eval` and scripts, and `tojson()` / `tojsononeline()` from the legacy `mongo` shell are kept.
 
-AWS IAM uses the MongoDB driver and AWS SDK credential chain. Specify `authMechanism=MONGODB-AWS&authSource=%24external` in the MongoDB URI and supply credentials through the workload environment or a shared AWS credentials profile. For explicit temporary credentials, use the access key and secret in URI userinfo and set `AWS_SESSION_TOKEN` through `authMechanismProperties` or `--awsIamSessionToken`. Builds using Cargo’s `--no-default-features` omit IAM support.
-
 ## Installation
+
+> [!NOTE]
+> Version 2 has not been released yet. The latest [release](https://github.com/adaptive-scale/mongosh/releases) is 1.1.0, the older Go shell, whose archives have different names. Until 2.0.1 is published, build from source; the install script and download links below will not work.
+
+### From source
+
+Requires a Rust toolchain and a C compiler (QuickJS is compiled from source).
+
+```bash
+git clone https://github.com/adaptive-scale/mongosh.git
+cd mongosh
+make build        # target/release/mongo-sh
+make install      # into ~/.cargo/bin
+```
 
 ### Install script (Linux, macOS)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongosh/master/install.sh | sh
 ```
 
-The script detects your OS and CPU, downloads the matching binary from the latest [release](https://github.com/adaptive-scale/mongo-sh/releases), verifies its SHA-256 checksum and installs it to `/usr/local/bin` (or `~/.local/bin` if that is not writable).
+The script downloads the archive for your OS and CPU, checks it against the release's SHA-256 checksums and installs the binary to `/usr/local/bin`, or `~/.local/bin` if that is not writable. Set `MONGO_SH_VERSION=v2.0.1` to choose a version and `MONGO_SH_INSTALL_DIR` to choose a directory:
 
 ```bash
-# a specific version
-curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | MONGO_SH_VERSION=v2.0.1 sh
-
-# a different directory
-curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongo-sh/master/install.sh | MONGO_SH_INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/adaptive-scale/mongosh/master/install.sh | MONGO_SH_INSTALL_DIR="$HOME/bin" sh
 ```
 
 ### Manual download
 
-Each release has one archive per platform, containing the `mongo-sh` binary:
+Each release has one archive per platform on the [releases page](https://github.com/adaptive-scale/mongosh/releases):
 
 | Platform | Archive |
 |---|---|
@@ -88,22 +114,14 @@ Each release has one archive per platform, containing the `mongo-sh` binary:
 | macOS Intel / Apple Silicon | `mongo-sh-darwin-amd64.tar.gz` / `mongo-sh-darwin-arm64.tar.gz` |
 | Windows x86-64 / ARM64 | `mongo-sh-windows-amd64.zip` / `mongo-sh-windows-arm64.zip` |
 
-```bash
-curl -fsSLO https://github.com/adaptive-scale/mongo-sh/releases/latest/download/mongo-sh-linux-amd64.tar.gz
-tar -xzf mongo-sh-linux-amd64.tar.gz mongo-sh
-sudo mv mongo-sh /usr/local/bin/
-```
-
-### From source
-
-Requires a Rust toolchain and a C compiler (QuickJS is compiled from source).
+### Container image
 
 ```bash
-git clone https://github.com/adaptive-scale/mongo-sh.git
-cd mongo-sh
-make build        # target/release/mongo-sh
-make install      # or: cargo install --path .
+docker build -t mongo-sh .
+docker run --rm -it mongo-sh "mongodb://host.docker.internal:27017"
 ```
+
+The default image holds only the static binary, on distroless. `docker build --target alpine -t mongo-sh:alpine .` builds an Alpine image with `sh`, `openssl` and a `mongosh` link to the binary.
 
 ## Usage
 
@@ -138,9 +156,21 @@ mongo-sh --nodb
 
 Run `mongo-sh --help` for every option.
 
+Settings and command history are stored in `~/.mongodb/mongo-sh`. `~/.mongoshrc.js` runs at startup unless you pass `--norc`.
+
+## Authentication
+
+SCRAM (user name and password), X.509 and AWS IAM are supported. For X.509, pass a client certificate as described under [TLS](#tls).
+
+### AWS IAM
+
+Set `authMechanism=MONGODB-AWS&authSource=%24external` in the connection string. Credentials come from the AWS SDK credential chain: the workload's environment or a shared credentials profile.
+
+To pass temporary credentials explicitly, put the access key and secret in the URI userinfo, and the session token in `--awsIamSessionToken` or as `AWS_SESSION_TOKEN` in `authMechanismProperties`. Builds with `--no-default-features` leave out AWS IAM.
+
 ## TLS
 
-All of mongosh's TLS options work, on the command line and (where mongosh allows it) in the connection string:
+mongosh's TLS options work on the command line and, where mongosh allows it, in the connection string:
 
 | Option | Notes |
 |---|---|
@@ -159,7 +189,7 @@ The deprecated `--ssl`, `--sslPEMKeyFile`, `--sslPEMKeyPassword`, `--sslCAFile`,
 
 **FIPS builds.** `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
 
-TLS is implemented in [`src/tls`](src/tls) with [rustls](https://github.com/rustls/rustls). The MongoDB driver is vendored with one small patch so that it accepts that configuration (see [`vendor/mongodb/MONGO_SH_PATCHES.md`](vendor/mongodb/MONGO_SH_PATCHES.md)).
+TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
 
 ## Shell examples
 
@@ -206,68 +236,69 @@ rs.status()
 sh.status()
 ```
 
-## Building and testing
+## Development
 
 ```bash
-make build            # release build for this machine
-make test             # Rust unit tests
-make e2e              # end-to-end shell tests (needs MongoDB: copy tests/.env.example to tests/.env)
-make parity           # compare with the recorded output of the real mongosh
-bash tests/tls/run.sh # TLS end-to-end tests: TLS servers in Docker, every TLS option
-make release          # cross-compile every platform in Docker, archives in dist/
-make gh-release       # publish dist/ as a GitHub release (requires gh)
+make build                          # release build for this machine
+make test                           # Rust unit tests
+make e2e                            # end-to-end tests (needs MongoDB: copy tests/.env.example to tests/.env)
+make parity                         # compare with recorded mongosh output (see below)
+bash tests/tls/run.sh               # every TLS option against TLS servers in Docker
+bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
-### Release builds
+`MONGOSH=mongosh bash tests/run_all.sh` runs the end-to-end tests against the real mongosh.
 
-`make release` builds all six platforms inside one Docker image ([`Dockerfile.build`](Dockerfile.build)) using [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild), so the only requirement on the build machine is Docker:
+### Parity suite
 
-```bash
-make release                                      # everything
-make release PLATFORMS="linux/amd64 darwin/arm64" # a subset
-```
-
-Archives and `checksums.txt` are written to `dist/`, named as the install script expects.
-
-### The parity suite
-
-`tests/parity/cases` holds the snippets; `tests/parity/expected` holds what the real mongosh printed for each of them.
+`tests/parity/cases` holds the snippets and `tests/parity/expected` holds what mongosh printed for each one.
 
 ```bash
-make parity-server    # start MongoDB 8.0 + mongosh in Docker (single-node replica set)
-make parity           # run mongo-sh against it and compare with expected/
-make parity-record    # re-record expected/ from the real mongosh after adding cases
+make parity-server                                # MongoDB 8.0 and mongosh in Docker (single-node replica set)
+make parity                                       # run the default suite
+bash tests/parity/parity.sh --show collection:12  # one snippet with both outputs
+bash tests/parity/parity.sh --record my_case      # record a new case from the container's mongosh
 make parity-server-stop
 ```
 
-`tests/parity/parity.sh --show collection:12` prints the snippet with both outputs side by side. The end-to-end tests in `tests/` are shell-agnostic as well: `MONGOSH=mongosh make e2e` runs them against the real mongosh.
+Cases for sharded clusters, secondaries, standalone servers and failpoints need their own deployment: select them with `PARITY_LANE` and point `PARITY_URI` at the server. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`TRIAL_COVERAGE.md`](tests/parity/TRIAL_COVERAGE.md) describes the cases and the terminal tests.
 
-## Architecture
+### Releases
 
-The CLI, shell commands, MongoDB APIs, BSON types, and result formatting are implemented in Rust. QuickJS evaluates user JavaScript in the REPL, `--eval`, script files, and startup scripts. Rust registers the shell APIs in the QuickJS context and passes MongoDB operations to the Rust driver.
+`make release` cross-compiles all six platforms in Docker with [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) and writes the archives and `checksums.txt` to `dist/`. Limit it with `PLATFORMS="linux/amd64 darwin/arm64"`. `make gh-release` publishes `dist/` as a GitHub release (requires `gh`).
+
+### Architecture
+
+QuickJS evaluates user JavaScript. Everything else, from the CLI to the shell APIs and result formatting, is implemented in Rust and registered in the QuickJS context.
 
 ```
 src/
-  main.rs          shell entry point and execution modes
-  cli.rs           argument parsing and connection strings
-  engine.rs        QuickJS setup, user code evaluation, and top-level await
-  lexer.rs         multiline input and REPL declaration handling
-  repl.rs          line editing, history, and completion
-  shell.rs         shell globals and commands
-  native.rs        MongoDB driver commands, cursors, and sessions
-  mongo.rs         connection settings and management
-  database.rs      database commands and collection lookup
-  collection.rs    collection operations, indexes, and bulk writes
-  cursor.rs        query, aggregation, and change stream cursors
-  session.rs       shell sessions and transactions
-  bson_bindings.rs Rust implementations of the BSON types exposed to scripts
-  convert.rs       JavaScript and BSON conversion
-  ejson.rs         Extended JSON
-  inspect.rs       value formatting
-tests/
-  parity/          JavaScript fixtures and recorded mongosh output
-  test_*.sh        end-to-end shell tests
+  main.rs               entry point and execution modes
+  cli.rs                command-line options
+  connection_string.rs  connection strings and their redacted form
+  engine.rs             QuickJS setup and script evaluation
+  lexer.rs              source preparation, multi-line input
+  repl.rs               read-eval-print loop, input and history
+  shell.rs              shell commands, script loading, tab completion
+  native.rs             driver commands, cursors and sessions
+  mongo.rs              connections
+  database.rs           database methods
+  collection.rs         collection methods, indexes and bulk writes
+  cursor.rs             query, aggregation and change stream cursors
+  session.rs            sessions and transactions
+  replica_set.rs        the rs helpers
+  sharding.rs           the sh helpers
+  bson_bindings.rs      BSON types exposed to scripts
+  convert.rs            JavaScript and BSON conversion
+  ejson.rs              Extended JSON
+  inspect.rs            value formatting
+  errors.rs             error classes and driver error translation
+  tls/                  TLS configuration, certificate stores
+vendor/                 patched MongoDB driver and rustyline
+tests/                  end-to-end, parity, TLS and compatibility tests
 ```
+
+The patches are listed in [`vendor/mongodb/MONGO_SH_PATCHES.md`](vendor/mongodb/MONGO_SH_PATCHES.md) and [`vendor/rustyline/MONGO_SH_PATCHES.md`](vendor/rustyline/MONGO_SH_PATCHES.md).
 
 ## Coming from go-mongosh 1.x
 
@@ -281,4 +312,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-See [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](LICENSE).
