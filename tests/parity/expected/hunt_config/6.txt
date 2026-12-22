@@ -1,0 +1,2 @@
+Cannot set option "enableTelemetry": enableTelemetry must be a boolean
+[exit 0]

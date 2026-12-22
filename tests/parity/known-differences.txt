@@ -187,3 +187,4 @@ hunt_api_arguments:34  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d18
 hunt_bson:15  sha256=28ff479742d5d23c023c4c174ca366febce1617fff8ffa5233321ec7a64b4a9e mongosh does not expose UUID.isValid; mongo-sh does
 hunt_repl_top_level_await:1  sha256=d8e9783fb618e40b0eba22800fbfacd2c99ab9420251757a2ec4728f106464e6 the Readme documents top-level await as an extra; mongosh rejects it here
 hunt_builtins:8  sha256=bbd24de017355504c24479beaeac4a582e6df7c84c4287976d70ef33083a8478 the Readme documents that QuickJS words engine errors differently
+hunt_config:8  sha256=e72ec5833ada121ee79326d17a61e78bfe453f5b5c14340180cabf1128b3e9f9 mongo-sh has no log files, telemetry, snippets, updates or OIDC, so these settings do not exist
