@@ -2,7 +2,7 @@
 
 use std::{fmt, io::Write, time::Duration};
 
-use rquickjs::{Ctx, Exception, Result as JsResult};
+use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult};
 
 use super::{block_on, shutdown, throw_interrupted, WasInterrupted};
 
@@ -29,26 +29,40 @@ pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
 }
 
 pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
-    // Worded like Node's fs errors, which is what mongosh reports.
-    let bytes = std::fs::read(path).map_err(|err| {
-        let reason = match err.kind() {
-            std::io::ErrorKind::NotFound => "ENOENT: no such file or directory, open".to_string(),
-            std::io::ErrorKind::PermissionDenied => "EACCES: permission denied, open".to_string(),
-            std::io::ErrorKind::IsADirectory => {
-                return Exception::throw_message(ctx, "EISDIR: illegal operation on a directory, read");
-            }
-            _ => format!("EIO: {err}, open"),
-        };
-        let display = if path == "-" {
-            std::env::current_dir()
-                .map(|directory| directory.join(path).display().to_string())
-                .unwrap_or_else(|_| path.to_owned())
-        } else {
-            path.to_owned()
-        };
-        Exception::throw_message(ctx, &format!("{reason} '{display}'"))
-    })?;
+    let path = std::path::absolute(path).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => return Err(ctx.throw(file_error(ctx, &path, error)?.into_value())),
+    };
     Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
+fn file_error<'js>(ctx: &Ctx<'js>, path: &std::path::Path, err: std::io::Error) -> JsResult<Object<'js>> {
+    use std::io::ErrorKind;
+    let (code, message, syscall) = match err.kind() {
+        ErrorKind::NotFound => ("ENOENT", "no such file or directory".to_owned(), "open"),
+        ErrorKind::PermissionDenied => ("EACCES", "permission denied".to_owned(), "open"),
+        ErrorKind::IsADirectory => ("EISDIR", "illegal operation on a directory".to_owned(), "read"),
+        ErrorKind::NotADirectory => ("ENOTDIR", "not a directory".to_owned(), "open"),
+        _ => ("EIO", err.to_string(), "open"),
+    };
+    let path = path.to_string_lossy();
+    let message = if syscall == "read" {
+        format!("{code}: {message}, {syscall}")
+    } else {
+        format!("{code}: {message}, {syscall} '{path}'")
+    };
+    let constructor: Constructor = crate::engine::msh(ctx).get("errorConstructor")?;
+    let error: Object = constructor.construct((message,))?;
+    if let Some(errno) = err.raw_os_error() {
+        error.set("errno", -errno.saturating_abs())?;
+    }
+    error.set("syscall", syscall)?;
+    error.set("code", code)?;
+    if syscall == "open" {
+        error.set("path", path.as_ref())?;
+    }
+    Ok(error)
 }
 
 pub fn cwd() -> String {
