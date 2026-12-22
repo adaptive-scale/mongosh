@@ -98,6 +98,7 @@ output=$(run_eval "
     const originalUri = original.getURI();
     const separator = originalUri.includes('?') ? '&' : '?';
     const candidate = new Mongo(originalUri + separator + 'readConcernLevel=local');
+    let outcome;
     try {
         candidate.setReadConcern('majority');
         const before = candidate.getURI();
@@ -107,11 +108,12 @@ output=$(run_eval "
         } catch (error) {
             reason = error.name;
         }
-        [reason, candidate.getURI() === before, candidate.getReadConcern(),
+        outcome = [reason, candidate.getURI() === before, candidate.getReadConcern(),
             candidate.getDB('admin').runCommand({ping: 1}).ok].join(',');
     } finally {
         candidate.close();
     }
+    outcome;
 ")
 assert_equals "$output" "MongoServerError,true,majority,1" "failed login keeps authentication and connection settings"
 

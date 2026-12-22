@@ -60,20 +60,44 @@ assert_equals "$output" "string:done:1" "fulfilled async transaction returns its
 output=$(run_eval "
     const session = db.getMongo().startSession();
     let attempts = 0;
-    const result = await session.withTransaction(async () => {
-        await Promise.resolve();
-        if (++attempts === 1) {
-            const error = Error('retry the callback');
+    let reason = 'no error';
+    try {
+        await session.withTransaction(async () => {
+            attempts++;
+            const error = Error('custom label');
             error.hasErrorLabel = label => label === 'TransientTransactionError';
             throw error;
+        });
+    } catch (error) {
+        reason = error.message;
+    } finally {
+        session.endSession();
+    }
+    reason + ':' + attempts;
+")
+assert_equals "$output" "custom label:1" "only driver errors make withTransaction retry its callback"
+
+output=$(run_eval "
+    const [session, blocker] = [db.getMongo().startSession(), db.getMongo().startSession()];
+    const documents = owner => owner.getDatabase('${TEST_DB}').transactions;
+    let attempts = 0;
+    blocker.startTransaction();
+    documents(blocker).insertOne({_id: 'retried', by: 'blocker'});
+    const result = await session.withTransaction(async () => {
+        await Promise.resolve();
+        try {
+            attempts++;
+            documents(session).insertOne({_id: 'retried', by: 'session'});
+        } finally {
+            if (attempts === 1) blocker.abortTransaction();
         }
-        session.getDatabase('${TEST_DB}').transactions.insertOne({_id: 'retried'});
         return 'retried';
     });
     session.endSession();
+    blocker.endSession();
     result + ':' + attempts;
 ")
-assert_equals "$output" "retried:2" "async transient transaction error retries the callback"
+assert_equals "$output" "retried:2" "a write conflict retries the transaction callback"
 
 output=$(run_eval "
     const session = db.getMongo().startSession();
