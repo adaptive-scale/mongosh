@@ -1,0 +1,5 @@
+createIndexes MongoWriteConcernError waiting
+create MongoWriteConcernError waiting
+aggregate MongoWriteConcernError waiting
+done
+[exit 0]

@@ -1,0 +1,7 @@
+DeprecationWarning: Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.
+count 1
+distinct 1
+listCollections 1
+listIndexes 1
+done
+[exit 0]

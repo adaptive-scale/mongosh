@@ -49,6 +49,7 @@ marks a bug that is still open; accepted differences are listed with a reason in
 | Every method and option called with odd argument types | `hunt_method_arguments`, `hunt_sharding_arguments`, `hunt_option_types`, `hunt_bson_arguments`, `hunt_console_table`, `hunt_crud_options`, `hunt_ejson` |
 | Long piped sessions that mix commands, cursors and errors | `hunt_repl_*` |
 | Command-line options and connection strings | `hunt_cli_options`, `hunt_cli_uris` |
+| Injected server failures, on a server with test commands | `failpoint/hunt_failures` |
 | Replica set, sharded, secondary and standalone servers | `hunt_replication`, `mongos_hunt`, `secondary_hunt`, `standalone_hunt` |
 
 `hunt_terminal.py` checks Ctrl+C, timers at an idle prompt, custom prompts,
