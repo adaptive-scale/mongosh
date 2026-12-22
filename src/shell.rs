@@ -79,11 +79,8 @@ fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
 
 fn exit<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let code = argument(&ctx, &args, 0);
-    let code = if let Some(code) = code.as_number() {
-        code
-    } else {
-        ctx.globals().get::<_, Function>("Number")?.call((code,))?
-    };
+    crate::bson_bindings::assert_arg(&ctx, &code, &["number", "undefined"], 0, "exit")?;
+    let code = code.as_number().unwrap_or_default();
     native::exit_process(code as i32)
 }
 

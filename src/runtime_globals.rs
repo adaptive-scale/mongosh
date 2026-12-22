@@ -2,24 +2,20 @@
 
 use rquickjs::{
     function::{Opt, Rest},
-    Constructor, Ctx, Exception, Function, Object, Result, Value,
+    object::Accessor,
+    Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::engine::msh;
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let process = Object::new(ctx.clone())?;
+    process.prop("exitCode", Accessor::from(get_exit_code).set(set_exit_code).enumerable().configurable())?;
     crate::js::method(&process, "exit", 1, |ctx: Ctx<'_>, Opt(code): Opt<Value<'_>>| -> Result<()> {
-        let code = match code.filter(|code| !code.is_undefined() && !code.is_null()) {
-            None => 0,
-            Some(code) if code.is_number() || code.is_string() => {
-                let rquickjs::Coerced(code) = code.get::<rquickjs::Coerced<f64>>()?;
-                if !code.is_finite() || code.fract() != 0.0 {
-                    return Err(Exception::throw_range(&ctx, "The argument 'code' must be an integer"));
-                }
-                (code % 256.0) as i32
-            }
-            Some(_) => return Err(Exception::throw_type(&ctx, "The \"code\" argument must be of type number")),
+        let code = match code.filter(|code| !code.is_undefined()) {
+            None => exit_code(&ctx)?,
+            Some(code) if code.is_null() => 0,
+            Some(code) => (parse_exit_code(&ctx, &code)? % 256.0) as i32,
         };
         crate::native::exit_process(code);
     })?;
@@ -31,6 +27,35 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     msh(ctx).prop("queueMicrotask", rquickjs::object::Property::from(original))?;
     crate::js::method(&ctx.globals(), "queueMicrotask", 1, queue_microtask)?;
     ctx.eval::<(), _>(include_str!("runtime_globals.js"))
+}
+
+fn parse_exit_code(ctx: &Ctx<'_>, code: &Value<'_>) -> Result<f64> {
+    if !code.is_number() && !code.is_string() {
+        return Err(Exception::throw_type(ctx, "The \"code\" argument must be of type number"));
+    }
+    let code = code.get::<Coerced<f64>>()?.0;
+    if !code.is_finite() || code.fract() != 0.0 {
+        return Err(Exception::throw_range(ctx, "The argument 'code' must be an integer"));
+    }
+    Ok(code)
+}
+
+fn set_exit_code<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
+    let code = if value.is_null() || value.is_undefined() {
+        Value::new_undefined(ctx.clone())
+    } else {
+        Value::new_float(ctx.clone(), parse_exit_code(&ctx, &value)?)
+    };
+    msh(&ctx).set("processExitCode", code)
+}
+
+fn get_exit_code(ctx: Ctx<'_>) -> Result<Value<'_>> {
+    msh(&ctx).get("processExitCode")
+}
+
+pub(crate) fn exit_code(ctx: &Ctx<'_>) -> Result<i32> {
+    let code: Option<f64> = msh(ctx).get("processExitCode")?;
+    Ok((code.unwrap_or_default() % 256.0) as i32)
 }
 
 fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {

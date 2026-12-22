@@ -179,6 +179,9 @@ fn run(cli: cli::Cli) -> i32 {
     if code == 0 && interactive {
         code = repl::run(&engine, repl::Options { quiet: cli.quiet, norc: cli.norc, stdin_tty });
     }
+    if code == 0 {
+        code = engine.context().with(|ctx| runtime_globals::exit_code(&ctx).unwrap_or_default());
+    }
 
     let _ = std::io::stdout().flush();
     code
