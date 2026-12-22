@@ -5,7 +5,7 @@ use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Error, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Error, Object, Result, Value,
 };
 
 use crate::errors::ArgumentType as Arg;
@@ -252,8 +252,7 @@ fn list_commands(This(db): This<Object<'_>>) -> Result<Value<'_>> {
 fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let name = if full { "getLastErrorObj" } else { "getLastError" };
-    let deprecated: Function = msh(ctx).get("deprecated")?;
-    deprecated.call::<_, ()>((format!("Database.{name}() is deprecated and will be removed in the future."),))?;
+    crate::warnings::deprecated(ctx, format!("Database.{name}() is deprecated and will be removed in the future."));
     let cmd = object!(ctx; "getlasterror" => 1);
     for (index, key) in ["w", "wtimeout"].into_iter().enumerate() {
         let arg = argument(ctx, &args, index);

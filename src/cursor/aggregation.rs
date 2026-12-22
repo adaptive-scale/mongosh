@@ -9,7 +9,6 @@ use rquickjs::{
 };
 
 use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, truthy};
-use crate::engine::msh;
 use crate::{
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
     js::{assign, object},
@@ -136,8 +135,7 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let ctx = cursor.ctx();
     let cmd: Object = call(&cursor, "_command", ())?;
     cmd.remove("writeConcern")?;
-    let verbosity: Function = msh(ctx).get("explainVerbosity")?;
-    let verbosity: Value = verbosity.call((argument(ctx, &args, 0),))?;
+    let verbosity = crate::collection::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
     let command = object!(ctx; "explain" => cmd, "verbosity" => verbosity);
     let options = crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() };
     crate::database::execute(

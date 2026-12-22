@@ -16,7 +16,7 @@ mod admin;
 mod namespace;
 
 pub(crate) use namespace::{cached, child_collection, valid_database_name, Owner};
-use namespace::{collection, new_database, sibling, valid_collection_name};
+use namespace::{collection, new_database, sibling};
 mod replication;
 mod users_roles;
 
@@ -247,14 +247,16 @@ fn collection_infos<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
 fn collection_names_with_types<'js>(This(db): This<Object<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
     let reply: Array = call(&db, "_listCollections", (Object::new(ctx.clone())?, object!(ctx; "nameOnly" => true)))?;
-    let compare = Function::new(ctx.clone(), |ctx: Ctx<'js>, a: Object<'js>, b: Object<'js>| {
-        let compare: Function = msh(&ctx).get("localeCompare")?;
-        compare.call::<_, i32>((a.get::<_, Value>("name")?, b.get::<_, Value>("name")?))
-    })?;
-    let sorted: Array = call(reply.as_object(), "sort", (compare,))?;
+    let mut collections = reply
+        .iter::<Object>()
+        .map(|item| {
+            let item = item?;
+            Ok((item.get::<_, Coerced<String>>("name")?.0, item))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    collections.sort_by(|(left, _), (right, _)| crate::shell_core::locale_compare(left, right));
     let names = Array::new(ctx.clone())?;
-    for (index, item) in sorted.iter::<Object>().enumerate() {
-        let item = item?;
+    for (index, (_, item)) in collections.into_iter().enumerate() {
         let badge = match item.get::<_, Option<String>>("type")?.as_deref() {
             Some("timeseries") => "[time-series]",
             Some("view") => "[view]",
@@ -466,17 +468,6 @@ fn metadata_cursor<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     register_result(ctx)?;
-    internals.set(
-        "isValidDatabaseName",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            Ok::<_, Error>(
-                argument(&ctx, &args, 0)
-                    .as_string()
-                    .is_some_and(|name| name.to_string().is_ok_and(|name| valid_database_name(&name))),
-            )
-        })?,
-    )?;
-    internals.set("isValidCollectionName", Function::new(ctx.clone(), |name: String| valid_collection_name(&name))?)?;
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(

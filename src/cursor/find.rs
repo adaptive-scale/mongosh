@@ -193,7 +193,7 @@ fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = cursor.ctx();
     let flag = argument(ctx, &args, 0);
     if flag.as_number() == Some(4.0) {
-        return Err(crate::cursor::errors::coded(
+        return Err(errors::coded(
             ctx,
             ErrorClass::MongoshUnimplementedError,
             ErrorCode::NotImplemented,
@@ -263,9 +263,8 @@ fn run_read<'js>(cursor: &Object<'js>, command: Object<'js>) -> Result<Value<'js
 fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
     let command: Value = call(&cursor, "_command", ())?;
-    let verbosity: Function = msh(ctx).get("explainVerbosity")?;
-    let command =
-        object!(ctx; "explain" => command, "verbosity" => verbosity.call::<_, Value>((argument(ctx, &args, 0),))?);
+    let verbosity = crate::collection::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
+    let command = object!(ctx; "explain" => command, "verbosity" => verbosity);
     run_read(&cursor, command)
 }
 
@@ -318,8 +317,7 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
             ));
         }
     }
-    let normalize: Function = msh(ctx).get("normalizeReadPreference")?;
-    let pref: Value = normalize.call((args,))?;
+    let pref = crate::mongo::preferences::normalize_read_preference(ctx.clone(), args)?;
     cursor.set("_readPref", pref)?;
     Ok(cursor)
 }

@@ -20,7 +20,7 @@ pub(super) fn paint(text: &str, style: &str) -> String {
     format!("\x1b[{begin}m{text}\x1b[{end}m")
 }
 
-pub(super) fn remove_colors(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn remove_colors(text: &str) -> std::borrow::Cow<'_, str> {
     static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9]{1,2}m").unwrap());
     ANSI.replace_all(text, "")
 }

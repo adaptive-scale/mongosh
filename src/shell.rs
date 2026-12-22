@@ -164,7 +164,6 @@ pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<(
     input.set("redacted", redacted)?;
     let internals = msh(ctx);
     let mongo: Object = internals.get::<_, Constructor>("Mongo")?.construct((input,))?;
-    internals.set("mongo", mongo.clone())?;
     let db = call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))?;
     set_current_db(ctx.clone(), db)
 }
@@ -347,12 +346,9 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     let internals = msh(ctx);
-    internals.set("mongo", Value::new_null(ctx.clone()))?;
     internals.set("currentDb", Value::new_null(ctx.clone()))?;
     internals.set("currentCursor", Value::new_null(ctx.clone()))?;
     engine::source::register(ctx)?;
-    internals.set("setCurrentDb", Function::new(ctx.clone(), set_current_db)?)?;
-    internals.set("requireMongo", Function::new(ctx.clone(), require_mongo)?)?;
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
     for name in ["rs", "sh"] {
         global.prop(
@@ -382,7 +378,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     commands.set("cls", Function::new(ctx.clone(), clear)?.with_name("cls")?)?;
     commands.set("load", Function::new(ctx.clone(), load)?.with_name("load")?.with_length(1)?)?;
     internals.prop("shellFunctions", Property::from(commands.clone()))?;
-    internals.set("show", Function::new(ctx.clone(), show::binding)?)?;
     config::register(ctx)?;
     output::register(ctx)?;
     register_globals(ctx, &commands)

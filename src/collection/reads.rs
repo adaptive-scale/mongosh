@@ -136,11 +136,10 @@ pub(super) fn query_command<'js>(
 }
 
 fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
-    internal::<()>(
+    crate::warnings::deprecated(
         collection.ctx(),
-        "deprecated",
-        ("Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",),
-    )?;
+        "Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",
+    );
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let command = query_command(&collection, QueryCommand::Count, query, options, CommandMode::Execute)?;
     run_read::<Object>(&collection, command, resolved)?.get("n")

@@ -147,11 +147,7 @@ fn insert_many<'js>(
     let ctx = collection.ctx();
     let method = if legacy { "insert" } else { "insertMany" };
     if legacy {
-        internal::<()>(
-            ctx,
-            "deprecated",
-            ("Collection.insert() is deprecated. Use insertOne, insertMany, or bulkWrite.",),
-        )?;
+        crate::warnings::deprecated(ctx, "Collection.insert() is deprecated. Use insertOne, insertMany, or bulkWrite.");
     }
     required(ctx, method, std::slice::from_ref(&docs), 1)?;
     let docs = match docs.as_array() {

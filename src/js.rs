@@ -3,8 +3,10 @@
 use rquickjs::{
     function::{Args, Flat, IntoArgs, IntoJsFunc, This},
     object::Property,
-    qjs, Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol,
-    Value,
+    qjs,
+    runtime::UserDataGuard,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, JsLifetime, Object, Result,
+    Symbol, Value,
 };
 
 pub(crate) mod properties;
@@ -26,6 +28,26 @@ impl ShellSymbol {
         };
         crate::engine::msh(ctx).get::<_, Object>("symbols")?.get(name)
     }
+}
+
+/// Keep a value for the lifetime of the context, out of reach of scripts.
+pub(crate) fn install<'js, T>(ctx: &Ctx<'js>, state: T) -> Result<()>
+where
+    T: JsLifetime<'js>,
+    T::Changed<'static>: 'static,
+{
+    let previous = ctx.store_userdata(state).map_err(|_| Error::Unknown)?;
+    debug_assert!(previous.is_none(), "shell state is installed once");
+    Ok(())
+}
+
+/// Read a value that was stored with `install` at startup.
+pub(crate) fn state<'a, 'js, T>(ctx: &'a Ctx<'js>) -> UserDataGuard<'a, T>
+where
+    T: JsLifetime<'js>,
+    T::Changed<'static>: 'static,
+{
+    ctx.userdata().expect("shell state is installed at startup")
 }
 
 /// Captured engine intrinsics for operations that must survive replacement of

@@ -1,7 +1,7 @@
 //! Sharded cluster administration bindings for the shell's `sh` object.
 
 use rquickjs::{
-    function::{Opt, Rest, This},
+    function::{Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
@@ -11,7 +11,7 @@ use crate::errors::{validate_argument, validate_arguments, ArgumentType as Arg, 
 use crate::js::{argument, call, object, truthy};
 use crate::{engine::msh, errors, help};
 
-mod status;
+pub(crate) mod status;
 
 pub(crate) fn chunk_filter<'js>(
     entry: &Object<'js>,
@@ -71,9 +71,7 @@ pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
         Err(_) => false,
     };
     if !is_mongos {
-        msh(mongo.ctx()).get::<_, Function>("warnOnce")?.call::<_, ()>((
-            "Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.",
-        ))?;
+        crate::warnings::once(mongo.ctx(), "Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.");
     }
     Ok(())
 }
@@ -111,8 +109,7 @@ fn set_setting<'js>(shard: Object<'js>, id: &str, enabled: bool) -> Result<Value
 }
 
 fn set_autosplit(shard: Object<'_>, enabled: bool) -> Result<Value<'_>> {
-    let deprecated: Function = msh(shard.ctx()).get("deprecated")?;
-    deprecated.call::<_, ()>(("Starting in MongoDB 6.0.3, automatic chunk splitting is not performed. This is because of balancing policy improvements. Auto-splitting commands still exist, but do not perform an operation. For details, see Balancing Policy Changes: https://www.mongodb.com/docs/manual/release-notes/6.0/#balancing-policy-changes\n",))?;
+    crate::warnings::deprecated(shard.ctx(), "Starting in MongoDB 6.0.3, automatic chunk splitting is not performed. This is because of balancing policy improvements. Auto-splitting commands still exist, but do not perform an operation. For details, see Balancing Policy Changes: https://www.mongodb.com/docs/manual/release-notes/6.0/#balancing-policy-changes\n");
     set_setting(shard, "autosplit", enabled)
 }
 
@@ -629,13 +626,5 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let description = object!(ctx; "type" => "Shard", "help" => "The Shard Class",
         "prefix" => "Shard", "docs" => format!("{manual}/js-sharding"), "methods" => methods);
     help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
-    internals.set("Shard", constructor)?;
-    internals.set("dataFormat", Function::new(ctx.clone(), data_format)?)?;
-    internals.set("warnIfNotMongos", Function::new(ctx.clone(), warn_if_not_mongos)?)?;
-    internals.set(
-        "getPrintableShardStatus",
-        Function::new(ctx.clone(), |config, Opt(verbose): Opt<Coerced<bool>>| {
-            status::printable_status(config, verbose.is_some_and(|verbose| verbose.0), false)
-        })?,
-    )
+    internals.set("Shard", constructor)
 }

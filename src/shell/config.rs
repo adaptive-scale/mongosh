@@ -216,7 +216,7 @@ fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let json: Object = ctx.globals().get("JSON")?;
     let text: String = call(&json, "stringify", (delta,))?;
     if let Err(error) = crate::state_file::replace(&path, text.as_bytes(), crate::state_file::Permissions::Preserve) {
-        warn_access(ctx, &path, "open", &error, true)?;
+        warn_access(ctx, &path, "open", &error, true);
     }
     Ok(())
 }
@@ -266,13 +266,13 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
 fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {
     if let Err(error) = std::fs::create_dir_all(dir) {
         let failed = dir.ancestors().take_while(|path| !path.exists()).last().unwrap_or(dir);
-        warn_access(ctx, failed, "mkdir", &error, false)?;
+        warn_access(ctx, failed, "mkdir", &error, false);
         return Ok(false);
     }
     Ok(true)
 }
 
-fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, file: bool) -> Result<()> {
+fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, file: bool) {
     let reason = match error.kind() {
         io::ErrorKind::PermissionDenied => "EACCES: permission denied".to_owned(),
         io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory".to_owned(),
@@ -282,9 +282,7 @@ fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, f
     };
     let path = path.display();
     let prefix = if file { format!("fileat {path}") } else { "file".to_owned() };
-    msh(ctx)
-        .get::<_, Function>("warnOnce")?
-        .call((format!("Warning: Could not access {prefix}: {reason}, {operation} '{path}'"),))
+    crate::warnings::once(ctx, format!("Warning: Could not access {prefix}: {reason}, {operation} '{path}'"));
 }
 
 pub(crate) struct StartupOptions<'a> {
@@ -336,14 +334,14 @@ fn legacy_size(ctx: Ctx<'_>) -> Result<Value<'_>> {
 
 fn set_legacy_size<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
     let internals = msh(&ctx);
-    let deprecated: Function = internals.get("deprecated")?;
-    deprecated.call::<_, ()>((
+    crate::warnings::deprecated(
+        &ctx,
         "DBQuery.shellBatchSize is deprecated, please use config.set(\"displayBatchSize\") instead",
-    ))?;
+    );
     internals.set("legacyBatchSize", value)
 }
 
-fn display_batch_size(ctx: Ctx<'_>) -> Result<Value<'_>> {
+pub(crate) fn display_batch_size(ctx: Ctx<'_>) -> Result<Value<'_>> {
     let legacy = legacy_size(ctx.clone())?;
     if legacy.is_undefined() {
         user(&ctx)?.get("displayBatchSize")
@@ -405,6 +403,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     query.set("Option", options)?;
     query.prop("shellBatchSize", Accessor::from(legacy_size).set(set_legacy_size).enumerable())?;
-    internals.set("DBQuery", query)?;
-    internals.set("displayBatchSize", Function::new(ctx.clone(), display_batch_size)?)
+    internals.set("DBQuery", query)
 }

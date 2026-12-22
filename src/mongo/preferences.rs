@@ -249,8 +249,10 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
 }
 
 pub(super) fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
-    let deprecated: Function = msh(mongo.ctx()).get("deprecated")?;
-    deprecated.call::<_, ()>((".setSecondaryOk() is deprecated. Use .setReadPref(\"primaryPreferred\") instead",))?;
+    crate::warnings::deprecated(
+        mongo.ctx(),
+        ".setSecondaryOk() is deprecated. Use .setReadPref(\"primaryPreferred\") instead",
+    );
     let mode: String = call(&mongo, "getReadPrefMode", ())?;
     if mode == "primary" {
         native::write_text("Setting read preference from \"primary\" to \"primaryPreferred\"\n", false);
@@ -271,8 +273,7 @@ pub(super) fn register_types<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Re
         .into_inner()
         .with_name("WriteConcern")?
         .with_length(1)?;
-    internals.prop("WriteConcern", Property::from(concern))?;
-    internals.set("normalizeReadPreference", Function::new(ctx.clone(), normalize_read_preference)?.with_length(3)?)
+    internals.prop("WriteConcern", Property::from(concern))
 }
 
 pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {

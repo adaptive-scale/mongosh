@@ -165,8 +165,8 @@ fn code<'js>(ctx: &Ctx<'js>, source: Value<'js>) -> Result<Object<'js>> {
     msh(ctx).get::<_, Object>("bson")?.get::<_, Constructor>("Code")?.construct((source,))
 }
 
-pub(super) fn warn_map_reduce(ctx: &Ctx<'_>) -> Result<()> {
-    internal(ctx, "deprecated", ("Collection.mapReduce() is deprecated. Use an aggregation instead.\nSee https://mongodb.com/docs/manual/core/map-reduce for details.",))
+pub(super) fn warn_map_reduce(ctx: &Ctx<'_>) {
+    crate::warnings::deprecated(ctx, "Collection.mapReduce() is deprecated. Use an aggregation instead.\nSee https://mongodb.com/docs/manual/core/map-reduce for details.");
 }
 
 fn map_reduce_with_options<'js>(
@@ -192,7 +192,7 @@ fn map_reduce<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    warn_map_reduce(ctx)?;
+    warn_map_reduce(ctx);
     required(ctx, "mapReduce", &[map.clone(), reduce.clone(), options.clone()], 3)?;
     let options = if options.is_string() {
         object!(ctx; "out" => options)

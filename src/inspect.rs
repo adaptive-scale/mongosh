@@ -13,6 +13,7 @@ use crate::{engine::msh, js::call, shell_core::with_code_units};
 mod layout;
 mod structure;
 mod text;
+pub(crate) use text::remove_colors;
 
 const OPTION_NAMES: &[&str] = &[
     "showHidden",
@@ -461,14 +462,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     inspect.set("custom", crate::js::ShellSymbol::Inspect.get(ctx)?)?;
     inspect.set("defaultOptions", defaults)?;
     internals.set("inspect", inspect)?;
-    internals.set("strEscape", Function::new(ctx.clone(), text::quote)?.with_name("strEscape")?)?;
-    internals.set(
-        "removeColors",
-        Function::new(ctx.clone(), |value: Value<'js>| {
-            let coercion: Function = value.ctx().globals().get("String")?;
-            Ok::<_, Error>(text::remove_colors(&coercion.call::<_, String>((value,))?).into_owned())
-        })?,
-    )?;
     internals.set(
         "stylize",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, value: Value<'js>, style: Value<'js>| {

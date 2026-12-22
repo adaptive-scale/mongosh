@@ -151,11 +151,10 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
-    let internals = msh(cursor.ctx());
     let result = super::new_page(&cursor)?;
     let docs: Array = result.get("documents")?;
     super::append_page(&cursor, &docs, |index| {
-        let configured: Coerced<f64> = internals.get::<_, Function>("displayBatchSize")?.call(())?;
+        let configured: Coerced<f64> = crate::shell::config::display_batch_size(cursor.ctx().clone())?.get()?;
         Ok((index as f64) < configured.0)
     })?;
     result.set("cursorHasMore", true)?;
@@ -169,7 +168,7 @@ fn printable(This(cursor): This<Object<'_>>) -> Result<String> {
 
 fn maybe_warn(cursor: &Object<'_>, what: &str) -> Result<()> {
     if !cursor.get::<_, Coerced<bool>>("_blockWarningsDisabled")?.0 {
-        block_warning(cursor.ctx(), &format!("If there are no documents in the batch, {what} will block."))?;
+        block_warning(cursor.ctx(), &format!("If there are no documents in the batch, {what} will block."));
     }
     Ok(())
 }

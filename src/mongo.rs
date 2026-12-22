@@ -63,9 +63,7 @@ fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
 fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
     let db = required_name(ctx, &args, "Mongo.getDB")?;
-    let internals = msh(ctx);
-    let valid: Function = internals.get("isValidDatabaseName")?;
-    if !valid.call::<_, bool>((db.as_str(),))? {
+    if !crate::database::valid_database_name(&db) {
         return Err(errors::invalid(ctx, format!("Invalid database name: {db}")));
     }
     crate::database::cached(crate::database::Owner::Connection(&mongo), &db)

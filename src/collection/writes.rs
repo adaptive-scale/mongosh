@@ -226,11 +226,7 @@ fn legacy_update<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    internal::<()>(
-        ctx,
-        "deprecated",
-        ("Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.",),
-    )?;
+    crate::warnings::deprecated(ctx, "Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.");
     required(ctx, "update", &[filter.clone(), update.clone()], 2)?;
     let options = or_object(ctx, options)?;
     let method = if truthy(&get(&options, "multi")?)? { "updateMany" } else { "updateOne" };
@@ -323,11 +319,10 @@ pub(super) fn remove_options<'js>(options: Value<'js>) -> Result<Value<'js>> {
 
 fn remove<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    internal::<()>(
+    crate::warnings::deprecated(
         ctx,
-        "deprecated",
-        ("Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",),
-    )?;
+        "Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",
+    );
     required(ctx, "remove", std::slice::from_ref(&query), 1)?;
     let options = remove_options(options)?;
     let method = if truthy(&get(&options, "justOne")?)? { "deleteOne" } else { "deleteMany" };

@@ -74,26 +74,24 @@ fn inspect<'js>(ctx: &Ctx<'js>, value: Value<'js>, options: Object<'js>) -> Resu
     msh(ctx).get::<_, Function>("inspect")?.call((value, options))
 }
 
-fn inspect_for_display<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<String> {
-    inspect(&ctx, value, options(&ctx, true)?)
+pub(crate) fn inspect_for_display<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
+    inspect(ctx, value, options(ctx, true)?)
 }
 
-fn stripped_width(ctx: &Ctx<'_>, value: &str) -> Result<usize> {
-    let strip: Function = msh(ctx).get("removeColors")?;
-    let stripped: String = strip.call((value,))?;
-    Ok(stripped.encode_utf16().count())
+fn stripped_width(value: &str) -> usize {
+    crate::inspect::remove_colors(value).encode_utf16().count()
 }
 
-fn text_table(ctx: &Ctx<'_>, rows: Vec<[String; 2]>, align_right: bool) -> Result<String> {
+fn text_table(rows: Vec<[String; 2]>, align_right: bool) -> String {
     let mut widths = [0; 2];
     let mut measured = Vec::with_capacity(rows.len());
     for row in rows {
-        let columns = [stripped_width(ctx, &row[0])?, stripped_width(ctx, &row[1])?];
+        let columns = [stripped_width(&row[0]), stripped_width(&row[1])];
         widths[0] = widths[0].max(columns[0]);
         widths[1] = widths[1].max(columns[1]);
         measured.push((row, columns));
     }
-    Ok(measured
+    measured
         .into_iter()
         .map(|([left, right], [lv, rv])| {
             let left_pad = " ".repeat(widths[0] - lv);
@@ -106,7 +104,7 @@ fn text_table(ctx: &Ctx<'_>, rows: Vec<[String; 2]>, align_right: bool) -> Resul
             text.trim_end_matches(js_whitespace).to_owned()
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
@@ -152,7 +150,7 @@ fn has_type<'js>(value: &Value<'js>, class: Object<'js>) -> bool {
     value.as_object().is_some_and(|object| object.is_instance_of(class))
 }
 
-fn show_collections<'js>(ctx: &Ctx<'js>, docs: Array<'js>, color: bool) -> Result<String> {
+fn show_collections(docs: Array<'_>, color: bool) -> Result<String> {
     let mut regular = Vec::new();
     let mut system = Vec::new();
     for collection in docs.iter::<Object>() {
@@ -166,7 +164,7 @@ fn show_collections<'js>(ctx: &Ctx<'js>, docs: Array<'js>, color: bool) -> Resul
         }
     }
     regular.extend(system);
-    text_table(ctx, regular, false)
+    Ok(text_table(regular, false))
 }
 
 fn list_commands(value: Object<'_>, color: bool) -> Result<String> {
@@ -255,9 +253,9 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
                 let name: String = entry.get("name")?;
                 rows.push([bold(&name, color), format_bytes(ctx, entry.get("sizeOnDisk")?)?]);
             }
-            text_table(ctx, rows, true)
+            Ok(text_table(rows, true))
         }
-        Some("ShowCollectionsResult") => show_collections(ctx, value.get()?, color(ctx)?),
+        Some("ShowCollectionsResult") => show_collections(value.get()?, color(ctx)?),
         Some("StatsResult") => {
             let color = color(ctx)?;
             let mut lines = Vec::new();
@@ -280,7 +278,7 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, disp
         || crate::errors::is_instance(&value, ErrorClass::MongoshBaseError)?
         || crate::errors::is_instance(&value, ErrorClass::MongoError)?
     {
-        return internals.get::<_, Function>("formatError")?.call((value, display));
+        return crate::errors::format::display(ctx.clone(), value, display);
     }
     let iteration_type: Object = internals.get("CursorIterationResult")?;
     if has_type(&value, iteration_type.clone()) {
@@ -387,7 +385,6 @@ fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
-    internals.set("inspectForDisplay", Function::new(ctx.clone(), inspect_for_display)?)?;
     let commands: Object = internals.get("shellFunctions")?;
     let print = Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, false))?
         .with_name("print")?;

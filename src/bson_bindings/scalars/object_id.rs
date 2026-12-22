@@ -12,7 +12,7 @@ use super::super::{
     argument, binary, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method,
     tagged,
 };
-use crate::engine::msh;
+use crate::{engine::msh, shell_core};
 
 const OBJECT_ID_BYTES: usize = 12;
 
@@ -29,8 +29,8 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
             }
             if obj.get::<_, Value>("toHexString")?.is_function() {
                 let hex: Value = call(obj, "toHexString", ())?;
-                let bytes = msh(&ctx).get::<_, Object>("bytes")?;
-                id = call(&bytes, "fromHex", (hex,))?;
+                let bytes = shell_core::from_hex(shell_core::js_string(&ctx, Some(hex))?)?;
+                id = TypedArray::new(ctx.clone(), bytes)?.into_value();
             }
         }
     }
@@ -270,7 +270,8 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         if !input.as_string().is_some_and(|text| text.to_string().is_ok_and(|text| text.encode_utf16().count() == 16)) {
             return Err(bson_error(&ctx, "base64 string must be 16 characters"));
         }
-        let data: Value = call(&msh(&ctx).get("bytes")?, "fromBase64", (input,))?;
+        let bytes = shell_core::from_base64(shell_core::js_string(&ctx, Some(input))?)?;
+        let data = TypedArray::new(ctx.clone(), bytes)?;
         constructor(&ctx, "ObjectId")?.construct::<_, Object>((data,))
     })?;
     static_method(&ctor, "generate", 1, |ctx: Ctx<'js>, Rest(args)| {

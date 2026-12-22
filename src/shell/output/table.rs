@@ -10,7 +10,6 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{argument, call, inspect, print_formatted, print_options};
 use crate::{
-    engine::msh,
     js::{instance_of, typeof_name, Intrinsics},
     native,
 };
@@ -56,7 +55,7 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         })
         .collect::<Result<Vec<_>>>()?;
     let header = std::iter::once(index.to_owned()).chain(columns).collect();
-    native::write_text(&render_table(&ctx, header, body)?, false);
+    native::write_text(&render_table(header, body), false);
     Ok(())
 }
 
@@ -160,23 +159,21 @@ fn collection_rows<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> Result<Option<(
     Ok(Some((columns, rows)))
 }
 
-fn render_table(ctx: &Ctx<'_>, header: Vec<String>, rows: Vec<Vec<String>>) -> Result<String> {
-    let strip: Function = msh(ctx).get("removeColors")?;
+fn render_table(header: Vec<String>, rows: Vec<Vec<String>>) -> String {
     let mut widths = vec![0; header.len()];
-    let measured = std::iter::once(header)
+    let measured: Vec<Vec<_>> = std::iter::once(header)
         .chain(rows)
         .map(|row| {
             row.into_iter()
                 .zip(&mut widths)
                 .map(|(cell, maximum)| {
-                    let clean: String = strip.call((cell.as_str(),))?;
-                    let width = UnicodeWidthStr::width(clean.as_str());
+                    let width = UnicodeWidthStr::width(crate::inspect::remove_colors(&cell).as_ref());
                     *maximum = (*maximum).max(width);
-                    Ok((cell, width))
+                    (cell, width)
                 })
-                .collect::<Result<Vec<_>>>()
+                .collect()
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect();
 
     let border = |left, joint, right| {
         let line = widths.iter().map(|width| "─".repeat(width + 2)).collect::<Vec<_>>().join(joint);
@@ -193,5 +190,5 @@ fn render_table(ctx: &Ctx<'_>, header: Vec<String>, rows: Vec<Vec<String>>) -> R
         }
     }
     output.push_str(&border('└', "┴", '┘'));
-    Ok(output)
+    output
 }

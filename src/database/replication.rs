@@ -4,13 +4,13 @@ use crate::errors;
 use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Error, Object, Result, Value,
 };
 
 use super::{argument, assign, call, command_result, mongo, truthy};
 use super::{run_raw, CommandTarget};
 use crate::js::object;
-use crate::{engine::msh, sharding};
+use crate::sharding;
 
 fn endpoint<'js>(oplog: &Object<'js>, direction: i32) -> Result<Option<Object<'js>>> {
     let cursor: Object = call(oplog, "find", ())?;
@@ -202,8 +202,8 @@ fn print_sharding<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = db.ctx();
     sharding::warn_if_not_mongos(mongo(&db)?)?;
     let config: Object = call(&db, "getSiblingDB", ("config",))?;
-    let output: Function = msh(ctx).get("getPrintableShardStatus")?;
-    let report: Value = output.call((config, argument(ctx, &args, 0)))?;
+    let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
+    let report = sharding::status::printable_status(config, verbose, false)?;
     command_result(ctx, "StatsResult", report)
 }
 

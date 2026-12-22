@@ -246,16 +246,15 @@ fn assert_not_killed(This(cursor): This<Object<'_>>) -> Result<()> {
     }
 }
 
-fn block_warning(ctx: &Ctx<'_>, what: &str) -> Result<()> {
-    let warn: Function = msh(ctx).get("warnOnce")?;
-    warn.call((format!(
+fn block_warning(ctx: &Ctx<'_>, what: &str) {
+    crate::warnings::once(ctx, format!(
         "Warning: {what} Use tryNext if you want to check if there are any documents without waiting, or cursor.disableBlockWarnings() if you want to disable this warning."
-    ),))
+    ));
 }
 
 fn warn_if_blocking(This(cursor): This<Object<'_>>) -> Result<()> {
     if call::<bool>(&cursor, "_tailable", ())? && !cursor.get::<_, Coerced<bool>>("_blockWarningsDisabled")?.0 {
-        block_warning(cursor.ctx(), "If this is a tailable cursor with awaitData, and there are no documents in the batch, this method will will block.")?;
+        block_warning(cursor.ctx(), "If this is a tailable cursor with awaitData, and there are no documents in the batch, this method will will block.");
     }
     Ok(())
 }
@@ -303,7 +302,7 @@ fn append_page<'js>(
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let output = new_page(&cursor)?;
-    let size: Coerced<f64> = msh(cursor.ctx()).get::<_, Function>("displayBatchSize")?.call(())?;
+    let size: Coerced<f64> = crate::shell::config::display_batch_size(cursor.ctx().clone())?.get()?;
     let docs: Array = output.get("documents")?;
     if !call::<bool>(&cursor, "_killed", ())? && !append_page(&cursor, &docs, |index| Ok((index as f64) < size.0))? {
         output.set("cursorHasMore", false)?;
@@ -586,7 +585,6 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let desc = object!(ctx; "type" => "CursorIterationResult", "help" => "CursorIterationResult", "methods" => Object::new(ctx.clone())?);
     help::describe_class(ctx.clone(), ctor.clone().into_inner(), desc)?;
     internals.set("CursorIterationResult", ctor)?;
-    internals.set("formatSort", Function::new(ctx.clone(), format_sort)?.with_length(2)?)?;
     register_abstract(ctx)?;
     find::register(ctx)?;
     aggregation::register(ctx)?;

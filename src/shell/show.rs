@@ -1,9 +1,9 @@
 //! The data displayed by the shell's `show` commands.
 
 use crate::errors;
-use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Error, Object, Result, Value};
+use rquickjs::{Coerced, Constructor, Ctx, Error, Object, Result, Value};
 
-use super::{argument, call};
+use super::call;
 use crate::engine::msh;
 use crate::js::object;
 
@@ -109,8 +109,4 @@ pub fn for_mongo<'js>(ctx: &Ctx<'js>, mongo: Object<'js>, command: Value<'js>, a
             Err(errors::invalid(ctx, format!("'{command}' is not a valid argument for \"show\".")))
         }
     }
-}
-
-pub fn binding<'js>(ctx: Ctx<'js>, mongo: Object<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    for_mongo(&ctx, mongo, argument(&ctx, &args, 0), argument(&ctx, &args, 1))
 }

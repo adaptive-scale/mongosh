@@ -80,11 +80,10 @@ fn modify_options<'js>(explain: &Object<'js>, options: Value<'js>) -> Result<Obj
 
 fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = explain.ctx();
-    internal::<()>(
+    crate::warnings::deprecated(
         ctx,
-        "deprecated",
-        ("Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",),
-    )?;
+        "Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",
+    );
     required(ctx, "remove", std::slice::from_ref(&query), 1)?;
     let options = writes::remove_options(options)?;
     let single = truthy(&get(&options, "justOne")?)?;
@@ -99,11 +98,7 @@ fn update<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = explain.ctx();
-    internal::<()>(
-        ctx,
-        "deprecated",
-        ("Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.",),
-    )?;
+    crate::warnings::deprecated(ctx, "Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.");
     required(ctx, "update", &[filter.clone(), update.clone()], 2)?;
     require_document(&filter, "Selector must be a valid JavaScript object")?;
     require_document(&update, "Document must be a valid JavaScript object")?;
@@ -122,7 +117,7 @@ fn map_reduce<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let command = admin::map_reduce_command(&owner(&explain)?, map, reduce, options)?;
-    admin::warn_map_reduce(explain.ctx())?;
+    admin::warn_map_reduce(explain.ctx());
     call(&explain, "_explain", (command,))
 }
 

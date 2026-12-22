@@ -41,10 +41,6 @@ mod indexes;
 mod reads;
 mod writes;
 
-fn internal<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    msh(ctx).get::<_, Function>(name)?.call(args)
-}
-
 fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
     if !value.is_object() || value.is_function() {
         return Err(errors::argument(value.ctx(), message));
@@ -202,7 +198,7 @@ fn constructor<'js>(ctx: Ctx<'js>, mongo: Value<'js>, database: Value<'js>, name
     Ok(collection)
 }
 
-fn explain_verbosity<'js>(ctx: Ctx<'js>, verbosity: Value<'js>) -> Result<Value<'js>> {
+pub(crate) fn explain_verbosity<'js>(ctx: Ctx<'js>, verbosity: Value<'js>) -> Result<Value<'js>> {
     match verbosity.as_bool() {
         Some(true) => "allPlansExecution".into_js(&ctx),
         Some(false) => "queryPlanner".into_js(&ctx),
@@ -231,13 +227,6 @@ pub(crate) fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Valu
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
-    internals.set(
-        "explainVerbosity",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
-            explain_verbosity(ctx.clone(), argument(&ctx, &args, 0))
-        })?,
-    )?;
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
@@ -255,7 +244,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     explain::register(&proto)?;
     let ctor = class(proto, "Collection", 3, constructor)?;
     describe(&ctor, "Collection Class", Some("js-collection"), METHODS, false)?;
-    internals.set("Collection", ctor)
+    msh(ctx).set("Collection", ctor)
 }
 
 const METHODS: &[(&str, &str)] = &[

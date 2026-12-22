@@ -41,6 +41,7 @@ impl Engine {
             type Register = for<'js> fn(&Ctx<'js>) -> rquickjs::Result<()>;
             let bindings: &[(&str, Register)] = &[
                 ("shell", shell_core::register),
+                ("warnings", crate::warnings::register),
                 ("locale formatting", crate::locale::register),
                 ("value formatting", crate::inspect::register),
                 ("BSON", bson_bindings::register),

@@ -445,8 +445,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
         };
         if display {
             let label = if colored { format!("\x1b[1m\x1b[33m{title}\x1b[39m\x1b[22m") } else { title.to_owned() };
-            let inspect: Function = msh(ctx).get("inspectForDisplay")?;
-            let text: String = inspect.call((value,))?;
+            let text = crate::shell::output::inspect_for_display(ctx, value)?;
             result.push_str(&format!("\n{label}: {text}"));
         }
     }
@@ -459,7 +458,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
     Ok(result)
 }
 
-fn display<'js>(ctx: Ctx<'js>, thrown: Value<'js>, escape: bool) -> Result<String> {
+pub(crate) fn display<'js>(ctx: Ctx<'js>, thrown: Value<'js>, escape: bool) -> Result<String> {
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
     render(normalize(&ctx, thrown)?, &mut Vec::new(), escape)
@@ -505,8 +504,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         crate::js::call(&ctx.globals().get("Object")?, "getOwnPropertyDescriptor", (prototype.clone(), "stack"))?;
     msh(ctx).prop("rawErrorStack", Property::from(descriptor.get::<_, Function>("get")?))?;
     prototype.prop("stack", Accessor::from(stack).set(set_stack).configurable())?;
-    ctor.set("stackTraceLimit", 10)?;
-    msh(ctx).set("formatError", Function::new(ctx.clone(), display)?)
+    ctor.set("stackTraceLimit", 10)
 }
 
 pub(crate) fn escape_controls(text: &str) -> bool {

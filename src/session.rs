@@ -81,9 +81,7 @@ fn get_database<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'j
     let name = argument(ctx, &args, 0);
     errors::validate_argument(&name, &[errors::ArgumentType::String], 0, "Session.getDatabase")?;
     let name: String = name.get()?;
-    let internals = msh(ctx);
-    let valid: Function = internals.get("isValidDatabaseName")?;
-    if !valid.call::<_, bool>((name.clone(),))? {
+    if !crate::database::valid_database_name(&name) {
         return Err(errors::invalid(ctx, format!("Invalid database name: {name}")));
     }
     crate::database::cached(crate::database::Owner::Session(&session), &name)

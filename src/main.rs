@@ -30,6 +30,7 @@ mod state_file;
 mod terminal_color;
 mod timers;
 mod tls;
+mod warnings;
 mod write_batch;
 
 use std::io::{IsTerminal, Write};
