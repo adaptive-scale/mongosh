@@ -119,12 +119,12 @@ fn drop_index<'js>(This(collection): This<Object<'js>>, index: Value<'js>) -> Re
 
 fn set_hidden<'js>(This(collection): This<Object<'js>>, index: Value<'js>, hidden: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    let key = if index.is_string() { "name" } else { "keyPattern" };
-    run(
-        &collection,
-        object!(ctx; "collMod" => name(&collection)?, "index" => object!(ctx; key => index, "hidden" => hidden)),
-        false,
-    )
+    let options = object!(ctx; "hidden" => hidden);
+    if !crate::js::nullish(&index) {
+        let key = if index.is_string() { "name" } else { "keyPattern" };
+        options.set(key, index)?;
+    }
+    run(&collection, object!(ctx; "collMod" => name(&collection)?, "index" => options), false)
 }
 
 fn total_index_size<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -325,10 +325,7 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
             proto,
             key,
             1,
-            positional!(|This(c): This<Object<'js>>, index| {
-            required(c.ctx(), key, std::slice::from_ref(&index), 1)?;
-            call::<Value>(&c, "_setIndexHidden", (index, hidden))
-        }; 0),
+            positional!(|This(c): This<Object<'js>>, index| call::<Value>(&c, "_setIndexHidden", (index, hidden)); 0),
         )?;
     }
     method(proto, "totalIndexSize", 0, total_index_size)?;
