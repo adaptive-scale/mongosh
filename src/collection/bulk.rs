@@ -68,12 +68,17 @@ impl<'js> Operation<'js> {
     }
 }
 
-fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: Value<'js>) -> Result<Object<'js>> {
+fn execute_bulk<'js>(
+    collection: &Object<'js>,
+    ops: &[Operation<'js>],
+    options: Value<'js>,
+    execution: Execution,
+) -> Result<Object<'js>> {
     if ops.is_empty() {
         return Err(argument_error(collection.ctx(), EMPTY_BATCH_ERROR));
     }
     let ordered = writes::ordered(&options)?;
-    execute_batches(collection, ops, build_batches(ops, ordered)?, options, ordered)
+    execute_batches(collection, ops, build_batches(ops, ordered)?, options, ordered, execution)
 }
 
 fn execute_batches<'js>(
@@ -82,10 +87,10 @@ fn execute_batches<'js>(
     batches: Vec<plan::Batch<'_, 'js>>,
     options: Value<'js>,
     ordered: bool,
+    execution: Execution,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let mut outcome = Outcome::new(ctx, ordered)?;
-    let resolved = OperationOptions::resolve(&options)?;
     let concern = crate::database::write_concern(&database(collection)?, &options)?;
     let inserts = ops
         .iter()
@@ -106,7 +111,7 @@ fn execute_batches<'js>(
         if command.get::<_, Value>("bypassDocumentValidation")?.as_bool() == Some(false) {
             command.remove("bypassDocumentValidation")?;
         }
-        let reply: Object = match run_write(collection, command, concern.clone(), resolved.execution) {
+        let reply: Object = match run_write(collection, command, concern.clone(), execution) {
             Ok(reply) => reply,
             Err(Error::Exception) => {
                 let error = ctx.catch();
@@ -153,7 +158,7 @@ fn insert_many<'js>(
         None if legacy => array(ctx, [docs])?,
         None => return Err(argument_error(ctx, "Argument \"docs\" must be an array of documents")),
     };
-    writes::reject_explain(&options)?;
+    let resolved = OperationOptions::resolve_without_explain(&options)?;
     let mut ops = Vec::new();
     for index in 0..docs.len() {
         // Spreading an explicit undefined element yields an empty document.
@@ -166,7 +171,7 @@ fn insert_many<'js>(
         }
         ops.push(Operation { kind: Kind::Insert, payload: writes::copy_with_id(docs.get(index)?)?, index });
     }
-    let result = execute_bulk(&collection, &ops, options)?;
+    let result = execute_bulk(&collection, &ops, options, resolved.execution)?;
     construct(
         ctx,
         "InsertManyResult",
@@ -256,13 +261,13 @@ fn bulk_write<'js>(
     let Some(operations) = operations.as_array() else {
         return Err(argument_error(ctx, "Argument \"operations\" must be an array of documents"));
     };
-    writes::reject_explain(&options)?;
+    let resolved = OperationOptions::resolve_without_explain(&options)?;
     let ops = operations
         .iter::<Value>()
         .enumerate()
         .map(|(index, operation)| bulk_operation(operation?, index))
         .collect::<Result<Vec<_>>>()?;
-    let result = execute_bulk(&collection, &ops, options)?;
+    let result = execute_bulk(&collection, &ops, options, resolved.execution)?;
     result.set("acknowledged", true)?;
     Ok(result)
 }

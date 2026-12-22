@@ -24,13 +24,6 @@ const UPDATE_STATEMENT_FIELDS: &Fields = &[
 ];
 const DELETE_STATEMENT_FIELDS: &Fields = &[("collation", Accept::Truthy), ("hint", Accept::Truthy)];
 
-pub(super) fn reject_explain(options: &Value<'_>) -> Result<()> {
-    if !crate::js::nullish(&get(options, "explain")?) {
-        return Err(argument_error(options.ctx(), "Option \"explain\" is not supported on this command"));
-    }
-    Ok(())
-}
-
 fn run_write_explain<'js, T: rquickjs::FromJs<'js>>(
     collection: &Object<'js>,
     explain: Value<'js>,
@@ -98,8 +91,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
 fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
-    let resolved = OperationOptions::resolve(&options)?;
-    reject_explain(&options)?;
+    let resolved = OperationOptions::resolve_without_explain(&options)?;
     let doc = copy_with_id(doc)?;
     let documents = array(ctx, [doc.clone()])?;
     let command =
@@ -208,7 +200,11 @@ fn update_method<'js>(
 ) -> Result<Object<'js>> {
     let replacement = method == "replaceOne";
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
-    let resolved = OperationOptions::resolve(&options)?;
+    let resolved = if replacement {
+        OperationOptions::resolve_without_explain(&options)?
+    } else {
+        OperationOptions::resolve(&options)?
+    };
     require_document(&filter, "Selector must be a valid JavaScript object")?;
     let update = if replacement {
         replacement_document(update, method)?
@@ -219,9 +215,6 @@ fn update_method<'js>(
         update
     };
     check_update(&update, replacement)?;
-    if replacement {
-        reject_explain(&options)?;
-    }
     self::update(&collection, filter, update, options, method == "updateMany", resolved.execution)
 }
 

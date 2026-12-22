@@ -141,8 +141,7 @@ fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: V
         "deprecated",
         ("Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",),
     )?;
-    let resolved = OperationOptions::resolve(&options)?;
-    writes::reject_explain(&options)?;
+    let resolved = OperationOptions::resolve_without_explain(&options)?;
     let command = query_command(&collection, QueryCommand::Count, query, options, CommandMode::Execute)?;
     run_read::<Object>(&collection, command, resolved)?.get("n")
 }
@@ -185,8 +184,7 @@ fn count_documents<'js>(
 
 fn estimated_count<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    let resolved = OperationOptions::resolve(&options)?;
-    writes::reject_explain(&options)?;
+    let resolved = OperationOptions::resolve_without_explain(&options)?;
     let command = object!(ctx; "count" => name(&collection)?);
     let command = assign(ctx, (command, wire_fields(ctx, &options, ESTIMATE_FIELDS)?))?;
     run_read::<Object>(&collection, command, resolved)?.get("n")

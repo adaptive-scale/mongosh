@@ -105,6 +105,7 @@ fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Re
         batches,
         object!(ctx; "ordered" => ordered).into_value(),
         ordered,
+        Execution::default(),
     )?;
     bulk.set("_completed", true)?;
     Ok(result)

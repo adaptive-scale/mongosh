@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use rquickjs::{function::Rest, Atom, Coerced, Ctx, Exception, Object, Result, Value};
+use rquickjs::{function::Rest, Atom, Coerced, Ctx, Error, Exception, Object, Result, Value};
 
 use crate::{
     convert::Decoding,
@@ -102,11 +102,9 @@ impl<'js> ReadPreference<'js> {
         match self {
             Self::Inherited => Ok(None),
             Self::Explicit(preference) => Ok(Some(preference.into_value())),
-            Self::Unrecognized => Err(errors::raise(
-                ctx,
-                "MongoInvalidArgumentError",
-                ("Option \"readPreference\" must be a ReadPreference instance",),
-            )),
+            Self::Unrecognized => {
+                Err(argument_error(ctx, "Option \"readPreference\" must be a ReadPreference instance"))
+            }
         }
     }
 
@@ -172,6 +170,19 @@ impl<'js> OperationOptions<'js> {
             execution: Execution::for_command(options)?,
         })
     }
+
+    /// Resolve options for an operation that the driver cannot explain.
+    pub(crate) fn resolve_without_explain(options: &Value<'js>) -> Result<Self> {
+        let resolved = Self::resolve(options)?;
+        if !nullish(&property(options, "explain")?) {
+            return Err(argument_error(options.ctx(), "Option \"explain\" is not supported on this command"));
+        }
+        Ok(resolved)
+    }
+}
+
+fn argument_error(ctx: &Ctx<'_>, message: &str) -> Error {
+    errors::raise(ctx, "MongoInvalidArgumentError", (message,))
 }
 
 fn reject_session(options: &Value<'_>) -> Result<()> {
