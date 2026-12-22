@@ -46,7 +46,7 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
         return Err(thrown(
             ctx,
             "MongoshInvalidInputError",
-            "Replication not detected. No oplog.rs collection found",
+            "Replication not detected. Are you connected to a replset?",
             "SHAPI-10002",
         ));
     }
@@ -87,8 +87,8 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
         result.set("timeDiffHours", round(diff / 36.0) / 100.0)?;
         result.set("tFirst", date_string(ctx, first)?)?;
         result.set("tLast", date_string(ctx, last)?)?;
-        let date: Function = ctx.globals().get("Date")?;
-        result.set("now", date.call::<_, String>(())?)?;
+        let now: Object = ctx.globals().get::<_, Constructor>("Date")?.construct(())?;
+        result.set("now", call::<String>(&now, "toString", ())?)?;
     } else {
         result.set("errmsg", "ts element not found in oplog objects")?;
     }
@@ -123,7 +123,7 @@ fn print_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     let value = object!(ctx;
         "actual oplog size" => format!("{} MB", text("logSizeMB")?),
         "configured oplog size" => format!("{} MB", text("configuredLogSizeMB")?),
-        "log length start to end" => format!("{}secs ({}hrs)", text("timeDiff")?, text("timeDiffHours")?),
+        "log length start to end" => format!("{} secs ({} hrs)", text("timeDiff")?, text("timeDiffHours")?),
         "oplog first event time" => info.get::<_, Value>("tFirst")?,
         "oplog last event time" => info.get::<_, Value>("tLast")?,
         "now" => info.get::<_, Value>("now")?,

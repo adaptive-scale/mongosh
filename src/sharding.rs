@@ -224,9 +224,15 @@ fn collection_args<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> (Value<'js>, Val
 
 fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    require(ctx, &args, 2, method)?;
+    let api = format!("Shard.{method}");
+    let namespace = argument(ctx, &args, 0);
+    let key = argument(ctx, &args, 1);
+    crate::bson_bindings::assert_arg(ctx, &namespace, &["string"], 0, &api)?;
+    crate::bson_bindings::assert_arg(ctx, &key, &["object"], 1, &api)?;
+    crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args, 2), &["boolean", "object", "undefined"], 2, &api)?;
+    crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args, 3), &["object", "undefined"], 3, &api)?;
     let (unique, options) = collection_args(ctx, &args);
-    let command = object!(ctx; method => argument(ctx, &args, 0), "key" => argument(ctx, &args, 1));
+    let command = object!(ctx; method => namespace, "key" => key);
     if !unique.is_undefined() {
         command.set("unique", unique)?;
     }
@@ -287,8 +293,9 @@ fn balancer<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str
 }
 
 fn set_balancer_state<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    require(shard.ctx(), &args, 1, "setBalancerState")?;
-    let enabled = argument(shard.ctx(), &args, 0).get::<Coerced<bool>>()?.0;
+    let enabled = argument(shard.ctx(), &args, 0);
+    crate::bson_bindings::assert_arg(shard.ctx(), &enabled, &["boolean"], 0, "Shard.setBalancerState")?;
+    let enabled = enabled.get::<bool>()?;
     call(&shard, if enabled { "startBalancer" } else { "stopBalancer" }, ())
 }
 

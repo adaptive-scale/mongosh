@@ -2,10 +2,10 @@
 
 use fixed_decimal::{Decimal, SignedRoundingMode, UnsignedRoundingMode};
 use icu_datetime::{
-    fieldsets::YMD,
-    input::Date,
+    fieldsets::{zone::SpecificLong, YMD},
+    input::{Date, DateTime, Time, TimeZone, UtcOffset},
     options::{Alignment, YearStyle},
-    DateTimeFormatter,
+    DateTimeFormatter, NoCalendarFormatter,
 };
 use icu_decimal::{options::GroupingStrategy, DecimalFormatter};
 use icu_locale_core::Locale;
@@ -202,6 +202,7 @@ fn date_format<'js>(ctx: &Ctx<'js>, value: Value<'js>, locale: Locale, options: 
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
+    register_date_strings(ctx)?;
     let number: Object = global.get("Number")?;
     let proto: Object = number.get("prototype")?;
     method(&proto, "toLocaleString", 0, |This(receiver): This<Value<'js>>, Rest(args)| {
@@ -239,4 +240,72 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         intl.set(name, ctor)?;
     }
     global.set("Intl", intl)
+}
+
+fn system_time_zone() -> Option<String> {
+    let path = std::env::var("TZ")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::fs::read_link("/etc/localtime").ok()?.into_os_string().into_string().ok())?;
+    let zone = path.strip_prefix(':').unwrap_or(&path);
+    Some(zone.rsplit_once("/zoneinfo/").map_or(zone, |(_, id)| id).to_owned())
+}
+
+fn register_date_strings<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let prototype: Object = ctx.globals().get::<_, Object>("Date")?.get("prototype")?;
+    let intrinsics = Object::new(ctx.clone())?;
+    for key in [
+        "toString",
+        "toTimeString",
+        "getTimezoneOffset",
+        "getFullYear",
+        "getMonth",
+        "getDate",
+        "getHours",
+        "getMinutes",
+        "getSeconds",
+    ] {
+        intrinsics.set(key, prototype.get::<_, Function>(key)?)?;
+    }
+    crate::engine::msh(ctx).prop("dateStringIntrinsics", Property::from(intrinsics))?;
+    for key in ["toString", "toTimeString"] {
+        method(&prototype, key, 0, move |This(date): This<Value<'js>>| date_string(date, key))?;
+    }
+    Ok(())
+}
+
+fn date_string(date: Value<'_>, key: &str) -> Result<String> {
+    let ctx = date.ctx();
+    let intrinsics: Object = crate::engine::msh(ctx).get("dateStringIntrinsics")?;
+    let call_date = |name| intrinsics.get::<_, Function>(name)?.call((This(date.clone()),));
+    let text: String = call_date(key)?;
+    if text == "Invalid Date" {
+        return Ok(text);
+    }
+    let offset: i32 = date_part(&intrinsics, &date, "getTimezoneOffset")?;
+    let time_zone = system_time_zone();
+    let zone_name = time_zone.as_deref().unwrap_or(if offset == 0 { "Etc/UTC" } else { "Etc/Unknown" });
+    let parts = || -> Result<DateTime<_>> {
+        let year = date_part::<i32>(&intrinsics, &date, "getFullYear")?;
+        let month = date_part::<u8>(&intrinsics, &date, "getMonth")? + 1;
+        let day = date_part::<u8>(&intrinsics, &date, "getDate")?;
+        let hour = date_part::<u8>(&intrinsics, &date, "getHours")?;
+        let minute = date_part::<u8>(&intrinsics, &date, "getMinutes")?;
+        let second = date_part::<u8>(&intrinsics, &date, "getSeconds")?;
+        let date =
+            Date::try_new_iso(year, month, day).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+        let time =
+            Time::try_new(hour, minute, second, 0).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+        Ok(DateTime { date, time })
+    };
+    let zone = TimeZone::from_iana_id(zone_name)
+        .with_offset(UtcOffset::try_from_seconds(-offset * 60).ok())
+        .at_date_time(parts()?);
+    let formatter = NoCalendarFormatter::try_new("en".parse::<Locale>().expect("valid locale").into(), SpecificLong)
+        .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+    Ok(format!("{text} ({})", formatter.format(&zone).write_to_string()))
+}
+
+fn date_part<'js, T: rquickjs::FromJs<'js>>(intrinsics: &Object<'js>, date: &Value<'js>, name: &str) -> Result<T> {
+    intrinsics.get::<_, Function>(name)?.call((This(date.clone()),))
 }
