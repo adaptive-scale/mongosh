@@ -53,11 +53,11 @@ impl<'js> Counts<'js> {
         Ok(())
     }
 
-    fn into_object(self) -> Result<Object<'js>> {
+    fn to_object(&self) -> Result<Object<'js>> {
         let ctx = self.inserted_ids.ctx().clone();
         Ok(object!(&ctx; "insertedCount" => self.inserted, "matchedCount" => self.matched,
             "modifiedCount" => self.modified, "deletedCount" => self.deleted, "upsertedCount" => self.upserted,
-            "insertedIds" => self.inserted_ids, "upsertedIds" => self.upserted_ids))
+            "insertedIds" => self.inserted_ids.clone(), "upsertedIds" => self.upserted_ids.clone()))
     }
 }
 
@@ -106,6 +106,40 @@ impl<'js> Outcome<'js> {
         Ok(self.ordered && !self.failed.is_empty())
     }
 
+    pub(super) fn command_failure(self, error: &Object<'js>) -> Result<Object<'js>> {
+        let ctx = error.ctx();
+        let details: Value = error.get("errorResponse")?;
+        let message: Value = error.get("message")?;
+        let result = self.driver_result(self.counts.to_object()?, Array::new(ctx.clone())?)?;
+        Err(throw(ctx, "MongoBulkWriteError", (message, details, result)))
+    }
+
+    fn driver_result(&self, counts: Object<'js>, concerns: Array<'js>) -> Result<Object<'js>> {
+        let ctx = counts.ctx();
+        let result: Object = construct(ctx, "DriverBulkWriteResult", (counts.clone(),))?;
+        let raw = object!(ctx; "ok" => 1, "writeErrors" => self.write_errors.clone(), "writeConcernErrors" => concerns);
+        for (field, count) in [
+            ("nInserted", "insertedCount"),
+            ("nMatched", "matchedCount"),
+            ("nModified", "modifiedCount"),
+            ("nRemoved", "deletedCount"),
+            ("nUpserted", "upsertedCount"),
+        ] {
+            raw.set(field, counts.get::<_, Value>(count)?)?;
+        }
+        for (field, ids) in [("insertedIds", &self.counts.inserted_ids), ("upserted", &self.counts.upserted_ids)] {
+            let entries = Array::new(ctx.clone())?;
+            for entry in ids.props::<String, Value>() {
+                let (index, id) = entry?;
+                let index = index.parse::<u32>().expect("BSON bulk indexes are numeric");
+                entries.set(entries.len(), object!(ctx; "index" => index, "_id" => id))?;
+            }
+            raw.set(field, entries)?;
+        }
+        hide(&result, "result", raw)?;
+        Ok(result)
+    }
+
     pub(super) fn finish(self, inserts: Vec<(usize, Value<'js>)>, concern: &Value<'js>) -> Result<Object<'js>> {
         let ctx = concern.ctx();
         let first_error = self.failed.iter().copied().min();
@@ -123,7 +157,7 @@ impl<'js> Outcome<'js> {
                 self.counts.inserted_ids.set(key as u32, id)?;
             }
         }
-        let counts = self.counts.into_object()?;
+        let counts = self.counts.to_object()?;
         if self.concern_error.is_none() && self.write_errors.is_empty() {
             return construct(ctx, "BulkWriteResult", (writes::concern_acknowledged(concern)?, counts));
         }
@@ -133,15 +167,14 @@ impl<'js> Outcome<'js> {
         };
         let message: Value = get(&error, "errmsg")?;
         let details = object!(ctx; "code" => get::<Value>(&error, "code")?);
-        let concerns = if let Some(error) = self.concern_error {
+        let concerns = if let Some(error) = &self.concern_error {
             details.set("message", message.clone())?;
-            array(ctx, [error])?
+            array(ctx, [error.clone()])?
         } else {
-            details.set("writeErrors", self.write_errors)?;
+            details.set("writeErrors", self.write_errors.clone())?;
             Array::new(ctx.clone())?
         };
-        let result: Object = construct(ctx, "DriverBulkWriteResult", (counts,))?;
-        hide(&result, "result", object!(ctx; "writeConcernErrors" => concerns))?;
+        let result = self.driver_result(counts, concerns)?;
         Err(throw(ctx, "MongoBulkWriteError", (message, details, result)))
     }
 }

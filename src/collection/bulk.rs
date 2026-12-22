@@ -97,7 +97,19 @@ fn execute_bulk<'js>(collection: &Object<'js>, ops: &[Operation<'js>], options: 
         if !concern.is_undefined() {
             command.set("writeConcern", concern.clone())?;
         }
-        let reply: Object = run_write(collection, command)?;
+        let reply: Object = match run_write(collection, command) {
+            Ok(reply) => reply,
+            Err(Error::Exception) => {
+                let error = ctx.catch();
+                let classes: Object = msh(ctx).get("errors")?;
+                let server_error: Object = classes.get("MongoServerError")?;
+                if let Some(error) = error.as_object().filter(|error| error.is_instance_of(server_error)) {
+                    return outcome.command_failure(error);
+                }
+                return Err(ctx.throw(error));
+            }
+            Err(error) => return Err(error),
+        };
         if outcome.record(&batch, &reply)? {
             break;
         }
@@ -149,11 +161,21 @@ fn insert_many<'js>(
 }
 
 fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<'js>> {
+    const KEYS: [&str; 6] = ["insertOne", "replaceOne", "updateOne", "updateMany", "deleteOne", "deleteMany"];
     let ctx = operation.ctx();
     let error = || argument_error(ctx, "Operation must be an object with an operation key");
     let operation = operation.as_object().filter(|_| !operation.is_function()).ok_or_else(error)?;
-    let key = operation.keys::<String>().next().transpose()?.filter(|key| !key.is_empty()).ok_or_else(error)?;
-    let spec: Value = operation.get(key.as_str())?;
+    let mut key = None;
+    for candidate in KEYS {
+        if operation.contains_key(candidate)? {
+            key = Some(candidate);
+            break;
+        }
+    }
+    let key = key.ok_or_else(|| {
+        argument_error(ctx, "bulkWrite only supports insertOne, updateOne, updateMany, deleteOne, deleteMany")
+    })?;
+    let spec: Value = operation.get(key)?;
     if key == "insertOne" {
         if crate::js::nullish(&spec) {
             let value = if spec.is_null() { "null" } else { "undefined" };
@@ -164,7 +186,7 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
         return Ok(Operation { kind: Kind::Insert, payload: bulk_insert_document(document)?, index });
     }
     let obj = spec.as_object().filter(|_| !spec.is_function()).ok_or_else(error)?;
-    let (kind, payload) = match key.as_str() {
+    let (kind, payload) = match key {
         "updateOne" | "updateMany" | "replaceOne" => {
             let replacement = key == "replaceOne";
             let multi = key == "updateMany";
@@ -173,7 +195,7 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
             let statement_options = writes::update_statement_options(ctx, spec.clone(), multi)?;
             let update: Value = obj.get(if replacement { "replacement" } else { "update" })?;
             require_document(&update, "Document must be a valid JavaScript object")?;
-            writes::check_update(&update, replacement)?;
+            check_bulk_update(&update, replacement)?;
             let statement = object!(ctx; "q" => filter, "u" => update);
             if multi {
                 statement.set("multi", true)?;
@@ -184,14 +206,20 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
             let limit = i32::from(key == "deleteOne").into_js(ctx)?;
             (Kind::Delete, writes::delete_statement(obj.get("filter")?, spec, limit)?.into_value())
         }
-        _ => {
-            return Err(argument_error(
-                ctx,
-                "bulkWrite only supports insertOne, updateOne, updateMany, deleteOne, deleteMany",
-            ))
-        }
+        _ => unreachable!("a supported operation was selected"),
     };
     Ok(Operation { kind, payload, index })
+}
+
+fn check_bulk_update(update: &Value<'_>, replacement: bool) -> Result<()> {
+    if replacement {
+        if crate::write_batch::has_atomic_operators(update, crate::write_batch::UpdateInput::Collection)? {
+            return Err(argument_error(update.ctx(), "Replacement document must not use atomic operators"));
+        }
+        Ok(())
+    } else {
+        writes::check_update(update, false)
+    }
 }
 
 fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
@@ -226,7 +254,9 @@ fn bulk_write<'js>(
         .enumerate()
         .map(|(index, operation)| bulk_operation(operation?, index))
         .collect::<Result<Vec<_>>>()?;
-    execute_bulk(&collection, &ops, options)
+    let result = execute_bulk(&collection, &ops, options)?;
+    result.set("acknowledged", true)?;
+    Ok(result)
 }
 
 mod legacy;

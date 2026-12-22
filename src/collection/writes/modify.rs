@@ -105,10 +105,15 @@ fn modify<'js>(
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let command = modify_command(&collection, query, body.get()?, options.clone(), CommandMode::Execute)?;
-    let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options))?)?;
+    let command: Object = call(&collection, "_withWriteConcern", (command, options))?;
+    let acknowledged = super::concern_acknowledged(&command.get("writeConcern")?)?;
+    let reply: Object = run_write(&collection, command)?;
     crate::errors::check_single_write(&reply)?;
-    let value: Value = reply.get("value")?;
-    Ok(if value.is_undefined() { Value::new_null(ctx.clone()) } else { value })
+    if acknowledged {
+        reply.get("value")
+    } else {
+        Ok(Value::new_undefined(ctx.clone()))
+    }
 }
 
 fn explain_modify<'js>(

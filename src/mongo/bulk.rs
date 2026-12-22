@@ -36,8 +36,7 @@ fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
             if !document.is_object() {
                 let text = document.get::<Coerced<String>>()?.0;
                 let kind = typeof_name(&document);
-                let text = if document.is_string() { format!("'{text}'") } else { text };
-                return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} {text}")));
+                return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
             }
             write_batch::assign_id(&doc, true)?;
             return Ok(object!(ctx; "insert" => 0, "document" => doc));

@@ -163,6 +163,9 @@ fn dbref<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>
     let mut db = argument(&ctx, &args, 2);
     let fields = argument(&ctx, &args, 3);
     assert_arg(&ctx, &collection, &["string"], 0, "DBRef")?;
+    if id.is_undefined() {
+        return Err(crate::errors::invalid(&ctx, "Missing required argument at position 1 (DBRef)"));
+    }
     assert_arg(&ctx, &db, &["string", "undefined"], 2, "DBRef")?;
     assert_arg(&ctx, &fields, &["object", "undefined"], 3, "DBRef")?;
     let name = js_string(&ctx, collection.clone())?;

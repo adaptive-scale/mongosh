@@ -148,7 +148,7 @@ fn finder_update<'js>(finder: Object<'js>, update: Value<'js>, method: &str) -> 
     helper_required(ctx, &format!("BulkFindOp.{method}"), &update)?;
     let selector: Value = finder.get("_selector")?;
     require_document(&selector, "Selector must be a valid JavaScript object")?;
-    writes::check_update(&update, method == "replaceOne")?;
+    check_bulk_update(&update, method == "replaceOne")?;
     let payload = object!(ctx; "q" => selector, "u" => update);
     if method == "update" {
         payload.set("multi", true)?;
@@ -209,6 +209,16 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     describe(&ctor, "BulkWriteResult", None, &[], true)?;
     msh(ctx).set("BulkWriteResult", ctor)?;
     let driver_proto = Object::new(ctx.clone())?;
+    method(&driver_proto, "getRawResponse", 0, |This(result): This<Object<'js>>| result.get::<_, Object>("result"))?;
+    method(&driver_proto, "getWriteErrors", 0, |This(result): This<Object<'js>>| {
+        result.get::<_, Object>("result")?.get::<_, Array>("writeErrors")
+    })?;
+    method(&driver_proto, "getWriteErrorCount", 0, |This(result): This<Object<'js>>| {
+        call::<Array>(&result, "getWriteErrors", ()).map(|errors| errors.len())
+    })?;
+    method(&driver_proto, "hasWriteErrors", 0, |This(result): This<Object<'js>>| {
+        call::<Array>(&result, "getWriteErrors", ()).map(|errors| !errors.is_empty())
+    })?;
     method(&driver_proto, "getWriteConcernError", 0, |This(result): This<Object<'js>>| {
         let raw: Object = result.get("result")?;
         raw.get::<_, Array>("writeConcernErrors")?.get::<Value>(0)

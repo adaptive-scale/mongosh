@@ -29,6 +29,9 @@ mod raw_decode;
 pub(crate) use encode::prepare_query;
 pub(crate) use raw_decode::CursorReply;
 
+// Integers in this inclusive range convert exactly to JavaScript numbers.
+const EXACT_LONG_LIMIT: i64 = 1 << 53;
+
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
 pub struct Conv<'js> {
@@ -87,12 +90,16 @@ impl<'js> Conv<'js> {
     // ----------------------------------------------------------------
 
     pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
-        let marker = 0;
-        let _budget = StackBudget::enter(&marker);
-        self.decode_document(doc)
+        self.document_to_js_with_longs(doc, false)
     }
 
-    fn decode_document(&self, doc: &Document) -> JsResult<Value<'js>> {
+    pub(crate) fn document_to_js_with_longs(&self, doc: &Document, promote_longs: bool) -> JsResult<Value<'js>> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        self.decode_document(doc, promote_longs)
+    }
+
+    fn decode_document(&self, doc: &Document, promote_longs: bool) -> JsResult<Value<'js>> {
         StackBudget::check(&self.ctx)?;
         let obj = Object::new(self.ctx.clone())?;
         let mut reference = DbRefFields::default();
@@ -100,7 +107,7 @@ impl<'js> Conv<'js> {
             if key.starts_with('$') {
                 reference.observe(key, value.element_type());
             }
-            let value = self.decode_value(value)?;
+            let value = self.decode_value(value, promote_longs)?;
             // Define an own field without invoking a setter on the prototype.
             obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
         }
@@ -124,21 +131,21 @@ impl<'js> Conv<'js> {
     pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
-        self.decode_value(value)
+        self.decode_value(value, false)
     }
 
-    fn decode_value(&self, value: &Bson) -> JsResult<Value<'js>> {
+    fn decode_value(&self, value: &Bson, promote_longs: bool) -> JsResult<Value<'js>> {
         let ctx = &self.ctx;
         Ok(match value {
             // new_float keeps negative zero, which new_number would fold to 0.
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
             Bson::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
-            Bson::Document(doc) => self.decode_document(doc)?,
+            Bson::Document(doc) => self.decode_document(doc, promote_longs)?,
             Bson::Array(items) => {
                 StackBudget::check(ctx)?;
                 let arr = Array::new(ctx.clone())?;
                 for (i, item) in items.iter().enumerate() {
-                    arr.set(i, self.decode_value(item)?)?;
+                    arr.set(i, self.decode_value(item, promote_longs)?)?;
                 }
                 arr.into_value()
             }
@@ -146,6 +153,9 @@ impl<'js> Conv<'js> {
             Bson::Null => Value::new_null(ctx.clone()),
             Bson::Undefined => Value::new_undefined(ctx.clone()),
             Bson::Int32(v) => Value::new_int(ctx.clone(), *v),
+            Bson::Int64(v) if promote_longs && (-EXACT_LONG_LIMIT..=EXACT_LONG_LIMIT).contains(v) => {
+                Value::new_float(ctx.clone(), *v as f64)
+            }
             Bson::Int64(v) => long::from_bson(ctx, *v)?,
             Bson::ObjectId(oid) => object_id_from_bytes(ctx, &oid.bytes())?,
             Bson::DateTime(dt) => self.date_ctor.construct((dt.timestamp_millis() as f64,))?,
@@ -182,7 +192,7 @@ impl<'js> Conv<'js> {
             }
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
-                let scope = self.decode_document(&cws.scope)?;
+                let scope = self.decode_document(&cws.scope, promote_longs)?;
                 constructor(ctx, "Code")?.construct((cws.code.as_str(), scope))?
             }
             // promoteValues: deprecated symbols come back as plain strings.
@@ -200,9 +210,17 @@ impl<'js> Conv<'js> {
     }
 }
 
-/// Measure the exact ordered document produced by the wire encoder.
+/// Measure the document or array produced by BSON serialization.
 pub(crate) fn encoded_size(value: &Value<'_>) -> JsResult<usize> {
-    Conv::new(value.ctx())?.measure_bulk_document(value)
+    use output::MeasuredValue;
+    let ctx = value.ctx();
+    let marker = 0;
+    let _budget = StackBudget::enter(&marker);
+    let conv = Conv::new(ctx)?;
+    match encode::Encoder::<output::Measure>::new(&conv).value(value)? {
+        Some(MeasuredValue::Document(size) | MeasuredValue::Array(size)) => Ok(size.0),
+        _ => Err(Exception::throw_type(ctx, "expected a document (plain object)")),
+    }
 }
 
 /// The field rules shared by owned command documents and borrowed batches.

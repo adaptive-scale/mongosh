@@ -296,6 +296,7 @@ fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     let concern =
         if concern.is_object() && !concern.is_function() { concern } else { Value::new_undefined(ctx.clone()) };
     let reply: Object = write(&db, object!(ctx; "dropDatabase" => 1), concern)?.get()?;
+    crate::errors::check_single_write(&reply)?;
     Ok(object!(ctx; "ok" => reply.get::<_, Value>("ok")?, "dropped" => db.get::<_, Value>("_name")?))
 }
 

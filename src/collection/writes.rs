@@ -196,17 +196,18 @@ fn update<'js>(
         Some(upserted) => upserted.get::<Object>(0)?.get("_id")?,
         None => Value::new_null(ctx.clone()),
     };
-    construct(
-        ctx,
-        "UpdateResult",
-        (
-            call::<bool>(&collection, "_acknowledged", (options,))?,
-            to_number(reply.get("n")?)? - count as f64,
-            to_number(reply.get("nModified")?)?,
-            count,
-            id,
-        ),
-    )
+    let acknowledged = call::<bool>(&collection, "_acknowledged", (options,))?;
+    let matched = if acknowledged {
+        (to_number(reply.get("n")?)? - count as f64).into_js(ctx)?
+    } else {
+        Value::new_undefined(ctx.clone())
+    };
+    let modified = if acknowledged {
+        to_number(reply.get("nModified")?)?.into_js(ctx)?
+    } else {
+        Value::new_undefined(ctx.clone())
+    };
+    construct(ctx, "UpdateResult", (acknowledged, matched, modified, count, id))
 }
 
 fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'js>> {
@@ -315,11 +316,10 @@ fn delete<'js>(
     let command = delete_command(&collection, filter, options.clone(), limit, CommandMode::Execute)?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
     crate::errors::check_single_write(&reply)?;
-    construct(
-        ctx,
-        "DeleteResult",
-        (call::<bool>(&collection, "_acknowledged", (options,))?, to_number(reply.get("n")?)?),
-    )
+    let acknowledged = call::<bool>(&collection, "_acknowledged", (options,))?;
+    let deleted =
+        if acknowledged { to_number(reply.get("n")?)?.into_js(ctx)? } else { Value::new_undefined(ctx.clone()) };
+    construct(ctx, "DeleteResult", (acknowledged, deleted))
 }
 
 fn explain_delete<'js>(

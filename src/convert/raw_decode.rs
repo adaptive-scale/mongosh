@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use mongodb::bson::{raw, RawBsonRef, RawDocument};
 use rquickjs::{object::Property, Array, Exception, Object, Result as JsResult, Value};
 
-use super::{Conv, DbRefFields};
+use super::{Conv, DbRefFields, EXACT_LONG_LIMIT};
 use crate::{
     bson_bindings::{binary, constructor},
     js::stack::StackBudget,
@@ -157,8 +157,6 @@ impl<'js> Conv<'js> {
     }
 
     fn raw_value(&self, value: RawBsonRef<'_>, unique: bool, content: Content) -> JsResult<Value<'js>> {
-        // All integers in the inclusive range [-2^53, 2^53] convert exactly.
-        const EXACT_LIMIT: i64 = 1 << 53;
         let ctx = &self.ctx;
         Ok(match value {
             RawBsonRef::Double(v) => Value::new_float(ctx.clone(), v),
@@ -178,14 +176,19 @@ impl<'js> Conv<'js> {
             RawBsonRef::Null => Value::new_null(ctx.clone()),
             RawBsonRef::Undefined => Value::new_undefined(ctx.clone()),
             RawBsonRef::Int32(v) => Value::new_int(ctx.clone(), v),
-            RawBsonRef::Int64(v) if matches!(content, Content::Event) && (-EXACT_LIMIT..=EXACT_LIMIT).contains(&v) => {
+            RawBsonRef::Int64(v)
+                if matches!(content, Content::Event) && (-EXACT_LONG_LIMIT..=EXACT_LONG_LIMIT).contains(&v) =>
+            {
                 Value::new_float(ctx.clone(), v as f64)
             }
             RawBsonRef::JavaScriptCodeWithScope(cws) => {
                 let scope = self.raw_document(cws.scope, unique, content)?;
                 constructor(ctx, "Code")?.construct((cws.code, scope))?
             }
-            other => self.decode_value(&other.try_into().map_err(|error| self.raw_error(error))?)?,
+            other => self.decode_value(
+                &other.try_into().map_err(|error| self.raw_error(error))?,
+                matches!(content, Content::Event),
+            )?,
         })
     }
 }

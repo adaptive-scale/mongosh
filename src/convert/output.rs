@@ -106,13 +106,14 @@ impl Default for ContainerSize {
 
 pub(super) enum MeasuredValue {
     Document(ContainerSize),
+    Array(ContainerSize),
     Scalar(usize),
 }
 
 impl MeasuredValue {
-    fn len(self) -> usize {
+    pub(super) fn len(self) -> usize {
         match self {
-            Self::Document(size) => size.0,
+            Self::Document(size) | Self::Array(size) => size.0,
             Self::Scalar(size) => size,
         }
     }
@@ -148,7 +149,7 @@ impl Output for Measure {
     fn into_document(value: MeasuredValue) -> Option<ContainerSize> {
         match value {
             MeasuredValue::Document(document) => Some(document),
-            MeasuredValue::Scalar(_) => None,
+            MeasuredValue::Array(_) | MeasuredValue::Scalar(_) => None,
         }
     }
 
@@ -173,7 +174,7 @@ impl Output for Measure {
     }
 
     fn array(value: ContainerSize) -> MeasuredValue {
-        MeasuredValue::Scalar(value.0)
+        MeasuredValue::Array(value)
     }
 
     fn push(array: &mut ContainerSize, index: usize, value: MeasuredValue) {
@@ -181,9 +182,9 @@ impl Output for Measure {
     }
 }
 
-fn check_key(ctx: &Ctx<'_>, key: &str) -> Result<()> {
+pub(super) fn check_key(ctx: &Ctx<'_>, key: &str) -> Result<()> {
     if key.contains('\0') {
-        return Err(bson_error(ctx, format!("BSON keys cannot contain null bytes, found: {key:?}")));
+        return Err(bson_error(ctx, format!("key {key} must not contain null bytes")));
     }
     Ok(())
 }

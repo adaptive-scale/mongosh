@@ -260,6 +260,18 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     let ctor =
         Constructor::new_prototype(ctx, proto, constructor_mongo)?.into_inner().with_name("Mongo")?.with_length(3)?;
+    let callable: Function = ctx.eval(
+        r#"
+        (() => {
+            const construct = Reflect.construct;
+            return ctor => new Proxy(ctor, {
+                apply(target, _receiver, args) { return construct(target, args); }
+            });
+        })()
+    "#,
+    )?;
+    let ctor: Function = callable.call((ctor,))?;
+    ctor.get::<_, Object>("prototype")?.set("constructor", ctor.clone())?;
     let docs: Object = internals.get("docs")?;
     let spec = object!(ctx; "type" => "Mongo", "help" => "The Mongo Class. Represents a connection to a server",
         "prefix" => "Mongo", "docs" => format!("{}/js-connection", docs.get::<_, String>("manual")?), "methods" => methods);

@@ -6,7 +6,7 @@ use mongodb::{
     bson::{doc, Bson, Document},
     error::{Error as MongoError, ErrorKind, WriteConcernError, WriteFailure},
 };
-use rquickjs::{function::This, Constructor, Ctx, Object, Result};
+use rquickjs::{function::This, object::Property, Constructor, Ctx, Object, Result};
 
 use super::{add_error_label, construct};
 use crate::convert::Conv;
@@ -93,7 +93,29 @@ fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js
     }
     match describe_selection_failure(&error.kind.to_string()) {
         SelectionFailure::Authentication(reason) => authentication_error(ctx, reason),
-        SelectionFailure::Network(reason) => construct(ctx, "MongoNetworkError", (reason,)),
+        SelectionFailure::Network(reason) => {
+            let error = construct(ctx, "MongoNetworkError", (reason.as_str(),))?;
+            let constructor: Constructor = crate::engine::msh(ctx).get("errorConstructor")?;
+            let cause: Object = constructor.construct((reason.as_str(),))?;
+            if let Some((syscall, endpoint)) = reason.split_once(' ') {
+                if let Some((code, address)) = endpoint.split_once(' ').filter(|(code, _)| code.starts_with('E')) {
+                    cause.set("code", code)?;
+                    cause.set("syscall", syscall)?;
+                    if let Some((host, port)) = address
+                        .rsplit_once(':')
+                        .and_then(|(host, port)| port.parse::<u16>().ok().map(|port| (host, port)))
+                    {
+                        cause.set("address", host.trim_matches(['[', ']']))?;
+                        cause.set("port", port)?;
+                    } else if syscall == "getaddrinfo" {
+                        cause.set("hostname", address)?;
+                    }
+                }
+            }
+            error.prop("cause", Property::from(cause).writable().configurable())?;
+            error.set("beforeHandshake", false)?;
+            Ok(error)
+        }
         SelectionFailure::Other(reason) => construct(ctx, "MongoServerSelectionError", (reason,)),
     }
 }
@@ -119,8 +141,8 @@ fn write_concern<'js>(
     if let Ok(detail) = result.get_document("writeConcernError") {
         response.extend(detail.clone());
     }
-    super::write_concern(ctx, concern.message.as_str(), conv.document_to_js(&response)?, || {
-        conv.document_to_js(&result)
+    super::write_concern(ctx, concern.message.as_str(), conv.document_to_js_with_longs(&response, true)?, || {
+        conv.document_to_js_with_longs(&result, true)
     })
 }
 
