@@ -1,0 +1,2 @@
+MongoTransactionError Read preference in a transaction must be primary, not: secondary
+[exit 0]
