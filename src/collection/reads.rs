@@ -2,7 +2,7 @@ use super::*;
 
 fn read_options<'js>(ctx: &Ctx<'js>, options: Value<'js>, fields: &[&str]) -> Result<Object<'js>> {
     let options = pick(ctx, options, fields)?;
-    for key in ["maxTimeMS", "collation"] {
+    for key in ["maxTimeMS", "collation", "limit", "skip"] {
         if !crate::cursor::read_command_option(key, &options.get(key)?) {
             options.remove(key)?;
         }

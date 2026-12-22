@@ -429,7 +429,7 @@ fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
 
 pub(crate) fn read_command_option(key: &str, value: &Value<'_>) -> bool {
     match key {
-        "maxTimeMS" => value.is_number(),
+        "maxTimeMS" | "limit" | "skip" => value.is_number(),
         "collation" => value.is_object() && !value.is_function(),
         _ => true,
     }

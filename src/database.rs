@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::{Accessor, Property},
-    Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without};
@@ -239,8 +239,11 @@ fn collection_names_with_types<'js>(This(db): This<Object<'js>>) -> Result<Array
 fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let method = if admin { "adminCommand" } else { "runCommand" };
-    required(ctx, &args, method, 1)?;
     let command = argument(ctx, &args, 0);
+    crate::bson_bindings::assert_arg(ctx, &command, &["string", "object"], 0, &format!("Database.{method}"))?;
+    if command.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
+    }
     let command = if command.is_string() {
         let key = Atom::from_value(ctx.clone(), &command)?;
         let cmd = Object::new(ctx.clone())?;
@@ -340,7 +343,7 @@ fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
             db.get::<_, Value>("_proxy")?,
             Value::new_null(ctx.clone()),
             pipeline,
-            object_default(ctx, options)?,
+            options,
             db.get::<_, Value>("_name")?,
         ))
     })

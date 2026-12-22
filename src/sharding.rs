@@ -106,6 +106,12 @@ fn set_setting<'js>(shard: Object<'js>, id: &str, enabled: bool) -> Result<Value
     call(&shard, "_setting", (id, update))
 }
 
+fn set_autosplit(shard: Object<'_>, enabled: bool) -> Result<Value<'_>> {
+    let deprecated: Function = msh(shard.ctx()).get("deprecated")?;
+    deprecated.call::<_, ()>(("Starting in MongoDB 6.0.3, automatic chunk splitting is not performed. This is because of balancing policy improvements. Auto-splitting commands still exist, but do not perform an operation. For details, see Balancing Policy Changes: https://www.mongodb.com/docs/manual/release-notes/6.0/#balancing-policy-changes\n",))?;
+    set_setting(shard, "autosplit", enabled)
+}
+
 fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
@@ -134,7 +140,19 @@ enum Constant {
 
 fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    require(ctx, &args.0, spec.required, spec.method)?;
+    let types: &[&str] = match spec.method {
+        "addShard" => &["string"],
+        "moveChunk" => &["string", "object", "string"],
+        _ => &[],
+    };
+    if types.is_empty() {
+        require(ctx, &args.0, spec.required, spec.method)?;
+    } else {
+        let api = format!("Shard.{}", spec.method);
+        for (index, expected) in types.iter().enumerate() {
+            crate::bson_bindings::assert_arg(ctx, &argument(ctx, &args.0, index), &[*expected], index, &api)?;
+        }
+    }
     if spec.command != "enableSharding" {
         call::<Object>(&shard, "_config", ())?;
     }
@@ -465,8 +483,8 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("removeTagRange"(3) => |This(shard), args| zone_alias(shard, args, "removeTagRange", "removeRangeFromZone", "updateZoneKeyRange", 3), "Alias of updateZoneKeyRange.");
     cmd!("removeShardFromZone"(2, 2), "removeShardFromZone", &["zone"], &[], "Removes a shard from a zone.");
     def!("removeShardTag"(2) => |This(shard), args| zone_alias(shard, args, "removeShardTag", "removeShardFromZone", "removeShardFromZone", 2), "Alias of removeShardFromZone.");
-    def!("enableAutoSplit"(0) => |This(shard)| set_setting(shard, "autosplit", true), "Enables automatic chunk splitting (servers before 6.0.3).");
-    def!("disableAutoSplit"(0) => |This(shard)| set_setting(shard, "autosplit", false), "Disables automatic chunk splitting (servers before 6.0.3).");
+    def!("enableAutoSplit"(0) => |This(shard)| set_autosplit(shard, true), "Enables automatic chunk splitting (servers before 6.0.3).");
+    def!("disableAutoSplit"(0) => |This(shard)| set_autosplit(shard, false), "Disables automatic chunk splitting (servers before 6.0.3).");
     cmd!("splitAt"(2, 2), "split", &["middle"], &[], "Splits a chunk at the given shard key value.");
     cmd!(
         "splitFind"(2, 2),

@@ -252,7 +252,7 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let ctx = receiver.ctx();
     let input = argument(ctx, &args, 0);
     let arbiter = argument(ctx, &args, 1);
-    require(ctx, &input, 0, "add")?;
+    crate::bson_bindings::assert_arg(ctx, &input, &["string", "object"], 0, "ReplicaSet.add")?;
     if !arbiter.is_undefined() {
         require_type(ctx, &arbiter, "boolean", 1, "add")?;
     }
@@ -278,7 +278,9 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
                 format!("Expected first parameter to be a host-and-port string of arbiter, but got {json}"),
             ));
         }
-        let member = input.into_object().ok_or_else(|| Exception::throw_type(ctx, "Expected a replica set member"))?;
+        let member = input
+            .into_object()
+            .ok_or_else(|| Exception::throw_type(ctx, "Cannot read properties of null (reading '_id')"))?;
         let id: Value = member.get("_id")?;
         if id.is_undefined() || id.is_null() {
             member.set("_id", max + 1.0)?;

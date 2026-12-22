@@ -350,7 +350,6 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         "updateSearchIndex",
         2,
         positional!(|This(c): This<Object<'js>>, index: Value<'js>, definition: Value<'js>| {
-        required(c.ctx(), "updateSearchIndex", &[index.clone(), definition.clone()], 2)?;
         run::<Value>(&c, object!(c.ctx(); "updateSearchIndex" => name(&c)?, "name" => index, "definition" => definition), false)?;
         Ok::<_, Error>(())
     }; 0, 1),

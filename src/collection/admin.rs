@@ -44,7 +44,12 @@ fn exists<'js>(This(collection): This<Object<'js>>) -> Result<Value<'js>> {
 }
 
 fn is_capped<'js>(This(collection): This<Object<'js>>) -> Result<bool> {
-    truthy(&get(&get(&collection_info(&collection)?, "options")?, "capped")?)
+    let info = collection_info(&collection)?;
+    if info.is_undefined() {
+        let message = format!("collection {} not found", full_name_method(&collection)?);
+        return Err(throw(collection.ctx(), "MongoshRuntimeError", (message,)));
+    }
+    truthy(&get(&get(&info, "options")?, "capped")?)
 }
 
 fn rename<'js>(
@@ -194,14 +199,8 @@ fn map_reduce<'js>(
 fn watch<'js>(This(collection): This<Object<'js>>, pipeline: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let (pipeline, options) = crate::cursor::watch_arguments(ctx, pipeline, options)?;
-    let arguments = (
-        mongo(&collection)?,
-        database(&collection)?,
-        name(&collection)?,
-        pipeline,
-        or_object(ctx, options)?,
-        name(&collection)?,
-    );
+    let arguments =
+        (mongo(&collection)?, database(&collection)?, name(&collection)?, pipeline, options, name(&collection)?);
     crate::cursor::open_watch(ctx, crate::cursor::WatchScope::CollectionOrDatabase, || Ok(arguments))
 }
 

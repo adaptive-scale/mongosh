@@ -3,25 +3,61 @@
 use rquickjs::{
     function::{IntoArgs, Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
-use super::{
-    argument, block_warning, call, describe_cursor, error_code, new_abstract, open_batch, set_defined, subclass, thrown,
-};
+use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass, thrown};
 use crate::engine::msh;
-use crate::js::object;
+use crate::js::{assign, object};
+
+const AGGREGATE_OPTIONS: &[&str] = &[
+    "allowDiskUse",
+    "bypassDocumentValidation",
+    "collation",
+    "comment",
+    "hint",
+    "let",
+    "maxTimeMS",
+    "readConcern",
+    "writeConcern",
+];
+const DRIVER_OPTIONS: &[&str] = &[
+    "batchSize",
+    "bsonRegExp",
+    "checkKeys",
+    "cursor",
+    "enableUtf8Validation",
+    "explain",
+    "fieldsAsRaw",
+    "ignoreUndefined",
+    "maxAwaitTimeMS",
+    "promoteBuffers",
+    "promoteLongs",
+    "promoteValues",
+    "raw",
+    "readPreference",
+    "serializeFunctions",
+    "session",
+    "timeoutMode",
+    "timeoutMS",
+    "useBigInt64",
+];
 
 pub(crate) fn watch_arguments<'js>(
     ctx: &Ctx<'js>,
     pipeline: Value<'js>,
     options: Value<'js>,
-) -> Result<(Array<'js>, Value<'js>)> {
-    if let Some(array) = pipeline.as_array() {
-        Ok((array.clone(), options))
+) -> Result<(Array<'js>, Object<'js>)> {
+    let (pipeline, options) = if let Some(array) = pipeline.as_array() {
+        (array.clone(), options)
     } else {
-        Ok((Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline }))
+        (Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline })
+    };
+    if options.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'resumeAfter')"));
     }
+    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    Ok((pipeline, options))
 }
 
 pub(crate) enum WatchScope {
@@ -62,16 +98,12 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = cursor.ctx();
     let opts: Object = cursor.get("_options")?;
     let stage = Object::new(ctx.clone())?;
-    for key in [
-        "fullDocument",
-        "fullDocumentBeforeChange",
-        "resumeAfter",
-        "startAfter",
-        "startAtOperationTime",
-        "allChangesForCluster",
-        "showExpandedEvents",
-    ] {
-        set_defined(&stage, key, opts.get(key)?)?;
+    for key in opts.keys::<String>() {
+        let key = key?;
+        if !AGGREGATE_OPTIONS.contains(&key.as_str()) && !DRIVER_OPTIONS.contains(&key.as_str()) {
+            let value: Value = opts.get(key.as_str())?;
+            stage.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        }
     }
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, object!(ctx; "$changeStream" => stage))?;
@@ -86,8 +118,12 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         batch.set("batchSize", size.clone())?;
     }
     let command = object!(ctx; "aggregate" => name, "pipeline" => pipeline, "cursor" => batch);
-    set_defined(&command, "collation", opts.get("collation")?)?;
-    set_defined(&command, "comment", opts.get("comment")?)?;
+    for &key in AGGREGATE_OPTIONS {
+        let value: Value = opts.get(key)?;
+        if super::read_command_option(key, &value) {
+            set_defined(&command, key, value)?;
+        }
+    }
     let database: Object = cursor.get("_database")?;
     let options = Object::new(ctx.clone())?;
     set_defined(&options, "batchSize", size)?;
@@ -184,13 +220,13 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_tailable"(0) => || true;
         "_it"(0) => page;
         "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor", ""))
+            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor"))
         };
         "maxTimeMS"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call maxTimeMS on a change stream cursor", ""))
+            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call maxTimeMS on a change stream cursor"))
         };
         "objsLeftInBatch"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call objsLeftInBatch on a change stream cursor", ""))
+            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call objsLeftInBatch on a change stream cursor"))
         };
         "hasNext"(0) => has_next;
         "close"(0) => close;
@@ -198,10 +234,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "tryNext"(0) => try_next;
         "isClosed"(0) => is_closed;
         "isExhausted"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(error_code(&ctx, "MongoshInvalidInputError", "isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext.", ""))
+            Err(crate::errors::raise(&ctx, "MongoshInvalidInputError", ("isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext.",)))
         };
         "toArray"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(error_code(&ctx, "MongoshUnimplementedError", "Cannot call toArray on a change stream cursor", ""))
+            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call toArray on a change stream cursor"))
         };
         "getResumeToken"(0) => resume_token;
     }
