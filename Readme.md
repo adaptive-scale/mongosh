@@ -50,7 +50,7 @@ Results at commit `40db534` against MongoDB 8.0.32, for the default suite plus t
 
 Most of the open mismatches concern invalid or unusual option values passed to CRUD and index methods. The others are argument checks in the sharding helpers and two legacy JavaScript built-ins.
 
-The [compatibility check](tests/compatibility/legacy.sh) covers authenticated replica sets on MongoDB 3.6, 4.0, 4.2, 4.4 and 8.0.
+The [compatibility check](tests/compatibility/legacy.sh) covers authenticated replica sets on MongoDB 3.6, 4.0, 4.2, 4.4 and 8.0. Qualification with the Alpine image also covered 5.0, 6.0, 7.0 and 8.2. Set `MONGO_COMPAT_CLIENT_IMAGE` to test a built image and pass any fixture versions as arguments.
 
 ### What is covered
 

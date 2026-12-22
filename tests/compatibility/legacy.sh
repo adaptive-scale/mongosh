@@ -4,6 +4,7 @@ set -euo pipefail
 
 directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 shell=${MONGOSH:-"$directory/../../target/debug/mongo-sh"}
+client_image=${MONGO_COMPAT_CLIENT_IMAGE:-}
 bind=${MONGO_COMPAT_BIND:-10.77.0.1}
 port=${MONGO_COMPAT_PORT:-3466}
 containers=()
@@ -13,6 +14,15 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+
+run_shell() {
+    if [[ -n $client_image ]]; then
+        timeout 30 docker run --rm --network host \
+            -v "$directory:$directory:ro" "$client_image" "$@"
+    else
+        timeout 30 "$shell" "$@"
+    fi
+}
 
 if (( $# == 0 )); then
     set -- mongo:3.6.23 mongo:4.0.28 mongo:4.2 mongo:4.4 mongo:8.0.40
@@ -33,12 +43,17 @@ for image in "$@"; do
     bootstrap_shell=mongo
     if ! docker exec "$name" sh -c 'command -v mongo' >/dev/null; then
         bootstrap_shell=/tmp/mongo-sh-bootstrap
-        docker cp -L "$shell" "$name:$bootstrap_shell"
+        if [[ -z $client_image ]]; then
+            docker cp -L "$shell" "$name:$bootstrap_shell"
+        fi
     fi
     bootstrap() {
-        docker exec "$name" timeout 10 "$bootstrap_shell" \
-            'mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=1000' \
-            --quiet --norc --eval "$1"
+        local uri='mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=1000'
+        if [[ $bootstrap_shell != mongo && -n $client_image ]]; then
+            timeout 10 docker run --rm --network "container:$name" "$client_image" "$uri" --quiet --norc --eval "$1"
+        else
+            docker exec "$name" timeout 10 "$bootstrap_shell" "$uri" --quiet --norc --eval "$1"
+        fi
     }
 
     for attempt in {1..20}; do
@@ -67,18 +82,18 @@ for image in "$@"; do
     ' >/dev/null
 
     uri="mongodb://$bind:$port/shell_compat?directConnection=true&serverSelectionTimeoutMS=2000"
-    if timeout 30 "$shell" "$uri" --quiet --norc --eval 'db.adminCommand({listDatabases: 1})' >/dev/null 2>&1; then
+    if run_shell "$uri" --quiet --norc --eval 'db.adminCommand({listDatabases: 1})' >/dev/null 2>&1; then
         echo "$image accepted a database listing without credentials" >&2
         exit 1
     fi
-    if timeout 30 "$shell" "$uri" --quiet --norc -u fixtureAdmin -p wrong-password --authenticationDatabase admin \
+    if run_shell "$uri" --quiet --norc -u fixtureAdmin -p wrong-password --authenticationDatabase admin \
         --eval 'db.adminCommand({listDatabases: 1})' >/dev/null 2>&1; then
         echo "$image accepted the wrong password" >&2
         exit 1
     fi
     credentials=(-u fixtureAdmin -p fixture-password --authenticationDatabase admin)
-    timeout 30 "$shell" "$uri&readConcernLevel=majority" --quiet --norc "${credentials[@]}" \
+    run_shell "$uri&readConcernLevel=majority" --quiet --norc "${credentials[@]}" \
         --eval 'if (!db.getMongo().getDBNames().includes("admin")) quit(1)'
-    timeout 30 "$shell" "$uri" --quiet --norc "${credentials[@]}" --file "$directory/legacy.js"
+    run_shell "$uri" --quiet --norc "${credentials[@]}" --file "$directory/legacy.js"
     docker rm -f "$name" >/dev/null
 done
