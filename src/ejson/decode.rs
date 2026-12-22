@@ -216,8 +216,7 @@ fn reviver<'js>(
     value: Value<'js>,
 ) -> Result<Value<'js>> {
     if key.to_string().is_ok_and(|key| key.contains('\0')) {
-        let json: Object = ctx.globals().get("JSON")?;
-        let quoted: String = call(&json, "stringify", (key,))?;
+        let quoted = ctx.json_stringify(key)?.expect("quoting a string always succeeds").to_string()?;
         return Err(bson_error(&ctx, format!("BSON Document field names cannot contain null bytes, found: {quoted}")));
     }
     deserialize_value(&ctx, value, &function.get("options")?)
@@ -226,10 +225,10 @@ fn reviver<'js>(
 fn parse_value<'js>(ctx: &Ctx<'js>, text: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
-    let json: Object = ctx.globals().get("JSON")?;
+    let parse: Function = crate::engine::msh(ctx).get("ejsonParse")?;
     let callback = Function::new(ctx.clone(), reviver)?;
     callback.prop("options", Property::from(super::options(ctx, options, OptionMode::Parse)?))?;
-    json.get::<_, Function>("parse")?.call((This(json), text, callback))
+    parse.call((text, callback))
 }
 
 pub(super) fn parse<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -237,7 +236,8 @@ pub(super) fn parse<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<
 }
 
 pub(super) fn deserialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let json: Object = ctx.globals().get("JSON")?;
-    let text = call(&json, "stringify", (argument(&ctx, &args, 0),))?;
+    let text = ctx
+        .json_stringify(argument(&ctx, &args, 0))?
+        .map_or_else(|| Value::new_undefined(ctx.clone()), rquickjs::String::into_value);
     parse_value(&ctx, text, argument(&ctx, &args, 1))
 }

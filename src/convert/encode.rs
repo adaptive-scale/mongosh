@@ -15,7 +15,7 @@ use crate::{
         scalars::{decimal, number, object_id},
         timestamp, Kind,
     },
-    js::{instance_of, stack::StackBudget},
+    js::{instance_of, stack::StackBudget, Intrinsics},
 };
 
 /// mongosh walks query documents before passing them to the BSON serializer.
@@ -164,8 +164,10 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         }
         let to_bson: Value = obj.get("toBSON")?;
         if let Some(f) = to_bson.as_function() {
-            let replaced: Value = f.call((This(obj.clone()),))?;
-            return Ok(self.value(&replaced)?.unwrap_or_else(|| O::scalar(RawBson::Null)));
+            if self.has_bson_hook(obj)? {
+                let replaced: Value = f.call((This(obj.clone()),))?;
+                return Ok(self.value(&replaced)?.unwrap_or_else(|| O::scalar(RawBson::Null)));
+            }
         }
 
         let mut doc = O::Document::default();
@@ -182,9 +184,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                     return self.type_error("argument must be a string");
                 };
                 let key = bson_string(key_string)?;
-                if key.contains('\0') {
-                    return self.bson_error(&format!("key {key} must not contain null bytes"));
-                }
+                super::output::check_key(&self.conv.ctx, &key)?;
                 let value: Value = pair.get(1)?;
                 if let Some(bson) = self.value(&value)? {
                     O::append(&mut doc, &key, bson);
@@ -201,6 +201,23 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             }
         }
         Ok(O::document(doc))
+    }
+
+    fn has_bson_hook(&self, object: &Object<'js>) -> JsResult<bool> {
+        let intrinsics = Intrinsics::get(&self.conv.ctx)?;
+        let base = intrinsics.object_prototype()?;
+        let mut current = Some(object.clone());
+        let mut visited = HashSet::new();
+        while let Some(object) = current {
+            if object == base || !visited.insert(object.clone()) {
+                return Ok(false);
+            }
+            if intrinsics.has_own_property(object.clone(), "toBSON")? {
+                return Ok(true);
+            }
+            current = intrinsics.prototype_of(object)?;
+        }
+        Ok(false)
     }
 
     fn regex(&self, pattern: String, options: String) -> JsResult<RawBson> {

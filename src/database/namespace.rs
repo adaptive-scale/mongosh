@@ -65,11 +65,11 @@ fn lookup_proxy<'js>(
         }
         if !name.starts_with('_') && valid_collection_name(&name) && !target.contains_key(name.as_str())? {
             return match namespace {
-                Namespace::Database => call(&target, "getCollection", (name,)),
+                Namespace::Database => collection_named(&target, &name).map(Object::into_value),
                 Namespace::Collection => {
                     let prefix: String = target.get("_name")?;
                     let database: Object = target.get("_database")?;
-                    call(&database, "getCollection", (format!("{prefix}.{name}"),))
+                    collection_named(&database, &format!("{prefix}.{name}")).map(Object::into_value)
                 }
             };
         }
@@ -121,14 +121,19 @@ pub(super) fn collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Valu
     let name = argument(ctx, &args, 0);
     bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.getColl")?;
     let name: String = name.get()?;
-    if !valid_collection_name(&name) {
+    collection_named(&db, &name)
+}
+
+fn collection_named<'js>(db: &Object<'js>, name: &str) -> Result<Object<'js>> {
+    let ctx = db.ctx();
+    if !valid_collection_name(name) {
         return Err(invalid(ctx, format!("Invalid collection name: {name}")));
     }
     let cache: Object = db.get("_collections")?;
-    if !cache.contains_key(name.as_str())? {
+    if !cache.contains_key(name)? {
         let klass: Constructor = msh(ctx).get("Collection")?;
-        let target: Object = klass.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, name.as_str()))?;
-        cache.set(name.as_str(), make_proxy(ctx, target, Namespace::Collection)?)?;
+        let target: Object = klass.construct((mongo(db)?, db.get::<_, Value>("_proxy")?, name))?;
+        cache.set(name, make_proxy(ctx, target, Namespace::Collection)?)?;
     }
     cache.get(name)
 }

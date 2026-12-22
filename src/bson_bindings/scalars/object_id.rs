@@ -33,10 +33,15 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
 
     let buffer = if nullish(&id) || id.is_number() {
         let mut bytes = ObjectId::new().bytes();
-        if let Some(number) = id.as_number() {
-            let seconds = Value::new_float(ctx.clone(), number.floor()).get::<Coerced<i32>>()?.0 as u32;
-            bytes[..4].copy_from_slice(&seconds.to_be_bytes());
-        }
+        let number = match id.as_number() {
+            Some(number) => number,
+            None => {
+                let date = crate::js::Intrinsics::get(&ctx)?.date()?;
+                call::<Coerced<f64>>(&date, "now", ())?.0 / 1000.0
+            }
+        };
+        let seconds = Value::new_float(ctx.clone(), number.floor()).get::<Coerced<i32>>()?.0 as u32;
+        bytes[..4].copy_from_slice(&seconds.to_be_bytes());
         TypedArray::new_copy(ctx.clone(), bytes)?
     } else if let Some(text) = id.as_string() {
         let id = ObjectId::parse_str(text.to_string()?).map_err(|_| {

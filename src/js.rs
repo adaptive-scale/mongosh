@@ -55,6 +55,18 @@ impl<'js> Intrinsics<'js> {
     pub(crate) fn map_entries(&self) -> Result<Function<'js>> {
         self.0.get("mapEntries")
     }
+
+    pub(crate) fn object_prototype(&self) -> Result<Object<'js>> {
+        self.0.get("objectPrototype")
+    }
+
+    pub(crate) fn has_own_property(&self, object: Object<'js>, key: &str) -> Result<bool> {
+        self.0.get::<_, Function>("objectHasOwnProperty")?.call((This(object), key))
+    }
+
+    pub(crate) fn prototype_of(&self, object: Object<'js>) -> Result<Option<Object<'js>>> {
+        self.0.get::<_, Function>("objectGetPrototypeOf")?.call((object,))
+    }
 }
 
 /// Build an object in property insertion order.
@@ -194,7 +206,7 @@ pub(crate) fn instance_of<'js>(value: &Object<'js>, class: &Object<'js>) -> Resu
 }
 
 pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Object<'js>> {
-    call(&ctx.globals().get("Object")?, "assign", args)
+    Intrinsics::get(ctx)?.0.get::<_, Function>("objectAssign")?.call((Flat(args),))
 }
 
 /// Copy the defined values of the specified options, reading each getter once.

@@ -1,5 +1,7 @@
 //! Convert JavaScript values to Extended JSON representations.
 
+use std::collections::HashMap;
+
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -65,8 +67,8 @@ fn serialize_date<'js>(date: &Object<'js>, opts: &Object<'js>) -> Result<Value<'
     }
     let fraction: Value = call(date, "getUTCMilliseconds", ())?;
     let mut iso: String = call(date, "toISOString", ())?;
-    if fraction.as_number() == Some(0.0) && iso.len() >= 5 {
-        let boundary = iso.len() - 5;
+    if fraction.as_number() == Some(0.0) {
+        let boundary = iso.len().saturating_sub(5);
         if iso.is_char_boundary(boundary) {
             iso.truncate(boundary);
             iso.push('Z');
@@ -126,13 +128,11 @@ fn serialize_value<'js>(
             Ok(out.into_value())
         });
     }
-    let date: Object = ctx.globals().get("Date")?;
-    if instance_of(object, &date)? {
+    let intrinsics = Intrinsics::get(ctx)?;
+    if instance_of(object, intrinsics.date()?.as_inner())? {
         return serialize_date(object, opts);
     }
-    let regexp: Object = ctx.globals().get("RegExp")?;
-    let intrinsics = Intrinsics::get(ctx)?;
-    if instance_of(object, &regexp)? || instance_of(object, &intrinsics.server_regexp()?)? {
+    if instance_of(object, intrinsics.regexp()?.as_inner())? || instance_of(object, &intrinsics.server_regexp()?)? {
         let flags: String = object.get("flags")?;
         let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, flags))?;
         return call(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", (opts.clone(),));
@@ -260,6 +260,43 @@ pub(super) fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
     }
     let opts = super::options(&ctx, options, OptionMode::Stringify)?;
     let value = serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))?;
-    let json: Object = ctx.globals().get("JSON")?;
-    json.get::<_, Function>("stringify")?.call((This(json), value, replacer, space))
+    let intrinsics = Intrinsics::get(&ctx)?;
+    let value = if intrinsics.has_own_property(intrinsics.object_prototype()?, "toJSON")? {
+        copy_json_tree(&ctx, value, &mut HashMap::new())?
+    } else {
+        value
+    };
+    Ok(ctx
+        .json_stringify_replacer_space(value, replacer, space)?
+        .map_or_else(|| Value::new_undefined(ctx.clone()), rquickjs::String::into_value))
+}
+
+// The driver's JSON serializer uses its own Object.prototype. Copy the
+// serialized values into prototype-free containers if the script added a
+// toJSON hook that would otherwise run on every container.
+fn copy_json_tree<'js>(
+    ctx: &Ctx<'js>,
+    value: Value<'js>,
+    copied: &mut HashMap<Object<'js>, Object<'js>>,
+) -> Result<Value<'js>> {
+    StackBudget::check(ctx)?;
+    let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(value) };
+    if let Some(copy) = copied.get(object) {
+        return Ok(copy.clone().into_value());
+    }
+    let copy = if let Some(array) = value.as_array() {
+        let copy = Array::new(ctx.clone())?.into_object();
+        copy.set_prototype(None)?;
+        copy.set("length", array.len())?;
+        copy
+    } else {
+        Object::new_proto(ctx.clone(), None)?
+    };
+    copied.insert(object.clone(), copy.clone());
+    for entry in object.props::<Atom, Value>() {
+        let (key, value) = entry?;
+        let value = copy_json_tree(ctx, value, copied)?;
+        copy.prop(key, Property::from(value).writable().enumerable().configurable())?;
+    }
+    Ok(copy.into_value())
 }

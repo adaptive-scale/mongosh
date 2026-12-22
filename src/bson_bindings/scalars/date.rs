@@ -16,7 +16,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
     });
     static OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([+-])([0-9]{2}):?([0-9]{2})$").unwrap());
     let input = argument(&ctx, &args, 0);
-    let date: Constructor = ctx.globals().get("Date")?;
+    let date: Constructor = crate::js::Intrinsics::get(&ctx)?.date()?;
     if input.is_undefined() {
         return date.construct(());
     }

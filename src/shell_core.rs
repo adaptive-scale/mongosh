@@ -285,6 +285,12 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     for name in ["Date", "RegExp", "Map"] {
         intrinsics.set(name, global.get::<_, Value>(name)?)?;
     }
+    let object: Object = global.get("Object")?;
+    let object_prototype: Object = object.get("prototype")?;
+    intrinsics.set("objectPrototype", object_prototype.clone())?;
+    intrinsics.set("objectHasOwnProperty", object_prototype.get::<_, Function>("hasOwnProperty")?)?;
+    intrinsics.set("objectGetPrototypeOf", object.get::<_, Function>("getPrototypeOf")?)?;
+    intrinsics.set("objectAssign", object.get::<_, Function>("assign")?)?;
     intrinsics.set("mapEntries", Function::new(ctx.clone(), map_entries)?)?;
     // BSON regexes behave like RegExp objects from the driver's realm. Keep
     // native regex slots and methods while giving decoded values their own prototype.

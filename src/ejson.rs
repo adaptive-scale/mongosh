@@ -38,9 +38,7 @@ fn options<'js>(ctx: &Ctx<'js>, input: Value<'js>, mode: OptionMode) -> Result<O
     if matches!(mode, OptionMode::Parse) {
         opts.set("useBigInt64", false)?;
     }
-    let object: Object = ctx.globals().get("Object")?;
-    let assign: Function = object.get("assign")?;
-    assign.call::<_, ()>((opts.clone(), input))?;
+    crate::js::assign(ctx, (opts.clone(), input))?;
     if !matches!(mode, OptionMode::Serialize) {
         if let Some(strict) = opts.get::<_, Value>("strict")?.as_bool() {
             opts.set("relaxed", !strict)?;
@@ -53,6 +51,8 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let global = ctx.globals();
     let object: Object = global.get("Object")?;
     let api = Object::new_proto(ctx.clone(), None)?;
+    let json: Object = global.get("JSON")?;
+    msh(ctx).prop("ejsonParse", rquickjs::object::Property::from(json.get::<_, Function>("parse")?))?;
     api.set("parse", Function::new(ctx.clone(), decode::parse)?.with_name("parse")?.with_length(2)?)?;
     api.set("stringify", Function::new(ctx.clone(), encode::stringify)?.with_name("stringify")?.with_length(4)?)?;
     api.set("serialize", Function::new(ctx.clone(), encode::serialize)?.with_name("serialize")?.with_length(2)?)?;
