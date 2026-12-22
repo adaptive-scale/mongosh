@@ -13,7 +13,7 @@ use rquickjs::{Ctx, Exception, Result as JsResult, Value};
 
 use super::{
     client_for, drive,
-    handles::{self, Slot},
+    handles::{self, Pending, Slot},
     runtime, selection_criteria, with_session, CursorId, SessionId, STATE,
 };
 use crate::{
@@ -39,7 +39,7 @@ pub(super) struct CursorEntry {
 }
 
 pub(crate) struct OpenedCursor<'js> {
-    pub handle: CursorId,
+    pub handle: Pending<CursorId>,
     pub first_batch: Option<Value<'js>>,
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         state.cursors.insert(id, Slot::Available(entry));
         id
     });
-    Ok(OpenedCursor { handle, first_batch })
+    Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
 }
 
 /// Fetch a server batch. None means exhaustion; an empty tailable batch

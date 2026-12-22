@@ -131,6 +131,27 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn unpublished_handle_is_released_exactly_once() {
+        use std::cell::Cell;
+
+        thread_local! {
+            static RELEASED: Cell<Option<u32>> = const { Cell::new(None) };
+        }
+
+        fn release(handle: u32) {
+            assert_eq!(RELEASED.replace(Some(handle)), None);
+        }
+
+        Pending::new(1, release).publish();
+        assert_eq!(RELEASED.get(), None);
+
+        let pending = Pending::new(2, release);
+        assert_eq!(pending.id(), 2);
+        drop(pending);
+        assert_eq!(RELEASED.get(), Some(2));
+    }
+
+    #[test]
     fn closing_a_checked_out_handle_prevents_its_restoration() {
         let mut entries = HashMap::from([(1, Slot::Available("cursor"))]);
         let cursor = entries.get_mut(&1).unwrap().checkout().unwrap();

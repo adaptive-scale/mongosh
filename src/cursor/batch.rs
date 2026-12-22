@@ -150,7 +150,8 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
     match opened {
         Ok((handle, reply)) if opening => {
             if let Some(handle) = handle {
-                Lifecycle::Live(handle).set(&batch)?;
+                Lifecycle::Live(handle.id()).set(&batch)?;
+                handle.publish();
             }
             let result: Result<()> = call(&batch, "accept", (reply,));
             if result.is_err() {
@@ -158,13 +159,9 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
             }
             result
         }
-        Ok((handle, _)) => {
-            // A timer callback can close the cursor while it is opening.
-            if let Some(handle) = handle {
-                native::cursor_close(handle);
-            }
-            Ok(())
-        }
+        // A callback closed the cursor while it was opening. Dropping the
+        // unpublished handle releases the driver cursor.
+        Ok(_) => Ok(()),
         Err(error) => {
             if opening {
                 Lifecycle::Failed.set(&batch)?;

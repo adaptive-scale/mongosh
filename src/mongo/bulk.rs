@@ -162,21 +162,18 @@ fn execute_batch<'js>(
 
     let opened =
         native::cursor_open(request, native::CursorOptions::default()).map_err(|error| command_error(result, error))?;
-    let outcome = (|| {
-        if let Some(first) = opened.first_batch {
-            let first = first.get()?;
-            result.record_reply(&first)?;
-            result.record_batch(&first, &batch.ops, offset)?;
-        }
-        while let Some(reply) = native::cursor_more(ctx, opened.handle, Value::new_undefined(ctx.clone()))
-            .map_err(|error| command_error(result, error))?
-        {
-            result.record_batch(&reply.get()?, &batch.ops, offset)?;
-        }
-        Ok(())
-    })();
-    native::cursor_close(opened.handle);
-    outcome
+    if let Some(first) = opened.first_batch {
+        let first = first.get()?;
+        result.record_reply(&first)?;
+        result.record_batch(&first, &batch.ops, offset)?;
+    }
+    // The local guard owns this cursor for the entire bulk reply.
+    while let Some(reply) = native::cursor_more(ctx, opened.handle.id(), Value::new_undefined(ctx.clone()))
+        .map_err(|error| command_error(result, error))?
+    {
+        result.record_batch(&reply.get()?, &batch.ops, offset)?;
+    }
+    Ok(())
 }
 
 pub(super) fn bulk_write<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
