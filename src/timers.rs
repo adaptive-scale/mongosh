@@ -272,13 +272,13 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(receiver)
 }
 
-/// Run the timers due at the start of this tick. Timers scheduled by a
-/// callback wait for the next tick, and a callback can cancel a later timer.
-pub fn tick(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
-    tick_until(ctx, None)
-}
-
-pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Option<Duration>> {
+/// Run the timers due at the start of this tick. The scheduler checks pending
+/// jobs after each callback and can stop the turn before the next timer.
+pub(crate) fn tick_until(
+    ctx: &Ctx<'_>,
+    cutoff: Option<Instant>,
+    mut after_callback: impl FnMut() -> Result<bool>,
+) -> Result<Option<Duration>> {
     if crate::runtime_globals::run_next_ticks(ctx)? {
         return Ok(Some(Duration::ZERO));
     }
@@ -296,6 +296,9 @@ pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Optio
             call.push_arg(timer.arguments.get::<Value>(index)?)?;
         }
         timer.callback.call_arg::<()>(call)?;
+        if !after_callback()? {
+            break;
+        }
     }
     if ran {
         return Ok(Some(Duration::ZERO));
@@ -445,6 +448,33 @@ mod tests {
             )
             .unwrap();
             assert_eq!(result.get::<String>().unwrap(), "first");
+        });
+    }
+
+    #[test]
+    fn timer_jobs_finish_before_the_next_callback() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"
+                await new Promise(resolve => {
+                    const calls = [];
+                    setImmediate(() => {
+                        process.nextTick(() => calls.push('next tick'));
+                        Promise.resolve().then(() => {
+                            calls.push('promise');
+                            clearImmediate(cancelled);
+                        });
+                    });
+                    const cancelled = setImmediate(() => calls.push('cancelled'));
+                    setImmediate(() => resolve(calls.join(',')));
+                })
+                "#,
+                "<timer checkpoint test>",
+            )
+            .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), "next tick,promise");
         });
     }
 

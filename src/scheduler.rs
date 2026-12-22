@@ -28,6 +28,23 @@ pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
     }
 }
 
+fn timer_checkpoint(ctx: &Ctx<'_>) -> JsResult<()> {
+    loop {
+        crate::runtime_globals::run_next_ticks(ctx)?;
+        drain_jobs(ctx);
+        if !crate::runtime_globals::has_next_ticks(ctx)? {
+            return Ok(());
+        }
+    }
+}
+
+fn tick_timers(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> JsResult<Option<Duration>> {
+    timers::tick_until(ctx, cutoff, || {
+        timer_checkpoint(ctx)?;
+        Ok(true)
+    })
+}
+
 pub(crate) fn abort_reason<'js>(signal: &Object<'js>) -> JsResult<Option<Value<'js>>> {
     if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
         Ok(Some(signal.get("reason")?))
@@ -50,7 +67,7 @@ pub(crate) fn wait_with_signal<'js, T>(
         if let Some(reason) = abort_reason(signal)? {
             return Err(ctx.throw(reason));
         }
-        let delay = timers::tick(ctx)?;
+        let delay = tick_timers(ctx, None)?;
         if let Some(reason) = abort_reason(signal)? {
             return Err(ctx.throw(reason));
         }
@@ -85,7 +102,7 @@ pub(crate) fn finish_pipe(ctx: &Ctx<'_>) -> JsResult<()> {
     let cutoff = Instant::now() + Duration::from_millis(50);
     loop {
         drain_repl_jobs(ctx)?;
-        let Some(delay) = timers::tick_until(ctx, Some(cutoff))? else {
+        let Some(delay) = tick_timers(ctx, Some(cutoff))? else {
             return Ok(());
         };
         wait(ctx, delay)?;
@@ -165,14 +182,17 @@ impl<'js> ScriptTasks<'js> {
 
     fn run_until_idle(&self, ctx: &Ctx<'js>) -> JsResult<Option<Value<'js>>> {
         loop {
-            drain_jobs(ctx);
+            drain_repl_jobs(ctx)?;
             if let Some((_, reason)) = self.state.try_borrow()?.0.first() {
                 return Ok(Some(reason.clone()));
             }
             if !timers::has_referenced(ctx)? {
                 return Ok(None);
             }
-            if let Some(delay) = timers::tick(ctx)? {
+            if let Some(delay) = timers::tick_until(ctx, None, || {
+                timer_checkpoint(ctx)?;
+                Ok(self.state.try_borrow()?.0.is_empty())
+            })? {
                 wait(ctx, delay)?;
             }
         }
@@ -204,7 +224,7 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
         if ctx.execute_pending_job() {
             continue;
         }
-        let Some(delay) = timers::tick(ctx).map_err(|e| thrown_value(ctx, e))? else {
+        let Some(delay) = tick_timers(ctx, None).map_err(|e| thrown_value(ctx, e))? else {
             let message = "Promise never settled: no pending timers or operations remain";
             return Err(match Exception::from_message(ctx.clone(), message) {
                 Ok(exception) => exception.into_object().into_value(),
@@ -221,7 +241,7 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
     let start = Instant::now();
     loop {
         drain_jobs(ctx);
-        let next_timer = timers::tick(ctx)?;
+        let next_timer = tick_timers(ctx, None)?;
         let remaining = delay.saturating_sub(start.elapsed());
         if remaining.is_zero() {
             drain_jobs(ctx);
@@ -254,6 +274,28 @@ mod tests {
             };
             assert_eq!(thrown.as_int(), Some(22));
             assert!(!msh(&ctx).contains_key("scriptRejections").unwrap());
+        });
+    }
+
+    #[test]
+    fn a_timer_rejection_stops_the_script_before_the_next_timer() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let tasks = ScriptTasks::begin(&ctx).unwrap();
+            ctx.eval::<(), _>(
+                r#"
+                let laterCalled = false;
+                let pending;
+                setImmediate(() => { pending = Promise.reject(42); });
+                setImmediate(() => { laterCalled = true; pending.catch(() => {}); });
+                "#,
+            )
+            .unwrap();
+            let Err(ScriptTaskError::Rejection(thrown)) = tasks.finish() else {
+                panic!("expected an unhandled rejection");
+            };
+            assert_eq!(thrown.as_int(), Some(42));
+            assert!(!ctx.eval::<bool, _>("laterCalled").unwrap());
         });
     }
 }
