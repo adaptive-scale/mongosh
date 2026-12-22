@@ -1,0 +1,2 @@
+[ [class A], [Function (anonymous)] ]
+[exit 0]
