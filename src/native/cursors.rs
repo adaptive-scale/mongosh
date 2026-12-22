@@ -220,7 +220,7 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
 }
 
 fn remove_cursor(handle: CursorId) -> Option<CursorEntry> {
-    STATE.with(|state| state.borrow_mut().clients.get_mut(&handle.client)?.cursors.close(handle))
+    STATE.try_with(|state| state.borrow_mut().clients.get_mut(&handle.client)?.cursors.close(handle)).ok().flatten()
 }
 
 pub(crate) fn cursor_close(handle: CursorId) {

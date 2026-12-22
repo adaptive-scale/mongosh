@@ -40,32 +40,43 @@ impl Lifecycle {
     }
 
     pub(super) fn install(batch: &Object<'_>) -> Result<()> {
-        batch.prop("lifecycle", Property::from(Class::instance(batch.ctx().clone(), Self::Unopened)?))
+        batch.prop("lifecycle", Property::from(Class::instance(batch.ctx().clone(), CursorState(Self::Unopened))?))
     }
 
     pub(super) fn get(batch: &Object<'_>) -> Result<Self> {
-        let state: Class<Self> = batch.get("lifecycle")?;
-        let current = *state.try_borrow()?;
+        let state: Class<CursorState> = batch.get("lifecycle")?;
+        let current = state.try_borrow()?.0;
         Ok(current)
     }
 
     pub(super) fn set(self, batch: &Object<'_>) -> Result<()> {
-        let state: Class<Self> = batch.get("lifecycle")?;
-        *state.try_borrow_mut()? = self;
+        let state: Class<CursorState> = batch.get("lifecycle")?;
+        state.try_borrow_mut()?.0 = self;
         Ok(())
     }
 }
 
-// This class contains only a numeric driver handle.
-unsafe impl<'js> JsLifetime<'js> for Lifecycle {
+// The JavaScript cursor owns the driver handle for as long as it is reachable.
+struct CursorState(Lifecycle);
+
+impl Drop for CursorState {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.handle() {
+            crate::native::cursor_close(handle);
+        }
+    }
+}
+
+// The state holds no JavaScript values.
+unsafe impl<'js> JsLifetime<'js> for CursorState {
     type Changed<'to> = Self;
 }
 
-impl<'js> Trace<'js> for Lifecycle {
+impl<'js> Trace<'js> for CursorState {
     fn trace<'a>(&self, _: Tracer<'a, 'js>) {}
 }
 
-impl<'js> JsClass<'js> for Lifecycle {
+impl<'js> JsClass<'js> for CursorState {
     const NAME: &'static str = "CursorLifecycle";
     type Mutable = Writable;
 

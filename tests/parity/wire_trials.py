@@ -106,6 +106,7 @@ CURSOR_BATCHES = {
     "client-close-with-live-cursor": [(777, [1, 2], "test.c"), (0, [3], "test.c")],
     "client-close-during-getmore": [(777, [1], "test.c"), (0, [2], "test.c")],
     "client-close-after-final-batch": [(0, [1, 2], "test.c")],
+    "unreachable-cursors": [(777, [1], "test.c"), (0, [2], "test.c")],
 }
 
 
@@ -192,6 +193,8 @@ class Handler(socketserver.StreamRequestHandler):
         if variant == "empty-command" and command == "insert":
             return {"ok": 0, "code": 15, "codeName": "Overflow", "errmsg": "fixture rejected nested BSON"}
         if command == "ping":
+            if variant == "unreachable-cursors" and fields.get("comment") == "count closed cursors":
+                return {"ok": 1, "killed": sum(cmd == "killcursors" for cmd, _ in self.server.requests)}
             if variant == "codeless":
                 return {"ok": 0, "errmsg": "fixture rejected command"}
             if variant == "string-code":
@@ -285,6 +288,33 @@ catch (error) { print('error', error.name, error.message); }
 print('closed', cursor.isClosed(), cursor.isExhausted(), session.hasEnded());
 print('ping', db.runCommand({ping: 1}).ok);
 """,
+    "unreachable-cursors": """
+const held = db.c.find().batchSize(1);
+print("held first", held.next()._id);
+for (let index = 0; index < 24; index++) {
+    (() => {
+        const cursor = db.c.find().batchSize(1);
+        if (cursor.next()._id !== 1) throw new Error("unexpected document");
+    })();
+}
+// Replace the shell's current iterator without opening another server cursor.
+db.c.find();
+// Trigger collection of cursor objects and their reference cycles.
+const pressure = Array.from({length: 50000}, (_, index) => ({ index, values: [index] }));
+function closedCount() {
+    return db.runCommand({ping: 1, comment: "count closed cursors"}).killed;
+}
+let killed;
+for (let attempt = 0; attempt < 50; attempt++) {
+    killed = closedCount();
+    if (killed === 24) break;
+    sleep(20);
+}
+print("unreachable closed", killed);
+print("retained", pressure.length, held.isClosed());
+held.close();
+print("all closed", closedCount());
+""",
 }
 SCENARIOS = {
     "empty-command": "empty-command",
@@ -298,6 +328,7 @@ SCENARIOS = {
     "capture": "capture",
     **dict.fromkeys(CLIENT_CLOSE_CASES, "client-close"),
     "client-close-during-getmore": "client-close-during-getmore",
+    "unreachable-cursors": "unreachable-cursors",
 }
 
 BATCH_REJECTION = """
@@ -345,7 +376,9 @@ def run(binary, variant):
         if server.errors:
             raise RuntimeError(server.errors[0])
         outcome = [status, stdout, stderr]
-        if variant in CURSOR_BATCHES:
+        if variant == "unreachable-cursors":
+            outcome.append(sum(command == "find" for command, _ in server.requests))
+        elif variant in CURSOR_BATCHES:
             outcome.append([
                 [command, values.get("getMore"), "batchSize" in values]
                 for command, values in server.requests if command in ("find", "getmore")
