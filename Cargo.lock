@@ -1620,6 +1620,7 @@ dependencies = [
  "md-5",
  "mongodb",
  "oxc_allocator",
+ "oxc_ast",
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",

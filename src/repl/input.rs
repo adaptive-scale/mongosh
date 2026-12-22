@@ -20,7 +20,7 @@ impl PendingInput {
             debug_assert!(scan.incomplete);
             self.source.push('\n');
             self.source.push_str(line);
-            self.scan = Some(scan.extend(&self.source, line));
+            self.scan = Some(with_repl_grammar(scan.extend(&self.source, line), &self.source));
             self.continuations += 1;
         } else {
             debug_assert!(self.source.is_empty());
@@ -54,5 +54,10 @@ impl PendingInput {
 }
 
 fn initial_scan(source: &str) -> Option<lexer::Scan> {
-    (!shell::is_direct_command(source)).then(|| lexer::scan(source))
+    (!shell::is_direct_command(source)).then(|| with_repl_grammar(lexer::scan(source), source))
+}
+
+fn with_repl_grammar(mut scan: lexer::Scan, source: &str) -> lexer::Scan {
+    scan.incomplete = scan.incomplete || lexer::waits_for_statement(source);
+    scan
 }

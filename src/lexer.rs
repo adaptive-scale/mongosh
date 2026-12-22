@@ -1,9 +1,10 @@
 //! Source preparation for QuickJS evaluation.
 
 use oxc_allocator::Allocator;
+use oxc_ast::ast::Statement;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::SemanticBuilder;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType};
 
 mod scan;
 
@@ -17,7 +18,91 @@ pub(crate) fn prepare(src: &str, repl: bool, scan: Option<Scan>) -> Result<Prepa
     if let Some(message) = syntax_diagnostic(src, repl) {
         return Err(message);
     }
-    Ok(rewrite(src, scan))
+    let mut scanned = scan.unwrap_or_else(|| scan::scan(src));
+    completion_edits(src, &mut scanned);
+    Ok(rewrite(src, Some(scanned)))
+}
+
+fn tail<'ast, 'src>(statements: &'ast [Statement<'src>]) -> Option<&'ast Statement<'src>> {
+    statements.iter().rfind(|statement| !matches!(statement, Statement::EmptyStatement(_)))
+}
+
+fn assign_completion(statement: &Statement<'_>, name: &str, scan: &mut Scan) {
+    match statement {
+        Statement::ExpressionStatement(expression) => {
+            let span = expression.expression.span();
+            scan.insert(span.start as usize, format!("{name} = ("));
+            scan.insert(span.end as usize, ")".into());
+        }
+        Statement::BlockStatement(block) => {
+            if let Some(statement) = tail(&block.body) {
+                assign_completion(statement, name, scan);
+            }
+        }
+        Statement::IfStatement(branch) => {
+            assign_completion(&branch.consequent, name, scan);
+            if let Some(alternate) = &branch.alternate {
+                assign_completion(alternate, name, scan);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn completion_edits(source: &str, scan: &mut Scan) {
+    if !source.contains("finally") && !(source.contains(':') && source.contains("function")) {
+        return;
+    }
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
+    if !parsed.errors.is_empty() {
+        return;
+    }
+    match tail(&parsed.program.body) {
+        Some(Statement::TryStatement(statement)) => {
+            let Some(finalizer) = &statement.finalizer else { return };
+            // A trailing finally block supplies the displayed value in mongosh.
+            // Keep the native try/finally control flow for abrupt completion.
+            let mut name = "__mongoshCompletion".to_owned();
+            while source.contains(&name) {
+                name.push('_');
+            }
+            scan.insert(statement.span.start as usize, format!("{{ let {name}; "));
+            if let Some(statement) = tail(&finalizer.body) {
+                assign_completion(statement, &name, scan);
+            }
+            scan.insert(statement.span.end as usize, format!("; {name}; }}"));
+        }
+        Some(Statement::LabeledStatement(statement)) => {
+            let mut body = &statement.body;
+            while let Statement::LabeledStatement(label) = body {
+                body = &label.body;
+            }
+            if let Statement::FunctionDeclaration(function) = body {
+                if let Some(name) = &function.id {
+                    scan.insert(statement.span.end as usize, format!(";{};", name.name));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn waits_for_statement(source: &str) -> bool {
+    let first = source.trim_start().split(|ch| !is_ident_part(ch)).next().unwrap_or_default();
+    if !matches!(first, "class" | "try" | "for" | "while" | "do" | "if" | "switch" | "with") {
+        return false;
+    }
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
+    let end = source.trim_end().len();
+    !parsed.errors.is_empty()
+        && parsed.errors.iter().all(|error| {
+            if error.message == "Missing catch or finally clause" {
+                return true;
+            }
+            error.labels.as_ref().and_then(|labels| labels.first()).is_some_and(|label| label.offset() >= end)
+        })
 }
 
 fn syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
@@ -32,9 +117,38 @@ fn syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
     let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
     let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
     let analysis = (!parsed.panicked && (check_bindings || strict))
-        .then(|| SemanticBuilder::new().with_check_syntax_error(strict).build(&parsed.program));
+        .then(|| SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program));
 
     if check_bindings {
+        if let Some(position) = parsed
+            .errors
+            .iter()
+            .find(|error| error.message == "Missing initializer in const declaration")
+            .and_then(|error| error.labels.as_ref()?.first())
+            .map(|label| label.offset() + label.len())
+        {
+            let source = if repl { format!("{src}\n") } else { src.to_owned() };
+            return Some(crate::errors::format::syntax_frame(
+                &source,
+                "Missing initializer in const declaration.",
+                position,
+            ));
+        }
+        if let Some(position) = analysis.as_ref().and_then(|analysis| {
+            analysis
+                .errors
+                .iter()
+                .find(|error| error.message.starts_with("`let` cannot be declared as a variable name"))
+                .and_then(|error| error.labels.as_ref()?.first())
+                .map(|label| label.offset())
+        }) {
+            let source = if repl { format!("{src}\n") } else { src.to_owned() };
+            return Some(crate::errors::format::syntax_frame(
+                &source,
+                "'let' is disallowed as a lexically bound name.",
+                position,
+            ));
+        }
         if let Some((name, offset)) =
             analysis.as_ref().and_then(|analysis| duplicate_top_level_binding(&analysis.semantic))
         {

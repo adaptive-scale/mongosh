@@ -24,6 +24,7 @@ writeable = "0.6"
 unicode-width = "0.2"
 regex = "1"
 oxc_allocator = "0.90"
+oxc_ast = "0.90"
 oxc_parser = { version = "0.90", default-features = false }
 oxc_semantic = "0.90"
 oxc_span = "0.90"

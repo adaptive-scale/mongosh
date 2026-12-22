@@ -72,6 +72,11 @@ pub(crate) struct Scan {
 }
 
 impl Scan {
+    pub(super) fn insert(&mut self, offset: usize, text: String) {
+        let index = self.edits.partition_point(|edit| edit.start <= offset);
+        self.edits.insert(index, Edit { start: offset, end: offset, text });
+    }
+
     /// Every added closing delimiter can pop at most one open delimiter.
     /// Until the new lines could close the old ones, the input stays incomplete.
     /// Scan the full source again before returning edits for an evaluation.
@@ -155,7 +160,7 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
     // Name of a top-level class/function declaration whose body is next.
     let mut pending_decl = None;
     let mut incomplete_header = false;
-    let mut after_async = false;
+    let mut after_async = None;
     let mut unterminated = false;
     let mut i = 0;
 
@@ -186,6 +191,9 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
             i += 1;
             while i < n && at(i) != c && !is_line_terminator(at(i)) {
                 if at(i) == '\\' {
+                    if i + 1 == n {
+                        unterminated = true;
+                    }
                     i += 1;
                 }
                 i += 1;
@@ -235,8 +243,8 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
             let word = &src[pos(start)..pos(i)];
             let after_dot = prev == Prev::Operator && last_punctuation == Some('.');
 
-            let declares = (statement_start || after_async) && !after_dot;
-            after_async = false;
+            let async_start = after_async.take();
+            let declares = (statement_start || async_start.is_some()) && !after_dot;
             if declares && matches!(word, "const" | "let" | "class" | "async" | "function") {
                 let mut j = i;
                 let lookahead = skip_trivia(at, n, &mut j);
@@ -260,10 +268,11 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
                         if name != "extends" {
                             edits.push(Edit { start: pos(start), end: pos(start), text: format!("var {name} = ") });
                             pending_decl = Some(name);
+                            incomplete_header = j + name.chars().count() == n;
                         }
                     }
                     "async" if !lookahead.line_break && name_at(j) == "function" => {
-                        after_async = true;
+                        after_async = Some(start);
                     }
                     "function" => {
                         // function name() {}, function* name() {}
@@ -274,6 +283,12 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
                         }
                         if is_ident_start(at(k)) {
                             let name = name_at(k);
+                            if name == "db" {
+                                // Assign through the shell's db setter instead of
+                                // replacing its accessor with a global declaration.
+                                let start = pos(async_start.unwrap_or(start));
+                                edits.push(Edit { start, end: start, text: "db = ".into() });
+                            }
                             pending_decl = Some(name);
                             k += name.chars().count();
                             skip_trivia(at, n, &mut k);
