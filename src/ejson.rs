@@ -2,7 +2,10 @@
 
 use rquickjs::{function::IntoArgs, Ctx, Function, Object, Result, Value};
 
-use crate::{bson_bindings, engine::msh};
+use crate::{
+    bson_bindings,
+    js::{install, js_state, state, Builtin},
+};
 
 mod decode;
 mod encode;
@@ -47,19 +50,31 @@ fn options<'js>(ctx: &Ctx<'js>, input: Value<'js>, mode: OptionMode) -> Result<O
     Ok(opts)
 }
 
+struct EjsonState<'js> {
+    api: Object<'js>,
+    /// The engine's `JSON.parse`.
+    parse_json: Function<'js>,
+}
+
+js_state!(EjsonState);
+
+/// The value behind the `EJSON` global.
+pub(crate) fn api<'js>(ctx: &Ctx<'js>) -> Object<'js> {
+    state::<EjsonState>(ctx).api.clone()
+}
+
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let global = ctx.globals();
-    let object: Object = global.get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     let api = Object::new_proto(ctx.clone(), None)?;
-    let json: Object = global.get("JSON")?;
-    msh(ctx).prop("ejsonParse", rquickjs::object::Property::from(json.get::<_, Function>("parse")?))?;
+    let json: Object = Builtin::JSON.get(ctx)?;
     api.set("parse", Function::new(ctx.clone(), decode::parse)?.with_name("parse")?.with_length(2)?)?;
     api.set("stringify", Function::new(ctx.clone(), encode::stringify)?.with_name("stringify")?.with_length(4)?)?;
     api.set("serialize", Function::new(ctx.clone(), encode::serialize)?.with_name("serialize")?.with_length(2)?)?;
     api.set("deserialize", Function::new(ctx.clone(), decode::deserialize)?.with_name("deserialize")?.with_length(2)?)?;
     api.set("help", crate::help::help_with_metadata(Object::new(ctx.clone())?)?)?;
     object.get::<_, Function>("freeze")?.call::<_, ()>((api.clone(),))?;
-    msh(ctx).set("EJSON", api.clone())?;
+    install(ctx, EjsonState { api: api.clone(), parse_json: json.get("parse")? })?;
     global.set("EJSON", api)
 }
 

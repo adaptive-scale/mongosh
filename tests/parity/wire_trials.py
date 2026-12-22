@@ -346,7 +346,6 @@ held.close();
 print("all closed", closedCount());
 """,
     "server-reply-decoration": """
-if (globalThis.__msh) __msh.config.deepInspect = true;
 const getPrototypeOf = Object.getPrototypeOf;
 Object.getPrototypeOf = function (value) {
     if (value.ok === 1 || value._id === 2) throw new Error('user override');
@@ -425,6 +424,8 @@ def run(binary, variant):
                 again = variant == "read-cursor-after-session-end"
                 probe = f"const readAgain = {json.dumps(again)};" + probe
             cmd = [binary, uri, "--quiet", "--eval", probe]
+            if variant == "server-reply-decoration":
+                cmd.append("--deepInspect")
             try:
                 result = subprocess.run(cmd, env=environment(home), cwd=home, capture_output=True,
                                         text=True, timeout=15)

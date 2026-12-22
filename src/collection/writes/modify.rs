@@ -5,14 +5,13 @@ use rquickjs::{
     Object, Result, Value,
 };
 
-use crate::{
-    command::{wire_fields, Accept, Fields, OperationOptions},
-    js::{argument, assign, call, method, nullish, object, truthy},
-};
-
 use super::{
     acknowledged, atomic, check_update, get, invalid, name, or_object, replacement_document, require_document,
     required, run_write, run_write_explain, string_equals,
+};
+use crate::{
+    command::{wire_fields, Accept, Fields, OperationOptions},
+    js::{argument, assign, call, method, nullish, object, truthy},
 };
 
 const FIELDS: &Fields = &[

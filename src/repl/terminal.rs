@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rquickjs::{CatchResultExt, Context, Object};
+use rquickjs::{CatchResultExt, Context};
 use rustyline::{
     completion::Completer,
     error::ReadlineError,
@@ -14,11 +14,6 @@ use rustyline::{
     KeyEvent, Movement, RepeatCount, Word,
 };
 
-use crate::{
-    engine::{self, Engine},
-    native, shell,
-};
-
 use super::{
     eval_and_print,
     history::{configured_history_length, snapshot_history, TerminalHistory},
@@ -27,6 +22,7 @@ use super::{
     redaction::Redaction,
     CONTINUATION_PROMPT,
 };
+use crate::{engine::Engine, native, shell};
 
 struct ShellHelper {
     context: Context,
@@ -99,9 +95,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
     #[cfg(unix)]
     native::restore_terminal_on_termination();
 
-    let colors = engine.context().with(|ctx| {
-        engine::msh(&ctx).get::<_, Object>("config").and_then(|config| config.get::<_, bool>("colors")).unwrap_or(false)
-    });
+    let colors = engine.context().with(|ctx| crate::shell::config::startup(&ctx).colors);
     let config = match Config::builder()
         .color_mode(if colors { ColorMode::Forced } else { ColorMode::Disabled })
         .keyseq_timeout(Some(500))

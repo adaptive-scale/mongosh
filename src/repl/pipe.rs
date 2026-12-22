@@ -2,12 +2,11 @@
 
 use std::io::{self, BufRead};
 
+use super::{input::PendingInput, prompt, CONTINUATION_PROMPT};
 use crate::{
     engine::{self, Engine},
     native, scheduler, shell,
 };
-
-use super::{input::PendingInput, prompt, CONTINUATION_PROMPT};
 
 pub(super) fn run(engine: &Engine) -> i32 {
     let mut pipe = Lines::new(io::stdin().lock());

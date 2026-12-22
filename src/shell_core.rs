@@ -4,13 +4,13 @@ use std::cmp::Ordering;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rquickjs::{
-    function::{Opt, This},
-    object::Property,
-    Array, Constructor, Ctx, Error, Function, Object, Result, String as JsString, Symbol, Undefined, Value,
+    function::Opt, object::Property, Constructor, Ctx, Error, Function, Object, Result, String as JsString, Value,
 };
 
+use crate::js::Builtin;
+
 pub(crate) fn js_string<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> Result<JsString<'js>> {
-    let string: Function = ctx.globals().get("String")?;
+    let string: Function = Builtin::String.get(ctx)?;
     string.call((value.unwrap_or_else(|| Value::new_undefined(ctx.clone())),))
 }
 
@@ -168,76 +168,10 @@ pub(crate) fn locale_compare(left: &str, right: &str) -> Ordering {
     })
 }
 
-fn map_entries<'js>(ctx: Ctx<'js>, map: Object<'js>) -> Result<Array<'js>> {
-    let entries: Function = map.get("entries")?;
-    let iterator: Value = entries.call((This(map),))?;
-    let array: Object = ctx.globals().get("Array")?;
-    let from: Function = array.get("from")?;
-    from.call((This(array), iterator))
-}
-
-fn register_config<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
-    let user = crate::shell::config::default_settings(ctx)?;
-    let config = Object::new(ctx.clone())?;
-    config.set("interactive", false)?;
-    config.set("quiet", false)?;
-    config.set("colors", false)?;
-    config.set("isTTY", false)?;
-    config.set("json", Value::new_null(ctx.clone()))?;
-    config.set("deepInspect", Undefined)?;
-    config.set("serverApi", Value::new_null(ctx.clone()))?;
-    config.set("user", user)?;
-    internals.set("config", config)
-}
-
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ctx.eval::<(), _>(include_str!("script_intrinsics.js"))?;
     let global = ctx.globals();
-    let internals = Object::new(ctx.clone())?;
-    global.prop("__msh", Property::from(internals.clone()))?;
-    internals.set("version", env!("CARGO_PKG_VERSION"))?;
-    register_config(ctx, &internals)?;
-    let intrinsics = Object::new(ctx.clone())?;
-    for name in ["Date", "RegExp", "Map"] {
-        intrinsics.set(name, global.get::<_, Value>(name)?)?;
-    }
-    let object: Object = global.get("Object")?;
-    let object_prototype: Object = object.get("prototype")?;
-    intrinsics.set("objectPrototype", object_prototype.clone())?;
-    intrinsics.set("objectHasOwnProperty", object_prototype.get::<_, Function>("hasOwnProperty")?)?;
-    intrinsics.set("objectGetPrototypeOf", object.get::<_, Function>("getPrototypeOf")?)?;
-    intrinsics.set("objectAssign", object.get::<_, Function>("assign")?)?;
-    intrinsics.set("mapEntries", Function::new(ctx.clone(), map_entries)?)?;
-    // BSON regexes behave like RegExp objects from the driver's realm. Keep
-    // native regex slots and methods while giving decoded values their own prototype.
-    let server_regexp: Function = ctx.eval(
-        r#"
-        ((NativeRegExp) => {
-            function RegExp(pattern, flags) {
-                return Reflect.construct(NativeRegExp, [pattern, flags], new.target || RegExp);
-            }
-            const descriptors = Object.getOwnPropertyDescriptors(NativeRegExp.prototype);
-            delete descriptors.constructor;
-            Object.defineProperties(RegExp.prototype, descriptors);
-            return RegExp;
-        })(RegExp)
-    "#,
-    )?;
-    intrinsics.set("serverRegExp", server_regexp)?;
-
-    internals.set("intrinsics", intrinsics)?;
-
-    let symbol: Function = global.get("Symbol")?;
-    let for_key: Function = symbol.get("for")?;
-    let symbols = Object::new(ctx.clone())?;
-    for (name, key) in [
-        ("asPrintable", "@@mongosh.asPrintable"),
-        ("shellApiType", "@@mongosh.shellApiType"),
-        ("inspectCustom", "nodejs.util.inspect.custom"),
-    ] {
-        symbols.set(name, for_key.call::<_, Symbol>((key,))?)?;
-    }
-    internals.set("symbols", symbols)?;
+    crate::js::Intrinsics::capture(ctx)?;
     global.set("btoa", Function::new(ctx.clone(), btoa)?.with_name("btoa")?.with_length(1)?)?;
     global.set("atob", Function::new(ctx.clone(), atob)?.with_name("atob")?.with_length(1)?)
 }

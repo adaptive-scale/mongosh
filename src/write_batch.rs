@@ -2,6 +2,8 @@
 
 use rquickjs::{Array, Exception, Object, Result, Value};
 
+use crate::js::Builtin;
+
 pub(crate) const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BATCH_OPERATIONS: usize = 100_000;
 
@@ -52,7 +54,7 @@ fn atomic_document(update: &Value<'_>, input: UpdateInput) -> Result<bool> {
             if crate::js::nullish(update) {
                 return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
             }
-            let keys: Array = crate::js::call(&ctx.globals().get("Object")?, "keys", (update.clone(),))?;
+            let keys: Array = crate::js::call(&Builtin::Object.get(ctx)?, "keys", (update.clone(),))?;
             keys.get::<Option<String>>(0)?
         }
     };

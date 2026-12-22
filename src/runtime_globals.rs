@@ -1,30 +1,47 @@
 //! Runtime globals shared by scripts and the REPL.
 
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+};
+
 use rquickjs::{
     function::{Opt, Rest},
     object::Accessor,
     Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
-use crate::engine::msh;
+use crate::js::{install, js_state, state, Builtin};
+
+struct ProcessState<'js> {
+    next_ticks: RefCell<VecDeque<(Function<'js>, Vec<Value<'js>>)>>,
+    exit_code: Cell<Option<f64>>,
+    queue_microtask: Function<'js>,
+}
+
+js_state!(ProcessState);
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let process = Object::new(ctx.clone())?;
     process.prop("exitCode", Accessor::from(get_exit_code).set(set_exit_code).enumerable().configurable())?;
     crate::js::method(&process, "exit", 1, |ctx: Ctx<'_>, Opt(code): Opt<Value<'_>>| -> Result<()> {
         let code = match code.filter(|code| !code.is_undefined()) {
-            None => exit_code(&ctx)?,
+            None => exit_code(&ctx),
             Some(code) if code.is_null() => 0,
             Some(code) => (parse_exit_code(&ctx, &code)? % 256.0) as i32,
         };
         crate::native::exit_process(code);
     })?;
-    let queue = rquickjs::Array::new(ctx.clone())?;
-    msh(ctx).set("nextTicks", queue.clone())?;
+    install(
+        ctx,
+        ProcessState {
+            next_ticks: RefCell::default(),
+            exit_code: Cell::default(),
+            queue_microtask: ctx.globals().get("queueMicrotask")?,
+        },
+    )?;
     crate::js::method(&process, "nextTick", 1, queue_next_tick)?;
     ctx.globals().set("process", process)?;
-    let original: Function = ctx.globals().get("queueMicrotask")?;
-    msh(ctx).prop("queueMicrotask", rquickjs::object::Property::from(original))?;
     crate::js::method(&ctx.globals(), "queueMicrotask", 1, queue_microtask)?;
     ctx.eval::<(), _>(include_str!("runtime_globals.js"))
 }
@@ -41,25 +58,21 @@ fn parse_exit_code(ctx: &Ctx<'_>, code: &Value<'_>) -> Result<f64> {
 }
 
 fn set_exit_code<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
-    let code = if value.is_null() || value.is_undefined() {
-        Value::new_undefined(ctx.clone())
-    } else {
-        Value::new_float(ctx.clone(), parse_exit_code(&ctx, &value)?)
-    };
-    msh(&ctx).set("processExitCode", code)
+    let code = if crate::js::nullish(&value) { None } else { Some(parse_exit_code(&ctx, &value)?) };
+    state::<ProcessState>(&ctx).exit_code.set(code);
+    Ok(())
 }
 
-fn get_exit_code(ctx: Ctx<'_>) -> Result<Value<'_>> {
-    msh(&ctx).get("processExitCode")
+fn get_exit_code(ctx: Ctx<'_>) -> Option<f64> {
+    state::<ProcessState>(&ctx).exit_code.get()
 }
 
-pub(crate) fn exit_code(ctx: &Ctx<'_>) -> Result<i32> {
-    let code: Option<f64> = msh(ctx).get("processExitCode")?;
-    Ok((code.unwrap_or_default() % 256.0) as i32)
+pub(crate) fn exit_code(ctx: &Ctx<'_>) -> i32 {
+    (state::<ProcessState>(ctx).exit_code.get().unwrap_or_default() % 256.0) as i32
 }
 
 fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
-    let queue: Function = msh(&ctx).get("queueMicrotask")?;
+    let queue = state::<ProcessState>(&ctx).queue_microtask.clone();
     let callback = callback(&ctx, value)?;
     // QuickJS drops an exception thrown by a job.
     let job = move |ctx: Ctx<'js>| {
@@ -72,15 +85,10 @@ fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
 }
 
 fn queue_next_tick<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    if !args.first().is_some_and(Value::is_function) {
-        callback(&ctx, crate::js::argument(&ctx, &args, 0))?;
-    }
-    let queue: rquickjs::Array = msh(&ctx).get("nextTicks")?;
-    let entry = rquickjs::Array::new(ctx)?;
-    for (index, arg) in args.into_iter().enumerate() {
-        entry.set(index, arg)?;
-    }
-    queue.set(queue.len(), entry)
+    let callback = callback(&ctx, crate::js::argument(&ctx, &args, 0))?;
+    let args = args.into_iter().skip(1).collect();
+    state::<ProcessState>(&ctx).next_ticks.borrow_mut().push_back((callback, args));
+    Ok(())
 }
 
 pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Function<'js>> {
@@ -101,7 +109,7 @@ pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Functio
         }
     } else {
         let kind = crate::js::typeof_name(&value);
-        let inspect: Function = msh(ctx).get("inspect")?;
+        let inspect: Function = crate::inspect::function(ctx);
         let mut rendered: String = inspect.call((value,))?;
         if kind == "string" && rendered.chars().count() > 28 {
             let quote = rendered.chars().next().unwrap_or('\'');
@@ -111,27 +119,24 @@ pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Functio
         }
         format!("type {kind} ({rendered})")
     };
-    let ctor: Constructor = ctx.globals().get("TypeError")?;
+    let ctor: Constructor = Builtin::TypeError.get(ctx)?;
     let error: Object =
         ctor.construct((format!("The \"callback\" argument must be of type function. Received {actual}"),))?;
     error.set("code", "ERR_INVALID_ARG_TYPE")?;
     Err(ctx.throw(error.into_value()))
 }
 
-pub(crate) fn has_next_ticks(ctx: &Ctx<'_>) -> Result<bool> {
-    Ok(!msh(ctx).get::<_, rquickjs::Array>("nextTicks")?.is_empty())
+pub(crate) fn has_next_ticks(ctx: &Ctx<'_>) -> bool {
+    !state::<ProcessState>(ctx).next_ticks.borrow().is_empty()
 }
 
 pub(crate) fn run_next_ticks(ctx: &Ctx<'_>) -> Result<bool> {
     let mut ran = false;
-    while has_next_ticks(ctx)? {
-        let internals = msh(ctx);
-        let queue: rquickjs::Array = internals.get("nextTicks")?;
-        internals.set("nextTicks", rquickjs::Array::new(ctx.clone())?)?;
-        for entry in queue.iter::<rquickjs::Array>() {
-            let entry = entry?;
-            let callback: Function = entry.get(0)?;
-            crate::js::call_array(&callback, &entry, 1, None)?;
+    while has_next_ticks(ctx) {
+        // An exception drops the other callbacks of the same round.
+        let round = state::<ProcessState>(ctx).next_ticks.take();
+        for (callback, args) in round {
+            callback.call::<_, Value>((Rest(args),))?;
         }
         ran = true;
     }

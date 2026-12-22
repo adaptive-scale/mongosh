@@ -15,7 +15,7 @@ use crate::{
         scalars::{decimal, number, object_id},
         timestamp, Kind, BSON_MAJOR_VERSION,
     },
-    js::{assign, instance_of, nullish, object, stack::StackBudget, Intrinsics},
+    js::{assign, instance_of, nullish, object, stack::StackBudget, Builtin, Intrinsics},
 };
 
 /// mongosh walks query documents before passing them to the BSON serializer.
@@ -127,7 +127,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                     }
                 }
                 // serializeFunctions: true -- functions are stored as Code.
-                let to_string: Function = self.conv.ctx.globals().get("String")?;
+                let to_string: Function = Builtin::String.get(&self.conv.ctx)?;
                 let code: String = to_string.call((value.clone(),))?;
                 RawBson::JavaScriptCode(code)
             }
@@ -230,8 +230,8 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
     }
 
     fn has_bson_hook(&self, object: &Object<'js>) -> JsResult<bool> {
-        let intrinsics = Intrinsics::get(&self.conv.ctx)?;
-        let base = intrinsics.object_prototype()?;
+        let intrinsics = Intrinsics::get(&self.conv.ctx);
+        let base = intrinsics.object_prototype.clone();
         let mut current = Some(object.clone());
         let mut visited = HashSet::new();
         while let Some(object) = current {

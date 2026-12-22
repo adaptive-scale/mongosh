@@ -1,14 +1,16 @@
 //! The data displayed by the shell's `show` commands.
 
-use crate::errors;
-use rquickjs::{Coerced, Constructor, Ctx, Error, Object, Result, Value};
+use rquickjs::{Coerced, Ctx, Error, Object, Result, Value};
 
 use super::call;
-use crate::engine::msh;
-use crate::js::object;
+use crate::{
+    classes::ShellClass,
+    errors,
+    js::{object, Builtin},
+};
 
 fn result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {
-    let constructor: Constructor = msh(ctx).get("CommandResult")?;
+    let constructor = ShellClass::CommandResult.constructor(ctx);
     constructor.construct((kind, value))
 }
 
@@ -36,7 +38,7 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>>
     let Some(warnings) = warnings.as_array().filter(|warnings| !warnings.is_empty()) else {
         return result(ctx, "ShowBannerResult", Value::new_null(ctx.clone()));
     };
-    let json: Object = ctx.globals().get("JSON")?;
+    let json: Object = Builtin::JSON.get(ctx)?;
     let mut content = Vec::new();
     for line in warnings.iter::<Value>() {
         let line = line?;
@@ -66,7 +68,7 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>>
 }
 
 pub fn for_mongo<'js>(ctx: &Ctx<'js>, mongo: Object<'js>, command: Value<'js>, arg: Value<'js>) -> Result<Value<'js>> {
-    let current: Option<Object> = msh(ctx).get("currentDb")?;
+    let current: Option<Object> = crate::active::database(ctx);
     let db = match current {
         Some(db) if db.get::<_, Object>("_mongo")? == mongo => db,
         _ => call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))?,

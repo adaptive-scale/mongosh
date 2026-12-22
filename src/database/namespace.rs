@@ -3,17 +3,15 @@
 use rquickjs::{
     function::{Rest, This},
     proxy::{ProxyHandler, ProxyProperty, ProxyReceiver, ProxyTarget},
-    Constructor, Ctx, Object, Proxy, Result, Value,
-};
-
-use crate::errors::ArgumentType as Arg;
-
-use crate::{
-    engine::msh,
-    js::{argument, call, constructor_prototype, hidden},
+    Ctx, Object, Proxy, Result, Value,
 };
 
 use super::mongo;
+use crate::{
+    classes::ShellClass,
+    errors::ArgumentType as Arg,
+    js::{argument, call, constructor_prototype, hidden, Builtin},
+};
 
 pub(crate) enum Owner<'a, 'js> {
     Connection(&'a Object<'js>),
@@ -25,7 +23,7 @@ pub(crate) fn cached<'js>(owner: Owner<'_, 'js>, name: &str) -> Result<Object<'j
         Owner::Connection(object) | Owner::Session(object) => object,
     };
     cached_namespace(owner_object, "_databases", name, || {
-        let constructor: Constructor = msh(owner_object.ctx()).get("Database")?;
+        let constructor = ShellClass::Database.constructor(owner_object.ctx());
         match owner {
             Owner::Session(session) => {
                 constructor.construct((session.get::<_, Value>("_mongo")?, name, session.clone()))
@@ -104,7 +102,7 @@ fn lookup_proxy<'js>(
             return Ok(collection.into_value());
         }
     }
-    call(&ctx.globals().get("Reflect")?, "get", (target.clone(), prop, receiver))
+    call(&Builtin::Reflect.get(ctx)?, "get", (target.clone(), prop, receiver))
 }
 
 fn make_proxy<'js>(ctx: &Ctx<'js>, target: Object<'js>, namespace: Namespace) -> Result<Object<'js>> {
@@ -160,7 +158,7 @@ fn collection_named<'js>(db: &Object<'js>, name: &str) -> Result<Object<'js>> {
         return Err(crate::errors::invalid(ctx, format!("Invalid collection name: {name}")));
     }
     cached_namespace(db, "_collections", name, || {
-        let klass: Constructor = msh(ctx).get("Collection")?;
+        let klass = ShellClass::Collection.constructor(ctx);
         let target: Object = klass.construct((mongo(db)?, db.get::<_, Value>("_proxy")?, name))?;
         make_proxy(ctx, target, Namespace::Collection)
     })

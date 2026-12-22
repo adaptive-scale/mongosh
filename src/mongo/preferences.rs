@@ -1,20 +1,17 @@
 //! Read preference and concern settings for a Mongo connection.
 
-use crate::errors;
-use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
+use super::lifecycle::end_sessions;
 use crate::{
-    engine::msh,
-    js::{argument, call, object, truthy},
+    classes::ShellClass,
+    errors::{self, ErrorClass},
+    js::{argument, call, object, truthy, Builtin},
     native,
 };
-
-use super::lifecycle::end_sessions;
 
 pub(crate) mod driver;
 
@@ -67,7 +64,7 @@ pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()
             preference.set("tagSet", sets)?;
         }
         if !options.max_staleness.is_empty() {
-            let number: Function = ctx.globals().get("Number")?;
+            let number: Function = Builtin::Number.get(ctx)?;
             preference.set("maxStalenessSeconds", number.call::<_, Value>((options.max_staleness.join(","),))?)?;
         }
         mongo.set("_readPref", preference)?;
@@ -83,7 +80,7 @@ pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()
 }
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
+    Ok(call::<Coerced<String>>(&Builtin::JSON.get(ctx)?, "stringify", (value,))?.0)
 }
 
 pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -263,17 +260,17 @@ pub(super) fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
     }
 }
 
-pub(super) fn register_types<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
+pub(super) fn register_types<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let pref = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, read_preference)?
         .into_inner()
         .with_name("ReadPreference")?
         .with_length(1)?;
-    internals.prop("ReadPreference", Property::from(pref))?;
+    ShellClass::ReadPreference.define(ctx, pref)?;
     let concern = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, write_concern)?
         .into_inner()
         .with_name("WriteConcern")?
         .with_length(1)?;
-    internals.prop("WriteConcern", Property::from(concern))
+    ShellClass::WriteConcern.define(ctx, concern)
 }
 
 pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
@@ -283,7 +280,7 @@ pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) 
         "getReadPref"(0) => |This(mongo): This<Object<'js>>| {
             let ctx = mongo.ctx();
             let pref = if let Some(pref) = mongo.get::<_, Option<Object>>("_readPref")? { pref } else { object!(ctx; "mode" => "primary") };
-            msh(ctx).get::<_, Constructor>("ReadPreference")?.construct::<_, Object>((pref,))
+            ShellClass::ReadPreference.construct::<Object>(ctx, (pref,))
         }, "Returns the read preference of the connection.";
         "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
@@ -307,7 +304,7 @@ pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) 
         "getWriteConcern"(0) => |This(mongo): This<Object<'js>>| {
             let ctx = mongo.ctx();
             if let Some(concern) = mongo.get::<_, Option<Object>>("_writeConcern")? {
-                msh(ctx).get::<_, Constructor>("WriteConcern")?.construct::<_, Value>((concern,))
+                ShellClass::WriteConcern.construct::<Value>(ctx, (concern,))
             } else {
                 Ok(Value::new_undefined(ctx.clone()))
             }

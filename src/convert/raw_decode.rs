@@ -261,12 +261,13 @@ mod tests {
     #[test]
     fn malformed_nested_payload_fails_before_constructing_javascript_values() {
         let engine = Engine::new().unwrap();
+        engine.expose_internals();
         engine.context().with(|ctx| {
             ctx.eval::<(), _>(
                 r#"
                 globalThis.constructed = 0;
-                const actual = __msh.bson.Decimal128;
-                __msh.bson.Decimal128 = new Proxy(actual, {construct(target, args) {
+                const actual = internals.bson.Decimal128;
+                internals.bson.Decimal128 = new Proxy(actual, {construct(target, args) {
                     ++constructed;
                     return Reflect.construct(target, args);
                 }});

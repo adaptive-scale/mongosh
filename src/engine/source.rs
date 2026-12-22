@@ -1,13 +1,17 @@
 //! File evaluation context and the source frames used by diagnostics.
 
+use std::{cell::RefCell, collections::HashMap};
+
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
     CatchResultExt, Class, Constructor, Ctx, Function, JsLifetime, Object, Result, ThrowResultExt, Value,
 };
 
-use crate::lexer::SourceMap;
-
-use super::{msh, Input};
+use super::Input;
+use crate::{
+    js::{js_state, state},
+    lexer::SourceMap,
+};
 
 pub(crate) struct SourceFrame {
     pub filename: String,
@@ -32,10 +36,10 @@ impl SourceFrame {
                 syntax_error: false,
             },
         )?;
-        let internals = msh(ctx);
-        internals.set("lastSource", frame.clone())?;
+        let sources = state::<Sources>(ctx);
+        sources.last.replace(Some(frame.clone()));
         if is_file {
-            internals.get::<_, Function>("rememberFileSource")?.call::<_, ()>((filename, frame.clone()))?;
+            sources.files.borrow_mut().insert(filename.to_owned(), frame.clone());
         }
         Ok(frame)
     }
@@ -59,53 +63,60 @@ impl<'js> JsClass<'js> for SourceFrame {
     }
 }
 
+/// The sources that error locations refer to.
+struct Sources<'js> {
+    last: RefCell<Option<Class<'js, SourceFrame>>>,
+    files: RefCell<HashMap<String, Class<'js, SourceFrame>>>,
+    // JavaScript keeps these in a weak map, so a frame does not outlive its error.
+    of_error: Function<'js>,
+    remember_error: Function<'js>,
+}
+
+js_state!(Sources);
+
 pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
-    msh(ctx).set("lastSource", Value::new_null(ctx.clone()))?;
-    ctx.eval::<(), _>(
+    let errors: Object = ctx.eval(
         r#"
         (() => {
             const errors = new WeakMap();
-            const getError = errors.get.bind(errors);
-            const setError = errors.set.bind(errors);
-            const files = new Map();
-            Object.defineProperties(__msh, {
-                fileSource: { value: files.get.bind(files) },
-                rememberFileSource: { value: files.set.bind(files) },
-                errorSource: { value: getError },
-                rememberErrorSource: { value(error, frame) {
-                    if (getError(error) === undefined) setError(error, frame);
-                } }
-            });
-        })();
+            const get = errors.get.bind(errors);
+            const set = errors.set.bind(errors);
+            return { get, remember(error, frame) { if (get(error) === undefined) set(error, frame); } };
+        })()
     "#,
+    )?;
+    crate::js::install(
+        ctx,
+        Sources {
+            last: RefCell::default(),
+            files: RefCell::default(),
+            of_error: errors.get("get")?,
+            remember_error: errors.get("remember")?,
+        },
     )
 }
 
 pub(super) fn record_error<'js>(ctx: &Ctx<'js>, error: &Object<'js>, frame: Class<'js, SourceFrame>) {
-    let _ = msh(ctx)
-        .get::<_, Function>("rememberErrorSource")
-        .and_then(|remember| remember.call::<_, ()>((error.clone(), frame)))
-        .catch(ctx);
+    let _ = state::<Sources>(ctx).remember_error.call::<_, ()>((error.clone(), frame)).catch(ctx);
 }
 
-pub(crate) fn current<'js>(ctx: &Ctx<'js>) -> Result<Option<Class<'js, SourceFrame>>> {
-    msh(ctx).get("lastSource")
+pub(crate) fn current<'js>(ctx: &Ctx<'js>) -> Option<Class<'js, SourceFrame>> {
+    state::<Sources>(ctx).last.borrow().clone()
 }
 
 pub(crate) fn of_error<'js>(error: &Object<'js>) -> Result<Option<Class<'js, SourceFrame>>> {
-    msh(error.ctx()).get::<_, Function>("errorSource")?.call((error.clone(),))
+    state::<Sources>(error.ctx()).of_error.call((error.clone(),))
 }
 
-pub(crate) fn for_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<Option<Class<'js, SourceFrame>>> {
-    msh(ctx).get::<_, Function>("fileSource")?.call((filename,))
+pub(crate) fn for_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Option<Class<'js, SourceFrame>> {
+    state::<Sources>(ctx).files.borrow().get(filename).cloned()
 }
 
 pub(crate) fn evaluate_file(ctx: &Ctx<'_>, source: &str, filename: &str) -> Result<()> {
     let globals = ctx.globals();
-    let internals = msh(ctx);
     let previous_filename: Value = globals.get("__filename")?;
     let previous_dirname: Value = globals.get("__dirname")?;
-    let previous_source: Value = internals.get("lastSource")?;
+    let previous_source = current(ctx);
     let dirname = match filename.rfind(['/', '\\']) {
         None => ".",
         Some(0) => "/",
@@ -119,12 +130,12 @@ pub(crate) fn evaluate_file(ctx: &Ctx<'_>, source: &str, filename: &str) -> Resu
     }
 
     let result = super::evaluate(ctx, Input::File { source, filename });
-    // Restore every binding while keeping each exception alive independently.
-    let restore_source = internals.set("lastSource", previous_source).catch(ctx);
+    state::<Sources>(ctx).last.replace(previous_source);
+    // Restore both bindings while keeping each exception alive independently.
     let restore_filename = globals.set("__filename", previous_filename).catch(ctx);
     let restore_dirname = globals.set("__dirname", previous_dirname).catch(ctx);
     match result {
-        Ok(_) => restore_source.and(restore_filename).and(restore_dirname).throw(ctx),
+        Ok(_) => restore_filename.and(restore_dirname).throw(ctx),
         Err(thrown) => Err(ctx.throw(thrown)),
     }
 }

@@ -293,15 +293,6 @@ pub(crate) enum JsonMode {
     Relaxed,
 }
 
-impl JsonMode {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Canonical => "canonical",
-            Self::Relaxed => "relaxed",
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LaunchMode {
     Batch,

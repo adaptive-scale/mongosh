@@ -3,6 +3,7 @@ use std::fmt::Write;
 use rquickjs::{function::This, object::Property, Constructor, Ctx, Function, Object, Result, TypedArray};
 
 use super::constructor;
+use crate::js::ShellSymbol;
 
 pub(super) fn register(bson: &Object<'_>) -> Result<()> {
     let ctx = bson.ctx();
@@ -10,7 +11,7 @@ pub(super) fn register(bson: &Object<'_>) -> Result<()> {
     let buffer: Constructor = ctx.eval("(class Buffer extends Uint8Array {})")?;
     let prototype: Object = buffer.get("prototype")?;
     let inspect = Function::new(ctx.clone(), inspect)?;
-    let custom = crate::js::ShellSymbol::Inspect.get(ctx)?;
+    let custom = ShellSymbol::Inspect.get(ctx);
     prototype.prop(custom, Property::from(inspect.clone()).writable().configurable())?;
     prototype.prop("inspect", Property::from(inspect).writable().configurable())?;
     bson.set("Buffer", buffer)

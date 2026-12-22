@@ -5,12 +5,12 @@ use oxc_ast::ast::Statement;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
+use scan::{is_ident_part, rewrite};
 
 mod scan;
 
 #[cfg(test)]
 use scan::is_incomplete;
-use scan::{is_ident_part, rewrite};
 pub(crate) use scan::{scan, Scan};
 pub(crate) use scan::{PreparedSource, SourceMap};
 

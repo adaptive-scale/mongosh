@@ -1,13 +1,13 @@
 use std::sync::LazyLock;
 
-use super::*;
 use regex::Regex;
 
+use super::*;
 use crate::js::{
-    instance_of,
+    install, instance_of, js_state,
     properties::{own_named_property, own_property},
     stack::StackBudget,
-    Intrinsics,
+    Builtin, Intrinsics,
 };
 
 mod entries;
@@ -46,7 +46,7 @@ enum Display<'js> {
 }
 
 fn prototype<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> Result<Option<Object<'js>>> {
-    Intrinsics::get(ctx)?.prototype_of(object.clone())
+    Intrinsics::get(ctx).prototype_of(object.clone())
 }
 
 fn global_prototype<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
@@ -62,7 +62,7 @@ fn object_tag(obj: &Object<'_>) -> Result<String> {
 }
 
 fn captured<'js>(obj: &Object<'js>, key: &str) -> Result<Function<'js>> {
-    msh(obj.ctx()).get::<_, Object>("inspectIntrinsics")?.get(key)
+    crate::js::state::<Methods>(obj.ctx()).0.get(key)
 }
 
 fn brand<'js>(obj: &Object<'js>, name: &str) -> Result<Option<Value<'js>>> {
@@ -135,7 +135,7 @@ fn prefix(constructor: Option<&str>, tag: &str, fallback: &str, size: &str) -> S
 }
 
 fn keys<'js>(value: &Object<'js>, hidden: bool) -> Result<Vec<Value<'js>>> {
-    let object: Object = value.ctx().globals().get("Object")?;
+    let object: Object = Builtin::Object.get(value.ctx())?;
     let symbols: Array = call(&object, "getOwnPropertySymbols", (value.clone(),))?;
     let names = if hidden {
         call::<Array>(&object, "getOwnPropertyNames", (value.clone(),))?
@@ -310,7 +310,7 @@ impl<'js> Inspector<'js> {
     }
 
     fn shape(&self, value: &Object<'js>, constructor: Option<&str>, tag: &str, depth: usize) -> Result<Display<'js>> {
-        let symbols: Object = self.ctx.globals().get("Symbol")?;
+        let symbols: Object = Builtin::Symbol.get(&self.ctx)?;
         if constructor.is_none() || value.contains_key(symbols.get::<_, Symbol>("iterator")?)? {
             if let Some(shape) = self.iterable_shape(value, constructor, tag)? {
                 return Ok(shape);
@@ -348,7 +348,7 @@ impl<'js> Inspector<'js> {
             if time.as_number().is_some_and(f64::is_nan) {
                 return Ok(Display::Complete(self.stylize("Invalid Date", "date")?));
             }
-            let date = crate::js::Intrinsics::get(&self.ctx)?.date()?;
+            let date: Object = Builtin::Date.get(&self.ctx)?;
             let date: String =
                 date.get::<_, Object>("prototype")?.get::<_, Function>("toISOString")?.call((This(value.clone()),))?;
             if constructor.is_none() {
@@ -379,7 +379,7 @@ impl<'js> Inspector<'js> {
         } else if brand(value, "dataViewBuffer")?.is_some() {
             contents = Contents::DataView;
             open = format!("{}{{", prefix(constructor, tag, "DataView", ""));
-        } else if instance_of(value, &self.ctx.globals().get("Promise")?)? {
+        } else if instance_of(value, &Builtin::Promise.get(&self.ctx)?)? {
             contents = Contents::Promise;
             open = format!("{}{{", prefix(constructor, tag, "Promise", ""));
         } else if weak_collection(value, "WeakSet")? {
@@ -416,7 +416,7 @@ impl<'js> Inspector<'js> {
     pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
         let constructor = constructor_name(value, self, depth)?;
         let ctor = constructor.as_deref();
-        let symbols: Object = self.ctx.globals().get("Symbol")?;
+        let symbols: Object = Builtin::Symbol.get(&self.ctx)?;
         let tag_symbol: Symbol = symbols.get("toStringTag")?;
         let tag: Value = value.get(tag_symbol.clone())?;
         let mut tag = tag.into_string().map(|tag| tag.to_string()).transpose()?.unwrap_or_default();
@@ -447,7 +447,7 @@ impl<'js> Inspector<'js> {
             Ok(output) => output,
             Err(Error::Exception) => {
                 let error = self.ctx.catch();
-                let range: Object = self.ctx.globals().get("RangeError")?;
+                let range: Object = Builtin::RangeError.get(&self.ctx)?;
                 let is_range = error.as_object().map(|obj| instance_of(obj, &range)).transpose()?.unwrap_or(false);
                 let stack_error = if let Some(error) = error.as_object() {
                     js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack")
@@ -519,9 +519,14 @@ impl<'js> Inspector<'js> {
     }
 }
 
-pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
+/// Built-in methods and getters that reveal the internal slots of a value.
+struct Methods<'js>(Object<'js>);
+
+js_state!(Methods);
+
+pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let intrinsics = Object::new(ctx.clone())?;
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     intrinsics.set("objectKeys", object.get::<_, Function>("keys")?)?;
     intrinsics.set("dateGetTime", global_prototype(ctx, "Date")?.get::<_, Function>("getTime")?)?;
     for (name, class) in [("functionToString", "Function"), ("regexpToString", "RegExp")] {
@@ -547,10 +552,10 @@ pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -
         intrinsics.set(name, getter)?;
     }
     let typed = prototype(ctx, &global_prototype(ctx, "Uint8Array")?)?.expect("typed arrays share a prototype");
-    let tag: Symbol = ctx.globals().get::<_, Object>("Symbol")?.get("toStringTag")?;
+    let tag: Symbol = Builtin::Symbol.get::<Object>(ctx)?.get("toStringTag")?;
     let getter = own_property(&typed, tag.as_value())?
         .and_then(|property| property.getter)
         .expect("typed arrays expose a toStringTag accessor");
     intrinsics.set("typedArrayTag", getter)?;
-    internals.prop("inspectIntrinsics", Property::from(intrinsics))
+    install(ctx, Methods(intrinsics))
 }

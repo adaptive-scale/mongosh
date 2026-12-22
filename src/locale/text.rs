@@ -18,9 +18,8 @@ use icu_segmenter::{GraphemeClusterSegmenter, SentenceSegmenter, WordSegmenter};
 use rquickjs::{function::Rest, Array, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
-use crate::{js::object, shell_core::code_units};
-
 use super::{default_locale, digits, option};
+use crate::{js::object, shell_core::code_units};
 
 pub(super) fn canonicalize(ctx: &Ctx<'_>, name: &str) -> Result<Locale> {
     let mut locale = name.parse().map_err(|_| Exception::throw_range(ctx, "Incorrect locale information provided"))?;

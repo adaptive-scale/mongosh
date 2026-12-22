@@ -9,7 +9,7 @@ use icu_locale_core::Locale;
 use rquickjs::{function::This, object::Property, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
-use crate::js::method;
+use crate::js::{install, js_state, method, state, Builtin};
 
 mod date;
 mod extra;
@@ -104,8 +104,13 @@ fn system_time_zone() -> Option<String> {
     Some(zone.rsplit_once("/zoneinfo/").map_or(zone, |(_, id)| id).to_owned())
 }
 
+/// The engine's own Date methods, which `date_string` builds on.
+struct DateMethods<'js>(Object<'js>);
+
+js_state!(DateMethods);
+
 fn register_date_strings<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let prototype: Object = ctx.globals().get::<_, Object>("Date")?.get("prototype")?;
+    let prototype: Object = Builtin::Date.get::<Object>(ctx)?.get("prototype")?;
     let intrinsics = Object::new(ctx.clone())?;
     for key in [
         "toString",
@@ -120,7 +125,7 @@ fn register_date_strings<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ] {
         intrinsics.set(key, prototype.get::<_, Function>(key)?)?;
     }
-    crate::engine::msh(ctx).prop("dateStringIntrinsics", Property::from(intrinsics))?;
+    install(ctx, DateMethods(intrinsics))?;
     for key in ["toString", "toTimeString"] {
         method(&prototype, key, 0, move |This(date): This<Value<'js>>| date_string(date, key))?;
     }
@@ -129,7 +134,7 @@ fn register_date_strings<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
 fn date_string(date: Value<'_>, key: &str) -> Result<String> {
     let ctx = date.ctx();
-    let intrinsics: Object = crate::engine::msh(ctx).get("dateStringIntrinsics")?;
+    let intrinsics = state::<DateMethods>(ctx).0.clone();
     let call_date = |name| intrinsics.get::<_, Function>(name)?.call((This(date.clone()),));
     let text: String = call_date(key)?;
     if text == "Invalid Date" {

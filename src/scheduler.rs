@@ -1,18 +1,21 @@
 //! QuickJS jobs, timers and rejection handling for the shell's execution modes.
 
 use std::{
+    cell::RefCell,
     future::Future,
     time::{Duration, Instant},
 };
 
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
-    qjs, CatchResultExt, Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
+    qjs, Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
 };
 
 use crate::{
-    engine::{msh, thrown_value},
-    errors, native, timers,
+    engine::thrown_value,
+    errors,
+    js::{install, js_state, try_state},
+    native, timers,
 };
 
 pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
@@ -48,7 +51,7 @@ fn timer_checkpoint(ctx: &Ctx<'_>) -> JsResult<()> {
     loop {
         crate::runtime_globals::run_next_ticks(ctx)?;
         drain_jobs(ctx);
-        if !crate::runtime_globals::has_next_ticks(ctx)? {
+        if !crate::runtime_globals::has_next_ticks(ctx) {
             return Ok(());
         }
     }
@@ -187,21 +190,29 @@ impl<'js> JsClass<'js> for ScriptState<'js> {
     }
 }
 
-fn active_script<'js>(ctx: &Ctx<'js>) -> JsResult<Option<Class<'js, ScriptState<'js>>>> {
-    ctx.globals().get::<_, Object>("__msh").and_then(|internals| internals.get("scriptTasks"))
+/// The rejection trackers of a running script and of the REPL.
+#[derive(Default)]
+struct Trackers<'js> {
+    script: RefCell<Option<Class<'js, ScriptState<'js>>>>,
+    repl: RefCell<Option<Class<'js, ScriptState<'js>>>>,
+}
+
+js_state!(Trackers);
+
+pub(crate) fn register(ctx: &Ctx<'_>) -> JsResult<()> {
+    install(ctx, Trackers::default())
 }
 
 /// The tracker of the running script, or of the REPL.
-fn failure_tracker<'js>(ctx: &Ctx<'js>) -> JsResult<Option<Class<'js, ScriptState<'js>>>> {
-    match active_script(ctx)? {
-        None => msh(ctx).get("replRejections"),
-        script => Ok(script),
-    }
+fn failure_tracker<'js>(ctx: &Ctx<'js>) -> Option<Class<'js, ScriptState<'js>>> {
+    let trackers = try_state::<Trackers>(ctx)?;
+    let script = trackers.script.borrow().clone();
+    script.or_else(|| trackers.repl.borrow().clone())
 }
 
 /// Record an exception that no JavaScript caller can receive.
 pub(crate) fn track_uncaught<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) {
-    if let Ok(Some(state)) = failure_tracker(ctx) {
+    if let Some(state) = failure_tracker(ctx) {
         if let Ok(mut state) = state.try_borrow_mut() {
             state.uncaught.get_or_insert(ScriptTaskError::Callback(thrown));
         }
@@ -209,7 +220,7 @@ pub(crate) fn track_uncaught<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) {
 }
 
 pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: Value<'js>, handled: bool) {
-    if let Ok(Some(state)) = failure_tracker(&ctx) {
+    if let Some(state) = failure_tracker(&ctx) {
         if let Ok(mut state) = state.try_borrow_mut() {
             if handled {
                 state.pending.retain(|(pending, _)| pending != &promise);
@@ -221,11 +232,14 @@ pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: V
 }
 
 pub(crate) fn install_repl_rejection_tracker(ctx: &Ctx<'_>) -> JsResult<()> {
-    msh(ctx).set("replRejections", Class::instance(ctx.clone(), ScriptState::default())?)
+    let state = Class::instance(ctx.clone(), ScriptState::default())?;
+    crate::js::state::<Trackers>(ctx).repl.replace(Some(state));
+    Ok(())
 }
 
 pub(crate) fn report_repl_rejections(ctx: &Ctx<'_>) -> JsResult<bool> {
-    let state: Class<ScriptState> = msh(ctx).get("replRejections")?;
+    let state = crate::js::state::<Trackers>(ctx).repl.borrow().clone();
+    let Some(state) = state else { return Ok(false) };
     let ScriptState { pending, uncaught } = std::mem::take(&mut *state.try_borrow_mut()?);
     let uncaught = uncaught.map(|(ScriptTaskError::Rejection(thrown) | ScriptTaskError::Callback(thrown))| thrown);
     let reported = uncaught.is_some() || !pending.is_empty();
@@ -244,16 +258,15 @@ pub(crate) enum ScriptTaskError<'js> {
 /// Owns the script's rejection tracker across evaluation and timer draining.
 /// The host callback can see it only while this scope is alive.
 pub(crate) struct ScriptTasks<'js> {
-    internals: Object<'js>,
+    ctx: Ctx<'js>,
     state: Class<'js, ScriptState<'js>>,
 }
 
 impl<'js> ScriptTasks<'js> {
     pub(crate) fn begin(ctx: &Ctx<'js>) -> JsResult<Self> {
-        let internals = msh(ctx);
         let state = Class::instance(ctx.clone(), ScriptState::default())?;
-        internals.set("scriptTasks", state.clone())?;
-        Ok(Self { internals, state })
+        crate::js::state::<Trackers>(ctx).script.replace(Some(state.clone()));
+        Ok(Self { ctx: ctx.clone(), state })
     }
 
     /// The first exception thrown by a timer or a microtask.
@@ -262,7 +275,7 @@ impl<'js> ScriptTasks<'js> {
     }
 
     pub(crate) fn finish(self) -> Result<(), ScriptTaskError<'js>> {
-        let ctx = self.internals.ctx();
+        let ctx = &self.ctx;
         let result = self.run_until_idle(ctx);
         if let Ok(Some(failure)) = self.uncaught() {
             return Err(failure);
@@ -281,7 +294,7 @@ impl<'js> ScriptTasks<'js> {
             if failure.is_some() {
                 return Ok(failure);
             }
-            if !crate::runtime_globals::has_next_ticks(ctx)? && !timers::keep_script_alive(ctx)? {
+            if !crate::runtime_globals::has_next_ticks(ctx) && !timers::keep_script_alive(ctx)? {
                 return Ok(None);
             }
             if let Some(delay) = timer_turn(ctx, None, Some(&self.state))? {
@@ -293,7 +306,7 @@ impl<'js> ScriptTasks<'js> {
 
 impl Drop for ScriptTasks<'_> {
     fn drop(&mut self) {
-        let _ = self.internals.remove("scriptTasks").catch(self.internals.ctx());
+        crate::js::state::<Trackers>(&self.ctx).script.take();
     }
 }
 
@@ -317,9 +330,7 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
             continue;
         }
         let Some(delay) = tick_timers(ctx, None).map_err(|e| thrown_value(ctx, e))? else {
-            let interactive =
-                msh(ctx).get::<_, Object>("config").and_then(|cfg| cfg.get::<_, bool>("isTTY")).unwrap_or(false);
-            if interactive && native::evaluation_in_progress() {
+            if crate::shell::config::startup(ctx).tty && native::evaluation_in_progress() {
                 let _ = native::block_on(std::future::pending::<()>());
                 return Err(errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?.into_value());
             }
@@ -337,7 +348,7 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
     let delay = Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0)
         .map_err(|_| Exception::throw_range(ctx, "Sleep duration is out of range"))?;
     let start = Instant::now();
-    let active = active_script(ctx)?;
+    let active = crate::js::state::<Trackers>(ctx).script.borrow().clone();
     loop {
         drain_jobs(ctx);
         let next_timer = match &active {
@@ -373,7 +384,7 @@ fn tick_in_script_sleep<'js>(ctx: &Ctx<'js>, state: &Class<'js, ScriptState<'js>
 
 #[cfg(test)]
 mod tests {
-    use super::{msh, ScriptTaskError, ScriptTasks};
+    use super::{ScriptTaskError, ScriptTasks, Trackers};
     use crate::engine::Engine;
 
     #[test]
@@ -382,9 +393,9 @@ mod tests {
         engine.context().with(|ctx| {
             let tasks = ScriptTasks::begin(&ctx).unwrap();
             ctx.eval::<(), _>("Promise.reject(11);").unwrap();
-            assert!(msh(&ctx).contains_key("scriptTasks").unwrap());
+            assert!(crate::js::state::<Trackers>(&ctx).script.borrow().is_some());
             drop(tasks);
-            assert!(!msh(&ctx).contains_key("scriptTasks").unwrap());
+            assert!(crate::js::state::<Trackers>(&ctx).script.borrow().is_none());
 
             let tasks = ScriptTasks::begin(&ctx).unwrap();
             ctx.eval::<(), _>("Promise.reject(22);").unwrap();
@@ -392,7 +403,7 @@ mod tests {
                 panic!("expected an unhandled rejection");
             };
             assert_eq!(thrown.as_int(), Some(22));
-            assert!(!msh(&ctx).contains_key("scriptTasks").unwrap());
+            assert!(crate::js::state::<Trackers>(&ctx).script.borrow().is_none());
         });
     }
 

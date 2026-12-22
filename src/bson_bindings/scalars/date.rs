@@ -4,7 +4,7 @@ use regex::Regex;
 use rquickjs::{function::Rest, Constructor, Ctx, Object, Result, Value};
 
 use super::super::{argument, call};
-use crate::errors::invalid as invalid_input;
+use crate::{errors::invalid as invalid_input, js::Builtin};
 
 pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| {
@@ -17,7 +17,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
     });
     static OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([+-])([0-9]{2}):?([0-9]{2})$").unwrap());
     let input = argument(&ctx, &args, 0);
-    let date: Constructor = crate::js::Intrinsics::get(&ctx)?.date()?;
+    let date: Constructor = Builtin::Date.get(&ctx)?;
     if input.is_undefined() {
         return date.construct(());
     }
@@ -58,7 +58,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
             }
         }
     }
-    let json: Object = ctx.globals().get("JSON")?;
+    let json: Object = Builtin::JSON.get(&ctx)?;
     let text: String = call(&json, "stringify", (input,))?;
     Err(invalid_input(&ctx, format!("{text} is not a valid ISODate")))
 }

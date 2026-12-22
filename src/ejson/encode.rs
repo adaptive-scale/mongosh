@@ -8,12 +8,11 @@ use rquickjs::{
     Array, Atom, Coerced, Ctx, Exception, Function, Object, Result, Value,
 };
 
+use super::{construct, ejson_number_tag, options, OptionMode};
 use crate::{
     bson_bindings::{bson_error, Kind},
-    js::{argument, call, instance_of, stack::StackBudget, truthy, Intrinsics},
+    js::{argument, call, instance_of, stack::StackBudget, truthy, Builtin, Intrinsics},
 };
-
-use super::{construct, ejson_number_tag, options, OptionMode};
 
 const MAX_ANCESTORS: usize = 1024;
 
@@ -103,10 +102,10 @@ fn serialize_value<'js>(
         }
     }
     if value.is_big_int() {
-        let bigint: Object = ctx.globals().get("BigInt")?;
+        let bigint: Object = Builtin::BigInt.get(ctx)?;
         let signed: Value = call(&bigint, "asIntN", (64, value))?;
         return if opts.get::<_, Coerced<bool>>("relaxed")?.0 {
-            ctx.globals().get::<_, Function>("Number")?.call((signed,))
+            Builtin::Number.get::<Function>(ctx)?.call((signed,))
         } else {
             tagged(ctx, "$numberLong", signed.get::<Coerced<String>>()?.0)
         };
@@ -128,11 +127,11 @@ fn serialize_value<'js>(
             Ok(out.into_value())
         });
     }
-    let intrinsics = Intrinsics::get(ctx)?;
-    if instance_of(object, intrinsics.date()?.as_inner())? {
+    let intrinsics = Intrinsics::get(ctx);
+    if instance_of(object, &Builtin::Date.get(ctx)?)? {
         return serialize_date(object, opts);
     }
-    if instance_of(object, intrinsics.regexp()?.as_inner())? || instance_of(object, &intrinsics.server_regexp()?)? {
+    if instance_of(object, &Builtin::RegExp.get(ctx)?)? || instance_of(object, &intrinsics.server_regexp)? {
         let flags: String = object.get("flags")?;
         let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, flags))?;
         return call(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", (opts.clone(),));
@@ -157,8 +156,8 @@ fn serialize_value<'js>(
     }
     with_ancestor(ctx, seen, &value, key, |seen| {
         let out = Object::new(ctx.clone())?;
-        if instance_of(object, &intrinsics.map()?)? {
-            let entries: Array = intrinsics.map_entries()?.call((object.clone(),))?;
+        if instance_of(object, &Builtin::Map.get(ctx)?)? {
+            let entries: Array = intrinsics.map_entries.call((object.clone(),))?;
             for pair in entries.iter::<Array>() {
                 let pair = pair?;
                 let key: Value = pair.get(0)?;
@@ -263,8 +262,8 @@ pub(super) fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
     }
     let opts = super::options(&ctx, options, OptionMode::Stringify)?;
     let value = serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))?;
-    let intrinsics = Intrinsics::get(&ctx)?;
-    let value = if intrinsics.has_own_property(intrinsics.object_prototype()?, "toJSON")? {
+    let intrinsics = Intrinsics::get(&ctx);
+    let value = if intrinsics.has_own_property(intrinsics.object_prototype.clone(), "toJSON")? {
         copy_json_tree(&ctx, value, &mut HashMap::new())?
     } else {
         value

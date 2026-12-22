@@ -1,11 +1,12 @@
 //! Shared read-eval-print loop state and shell startup.
 
-use std::io::Write;
+use std::{cell::RefCell, io::Write};
 
-use rquickjs::{object::Accessor, Array, CatchResultExt, Ctx, Function, Object, Value};
+use rquickjs::{object::Accessor, CatchResultExt, Ctx, Function, Object, Value};
 
 use crate::{
     engine::{self, Engine},
+    js::{install, js_state},
     lexer, native, shell,
 };
 
@@ -30,44 +31,66 @@ fn prompt(engine: &Engine) -> String {
     engine.context().with(|ctx| shell::interactive::prompt(&ctx).catch(&ctx).unwrap_or_else(|_| "> ".to_string()))
 }
 
+/// `_` or `_error`, which stops following the results once a script assigns it.
+struct Slot<'js> {
+    value: Value<'js>,
+    assigned: bool,
+}
+
+struct ReplState<'js> {
+    result: RefCell<Slot<'js>>,
+    error: RefCell<Slot<'js>>,
+    history: RefCell<Vec<String>>,
+    sources: RefCell<Vec<String>>,
+}
+
+js_state!(Slot, ReplState);
+
+impl<'js> Slot<'js> {
+    fn new(ctx: &Ctx<'js>) -> RefCell<Self> {
+        RefCell::new(Self { value: Value::new_undefined(ctx.clone()), assigned: false })
+    }
+
+    fn update(slot: &RefCell<Self>, value: Value<'js>) {
+        let mut slot = slot.borrow_mut();
+        if !slot.assigned {
+            slot.value = value;
+        }
+    }
+}
+
 fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
-    let internals = engine::msh(ctx);
-    for (name, state) in [("_", "replResult"), ("_error", "replError")] {
-        let slot = crate::js::object!(ctx; "value" => Value::new_undefined(ctx.clone()), "assigned" => false);
-        internals.set(state, slot)?;
+    install(
+        ctx,
+        ReplState {
+            result: Slot::new(ctx),
+            error: Slot::new(ctx),
+            history: RefCell::default(),
+            sources: RefCell::default(),
+        },
+    )?;
+    type Select = for<'a, 'js> fn(&'a ReplState<'js>) -> &'a RefCell<Slot<'js>>;
+    let slots: [(&str, Select); 2] = [("_", |state| &state.result), ("_error", |state| &state.error)];
+    for (name, slot) in slots {
         ctx.globals().prop(
             name,
-            Accessor::from(move |ctx: Ctx<'js>| engine::msh(&ctx).get::<_, Object>(state)?.get::<_, Value>("value"))
+            Accessor::from(move |ctx: Ctx<'js>| slot(&crate::js::state::<ReplState>(&ctx)).borrow().value.clone())
                 .set(move |ctx: Ctx<'js>, value: Value<'js>| {
-                    let slot: Object = engine::msh(&ctx).get(state)?;
-                    if !slot.get::<_, bool>("assigned")? {
+                    let state = crate::js::state::<ReplState>(&ctx);
+                    let previous = slot(&state).replace(Slot { value, assigned: true });
+                    if !previous.assigned {
                         native::print_line!("Expression assignment to {name} now disabled.");
-                        slot.set("assigned", true)?;
                     }
-                    slot.set("value", value)
                 })
                 .enumerable()
                 .configurable(),
         )?;
     }
-    internals.set("replHistory", Array::new(ctx.clone())?)?;
-    internals.set("replSources", Array::new(ctx.clone())?)?;
     crate::scheduler::install_repl_rejection_tracker(ctx)?;
     ctx.globals().set(
         "history",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| {
-            let history: Array = engine::msh(&ctx).get("replHistory")?;
-            crate::js::call::<Array>(history.as_object(), "slice", ())
-        })?,
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| crate::js::state::<ReplState>(&ctx).history.borrow().clone())?,
     )
-}
-
-fn update_repl_slot<'js>(ctx: &Ctx<'js>, name: &str, value: Value<'js>) -> rquickjs::Result<()> {
-    let slot: Object = engine::msh(ctx).get(name)?;
-    if !slot.get::<_, bool>("assigned")? {
-        slot.set("value", value)?;
-    }
-    Ok(())
 }
 
 /// Evaluate one complete input and print its result or error. Returns false
@@ -83,13 +106,10 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
             });
         }
         if !input.trim().is_empty() {
-            let _ = engine::msh(&ctx)
-                .get::<_, Array>("replSources")
-                .and_then(|sources| sources.set(sources.len(), input))
-                .catch(&ctx);
+            crate::js::state::<ReplState>(&ctx).sources.borrow_mut().push(input.to_owned());
         }
         let outcome = engine::evaluate(&ctx, engine::Input::Repl(input, scan)).and_then(|value| {
-            let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
+            Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
             let printed = shell::output::print_result(&ctx, value)?;
             crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| engine::thrown_value(&ctx, error))?;
             Ok(printed)
@@ -105,7 +125,7 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
                         .catch(&ctx)
                         .map(Object::into_value)
                         .unwrap_or(thrown);
-                    let _ = update_repl_slot(&ctx, "replError", thrown.clone()).catch(&ctx);
+                    Slot::update(&crate::js::state::<ReplState>(&ctx).error, thrown.clone());
                     native::print_line!("{}", crate::errors::format::describe_interactive(&ctx, thrown));
                 }
                 true
@@ -139,18 +159,14 @@ fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
             }
             Ok(true)
         }
-        "save" => (|| {
-            let source = engine::msh(ctx)
-                .get::<_, Array>("replSources")?
-                .iter::<String>()
-                .collect::<rquickjs::Result<Vec<_>>>()?
-                .join("\n");
+        "save" => {
+            let source = crate::js::state::<ReplState>(ctx).sources.borrow().join("\n");
             match std::fs::write(args, format!("{source}\n")) {
                 Ok(()) => native::print_line!("Session saved to: {args}"),
                 Err(_) => native::print_line!("Failed to save: {args}"),
             }
             Ok(true)
-        })(),
+        }
         _ => {
             native::print_line!("Invalid REPL keyword");
             Ok(true)

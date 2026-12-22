@@ -7,8 +7,12 @@ use rquickjs::{
     Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
-use super::long::{is_long, wire_words, Long};
-use super::{argument, bson_error, call, class, constructor, describe, method, nullish, show, static_method, tagged};
+use super::{
+    argument, bson_error, call, class, constructor, describe,
+    long::{is_long, wire_words, Long},
+    method, nullish, show, static_method, tagged,
+};
+use crate::js::Builtin;
 
 pub(crate) fn to_bson(value: &Object<'_>) -> Result<Timestamp> {
     let (low, high) = wire_words(value)?;
@@ -33,7 +37,7 @@ fn timestamp_part<'js>(ctx: &Ctx<'js>, value: Value<'js>, name: &str) -> Result<
     if value.is_null() {
         return Err(crate::errors::nullish_property(&value, "_bsontype"));
     }
-    let number: Function = ctx.globals().get("Number")?;
+    let number: Function = Builtin::Number.get(ctx)?;
     let part: f64 = number.call((value.clone(),))?;
     if !value.is_number() {
         let int = value

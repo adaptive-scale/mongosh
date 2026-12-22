@@ -6,10 +6,12 @@ use rquickjs::{
     Coerced, Ctx, Function, Object, Result, TypedArray, Value,
 };
 
-use crate::errors::{validate_argument, ArgumentType as Arg};
-
 use super::{argument, binary, call, constructor, js_string, nullish, tagged, Kind};
-use crate::{engine::msh, native, shell_core};
+use crate::{
+    errors::{validate_argument, ArgumentType as Arg},
+    js::{state, Builtin},
+    native, shell_core,
+};
 
 fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
     let value =
@@ -60,7 +62,7 @@ fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Ob
     let ctor = ctor.as_inner().as_inner();
     let text: Value = if value.is_number() {
         number_warning("NumberDecimal");
-        ctx.globals().get::<_, Function>("String")?.call((value,))?
+        Builtin::String.get::<Function>(&ctx)?.call((value,))?
     } else if let Some(object) = value.as_object() {
         call(object, "toString", ())?
     } else {
@@ -201,7 +203,7 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     global.set("NumberLong", alias(ctx, "NumberLong", 0, Some("Long"), number_long)?)?;
     global.set("NumberInt", alias(ctx, "NumberInt", 0, Some("Int32"), number_int)?)?;
     global.set("NumberDecimal", alias(ctx, "NumberDecimal", 0, Some("Decimal128"), number_decimal)?)?;
-    global.set("ISODate", msh(ctx).get::<_, Function>("ISODate")?)?;
+    global.set("ISODate", state::<super::BsonState>(ctx).iso_date.clone())?;
     global.set("MD5", alias(ctx, "MD5", 1, None, md5)?)?;
     global.set("HexData", alias(ctx, "HexData", 2, Some("Binary"), |ctx, args| bin_data(ctx, args, false))?)?;
     global.set("BinData", alias(ctx, "BinData", 2, Some("Binary"), |ctx, args| bin_data(ctx, args, true))?)?;
@@ -214,19 +216,18 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     }
     global.set("bsonsize", alias(ctx, "bsonsize", 1, None, bsonsize)?)?;
 
-    let aliases = Object::new(ctx.clone())?;
-    for (name, class) in [
-        ("ObjectId", "ObjectId"),
-        ("NumberLong", "Long"),
-        ("NumberInt", "Int32"),
-        ("NumberDecimal", "Decimal128"),
-        ("Timestamp", "Timestamp"),
-        ("UUID", "Binary"),
-        ("MD5", "Binary"),
-        ("HexData", "Binary"),
-        ("BinData", "Binary"),
-    ] {
-        aliases.set(name, class)?;
-    }
-    msh(ctx).set("bsonAliases", aliases)
+    Ok(())
 }
+
+/// Globals that show the help of a BSON class.
+pub(crate) const DOCUMENTED_GLOBALS: [(&str, &str); 9] = [
+    ("ObjectId", "ObjectId"),
+    ("NumberLong", "Long"),
+    ("NumberInt", "Int32"),
+    ("NumberDecimal", "Decimal128"),
+    ("Timestamp", "Timestamp"),
+    ("UUID", "Binary"),
+    ("MD5", "Binary"),
+    ("HexData", "Binary"),
+    ("BinData", "Binary"),
+];

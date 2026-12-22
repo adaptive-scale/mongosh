@@ -6,12 +6,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rquickjs::{Array, CatchResultExt};
+use rquickjs::CatchResultExt;
 use rustyline::history::{DefaultHistory, History};
 
 use super::redaction::{is_sensitive, Redaction};
 use crate::{
-    engine::{self, Engine},
+    engine::Engine,
+    js::state,
     native,
     shell::config::{history_length, HISTORY_DEFAULT},
     state_file::{self, Permissions},
@@ -227,15 +228,12 @@ pub(super) fn configured_history_length(engine: &Engine) -> usize {
 pub(super) fn snapshot_history(engine: &Engine, history: &DefaultHistory) {
     let redaction = Redaction::configured(engine);
     engine.context().with(|ctx| {
-        let result = (|| {
-            let entries = Array::new(ctx.clone())?;
-            // The reference excludes the current input, which is the newest entry.
-            for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| redaction.allows(entry)) {
-                let line = entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-                entries.set(entries.len(), line)?;
-            }
-            engine::msh(&ctx).set("replHistory", entries)
-        })();
-        let _ = result.catch(&ctx);
+        let mut entries = Vec::new();
+        // The reference excludes the current input, which is the newest entry.
+        for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| redaction.allows(entry)) {
+            let line = entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+            entries.push(line);
+        }
+        state::<super::ReplState>(&ctx).history.replace(entries);
     });
 }

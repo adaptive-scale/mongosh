@@ -1,22 +1,23 @@
 //! Construct, connect, replace, and close shell-owned Mongo connections.
 
-use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Coerced, Ctx, Function, Object, Promise, Result, Value,
 };
 
+use super::fle_unavailable;
 use crate::{
-    engine::msh,
-    errors,
-    js::{argument, call, constructor_prototype, hidden as hide, truthy},
+    errors::{self, ErrorClass},
+    js::{argument, call, constructor_prototype, hidden as hide, install, js_state, object, state, truthy, Builtin},
     native,
 };
 
-use super::fle_unavailable;
+/// The prototype of the promise that `Mongo.close()` returns.
+struct ClosePromise<'js>(Object<'js>);
 
-pub(super) fn register_close_promise<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
+js_state!(ClosePromise);
+
+pub(super) fn register_close_promise<'js>(ctx: &Ctx<'js>) -> Result<()> {
     // mongosh exposes close()'s host-realm Promise to the script realm.
     let close_promise_prototype: Object = ctx.eval(
         r#"(() => {
@@ -28,7 +29,7 @@ pub(super) fn register_close_promise<'js>(ctx: &Ctx<'js>, internals: &Object<'js
             return HostPromise.prototype;
         })()"#,
     )?;
-    internals.prop("closePromisePrototype", Property::from(close_promise_prototype))
+    install(ctx, ClosePromise(close_promise_prototype))
 }
 
 pub(super) fn constructor_mongo<'js>(
@@ -46,7 +47,7 @@ pub(super) fn constructor_mongo<'js>(
             let uri = if uri.is_undefined() || uri.is_null() {
                 String::new()
             } else {
-                ctx.globals().get::<_, Function>("String")?.call((uri,))?
+                Builtin::String.get::<Function>(&ctx)?.call((uri,))?
             };
             native::normalize_uri(&ctx, uri)?
         };
@@ -66,17 +67,19 @@ pub(super) fn constructor_mongo<'js>(
     let mongo = Object::new(ctx.clone())?;
     let proto = constructor_prototype(&ctx, &receiver)?;
     mongo.set_prototype(Some(&proto))?;
-    let internals = msh(&ctx);
-    let config: Object = internals.get("config")?;
     let server_api = options
         .as_object()
         .map(|options| options.get::<_, Value>("api"))
         .transpose()?
         .unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-    let mut server_api = if truthy(&server_api)? { server_api } else { config.get("serverApi")? };
-    if !truthy(&server_api)? {
-        server_api = Value::new_undefined(ctx.clone());
-    }
+    let server_api = if truthy(&server_api)? {
+        server_api
+    } else if let Some(api) = &crate::shell::config::startup(&ctx).server_api {
+        object!(&ctx; "version" => api.version.as_str(), "strict" => api.strict, "deprecationErrors" => api.deprecation_errors)
+            .into_value()
+    } else {
+        Value::new_undefined(ctx.clone())
+    };
     hide(&mongo, "_uri", normalized.get::<_, Value>("uri")?)?;
     hide(&mongo, "_redactedUri", normalized.get::<_, Value>("redacted")?)?;
     hide(&mongo, "_clientId", Value::new_null(ctx.clone()))?;
@@ -140,8 +143,7 @@ pub(super) fn assert_open(This(mongo): This<Object<'_>>) -> Result<()> {
 pub(super) fn close(This(mongo): This<Object<'_>>) -> Result<Promise<'_>> {
     let ctx = mongo.ctx();
     let (promise, resolve, reject) = ctx.promise()?;
-    let prototype = msh(ctx).get::<_, Object>("closePromisePrototype")?;
-    promise.set_prototype(Some(&prototype))?;
+    promise.set_prototype(Some(&state::<ClosePromise>(ctx).0))?;
     let result = (|| {
         if !mongo.get::<_, Coerced<bool>>("_closed")?.0 {
             end_sessions(&mongo)?;

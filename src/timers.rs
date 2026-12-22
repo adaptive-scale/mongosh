@@ -12,6 +12,8 @@ use rquickjs::{
     Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
 };
 
+use crate::js::{install, js_state, Builtin};
+
 #[derive(Clone)]
 struct Timer<'js> {
     revision: u64,
@@ -171,12 +173,20 @@ impl<'js> JsClass<'js> for Timers<'js> {
     }
 }
 
-fn queue<'js>(ctx: &Ctx<'js>) -> Result<Class<'js, Timers<'js>>> {
-    crate::engine::msh(ctx).get("timers")
+struct TimerState<'js> {
+    queue: Class<'js, Timers<'js>>,
+    timeout_prototype: Object<'js>,
+    immediate_prototype: Object<'js>,
+}
+
+js_state!(TimerState);
+
+fn queue<'js>(ctx: &Ctx<'js>) -> Class<'js, Timers<'js>> {
+    crate::js::state::<TimerState>(ctx).queue.clone()
 }
 
 pub(crate) fn keep_script_alive(ctx: &Ctx<'_>) -> Result<bool> {
-    Ok(queue(ctx)?.try_borrow()?.keeping_alive != 0)
+    Ok(queue(ctx).try_borrow()?.keeping_alive != 0)
 }
 
 #[derive(Clone, Copy)]
@@ -205,14 +215,20 @@ fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Resu
     for (index, value) in args.enumerate() {
         arguments.set(index, value)?;
     }
-    let queue = queue(&ctx)?;
+    let queue = queue(&ctx);
     let id = {
         let mut timers = queue.try_borrow_mut()?;
         timers.next_id += 1;
         timers.next_id
     };
-    let proto: Object =
-        crate::engine::msh(&ctx).get(if immediate { "immediatePrototype" } else { "timeoutPrototype" })?;
+    let proto = {
+        let state = crate::js::state::<TimerState>(&ctx);
+        if immediate {
+            state.immediate_prototype.clone()
+        } else {
+            state.timeout_prototype.clone()
+        }
+    };
     let receiver = Object::new_proto(ctx, Some(&proto))?;
     receiver.prop("_timerId", Property::from(id as f64))?;
     receiver.prop("_timerImmediate", Property::from(immediate))?;
@@ -261,7 +277,7 @@ fn cancel<'js>(ctx: Ctx<'js>, id: Opt<Value<'js>>, immediate: bool) -> Result<()
     if let Some(number) = number {
         let id = number as u64;
         if id as f64 == number {
-            let queue = queue(&ctx)?;
+            let queue = queue(&ctx);
             let known = queue.try_borrow_mut()?.cancel_pending(id, immediate)?;
             if !known {
                 if let Some(handle) = value.as_object() {
@@ -290,7 +306,7 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
         receiver: receiver.clone(),
     };
     let id = receiver.get::<_, f64>("_timerId")? as u64;
-    queue(receiver.ctx())?.try_borrow_mut()?.insert(id, deadline, timer);
+    queue(receiver.ctx()).try_borrow_mut()?.insert(id, deadline, timer);
     Ok(receiver)
 }
 
@@ -301,7 +317,7 @@ pub(crate) fn run_due(
     cutoff: Option<Instant>,
     mut after_callback: impl FnMut() -> Result<bool>,
 ) -> Result<Option<Duration>> {
-    let queue = queue(ctx)?;
+    let queue = queue(ctx);
     let now = Instant::now();
     let due_by = cutoff.map_or(now, |cutoff| now.min(cutoff));
     let due = queue.try_borrow()?.due_by(due_by);
@@ -325,34 +341,32 @@ pub(crate) fn run_due(
 }
 
 pub(crate) fn idle_delay(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
-    Ok(queue(ctx)?.try_borrow()?.next_delay(None))
+    Ok(queue(ctx).try_borrow()?.next_delay(None))
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
-    let internals = crate::engine::msh(ctx);
-    internals.prop("timers", Property::from(Class::instance(ctx.clone(), Timers::default())?))?;
-    for (name, internal, immediate) in
-        [("Timeout", "timeoutPrototype", false), ("Immediate", "immediatePrototype", true)]
+    let timeout_prototype = Object::new(ctx.clone())?;
+    let immediate_prototype = Object::new(ctx.clone())?;
+    for (name, proto, immediate) in [("Timeout", &timeout_prototype, false), ("Immediate", &immediate_prototype, true)]
     {
-        let proto = Object::new(ctx.clone())?;
         let ctor = Function::new(ctx.clone(), || ())?.with_name(name)?;
         proto.prop("constructor", Property::from(ctor).configurable())?;
         for (method, referenced) in [("ref", true), ("unref", false)] {
-            crate::js::method(&proto, method, 0, move |This(handle): This<Object<'js>>| {
+            crate::js::method(proto, method, 0, move |This(handle): This<Object<'js>>| {
                 handle.set("_timerReferenced", referenced)?;
                 if let Some(id) = handle.get::<_, Value>("_timerId")?.as_number() {
-                    queue(handle.ctx())?.try_borrow_mut()?.set_referenced(id as u64, &handle, referenced);
+                    queue(handle.ctx()).try_borrow_mut()?.set_referenced(id as u64, &handle, referenced);
                 }
                 Ok::<_, rquickjs::Error>(handle)
             })?;
         }
-        crate::js::method(&proto, "hasRef", 0, |This(handle): This<Object<'js>>| {
+        crate::js::method(proto, "hasRef", 0, |This(handle): This<Object<'js>>| {
             handle.get::<_, bool>("_timerReferenced")
         })?;
         if !immediate {
-            crate::js::method(&proto, "refresh", 0, refresh)?;
-            let symbols: Object = global.get("Symbol")?;
+            crate::js::method(proto, "refresh", 0, refresh)?;
+            let symbols: Object = Builtin::Symbol.get(ctx)?;
             let primitive: rquickjs::Symbol = symbols.get("toPrimitive")?;
             proto.prop(
                 primitive,
@@ -361,8 +375,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
                 })?),
             )?;
         }
-        internals.set(internal, proto)?;
     }
+    let queue = Class::instance(ctx.clone(), Timers::default())?;
+    install(ctx, TimerState { queue, timeout_prototype, immediate_prototype })?;
     for (name, length, kind) in [
         ("setTimeout", 2, TimerKind::Timeout),
         ("setInterval", 2, TimerKind::Interval),
@@ -540,13 +555,13 @@ mod tests {
                 "#,
             )
             .unwrap();
-            assert_eq!(super::queue(&ctx).unwrap().try_borrow().unwrap().pending.len(), 25);
+            assert_eq!(super::queue(&ctx).try_borrow().unwrap().pending.len(), 25);
             ctx.eval::<(), _>("timeouts = combined = null;").unwrap();
         });
         engine.collect_garbage();
         engine.context().with(|ctx| {
             crate::scheduler::drain_jobs(&ctx);
-            assert_eq!(super::queue(&ctx).unwrap().try_borrow().unwrap().pending.len(), 1);
+            assert_eq!(super::queue(&ctx).try_borrow().unwrap().pending.len(), 1);
             assert!(ctx.eval::<bool, _>("observers.every(ref => ref.deref() === undefined)").unwrap());
             assert!(ctx.eval::<bool, _>("sleep(70); live.aborted && live.reason.name === 'TimeoutError'").unwrap());
         });

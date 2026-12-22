@@ -1,7 +1,5 @@
 //! Find cursors and their query options.
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     Coerced, Ctx, Error, Function, Object, Result, Value,
@@ -10,9 +8,12 @@ use rquickjs::{
 use super::{
     argument, assert_number, call, describe_cursor, format_sort, new_abstract, open_batch, set_defined, truthy,
 };
-use crate::command::{wire_fields, Accept, Execution, Fields, OperationOptions};
-use crate::engine::msh;
-use crate::js::{assign, instance_of, object};
+use crate::{
+    classes::ShellClass,
+    command::{wire_fields, Accept, Execution, Fields, OperationOptions},
+    errors::{self, ErrorClass, ErrorCode},
+    js::{assign, instance_of, object},
+};
 
 const FIELDS: &Fields = &[
     ("sort", Accept::Truthy),
@@ -303,7 +304,7 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
     call::<()>(&cursor, "_assertNotStarted", ())?;
     let pref = argument(ctx, &args, 0);
     if !pref.is_string() {
-        let constructor: Object = msh(ctx).get("ReadPreference")?;
+        let constructor: Object = ShellClass::ReadPreference.constructor(ctx).into_inner().into_inner();
         let valid = match pref.as_object() {
             Some(object) => instance_of(object, &constructor)?,
             None => false,
@@ -402,5 +403,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     methods.set("toArray", super::documentation::TO_ARRAY)?;
     methods.set("tryNext", "Returns the next document if one is ready, without waiting on a tailable cursor.")?;
     proto.set("showDiskLoc", proto.get::<_, Function>("showRecordId")?)?;
-    describe_cursor(parent, proto, "Cursor", "Collection Cursor", 4, new_find, methods)
+    describe_cursor(parent, proto, ShellClass::Cursor, "Collection Cursor", 4, new_find, methods)
 }

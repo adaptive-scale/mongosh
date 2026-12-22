@@ -8,7 +8,10 @@ use rquickjs::{
 use super::{array_index, captured, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
-    js::properties::{own_property, OwnProperty},
+    js::{
+        properties::{own_property, OwnProperty},
+        Builtin,
+    },
     shell_core::with_code_units,
 };
 
@@ -88,12 +91,12 @@ impl<'js> Inspector<'js> {
             return Ok(formatted);
         }
         let name = if key.is_symbol() {
-            let string: Function = self.ctx.globals().get("String")?;
+            let string: Function = Builtin::String.get(&self.ctx)?;
             self.stylize(&string.call::<_, String>((key.clone(),))?, "symbol")?
         } else {
             let key = match key.as_string() {
                 Some(key) => key.clone(),
-                None => self.ctx.globals().get::<_, Function>("String")?.call((key,))?,
+                None => Builtin::String.get::<Function>(&self.ctx)?.call((key,))?,
             };
             match key.to_string() {
                 Ok(name) if name == "__proto__" => "['__proto__']".into(),
@@ -201,7 +204,7 @@ impl<'js> Inspector<'js> {
 
     fn array_buffer(&self, value: &Object<'js>, length_getter: &str) -> Result<Vec<String>> {
         let length: Value = captured(value, length_getter)?.call((This(value.clone()),))?;
-        let uint8: Constructor = self.ctx.globals().get("Uint8Array")?;
+        let uint8: Constructor = Builtin::Uint8Array.get(&self.ctx)?;
         let view: TypedArray<u8> = uint8.construct((value.clone(),))?;
         // No JavaScript runs while these bytes are borrowed.
         let bytes = unsafe { view.as_bytes() }.unwrap_or_default();

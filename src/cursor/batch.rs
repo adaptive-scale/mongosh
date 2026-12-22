@@ -10,8 +10,7 @@ use super::{
     request::{driver_options, CursorCommand, Source},
     truthy, Lifecycle,
 };
-use crate::js::object;
-use crate::{bson_bindings, command::Execution, engine::msh, native};
+use crate::{bson_bindings, classes::ShellClass, command::Execution, js::object, native};
 
 pub(super) fn new<'js>(
     owner: &Object<'js>,
@@ -20,7 +19,7 @@ pub(super) fn new<'js>(
     source: Source<'js>,
 ) -> Result<Object<'js>> {
     let ctx = owner.ctx();
-    let ctor: Constructor = msh(ctx).get("BatchCursor")?;
+    let ctor = ShellClass::BatchCursor.constructor(ctx);
     let name: Value = database.get("_name")?;
     let request = Class::instance(ctx.clone(), CursorCommand::new(owner, database, source)?)?;
     ctor.construct((owner.get::<_, Value>("_mongo")?, name, request, options))
@@ -338,7 +337,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     }
     let ctor =
         Constructor::new_prototype(ctx, prototype, new_batch)?.into_inner().with_name("BatchCursor")?.with_length(4)?;
-    msh(ctx).set("BatchCursor", ctor)
+    ShellClass::BatchCursor.define(ctx, ctor)
 }
 
 #[cfg(test)]
@@ -348,12 +347,13 @@ mod tests {
     #[test]
     fn closing_during_signal_lookup_keeps_the_cursor_killed() {
         let engine = Engine::new().unwrap();
+        engine.expose_internals();
         engine.context().with(|ctx| {
             let batch: rquickjs::Object = ctx
                 .eval(
                     r#"(() => {
                         const options = {};
-                        const batch = new __msh.BatchCursor(null, 'test', null, options);
+                        const batch = new internals.BatchCursor(null, 'test', null, options);
                         Object.defineProperty(options, 'signal', { get() { batch.close(); } });
                         return batch;
                     })()"#,
@@ -369,8 +369,9 @@ mod tests {
     #[test]
     fn closing_during_reply_processing_discards_the_in_flight_batch() {
         let engine = Engine::new().unwrap();
+        engine.expose_internals();
         engine.context().with(|ctx| {
-            let batch: rquickjs::Object = ctx.eval("new __msh.BatchCursor(null, 'test', null, {})").unwrap();
+            let batch: rquickjs::Object = ctx.eval("new internals.BatchCursor(null, 'test', null, {})").unwrap();
             let handle = crate::native::CursorId::unregistered();
             super::Lifecycle::Fetching(handle).set(&batch).unwrap();
             ctx.globals().set("batch", batch.clone()).unwrap();
@@ -389,11 +390,12 @@ mod tests {
     #[test]
     fn change_stream_tokens_advance_with_consumed_events() {
         let engine = Engine::new().unwrap();
+        engine.expose_internals();
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
                 r#"
-                const batch = new __msh.BatchCursor(null, 'test', null, {trackResumeToken: true});
+                const batch = new internals.BatchCursor(null, 'test', null, {trackResumeToken: true});
                 batch.accept({cursor: {id: 1, nextBatch: [], postBatchResumeToken: 'empty'}});
                 const initial = batch.resumeToken;
                 batch.accept({cursor: {id: 1, nextBatch: [{_id: 'first'}, {_id: 'last'}], postBatchResumeToken: 'end'}});

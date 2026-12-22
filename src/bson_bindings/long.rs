@@ -9,6 +9,7 @@ use rquickjs::{
 use super::{
     argument, bson_error, call, class, constructor, describe, method, nullish, option, show, static_method, tagged,
 };
+use crate::js::Builtin;
 
 #[derive(Clone, Copy)]
 pub(super) struct Long {
@@ -28,7 +29,7 @@ impl Long {
             if let Some(value) = value.as_int() {
                 return Ok(value);
             }
-            Ok(ctx.globals().get::<_, Function>("BigInt")?.call::<_, BigInt>((value,))?.to_i64()? as i32)
+            Ok(Builtin::BigInt.get::<Function>(ctx)?.call::<_, BigInt>((value,))?.to_i64()? as i32)
         };
         Ok(Self::new(read("low")?, read("high")?, value.get::<_, Coerced<bool>>("unsigned")?.0))
     }
@@ -169,7 +170,7 @@ fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     }
     // BSON accumulates eight-code-unit parseInt chunks with 64-bit arithmetic.
     let parse_int: Function = ctx.globals().get("parseInt")?;
-    let slice: Function = ctx.globals().get::<_, Object>("String")?.get::<_, Object>("prototype")?.get("slice")?;
+    let slice: Function = Builtin::String.get::<Object>(&ctx)?.get::<_, Object>("prototype")?.get("slice")?;
     let mut bits = 0u64;
     for start in (first_digit..units.len()).step_by(8) {
         let end = (start + 8).min(units.len());
@@ -192,7 +193,7 @@ fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
     if nullish(&value) {
         return Err(crate::errors::nullish_property(&value, "low"));
     }
-    let object: Object = ctx.globals().get::<_, Function>("Object")?.call((value,))?;
+    let object: Object = Builtin::Object.get::<Function>(&ctx)?.call((value,))?;
     let unsigned = if unsigned.is_bool() { unsigned } else { object.get("unsigned")? };
     ctor.construct((object.get::<_, Value>("low")?, object.get::<_, Value>("high")?, unsigned))
 }
@@ -250,7 +251,7 @@ fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: 
         let index = if little_endian { 0 } else { 4 };
         return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading '{index}')")));
     }
-    let bytes: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
+    let bytes: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
     let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
     // Each half uses JS's signed 32-bit bitwise operators independently.
     let mut words = [0; 2];
@@ -278,7 +279,7 @@ fn long_string<'js>(This(value): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     if radix.is_nan() {
         return Err(bson_error(ctx, "division by zero"));
     }
-    let prototype: Object = ctx.globals().get::<_, Object>("BigInt")?.get("prototype")?;
+    let prototype: Object = Builtin::BigInt.get::<Object>(ctx)?.get("prototype")?;
     let to_string: Function = prototype.get("toString")?;
     if radix.fract() == 0.0 {
         return to_string.call((This(number.bigint(ctx.clone())?), radix));

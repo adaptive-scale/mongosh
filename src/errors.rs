@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::{engine::msh, js::argument as js_argument};
+use crate::js::{argument as js_argument, install, js_state, state, Builtin};
 
 macro_rules! regex {
     ($pattern:literal) => {{
@@ -39,7 +39,7 @@ enum Fields {
 
 fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, fields: Fields) -> Result<Object<'js>> {
     let message = js_argument(&ctx, &args, 0);
-    let constructor: Constructor = msh(&ctx).get("errorConstructor")?;
+    let constructor: Constructor = Builtin::Error.get(&ctx)?;
     let error = constructor.construct::<_, Object>((message.clone(),))?;
     match fields {
         Fields::Plain => {}
@@ -57,7 +57,7 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, field
             }
         }
         Fields::Driver | Fields::Server | Fields::BulkWrite => {
-            let set: Constructor = ctx.globals().get("Set")?;
+            let set: Constructor = Builtin::Set.get(&ctx)?;
             error.set("errorLabelSet", set.construct::<_, Object>(())?)?;
             if matches!(fields, Fields::Server | Fields::BulkWrite) {
                 let response = js_argument(&ctx, &args, 1);
@@ -108,7 +108,7 @@ fn define_class<'js>(
 }
 
 fn error_labels<'js>(ctx: Ctx<'js>, This(error): This<Object<'js>>) -> Result<Array<'js>> {
-    let array: Object = ctx.globals().get("Array")?;
+    let array: Object = Builtin::Array.get(&ctx)?;
     let from: Function = array.get("from")?;
     from.call((This(array), error.get::<_, Value>("errorLabelSet")?))
 }
@@ -146,7 +146,7 @@ pub(crate) fn construct<'js>(ctx: &Ctx<'js>, class: ErrorClass, args: impl IntoA
 }
 
 pub(crate) fn constructor<'js>(ctx: &Ctx<'js>, class: ErrorClass) -> Result<Constructor<'js>> {
-    msh(ctx).get::<_, Object>("errors")?.get(class.name())
+    state::<ErrorState>(ctx).classes.get(class.name())
 }
 
 pub(crate) fn is_instance(value: &Value<'_>, class: ErrorClass) -> Result<bool> {
@@ -186,10 +186,16 @@ pub(crate) fn interrupted(ctx: Ctx<'_>) -> Result<Object<'_>> {
     construct(&ctx, ErrorClass::MongoshInterruptedError, ("execution was interrupted",))
 }
 
+struct ErrorState<'js> {
+    classes: Object<'js>,
+    /// The engine's getter for `Error.prototype.stack`.
+    raw_stack: Function<'js>,
+}
+
+js_state!(ErrorState);
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
-    let builtin: Object = ctx.globals().get("Error")?;
-    internals.prop("errorConstructor", Property::from(builtin.clone()))?;
+    let builtin: Object = Builtin::Error.get(ctx)?;
     let classes = Object::new(ctx.clone())?;
     for &(class, base, fields) in class::CLASSES {
         let base = if base == "Error" { builtin.clone() } else { classes.get(base)? };
@@ -237,6 +243,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
         )?;
     }
-    internals.set("errors", classes)?;
+    let raw_stack = format::raw_stack_getter(ctx)?;
+    install(ctx, ErrorState { classes, raw_stack })?;
     format::register(ctx)
 }

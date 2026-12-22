@@ -1,47 +1,21 @@
 //! Completion results for documented shell methods, indexed by function identity.
 
-use rquickjs::{function::This, Function, Object, Result};
+use rquickjs::{Function, Object, Result};
 
-use crate::{
-    engine::msh,
-    js::{call, properties::passive_property},
-};
+use super::HelpState;
+use crate::{classes::ShellClass, js::properties::passive_property};
 
 #[derive(Clone, Copy)]
-enum ReturnKind {
-    Cursor,
+pub(super) enum ReturnKind {
+    Class(ShellClass),
+    /// The type of the cursor that the method was called on.
     Receiver,
-    AggregationCursor,
-    Explainable,
-    ChangeStreamCursor,
-    Database,
-    Collection,
-    Mongo,
-    Session,
-    Bulk,
-    PlanCache,
 }
 
 impl ReturnKind {
-    fn class(self) -> &'static str {
-        match self {
-            Self::Cursor => "Cursor",
-            Self::Receiver => "$receiver",
-            Self::AggregationCursor => "AggregationCursor",
-            Self::Explainable => "Explainable",
-            Self::ChangeStreamCursor => "ChangeStreamCursor",
-            Self::Database => "Database",
-            Self::Collection => "Collection",
-            Self::Mongo => "Mongo",
-            Self::Session => "Session",
-            Self::Bulk => "Bulk",
-            Self::PlanCache => "PlanCache",
-        }
-    }
-
     fn for_method(receiver: &str, name: &str) -> Option<Self> {
-        use ReturnKind::*;
-        Some(match (receiver, name) {
+        use ShellClass::*;
+        let class = match (receiver, name) {
             ("Collection", "find") => Cursor,
             ("Database" | "Collection", "aggregate") => AggregationCursor,
             ("Collection", "explain") => Explainable,
@@ -52,36 +26,36 @@ impl ReturnKind {
             ("Mongo", "startSession") => Session,
             ("Collection", "initializeOrderedBulkOp" | "initializeUnorderedBulkOp") => Bulk,
             ("Collection", "getPlanCache") => PlanCache,
-            ("Cursor" | "AggregationCursor" | "RunCommandCursor", name) if CURSOR_CHAIN.contains(&name) => Receiver,
+            ("Cursor" | "AggregationCursor" | "RunCommandCursor", name) if CURSOR_CHAIN.contains(&name) => {
+                return Some(Self::Receiver)
+            }
             _ => return None,
-        })
+        };
+        Some(Self::Class(class))
     }
 }
 
-pub(super) fn record(receiver: &str, name: &str, function: &Function<'_>) -> Result<()> {
+pub(super) fn record(receiver: &str, name: &str, function: &Function<'_>) {
     if let Some(kind) = ReturnKind::for_method(receiver, name) {
-        let map: Object = msh(function.ctx()).get("methodResults")?;
-        call::<()>(&map, "set", (function.clone(), kind.class()))?;
+        let state = crate::js::state::<HelpState>(function.ctx());
+        state.results.borrow_mut().insert(function.clone().into_value(), kind);
     }
-    Ok(())
 }
 
 pub(crate) fn completion_result<'js>(receiver: &Object<'js>, name: &str) -> Result<Option<Object<'js>>> {
     let ctx = receiver.ctx();
     let method = passive_property(receiver.clone(), name)?.and_then(|property| property.value.into_function());
     let Some(method) = method else { return Ok(None) };
-    let internals = msh(ctx);
-    let map: Object = internals.get("methodResults")?;
-    let get: Function = map.get("get")?;
-    let class: Option<String> = get.call((This(map), method))?;
-    let class = match class.as_deref() {
-        Some("$receiver") => super::shell_type(receiver.as_value())?.get::<Option<String>>()?,
-        _ => class,
+    let kind = crate::js::state::<HelpState>(ctx).results.borrow().get(method.as_value()).copied();
+    let class = match kind {
+        Some(ReturnKind::Class(class)) => Some(class),
+        Some(ReturnKind::Receiver) => {
+            let kind: Option<String> = super::shell_type(receiver.as_value())?.get()?;
+            kind.as_deref().and_then(ShellClass::from_name)
+        }
+        None => None,
     };
-    match class {
-        Some(class) => internals.get::<_, Object>(class)?.get("prototype"),
-        None => Ok(None),
-    }
+    class.map(|class| class.prototype(ctx)).transpose()
 }
 
 const CURSOR_CHAIN: &[&str] = &[

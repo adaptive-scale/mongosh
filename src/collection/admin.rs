@@ -1,16 +1,14 @@
-use super::*;
-use crate::errors;
-use crate::errors::ErrorClass;
-
-mod shards;
-pub(super) mod stats;
-
-use crate::errors::ArgumentType as Arg;
-
 use shards::{admin_run, shard_distribution, shard_location};
 use stats::{aggregated_stats, latency_stats, size_stat};
 
-use crate::js::typeof_name;
+use super::*;
+use crate::{
+    errors::{self, ArgumentType as Arg, ErrorClass},
+    js::typeof_name,
+};
+
+mod shards;
+pub(super) mod stats;
 
 fn active_namespace<'js>(ctx: &Ctx<'js>, ns: &str) -> Result<Object<'js>> {
     Ok(object!(ctx; "_id" => ns, "dropped" => object!(ctx; "$ne" => true)))
@@ -162,7 +160,7 @@ pub(super) fn map_reduce_command<'js>(
 }
 
 fn code<'js>(ctx: &Ctx<'js>, source: Value<'js>) -> Result<Object<'js>> {
-    msh(ctx).get::<_, Object>("bson")?.get::<_, Constructor>("Code")?.construct((source,))
+    crate::bson_bindings::constructor(ctx, "Code")?.construct((source,))
 }
 
 pub(super) fn warn_map_reduce(ctx: &Ctx<'_>) {

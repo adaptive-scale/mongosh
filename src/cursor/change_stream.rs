@@ -1,17 +1,18 @@
 //! Change stream cursor behavior.
 
-use crate::errors;
-use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
 use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass};
-use crate::command::{wire_fields, Accept, Fields};
-use crate::engine::msh;
-use crate::js::{assign, object};
+use crate::{
+    classes::ShellClass,
+    command::{wire_fields, Accept, Fields},
+    errors::{self, ErrorClass},
+    js::{assign, object, ShellSymbol},
+};
 
 const AGGREGATE_OPTIONS: &Fields = &[
     ("allowDiskUse", Accept::Defined),
@@ -88,14 +89,13 @@ impl<'js> WatchArguments<'js> {
                 (null, uri, options, false)
             }
         };
-        let internals = msh(&ctx);
-        let constructor: Constructor = internals.get("ChangeStreamCursor")?;
+        let constructor = ShellClass::ChangeStreamCursor.constructor(&ctx);
         let cursor: Object =
             constructor.construct((mongo, database, collection, self.pipeline, options, description))?;
         let batch: Object = call(&cursor, "_cursor", ())?;
         call::<()>(&batch, "start", ())?;
         if current {
-            internals.set("currentCursor", cursor.clone())?;
+            crate::active::set_cursor(&cursor);
         }
         Ok(cursor)
     }
@@ -234,7 +234,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let (parent, proto) = subclass(ctx)?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
 
@@ -278,5 +278,13 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "next" => "Returns the next event, waiting for one if necessary.",
         "tryNext" => "Returns the next event if one is available, otherwise null.",
     );
-    describe_cursor(parent, proto, "ChangeStreamCursor", "Change Stream Cursor", 6, new_change_stream, methods)
+    describe_cursor(
+        parent,
+        proto,
+        ShellClass::ChangeStreamCursor,
+        "Change Stream Cursor",
+        6,
+        new_change_stream,
+        methods,
+    )
 }

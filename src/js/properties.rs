@@ -82,7 +82,7 @@ pub(crate) struct PrototypeChain<'js> {
 
 impl<'js> PrototypeChain<'js> {
     pub(crate) fn new(object: Object<'js>) -> Result<Self> {
-        let get_prototype_of = Intrinsics::get(object.ctx())?.prototype_getter()?;
+        let get_prototype_of = Intrinsics::get(object.ctx()).prototype_getter.clone();
         Ok(Self { current: Some(object), seen: HashSet::new(), get_prototype_of, passive: false })
     }
 

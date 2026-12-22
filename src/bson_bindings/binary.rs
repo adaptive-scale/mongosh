@@ -7,15 +7,15 @@ use rquickjs::{
     object::Accessor,
     Coerced, Constructor, Ctx, Error, Function, Object, Result, TypedArray, Value,
 };
+use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
 
 use super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
     tagged, typeof_name,
 };
-use crate::{engine::msh, shell_core};
+use crate::{js::Builtin, shell_core};
 
 mod vector;
-use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
 
 const VECTOR: i32 = 9;
 const UUID_SUBTYPE: i32 = 4;
@@ -28,7 +28,7 @@ pub(super) fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedA
     let length: Value = input.get("byteLength")?;
     // Uint8Array would turn a missing buffer and length into an empty view.
     if length.is_undefined() {
-        let error: Object = ctx.globals().get::<_, Constructor>("RangeError")?.construct((
+        let error: Object = Builtin::RangeError.get::<Constructor>(ctx)?.construct((
             "The value of \"size\" is out of range. It must be >= 0 && <= 9007199254740991. Received NaN",
         ))?;
         error.set("code", "ERR_OUT_OF_RANGE")?;
@@ -43,7 +43,7 @@ fn to_buffer<'js>(ctx: &Ctx<'js>, input: Value<'js>) -> Result<TypedArray<'js, u
         if object.is_instance_of(ctor.clone()) {
             return input.get();
         }
-        let buffers: Object = ctx.globals().get("ArrayBuffer")?;
+        let buffers: Object = Builtin::ArrayBuffer.get(ctx)?;
         if object.is_instance_of(buffers.clone()) {
             return ctor.construct((input,));
         }
@@ -114,11 +114,11 @@ fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'j
                 _ => None,
             } {
                 let list: Value = call(&binary, method, ())?;
-                let array: Object = ctx.globals().get("Array")?;
+                let array: Object = Builtin::Array.get(ctx)?;
                 let list: Value = call(&array, "from", (list,))?;
                 let options = tagged(ctx, "maxArrayLength", f64::INFINITY)?;
                 options.set("breakLength", f64::INFINITY)?;
-                let text: String = msh(ctx).get::<_, Function>("inspect")?.call((list, options))?;
+                let text: String = crate::inspect::function(ctx).call((list, options))?;
                 return Ok(if method == "toPackedBits" {
                     match data.get(1).copied() {
                         Some(0) => format!("Binary.fromPackedBits(new {ctor}({text}))"),
@@ -159,7 +159,7 @@ fn put<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
         }
         value = Value::new_int(ctx.clone(), i32::from(units[0]));
     } else if !value.is_number() {
-        let object: Object = ctx.globals().get::<_, Function>("Object")?.call((value,))?;
+        let object: Object = Builtin::Object.get::<Function>(ctx)?.call((value,))?;
         if object.get::<_, Value>("length")?.as_number() != Some(1.0) {
             return Err(bson_error(ctx, "only accepts single character Uint8Array or Array"));
         }
@@ -191,14 +191,14 @@ fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     if nullish(&sequence) {
         return Err(crate::errors::nullish_property(&sequence, "length"));
     }
-    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((sequence,))?;
+    let input: Object = Builtin::Object.get::<Function>(ctx)?.call((sequence,))?;
     let input_length = input.get::<_, Coerced<f64>>("length")?.0;
     let buffer = buffer(&binary)?;
     let length: usize = buffer.get("byteLength")?;
     let end = offset + input_length;
     let target =
         if (length as f64) < end { grow(&binary, length.saturating_add(input_length as usize))? } else { buffer };
-    let buffers: Object = ctx.globals().get("ArrayBuffer")?;
+    let buffers: Object = Builtin::ArrayBuffer.get(ctx)?;
     if call::<bool>(&buffers, "isView", (input.clone(),))? {
         let data = as_view(ctx, &input)?;
         call::<Value>(&target, "set", (data, offset))?;
@@ -260,7 +260,7 @@ fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js
     let ctx = binary.ctx();
     let opts = argument(ctx, &args, 0);
     let base64 = STANDARD.encode(bytes(&binary.get("buffer")?));
-    let number: Function = ctx.globals().get("Number")?;
+    let number: Function = Builtin::Number.get(ctx)?;
     let value: f64 = number.call((binary.get::<_, Value>("sub_type")?,))?;
     let proto: Object = number.get("prototype")?;
     let mut subtype: String = proto.get::<_, Function>("toString")?.call((This(value), 16))?;
@@ -285,7 +285,7 @@ fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedA
     }
     let buffer = constructor(ctx, "Buffer")?;
     if let Some(object) = input.as_object() {
-        let arrays: Object = ctx.globals().get("ArrayBuffer")?;
+        let arrays: Object = Builtin::ArrayBuffer.get(ctx)?;
         if object.is_instance_of(arrays.clone()) {
             return buffer.construct((input,));
         }
@@ -314,7 +314,7 @@ fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedA
     } else {
         format!("type {} ({})", typeof_name(&input), js_string(ctx, input)?)
     };
-    let error = ctx.globals().get::<_, Constructor>("TypeError")?.construct::<_, Object>((format!(
+    let error = Builtin::TypeError.get::<Constructor>(ctx)?.construct::<_, Object>((format!(
         "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received {received}"
     ),))?;
     error.set("code", "ERR_INVALID_ARG_TYPE")?;
@@ -350,7 +350,7 @@ pub fn register_binary<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     let vector_type = tagged(ctx, "Int8", INT8)?;
     vector_type.set("Float32", FLOAT32)?;
     vector_type.set("PackedBit", PACKED)?;
-    call::<Value>(&ctx.globals().get("Object")?, "freeze", (vector_type.clone(),))?;
+    call::<Value>(&Builtin::Object.get(ctx)?, "freeze", (vector_type.clone(),))?;
     ctor.set("VECTOR_TYPE", vector_type)?;
     method(&proto, "put", 1, put)?;
     method(&proto, "write", 2, write)?;

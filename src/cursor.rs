@@ -1,14 +1,19 @@
 //! Cursor state, iteration, and sort option normalization.
 
-use crate::errors::ErrorClass;
+use batch::new as open_batch;
+use lifecycle::Lifecycle;
 use rquickjs::{
     function::{FuncArg, IntoJsFunc, Rest, This},
     object::Property,
     Array, Atom, CatchResultExt, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, call, callback_value, object, set_defined, truthy};
-use crate::{engine::msh, errors, help};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass},
+    help,
+    js::{argument, call, callback_value, object, set_defined, truthy, Builtin, ShellSymbol},
+};
 
 mod aggregation;
 mod batch;
@@ -18,9 +23,6 @@ mod find;
 mod iterator;
 mod lifecycle;
 mod request;
-
-use batch::new as open_batch;
-use lifecycle::Lifecycle;
 
 /// Parse array pipelines with options and the variadic stage form.
 pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Object<'js>)> {
@@ -51,14 +53,14 @@ pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, options: &Object<'js>
     if call::<bool>(&cursor, "_hasWriteStage", ())? {
         call::<Value>(&cursor, "hasNext", ())?;
     }
-    msh(cursor.ctx()).set("currentCursor", cursor.clone())?;
+    crate::active::set_cursor(&cursor);
     Ok(cursor.into_value())
 }
 
 pub(crate) use change_stream::{WatchArguments, WatchTarget};
 
 fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
-    let parent: Object = msh(ctx).get("AbstractCursor")?;
+    let parent: Object = ShellClass::AbstractCursor.constructor(ctx).into_inner().into_inner();
     let proto: Object = parent.get("prototype")?;
     Ok((parent, Object::new_proto(ctx.clone(), Some(&proto))?))
 }
@@ -66,7 +68,7 @@ fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
 fn describe_cursor<'js, F, P>(
     parent: Object<'js>,
     proto: Object<'js>,
-    name: &str,
+    class: ShellClass,
     help: &str,
     length: usize,
     constructor: F,
@@ -76,18 +78,17 @@ where
     F: IntoJsFunc<'js, P> + 'js,
 {
     let ctx = parent.ctx();
+    let name = class.name();
     let ctor = crate::js::constructor(proto, name, length, constructor)?;
     ctor.set_prototype(Some(&parent))?;
-    let internals = msh(ctx);
-    let docs: Object = internals.get("docs")?;
     let spec = object!(ctx; "type" => name, "help" => help, "prefix" => name,
-        "docs" => format!("{}/js-cursor", docs.get::<_, String>("manual")?), "methods" => methods);
+        "docs" => format!("{}/js-cursor", crate::help::MANUAL), "methods" => methods);
     help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    internals.set(name, ctor)
+    class.define(ctx, ctor)
 }
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    Ok(call::<Coerced<String>>(&ctx.globals().get("JSON")?, "stringify", (value,))?.0)
+    Ok(call::<Coerced<String>>(&Builtin::JSON.get(ctx)?, "stringify", (value,))?.0)
 }
 
 fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
@@ -164,9 +165,9 @@ pub(crate) fn sort_document<'js>(sort: Value<'js>, direction: Option<Value<'js>>
                 }
             }
         }
-    } else if object.is_instance_of(ctx.globals().get::<_, Object>("Map")?) {
+    } else if object.is_instance_of(Builtin::Map.get::<Object>(&ctx)?) {
         let entries: Value = call(object, "entries", ())?;
-        let pairs: Array = call(&ctx.globals().get("Array")?, "from", (entries,))?;
+        let pairs: Array = call(&Builtin::Array.get(&ctx)?, "from", (entries,))?;
         if pairs.is_empty() {
             return Ok(Value::new_undefined(ctx));
         }
@@ -278,7 +279,7 @@ fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<
 }
 
 fn new_page<'js>(cursor: &Object<'js>) -> Result<Object<'js>> {
-    let output: Object = msh(cursor.ctx()).get::<_, Constructor>("CursorIterationResult")?.construct(())?;
+    let output: Object = ShellClass::CursorIterationResult.construct(cursor.ctx(), ())?;
     cursor.set("_currentIterationResult", output.clone())?;
     Ok(output)
 }
@@ -313,7 +314,7 @@ fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn format_nested(This(cursor): This<Object<'_>>) -> Result<String> {
-    let kind = cursor.get::<_, Coerced<String>>(crate::js::ShellSymbol::ApiType.get(cursor.ctx())?)?.0;
+    let kind = cursor.get::<_, Coerced<String>>(ShellSymbol::ApiType.get(cursor.ctx()))?.0;
     Ok(format!("[{kind}]"))
 }
 
@@ -518,8 +519,6 @@ fn remaining(This(cursor): This<Object<'_>>) -> Result<usize> {
 }
 
 fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
-
     let proto = Object::new(ctx.clone())?;
     let display = Function::new(ctx.clone(), |This(cursor): This<Object<'js>>| {
         if let Some(page) = cursor.get::<_, Option<Object>>("_displayedPage")? {
@@ -529,9 +528,9 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
         crate::js::hidden(&cursor, "_displayedPage", page.clone())?;
         Ok(page)
     })?;
-    proto.prop(crate::js::ShellSymbol::Printable.get(ctx)?, Property::from(display).writable().configurable())?;
+    proto.prop(ShellSymbol::Printable.get(ctx), Property::from(display).writable().configurable())?;
     proto.prop(
-        crate::js::ShellSymbol::Inspect.get(ctx)?,
+        ShellSymbol::Inspect.get(ctx),
         Property::from(Function::new(ctx.clone(), format_nested)?).writable().configurable(),
     )?;
 
@@ -573,18 +572,18 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
         .into_inner()
         .with_name("AbstractCursor")?
         .with_length(1)?;
-    internals.set("AbstractCursor", ctor)
+    ShellClass::AbstractCursor.define(ctx, ctor)
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let internals = msh(ctx);
     batch::register(ctx)?;
+    iterator::register_completions(ctx)?;
     let ctor = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, iteration_result)?
         .into_inner()
         .with_name("CursorIterationResult")?;
     let desc = object!(ctx; "type" => "CursorIterationResult", "help" => "CursorIterationResult", "methods" => Object::new(ctx.clone())?);
     help::describe_class(ctx.clone(), ctor.clone().into_inner(), desc)?;
-    internals.set("CursorIterationResult", ctor)?;
+    ShellClass::CursorIterationResult.define(ctx, ctor)?;
     register_abstract(ctx)?;
     find::register(ctx)?;
     aggregation::register(ctx)?;

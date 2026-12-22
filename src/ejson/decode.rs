@@ -6,16 +6,14 @@ use rquickjs::{
     Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
+use super::{construct, ejson_number_tag, OptionMode};
 use crate::{
     bson_bindings::{self, bson_error},
-    engine::msh,
-    js::{argument, call, instance_of, nullish, property as get_field, stack::StackBudget, truthy},
+    js::{argument, call, instance_of, nullish, property as get_field, stack::StackBudget, state, truthy, Builtin},
 };
 
-use super::{construct, ejson_number_tag, OptionMode};
-
 fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
-    msh(ctx).get::<_, Object>("bson")?.get(name)
+    crate::bson_bindings::library(ctx).get(name)
 }
 
 fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> {
@@ -27,10 +25,10 @@ fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> 
             if !obj.contains_key("$numberLong")? {
                 return Err(bson_error(ctx, "Unrecognized type for EJSON date: object"));
             }
-            let number: Function = ctx.globals().get("Number")?;
+            let number: Function = Builtin::Number.get(ctx)?;
             value = number.call((obj.get::<_, Value>("$numberLong")?,))?;
         } else if value.is_big_int() {
-            value = ctx.globals().get::<_, Function>("Number")?.call((value,))?;
+            value = Builtin::Number.get::<Function>(ctx)?.call((value,))?;
         } else {
             let kind = if value.is_null() {
                 "object"
@@ -42,7 +40,7 @@ fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> 
             return Err(bson_error(ctx, format!("Unrecognized type for EJSON date: {kind}")));
         }
     }
-    let date: Constructor = ctx.globals().get("Date")?;
+    let date: Constructor = Builtin::Date.get(ctx)?;
     date.construct((value,))
 }
 
@@ -249,7 +247,7 @@ fn reviver<'js>(
 fn parse_value<'js>(ctx: &Ctx<'js>, text: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
-    let parse: Function = crate::engine::msh(ctx).get("ejsonParse")?;
+    let parse = state::<super::EjsonState>(ctx).parse_json.clone();
     let callback = Function::new(ctx.clone(), reviver)?;
     callback.prop("options", Property::from(super::options(ctx, options, OptionMode::Parse)?))?;
     parse.call((text, callback))

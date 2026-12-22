@@ -1,20 +1,19 @@
 //! Collection methods at the shell's JavaScript boundary.
 
-use crate::errors;
 use rquickjs::{
-    function::{IntoArgs, Rest, This},
+    function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
+    Array, Coerced, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
 use crate::{
+    classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, Operation, OperationOptions, Options as CommandOptions},
-    engine::msh,
-    errors::{invalid, raise as throw},
+    errors::{self, invalid, raise as throw},
     help,
     js::{
         argument, assign, call, constructor as class, hidden as hide, method, object, object_or_empty as or_object,
-        pick, property as get, truthy, without,
+        pick, property as get, truthy, without, ShellSymbol,
     },
 };
 
@@ -58,7 +57,7 @@ fn text<'js>(value: Value<'js>) -> Result<String> {
 
 fn to_number<'js>(value: Value<'js>) -> Result<f64> {
     let ctx = value.ctx();
-    let bson: Object = msh(ctx).get("bson")?;
+    let bson: Object = crate::bson_bindings::library(ctx);
     let long: Object = bson.get("Long")?;
     if call(&long, "isLong", (value.clone(),))? {
         return call(value.as_object().unwrap(), "toNumber", ());
@@ -80,10 +79,6 @@ fn array<'js>(ctx: &Ctx<'js>, values: impl IntoIterator<Item = impl IntoJs<'js>>
         array.set(index, value)?;
     }
     Ok(array)
-}
-
-fn construct<'js, T: FromJs<'js>>(ctx: &Ctx<'js>, name: &str, args: impl IntoArgs<'js>) -> Result<T> {
-    msh(ctx).get::<_, Constructor>(name)?.construct(args)
 }
 
 fn database<'js>(collection: &Object<'js>) -> Result<Object<'js>> {
@@ -230,7 +225,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), |This(collection): This<Object>| full_name(&collection))?)
             .writable()
             .configurable(),
@@ -244,7 +239,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     explain::register(&proto)?;
     let ctor = class(proto, "Collection", 3, constructor)?;
     describe(&ctor, "Collection Class", Some("js-collection"), METHODS, false)?;
-    msh(ctx).set("Collection", ctor)
+    ShellClass::Collection.define(ctx, ctor)
 }
 
 const METHODS: &[(&str, &str)] = &[

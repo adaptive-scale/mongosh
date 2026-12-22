@@ -1,23 +1,22 @@
 //! Shell result rendering and print helpers.
 
-use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, call, js_whitespace};
-use crate::{engine::msh, help, native, shell_core::display_text};
+use super::{
+    argument, call,
+    config::{startup, user},
+    js_whitespace,
+};
+use crate::{classes::ShellClass, errors::ErrorClass, help, js::Builtin, native, shell_core::display_text};
 
-mod console;
+pub(super) mod console;
 mod table;
 
-fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    msh(ctx).get("config")
-}
-
-fn color(ctx: &Ctx<'_>) -> Result<bool> {
-    Ok(config(ctx)?.get::<_, Coerced<bool>>("colors")?.0)
+fn color(ctx: &Ctx<'_>) -> bool {
+    startup(ctx).colors
 }
 
 pub fn bold(text: &str, color: bool) -> String {
@@ -44,15 +43,12 @@ fn unlimited_options(opts: &Object<'_>) -> Result<()> {
 }
 
 fn options<'js>(ctx: &Ctx<'js>, display: bool) -> Result<Object<'js>> {
-    let config = config(ctx)?;
-    let user: Object = config.get("user")?;
+    let startup = startup(ctx);
+    let user = user(ctx);
     let opts = Object::new(ctx.clone())?;
-    opts.set("colors", config.get::<_, Value>("colors")?)?;
+    opts.set("colors", startup.colors)?;
     opts.set("breakLength", 80)?;
-    if display
-        && !config.get::<_, Coerced<bool>>("interactive")?.0
-        && config.get::<_, Option<bool>>("inspectBatchFully")?.unwrap_or(true)
-    {
+    if display && startup.inspect_batch_fully() {
         unlimited_options(&opts)?;
     } else {
         opts.set("depth", user.get::<_, Value>("inspectDepth")?)?;
@@ -71,7 +67,7 @@ fn print_options<'js>(ctx: &Ctx<'js>, json: bool) -> Result<Object<'js>> {
 }
 
 fn inspect<'js>(ctx: &Ctx<'js>, value: Value<'js>, options: Object<'js>) -> Result<String> {
-    msh(ctx).get::<_, Function>("inspect")?.call((value, options))
+    crate::inspect::function(ctx).call((value, options))
 }
 
 pub(crate) fn inspect_for_display<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
@@ -109,7 +105,7 @@ fn text_table(rows: Vec<[String; 2]>, align_right: bool) -> String {
 
 fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     const SUFFIXES: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    let number: Function = ctx.globals().get("Number")?;
+    let number: Function = Builtin::Number.get(ctx)?;
     let bytes: f64 = number.call((value,))?;
     if bytes == 0.0 || bytes.is_nan() {
         return Ok("0 B".to_owned());
@@ -117,7 +113,7 @@ fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     let exponent = (bytes.ln() / 1024_f64.ln()).floor();
     let exponent = if exponent.is_nan() { exponent } else { exponent.min(5.0) };
     let unit = if exponent.is_sign_negative() || exponent.is_nan() { "undefined" } else { SUFFIXES[exponent as usize] };
-    let number: Object = ctx.globals().get("Number")?;
+    let number: Object = Builtin::Number.get(ctx)?;
     let proto: Object = number.get("prototype")?;
     let fixed: Function = proto.get("toFixed")?;
     let amount: String = fixed.call((This(bytes / 1024_f64.powf(exponent)), 2))?;
@@ -246,7 +242,7 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
     match kind.as_deref() {
         Some("Help") => help::format_help(value.get()?),
         Some("ShowDatabasesResult") => {
-            let color = color(ctx)?;
+            let color = color(ctx);
             let mut rows = Vec::new();
             for entry in value.get::<Array>()?.iter::<Object>() {
                 let entry = entry?;
@@ -255,9 +251,9 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
             }
             Ok(text_table(rows, true))
         }
-        Some("ShowCollectionsResult") => show_collections(value.get()?, color(ctx)?),
+        Some("ShowCollectionsResult") => show_collections(value.get()?, color(ctx)),
         Some("StatsResult") => {
-            let color = color(ctx)?;
+            let color = color(ctx);
             let mut lines = Vec::new();
             for entry in value.get::<Object>()?.props::<String, Value>() {
                 let (key, value) = entry?;
@@ -265,7 +261,7 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
             }
             Ok(lines.join("\n---\n"))
         }
-        Some("ListCommandsResult") => list_commands(value.get()?, color(ctx)?),
+        Some("ListCommandsResult") => list_commands(value.get()?, color(ctx)),
         Some("ShowProfileResult") => show_profile(value.get()?, opts),
         Some("ShowBannerResult") => show_banner(value),
         _ => simple(ctx, value, opts),
@@ -273,22 +269,20 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
 }
 
 fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, display: bool) -> Result<String> {
-    let internals = msh(ctx);
     if (display && value.is_error())
         || crate::errors::is_instance(&value, ErrorClass::MongoshBaseError)?
         || crate::errors::is_instance(&value, ErrorClass::MongoError)?
     {
         return crate::errors::format::display(ctx.clone(), value, display);
     }
-    let iteration_type: Object = internals.get("CursorIterationResult")?;
-    if has_type(&value, iteration_type.clone()) {
+    if ShellClass::CursorIterationResult.is_instance(&value) {
         return iteration(value.get()?, opts);
     }
     let printable: Value = help::printable(value.clone())?;
-    if has_type(&printable, iteration_type) {
+    if ShellClass::CursorIterationResult.is_instance(&printable) {
         let result: Object = printable.get()?;
-        if has_type(&value, internals.get("AbstractCursor")?) {
-            internals.set("currentCursor", value)?;
+        if ShellClass::AbstractCursor.is_instance(&value) {
+            crate::active::set_cursor(&value.get()?);
             if result.get::<_, Array>("documents")?.is_empty() {
                 return Ok(String::new());
             }
@@ -303,24 +297,22 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
     if value.is_undefined() {
         return Ok(None);
     }
-    let json: Value = config(ctx)?.get("json")?;
-    if json.get::<Coerced<bool>>()?.0 {
-        let internals = msh(ctx);
-        if has_type(&value, internals.get("errorConstructor")?) {
+    if let Some(json) = startup(ctx).json {
+        if has_type(&value, Builtin::Error.get(ctx)?) {
             return crate::errors::format::json(ctx.clone(), value).map(Some);
         }
         let printable: Value = help::printable(value)?;
-        let printable = if has_type(&printable, internals.get("CursorIterationResult")?) {
+        let printable = if ShellClass::CursorIterationResult.is_instance(&printable) {
             printable.get::<Object>()?.get("documents")?
         } else {
             printable
         };
-        if has_type(&printable, internals.get("Help")?) {
+        if ShellClass::Help.is_instance(&printable) {
             return Ok(Some("undefined".into()));
         }
         let opts = Object::new(ctx.clone())?;
-        opts.set("relaxed", json.as_string().is_some_and(|json| json.to_string().is_ok_and(|json| json == "relaxed")))?;
-        let ejson: Object = internals.get("EJSON")?;
+        opts.set("relaxed", json == crate::cli::JsonMode::Relaxed)?;
+        let ejson = crate::ejson::api(ctx);
         let text: Option<String> = call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))?;
         Ok(Some(text.unwrap_or_else(|| "undefined".into())))
     } else {
@@ -331,7 +323,7 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
             return display_text(string).map(Some);
         }
         if !value.is_object() {
-            if let Some(text) = crate::inspect::format_scalar(&value, color(ctx)?)? {
+            if let Some(text) = crate::inspect::format_scalar(&value, color(ctx))? {
                 return Ok(Some(text));
             }
         }
@@ -383,9 +375,7 @@ fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {
     Ok(opts)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
-    let commands: Object = internals.get("shellFunctions")?;
+pub(super) fn register_commands<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     let print = Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, false))?
         .with_name("print")?;
     commands.set("print", print.clone())?;
@@ -410,7 +400,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         })?
         .with_name("tojsononeline")?
         .with_length(1)?,
-    )?;
-
-    console::register(ctx, &internals)
+    )
 }

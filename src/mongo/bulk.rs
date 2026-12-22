@@ -1,16 +1,17 @@
 //! Cross-namespace bulk writes shared by Mongo and Session.
 
-use crate::errors::ErrorClass;
+use reply::{command_error, BulkResult};
 use rquickjs::{
     function::{Rest, This},
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
 };
+use write_batch::MAX_BSON_BYTES;
 
-use crate::js::{argument, assign, call, truthy};
 use crate::{
+    classes::ShellClass,
     command::{self, Operation, Session, WriteConcern},
-    errors,
-    js::{nullish, object, pick, typeof_name},
+    errors::{self, ErrorClass},
+    js::{argument, assign, call, nullish, object, pick, truthy, typeof_name, Builtin},
     native, write_batch,
 };
 
@@ -19,7 +20,7 @@ pub(super) fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let result = crate::js::constructor(Object::new(ctx.clone())?, name, 0, |ctx: Ctx<'js>| Object::new(ctx))?;
     let spec = object!(ctx; "type" => name, "help" => name, "methods" => Object::new(ctx.clone())?, "plain" => true);
     crate::help::describe_class(ctx.clone(), result.clone().into_inner(), spec)?;
-    crate::engine::msh(ctx).set(name, result)
+    ShellClass::ClientBulkWriteResult.define(ctx, result)
 }
 
 fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
@@ -30,7 +31,7 @@ fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
     if let Some(object) = value.as_object() {
         return Ok(object.clone());
     }
-    ctx.globals().get::<_, Function>("Object")?.call((value,))
+    Builtin::Object.get::<Function>(&ctx)?.call((value,))
 }
 
 fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
@@ -102,12 +103,11 @@ const COUNTS: [(&str, &str); 5] = [
 ];
 
 fn new_map<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    crate::js::Intrinsics::get(ctx)?.map::<Constructor>()?.construct(())
+    Builtin::Map.get::<Constructor>(ctx)?.construct(())
 }
 
 // Unlike document sequences, arrays are part of the BSON command body. Leave
 // room for the envelope fields the driver adds when it sends the command.
-use write_batch::MAX_BSON_BYTES;
 const MAX_COMMAND_BYTES: usize = MAX_BSON_BYTES + 15 * 1024;
 
 struct BulkBatch<'js> {
@@ -142,7 +142,6 @@ impl<'js> BulkBatch<'js> {
 }
 
 mod reply;
-use reply::{command_error, BulkResult};
 
 fn execute_batch<'js>(
     mongo: &Object<'js>,

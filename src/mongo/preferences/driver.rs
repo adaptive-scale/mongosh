@@ -1,6 +1,5 @@
 //! Convert shell read preferences into driver selection criteria.
 
-use crate::errors::ErrorClass;
 use std::time::Duration;
 
 use mongodb::{
@@ -10,7 +9,7 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::Mode;
-use crate::{command::Selection, convert::Conv};
+use crate::{command::Selection, convert::Conv, errors::ErrorClass};
 
 pub(crate) fn parse_read_preference<'js>(
     ctx: &Ctx<'js>,

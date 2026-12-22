@@ -1,4 +1,5 @@
 use super::*;
+use crate::classes::ShellClass;
 
 const COUNT_FIELDS: &Fields = &[
     ("limit", Accept::Number),
@@ -48,7 +49,7 @@ fn make_find<'js>(
     let ctx = collection.ctx();
     let opts = find_options(ctx, projection, options)?;
     let explain: Value = opts.get("explain")?;
-    let cursor = construct(ctx, "Cursor", (mongo(collection)?, collection.clone(), query, opts))?;
+    let cursor = ShellClass::Cursor.construct(ctx, (mongo(collection)?, collection.clone(), query, opts))?;
     Ok((cursor, explain))
 }
 
@@ -62,7 +63,7 @@ fn find<'js>(
     if truthy(&explain)? {
         return call(&cursor, "explain", (explain,));
     }
-    msh(collection.ctx()).set("currentCursor", cursor.clone())?;
+    crate::active::set_cursor(&cursor);
     Ok(cursor.into_value())
 }
 
@@ -84,11 +85,8 @@ pub(super) fn aggregation_cursor<'js>(
     pipeline: Array<'js>,
     options: Object<'js>,
 ) -> Result<Object<'js>> {
-    construct(
-        collection.ctx(),
-        "AggregationCursor",
-        (mongo(collection)?, database(collection)?, name(collection)?, pipeline, options),
-    )
+    ShellClass::AggregationCursor
+        .construct(collection.ctx(), (mongo(collection)?, database(collection)?, name(collection)?, pipeline, options))
 }
 
 fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

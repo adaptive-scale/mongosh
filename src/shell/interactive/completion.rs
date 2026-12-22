@@ -1,11 +1,15 @@
 //! MongoDB method argument completions and sampled collection fields.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, time::Instant};
 
 use rquickjs::{Array, Ctx, Object, Result};
 
 use super::{identifier, ignored, member_target};
-use crate::{command, database, engine::msh, js::object};
+use crate::{
+    active::{Active, NameCache},
+    command, database,
+    js::{object, state},
+};
 
 const STAGES: &[&str] = &[
     "$addFields",
@@ -237,14 +241,9 @@ fn collection_fields(collection: &Object<'_>) -> Result<Vec<String>> {
     let ctx = collection.ctx();
     let database: Object = collection.get("_database")?;
     let name: String = collection.get("_name")?;
-    let caches = msh(ctx);
-    let elapsed = |cache: &Object<'_>| -> Result<Duration> {
-        let then: f64 = cache.get("at")?;
-        Ok(Duration::from_secs_f64((super::now_seconds() - then).max(0.0)))
-    };
-    if let Some(cache) = caches.get::<_, Option<Object>>("collectionFieldCache")? {
-        if cache.get::<_, Object>("collection")? == *collection && elapsed(&cache)? <= Duration::from_secs(5) {
-            return cache.get("names");
+    if let Some(cache) = &*state::<Active>(ctx).collection_fields.borrow() {
+        if cache.owner == *collection && cache.at.elapsed() <= super::NAME_LIFETIME {
+            return Ok(cache.names.clone());
         }
     }
 
@@ -266,11 +265,8 @@ fn collection_fields(collection: &Object<'_>) -> Result<Vec<String>> {
         }
     }
     let names: Vec<_> = names.into_iter().collect();
-    caches.set(
-        "collectionFieldCache",
-        object!(ctx; "collection" => collection.clone(), "at" => super::now_seconds(),
-        "names" => names.clone()),
-    )?;
+    let cache = NameCache { owner: collection.clone(), client: None, names: names.clone(), at: Instant::now() };
+    state::<Active>(ctx).collection_fields.replace(Some(cache));
     Ok(names)
 }
 

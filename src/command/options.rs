@@ -4,14 +4,13 @@
 //! field out when the test fails. Each command declares the tests for its
 //! fields as data. Options that every operation shares are resolved together.
 
-use crate::errors::ErrorClass;
 use std::time::Duration;
 
 use rquickjs::{function::Rest, Atom, Coerced, Ctx, Exception, Object, Result, Value};
 
 use crate::{
     convert::Decoding,
-    errors,
+    errors::{self, ErrorClass},
     js::{nullish, object, property, truthy},
     mongo::preferences::normalize_read_preference,
 };

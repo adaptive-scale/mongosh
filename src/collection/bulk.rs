@@ -1,14 +1,16 @@
-use crate::errors;
-use crate::errors::ErrorClass;
+use plan::build_batches;
+use reply::Outcome;
 use rquickjs::object::Accessor;
 
 use super::*;
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass},
+};
 
 mod plan;
 mod reply;
 
-use plan::build_batches;
-use reply::Outcome;
 const EMPTY_BATCH_ERROR: &str = "Invalid BulkOperation, Batch cannot be empty";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -169,11 +171,8 @@ fn insert_many<'js>(
         ops.push(Operation { kind: Kind::Insert, payload: writes::copy_with_id(docs.get(index)?)?, index });
     }
     let result = execute_bulk(&collection, &ops, options, resolved.execution)?;
-    construct(
-        ctx,
-        "InsertManyResult",
-        (result.get::<_, Value>("acknowledged")?, result.get::<_, Value>("insertedIds")?),
-    )
+    ShellClass::InsertManyResult
+        .construct(ctx, (result.get::<_, Value>("acknowledged")?, result.get::<_, Value>("insertedIds")?))
 }
 
 fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<'js>> {

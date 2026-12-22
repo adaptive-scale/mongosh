@@ -1,7 +1,6 @@
 //! Collect the configuration, balancer, migration, and chunk details for sh.status().
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
+use metadata::Chunks;
 use mongodb::bson::{doc, DateTime, Document};
 use rquickjs::{
     function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol,
@@ -9,11 +8,13 @@ use rquickjs::{
 };
 
 use super::call;
-use crate::convert::Conv;
-use crate::js::object;
+use crate::{
+    convert::Conv,
+    errors::{self, ErrorClass, ErrorCode},
+    js::{object, Builtin, ShellSymbol},
+};
 
 mod metadata;
-use metadata::Chunks;
 
 fn document<'js>(ctx: &Ctx<'js>, doc: Document) -> Result<Value<'js>> {
     Conv::new(ctx)?.document_to_js(&doc)
@@ -67,7 +68,7 @@ fn mongos<'js>(report: &Object<'js>, config: &Object<'js>, verbose: bool) -> Res
     };
     let ping: Object = most_recent.get("ping")?;
     let time: f64 = call(&ping, "getTime", ())?;
-    let date: Object = ctx.globals().get("Date")?;
+    let date: Object = Builtin::Date.get(ctx)?;
     let now: f64 = call(&date, "now", ())?;
     let label =
         if time >= now - ACTIVE_THRESHOLD_MS as f64 { "active mongoses" } else { "most recently active mongoses" };
@@ -167,7 +168,7 @@ fn balancer_rounds<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> 
 
 fn migrations<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> {
     let ctx = db.ctx();
-    let ctor: Constructor = ctx.globals().get("Date")?;
+    let ctor: Constructor = Builtin::Date.get(ctx)?;
     let yesterday: Object = ctor.construct(())?;
     let day: i32 = call(&yesterday, "getDate", ())?;
     let millis: f64 = call(&yesterday, "setDate", (day - 1,))?;
@@ -244,7 +245,7 @@ fn inspect_chunk<'js>(
     opts: Value<'js>,
     inspect: Function<'js>,
 ) -> Result<Value<'js>> {
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(&ctx)?;
     let row: Object = call(&object, "assign", (Object::new(ctx.clone())?, row))?;
     let opts: Object =
         call(&object, "assign", (Object::new(ctx.clone())?, opts, object!(ctx; "breakLength" => f64::INFINITY)))?;
@@ -262,7 +263,7 @@ fn chunk_details<'js>(ctx: &Ctx<'js>, chunks: &Chunks<'js>, verbose: bool) -> Re
         return Ok(list);
     }
 
-    let custom: Symbol = crate::js::ShellSymbol::Inspect.get(ctx)?;
+    let custom: Symbol = ShellSymbol::Inspect.get(ctx);
     let inspect = Function::new(ctx.clone(), inspect_chunk)?;
     for (index, row) in chunks.details.iter().enumerate() {
         let record = object!(ctx;

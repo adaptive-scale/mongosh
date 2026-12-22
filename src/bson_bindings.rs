@@ -6,8 +6,7 @@ use rquickjs::{
     Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
-use crate::engine::msh;
-use crate::js::{argument, call, method, nullish, typeof_name};
+use crate::js::{argument, call, install, js_state, method, nullish, state, typeof_name, Builtin, ShellSymbol};
 
 mod aliases;
 pub(crate) mod binary;
@@ -17,12 +16,13 @@ pub(crate) mod long;
 pub(crate) mod scalars;
 pub(crate) mod timestamp;
 
+pub(crate) use aliases::DOCUMENTED_GLOBALS;
 pub(crate) use kind::Kind;
 
 pub(crate) const BSON_MAJOR_VERSION: i32 = 7;
 
 pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
-    msh(ctx).get::<_, Object>("bson")?.get(name)
+    state::<BsonState>(ctx).library.get(name)
 }
 
 pub fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
@@ -56,7 +56,7 @@ fn show<'js>(ctx: &Ctx<'js>, value: impl rquickjs::IntoJs<'js>, opts: &Value<'js
     } else {
         Value::new_undefined(ctx.clone())
     };
-    msh(ctx).get::<_, Function>("inspect")?.call((value, options))
+    crate::inspect::function(ctx).call((value, options))
 }
 
 fn tagged<'js>(ctx: &Ctx<'js>, key: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Object<'js>> {
@@ -73,7 +73,7 @@ fn option(opts: &Value<'_>, key: &str) -> Result<bool> {
 }
 
 fn js_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    ctx.globals().get::<_, Function>("String")?.call((value,))
+    Builtin::String.get::<Function>(ctx)?.call((value,))
 }
 
 fn static_method<'js, P, F>(constructor: &Object<'js>, name: &str, length: usize, func: F) -> Result<Function<'js>>
@@ -107,14 +107,14 @@ where
     let ctx = prototype.ctx();
     prototype.prop("_bsontype", Accessor::from(move || kind).configurable())?;
 
-    let custom: Symbol = crate::js::ShellSymbol::Inspect.get(ctx)?;
+    let custom: Symbol = ShellSymbol::Inspect.get(ctx);
     let func = Function::new(ctx.clone(), inspect)?.with_length(2)?;
     prototype.prop(custom, Property::from(func.clone()).writable().configurable())?;
     prototype.prop("inspect", Property::from(func).writable().configurable())
 }
 
 fn create_error<'js>(ctx: Ctx<'js>, message: rquickjs::function::Opt<Value<'js>>) -> Result<Object<'js>> {
-    let error: Constructor = ctx.globals().get("Error")?;
+    let error: Constructor = Builtin::Error.get(&ctx)?;
     error.construct((message.0.unwrap_or_else(|| Value::new_undefined(ctx)),))
 }
 
@@ -125,12 +125,48 @@ pub fn object_id_from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<Value<'
     Ok(oid.into_value())
 }
 
+struct BsonState<'js> {
+    /// Every class and error of the BSON library, by name.
+    library: Object<'js>,
+    /// The classes of BSON values.
+    values: Object<'js>,
+    version: Symbol<'js>,
+    iso_date: Function<'js>,
+    object_ids: scalars::object_id::HexCache<'js>,
+}
+
+js_state!(BsonState);
+
+/// Every class of the BSON library, by name.
+pub(crate) fn library<'js>(ctx: &Ctx<'js>) -> Object<'js> {
+    state::<BsonState>(ctx).library.clone()
+}
+
+/// The classes of BSON values, by name.
+pub(crate) fn value_classes<'js>(ctx: &Ctx<'js>) -> Object<'js> {
+    state::<BsonState>(ctx).values.clone()
+}
+
+/// The symbol that marks a value with the version of its BSON library.
+pub(crate) fn version_symbol<'js>(ctx: &Ctx<'js>) -> Symbol<'js> {
+    state::<BsonState>(ctx).version.clone()
+}
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let bson = Object::new(ctx.clone())?;
-    let internals = msh(ctx);
-    internals.set("bson", bson.clone())?;
+    let classes = Object::new(ctx.clone())?;
+    let symbol: Symbol = call(&Builtin::Symbol.get(ctx)?, "for", ("@@mdb.bson.version",))?;
+    // Classes look each other up here while they are registered below.
+    let state = BsonState {
+        library: bson.clone(),
+        values: classes.clone(),
+        version: symbol.clone(),
+        iso_date: scalars::iso_date(ctx)?,
+        object_ids: scalars::object_id::HexCache::new(ctx)?,
+    };
+    install(ctx, state)?;
     buffer::register(&bson)?;
-    let error: Object = ctx.globals().get("Error")?;
+    let error: Object = Builtin::Error.get(ctx)?;
     let prototype = Object::new_proto(ctx.clone(), Some(&error.get("prototype")?))?;
     prototype.prop("name", Accessor::from(|| "BSONError").configurable())?;
     prototype.prop("bsonError", Accessor::from(|| true).configurable())?;
@@ -156,12 +192,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     timestamp::register(&bson, &long)?;
     let binary = binary::register_binary(&bson)?;
     binary::register_uuid(&bson, &binary)?;
-    let symbol: Symbol = call(&ctx.globals().get("Symbol")?, "for", ("@@mdb.bson.version",))?;
-    internals.prop("bsonVersionSymbol", Property::from(symbol.clone()))?;
     let base = Object::new(ctx.clone())?;
-    base.prop(symbol, Accessor::from(|| BSON_MAJOR_VERSION).configurable())?;
-    let object_prototype: Object = ctx.globals().get::<_, Object>("Object")?.get("prototype")?;
-    let classes = Object::new(ctx.clone())?;
+    base.prop(symbol.clone(), Accessor::from(|| BSON_MAJOR_VERSION).configurable())?;
+    let object_prototype: Object = Builtin::Object.get::<Object>(ctx)?.get("prototype")?;
     for &kind in Kind::ALL {
         let name = kind.name();
         let constructor: Object = bson.get(name)?;
@@ -171,6 +204,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         }
         classes.set(name, constructor)?;
     }
-    internals.set("bsonClasses", classes)?;
     aliases::register(ctx, &bson)
 }

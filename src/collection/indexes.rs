@@ -1,6 +1,9 @@
 use super::*;
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass, ErrorCode},
+    js::{Builtin, ShellSymbol},
+};
 
 const INDEX_OPTIONS: &[&str] = &[
     "background",
@@ -27,12 +30,12 @@ const INDEX_OPTIONS: &[&str] = &[
 
 fn index_name(key: Value<'_>) -> Result<String> {
     let ctx = key.ctx();
-    let map: Object = crate::js::Intrinsics::get(ctx)?.map()?;
+    let map: Object = Builtin::Map.get(ctx)?;
     let entries: Array = if key.as_object().is_some_and(|key| key.is_instance_of(&map)) {
         let entries: Value = call(key.as_object().unwrap(), "entries", ())?;
-        call(&ctx.globals().get("Array")?, "from", (entries,))?
+        call(&Builtin::Array.get(ctx)?, "from", (entries,))?
     } else {
-        call(&ctx.globals().get("Object")?, "entries", (key.clone(),))?
+        call(&Builtin::Object.get(ctx)?, "entries", (key.clone(),))?
     };
     let mut parts = Vec::new();
     for pair in entries.iter::<Array>() {
@@ -117,7 +120,7 @@ fn create_index<'js>(
 }
 
 pub(super) fn command_cursor<'js>(collection: &Object<'js>, command: Object<'js>) -> Result<Object<'js>> {
-    construct(collection.ctx(), "RunCommandCursor", (mongo(collection)?, database(collection)?, command))
+    ShellClass::RunCommandCursor.construct(collection.ctx(), (mongo(collection)?, database(collection)?, command))
 }
 
 fn get_indexes<'js>(This(collection): This<Object<'js>>) -> Result<Array<'js>> {
@@ -189,9 +192,8 @@ fn search_indexes<'js>(
         spec.set("name", name)?;
     }
     let pipeline = array(ctx, [object!(ctx; "$listSearchIndexes" => spec)])?;
-    let cursor: Object = construct(
+    let cursor: Object = ShellClass::AggregationCursor.construct(
         ctx,
-        "AggregationCursor",
         (mongo(&collection)?, database(&collection)?, super::name(&collection)?, pipeline, or_object(ctx, options)?),
     )?;
     call(&cursor, "toArray", ())
@@ -266,9 +268,9 @@ fn plan_list<'js>(This(plan): This<Object<'js>>, pipeline: Value<'js>) -> Result
     let ctx = collection.ctx();
     let stages = array(ctx, [object!(ctx; "$planCacheStats" => Object::new(ctx.clone())?)])?;
     if truthy(&pipeline)? {
-        let symbol: Object = ctx.globals().get("Symbol")?;
+        let symbol: Object = Builtin::Symbol.get(ctx)?;
         let iter: Symbol = symbol.get("iterator")?;
-        let receiver: Object = ctx.globals().get::<_, Function>("Object")?.call((pipeline.clone(),))?;
+        let receiver: Object = Builtin::Object.get::<Function>(ctx)?.call((pipeline.clone(),))?;
         let next = receiver
             .get::<_, Value>(iter)?
             .into_function()
@@ -289,7 +291,7 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), |This(plan): This<Object<'js>>| {
             Ok::<_, Error>(format!("PlanCache for collection {}.", text(name(&plan_collection(&plan)?)?)?))
         })?)
@@ -333,9 +335,9 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
         PLAN_METHODS,
         false,
     )?;
-    msh(ctx).set("PlanCache", ctor)?;
+    ShellClass::PlanCache.define(ctx, ctor)?;
     method(collection, "getPlanCache", 0, |This(c): This<Object<'js>>| {
-        construct::<Object>(c.ctx(), "PlanCache", (c.clone(),))
+        ShellClass::PlanCache.construct::<Object>(c.ctx(), (c.clone(),))
     })
     .map(drop)
 }

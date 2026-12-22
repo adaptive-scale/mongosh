@@ -7,7 +7,10 @@ use rquickjs::{
 };
 
 use super::{argument, call};
-use crate::engine;
+use crate::{
+    engine,
+    js::{install, js_state, state, Builtin},
+};
 
 fn result<'js>(ctx: &Ctx<'js>, value: Value<'js>, done: bool) -> Result<Object<'js>> {
     let result = Object::new(ctx.clone())?;
@@ -75,15 +78,27 @@ fn throw<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     Err(iterator.ctx().throw(argument(iterator.ctx(), &args, 0)))
 }
 
-fn async_completion<'js>(ctx: &Ctx<'js>, done: bool) -> Result<Function<'js>> {
-    let internals = engine::msh(ctx);
-    let key = if done { "asyncCursorDone" } else { "asyncCursorYield" };
-    if let Some(function) = internals.get::<_, Option<Function>>(key)? {
-        return Ok(function);
+/// Turns the value of a settled cursor promise into an iterator result.
+struct AsyncCompletions<'js> {
+    done: Function<'js>,
+    value: Function<'js>,
+}
+
+js_state!(AsyncCompletions);
+
+pub(super) fn register_completions<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let completion =
+        |done| Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| result(&ctx, value, done));
+    install(ctx, AsyncCompletions { done: completion(true)?, value: completion(false)? })
+}
+
+fn async_completion<'js>(ctx: &Ctx<'js>, done: bool) -> Function<'js> {
+    let completions = state::<AsyncCompletions>(ctx);
+    if done {
+        completions.done.clone()
+    } else {
+        completions.value.clone()
     }
-    let function = Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>| result(&ctx, value, done))?;
-    internals.prop(key, Property::from(function.clone()))?;
-    Ok(function)
 }
 
 fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'js>> {
@@ -98,9 +113,9 @@ fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'
     };
     let value: Value = outcome.get("value")?;
     let done: bool = outcome.get("done")?;
-    let promise: Object = ctx.globals().get("Promise")?;
+    let promise: Object = Builtin::Promise.get(ctx)?;
     let resolved: Object = call(&promise, "resolve", (value,))?;
-    call(&resolved, "then", (async_completion(ctx, done)?,))
+    call(&resolved, "then", (async_completion(ctx, done),))
 }
 
 pub(super) fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool) -> Result<Object<'js>> {
@@ -117,7 +132,7 @@ pub(super) fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool)
             )?;
         };
     }
-    let symbol: Object = ctx.globals().get("Symbol")?;
+    let symbol: Object = Builtin::Symbol.get(ctx)?;
     if asynchronous {
         def!("next", |This(iterator): This<Object<'js>>| to_async(iterator.ctx(), next(This(iterator.clone()))));
         def!("return", |This(iterator): This<Object<'js>>, args| to_async(
@@ -151,7 +166,7 @@ pub(super) fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool)
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> Result<()> {
-    let symbols: Object = ctx.globals().get("Symbol")?;
+    let symbols: Object = Builtin::Symbol.get(ctx)?;
     for (name, asynchronous) in [("iterator", false), ("asyncIterator", true)] {
         let binding = Function::new(ctx.clone(), move |This(cursor): This<Object<'js>>| {
             make(cursor.ctx(), cursor.clone(), asynchronous)

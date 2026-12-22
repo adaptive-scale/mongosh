@@ -1,6 +1,5 @@
 //! Driver sessions and transaction actions.
 
-use crate::errors::ErrorClass;
 use std::time::Duration;
 
 use mongodb::{
@@ -16,7 +15,7 @@ use super::{
 use crate::{
     bson_bindings,
     convert::Conv,
-    errors,
+    errors::{self, ErrorClass},
     js::{instance_of, object},
 };
 

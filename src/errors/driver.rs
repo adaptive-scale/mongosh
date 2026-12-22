@@ -1,6 +1,5 @@
 //! Translation from driver failures to mongosh's public error shapes.
 
-use crate::errors::ErrorClass;
 use std::error::Error as _;
 
 use mongodb::{
@@ -12,6 +11,8 @@ use rquickjs::{function::This, object::Property, Constructor, Ctx, Object, Resul
 use super::{add_error_label, construct};
 use crate::{
     convert::{Conv, Decoding},
+    errors::ErrorClass,
+    js::Builtin,
     native::TimeoutError,
 };
 
@@ -121,7 +122,7 @@ fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js
         SelectionFailure::Authentication(reason) => authentication_error(ctx, reason),
         SelectionFailure::Network(reason) => {
             let error = construct(ctx, ErrorClass::MongoNetworkError, (reason.as_str(),))?;
-            let constructor: Constructor = crate::engine::msh(ctx).get("errorConstructor")?;
+            let constructor: Constructor = Builtin::Error.get(ctx)?;
             let cause: Object = constructor.construct((reason.as_str(),))?;
             if let Some((syscall, endpoint)) = reason.split_once(' ') {
                 if let Some((code, address)) = endpoint.split_once(' ').filter(|(code, _)| code.starts_with('E')) {
@@ -182,7 +183,7 @@ fn write_concern_reply<'js>(ctx: &Ctx<'js>, reply: &Document) -> Result<Object<'
 }
 
 pub(crate) fn tls_setup_error(ctx: &Ctx<'_>, message: &str) -> rquickjs::Error {
-    let result = ctx.globals().get::<_, Constructor>("Error").and_then(|ctor| ctor.construct((message,)));
+    let result = Builtin::Error.get::<Constructor>(ctx).and_then(|ctor| ctor.construct((message,)));
     match result {
         Ok(error) => ctx.throw(error),
         Err(error) => error,

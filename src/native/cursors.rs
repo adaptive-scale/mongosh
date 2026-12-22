@@ -1,7 +1,5 @@
 //! Driver cursor ownership and batched reads.
 
-use crate::errors;
-use crate::errors::ErrorClass;
 use std::{future::Future, time::Duration};
 
 use futures_util::{future::join_all, StreamExt};
@@ -24,6 +22,7 @@ use super::{
 use crate::{
     command::{Operation, Request},
     convert::{Conv, CursorReply, Decoding},
+    errors::{self, ErrorClass},
 };
 
 enum DriverCursor {

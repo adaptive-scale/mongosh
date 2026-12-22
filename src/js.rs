@@ -5,12 +5,14 @@ use rquickjs::{
     object::Property,
     qjs,
     runtime::UserDataGuard,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, JsLifetime, Object, Result,
-    Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
 pub(crate) mod properties;
 pub(crate) mod stack;
+mod state;
+
+pub(crate) use state::{install, js_state, state, try_state};
 
 #[derive(Clone, Copy)]
 pub(crate) enum ShellSymbol {
@@ -20,80 +22,110 @@ pub(crate) enum ShellSymbol {
 }
 
 impl ShellSymbol {
-    pub(crate) fn get<'js>(self, ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
-        let name = match self {
-            Self::Printable => "asPrintable",
-            Self::ApiType => "shellApiType",
-            Self::Inspect => "inspectCustom",
-        };
-        crate::engine::msh(ctx).get::<_, Object>("symbols")?.get(name)
+    pub(crate) fn get<'js>(self, ctx: &Ctx<'js>) -> Symbol<'js> {
+        Intrinsics::get(ctx).symbols[self as usize].clone()
     }
 }
 
-/// Keep a value for the lifetime of the context, out of reach of scripts.
-pub(crate) fn install<'js, T>(ctx: &Ctx<'js>, state: T) -> Result<()>
-where
-    T: JsLifetime<'js>,
-    T::Changed<'static>: 'static,
-{
-    let previous = ctx.store_userdata(state).map_err(|_| Error::Unknown)?;
-    debug_assert!(previous.is_none(), "shell state is installed once");
-    Ok(())
+macro_rules! builtins {
+    ($($name:ident),+ $(,)?) => {
+        /// A built-in object as it was before any script ran.
+        #[derive(Clone, Copy)]
+        #[allow(clippy::upper_case_acronyms, reason = "these are the JavaScript names")]
+        pub(crate) enum Builtin {
+            $($name,)+
+        }
+
+        impl Builtin {
+            const NAMES: &'static [&'static str] = &[$(stringify!($name),)+];
+        }
+    };
 }
 
-/// Read a value that was stored with `install` at startup.
-pub(crate) fn state<'a, 'js, T>(ctx: &'a Ctx<'js>) -> UserDataGuard<'a, T>
-where
-    T: JsLifetime<'js>,
-    T::Changed<'static>: 'static,
-{
-    ctx.userdata().expect("shell state is installed at startup")
+builtins! {
+    Array, ArrayBuffer, BigInt, Date, Error, Function, JSON, Map, Number, Object, Promise, RangeError, Reflect,
+    RegExp, Set, String, Symbol, TypeError, Uint8Array, WeakMap, WeakSet,
 }
 
-/// Captured engine intrinsics for operations that must survive replacement of
+impl Builtin {
+    /// Read the captured object, usually as an `Object`, `Function` or `Constructor`.
+    pub(crate) fn get<'js, T: FromJs<'js>>(self, ctx: &Ctx<'js>) -> Result<T> {
+        Intrinsics::get(ctx).builtins[self as usize].get()
+    }
+}
+
+/// Engine objects and methods for operations that must survive replacement of
 /// globals by user scripts.
-pub(crate) struct Intrinsics<'js>(Object<'js>);
+pub(crate) struct Intrinsics<'js> {
+    builtins: Vec<Value<'js>>,
+    symbols: Vec<Symbol<'js>>,
+    pub(crate) object_prototype: Object<'js>,
+    pub(crate) prototype_getter: Function<'js>,
+    pub(crate) map_entries: Function<'js>,
+    /// The class of regular expressions in server replies.
+    pub(crate) server_regexp: Constructor<'js>,
+    has_own_property: Function<'js>,
+    assign: Function<'js>,
+}
+
+js_state!(Intrinsics);
 
 impl<'js> Intrinsics<'js> {
-    pub(crate) fn get(ctx: &Ctx<'js>) -> Result<Self> {
-        crate::engine::msh(ctx).get("intrinsics").map(Self)
+    pub(crate) fn capture(ctx: &Ctx<'js>) -> Result<()> {
+        let global = ctx.globals();
+        let object: Object = global.get("Object")?;
+        let object_prototype: Object = object.get("prototype")?;
+        let symbol: Object = global.get("Symbol")?;
+        let symbols = ["@@mongosh.asPrintable", "@@mongosh.shellApiType", "nodejs.util.inspect.custom"];
+        install(
+            ctx,
+            Self {
+                builtins: Builtin::NAMES.iter().map(|&name| global.get(name)).collect::<Result<_>>()?,
+                symbols: symbols.into_iter().map(|key| call(&symbol, "for", (key,))).collect::<Result<_>>()?,
+                prototype_getter: object.get("getPrototypeOf")?,
+                map_entries: Function::new(ctx.clone(), map_entries)?,
+                server_regexp: server_regexp(ctx)?,
+                has_own_property: object_prototype.get("hasOwnProperty")?,
+                assign: object.get("assign")?,
+                object_prototype,
+            },
+        )
     }
 
-    pub(crate) fn date(&self) -> Result<Constructor<'js>> {
-        self.0.get("Date")
-    }
-
-    pub(crate) fn regexp(&self) -> Result<Constructor<'js>> {
-        self.0.get("RegExp")
-    }
-
-    pub(crate) fn server_regexp<T: FromJs<'js>>(&self) -> Result<T> {
-        self.0.get("serverRegExp")
-    }
-
-    pub(crate) fn map<T: FromJs<'js>>(&self) -> Result<T> {
-        self.0.get("Map")
-    }
-
-    pub(crate) fn map_entries(&self) -> Result<Function<'js>> {
-        self.0.get("mapEntries")
-    }
-
-    pub(crate) fn object_prototype(&self) -> Result<Object<'js>> {
-        self.0.get("objectPrototype")
+    pub(crate) fn get<'a>(ctx: &'a Ctx<'js>) -> UserDataGuard<'a, Self> {
+        state(ctx)
     }
 
     pub(crate) fn has_own_property(&self, object: Object<'js>, key: &str) -> Result<bool> {
-        self.0.get::<_, Function>("objectHasOwnProperty")?.call((This(object), key))
+        self.has_own_property.call((This(object), key))
     }
 
     pub(crate) fn prototype_of(&self, object: Object<'js>) -> Result<Option<Object<'js>>> {
-        self.prototype_getter()?.call((object,))
+        self.prototype_getter.call((object,))
     }
+}
 
-    pub(crate) fn prototype_getter(&self) -> Result<Function<'js>> {
-        self.0.get("objectGetPrototypeOf")
-    }
+fn map_entries<'js>(ctx: Ctx<'js>, map: Object<'js>) -> Result<Array<'js>> {
+    let iterator: Value = call(&map, "entries", ())?;
+    call(&Builtin::Array.get(&ctx)?, "from", (iterator,))
+}
+
+/// BSON regexes behave like RegExp objects from the driver's realm. Keep native
+/// regex slots and methods while giving decoded values their own prototype.
+fn server_regexp<'js>(ctx: &Ctx<'js>) -> Result<Constructor<'js>> {
+    ctx.eval(
+        r#"
+        ((NativeRegExp) => {
+            function RegExp(pattern, flags) {
+                return Reflect.construct(NativeRegExp, [pattern, flags], new.target || RegExp);
+            }
+            const descriptors = Object.getOwnPropertyDescriptors(NativeRegExp.prototype);
+            delete descriptors.constructor;
+            Object.defineProperties(RegExp.prototype, descriptors);
+            return RegExp;
+        })(RegExp)
+    "#,
+    )
 }
 
 /// Build an object in property insertion order.
@@ -250,7 +282,7 @@ pub(crate) fn instance_of<'js>(value: &Object<'js>, class: &Object<'js>) -> Resu
 }
 
 pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Object<'js>> {
-    Intrinsics::get(ctx)?.0.get::<_, Function>("objectAssign")?.call((Flat(args),))
+    Intrinsics::get(ctx).assign.clone().call((Flat(args),))
 }
 
 /// Copy the defined values of the specified options, reading each getter once.
@@ -269,7 +301,7 @@ pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Re
 pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object<'js>> {
     let ctx = input.ctx();
     let output = Object::new(ctx.clone())?;
-    let keys: Array = call(&ctx.globals().get("Reflect")?, "ownKeys", (input.clone(),))?;
+    let keys: Array = call(&Builtin::Reflect.get(ctx)?, "ownKeys", (input.clone(),))?;
     for key in keys.iter::<Value>() {
         let key = key?;
         if key.as_string().and_then(|key| key.to_string().ok()).is_some_and(|key| names.contains(&key.as_str())) {
@@ -312,7 +344,7 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
     };
     let Some(then) = then else { return Ok(value) };
     let thenable = if callback {
-        let function: Object = ctx.globals().get("Function")?;
+        let function: Object = Builtin::Function.get(&ctx)?;
         let prototype: Object = function.get("prototype")?;
         let bind: Function = prototype.get("bind")?;
         let bound: Function = bind.call((This(then), value))?;
@@ -320,7 +352,7 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
     } else {
         value
     };
-    call(&ctx.globals().get("Promise")?, "resolve", (thenable,))
+    call(&Builtin::Promise.get(&ctx)?, "resolve", (thenable,))
 }
 
 #[cfg(test)]
@@ -333,6 +365,7 @@ mod tests {
         let runtime = Runtime::new().unwrap();
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
+            Intrinsics::capture(&ctx).unwrap();
             let source: Object = ctx
                 .eval(
                     "Object.defineProperty({

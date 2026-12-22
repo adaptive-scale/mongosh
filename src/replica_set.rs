@@ -1,16 +1,18 @@
 //! Replica set administration bindings for the shell's `rs` object.
 
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
-use crate::errors::ArgumentType as Arg;
-
-use crate::js::{argument, call, strict_equal};
-use crate::{engine::msh, errors, help, native};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    help,
+    js::{argument, call, strict_equal, Builtin, ShellSymbol},
+    native,
+};
 
 fn database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
     receiver.get("_database")
@@ -34,7 +36,7 @@ fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result
 }
 
 fn json_stringify<'js>(ctx: &Ctx<'js>, value: impl rquickjs::IntoJs<'js>) -> Result<String> {
-    let json: Object = ctx.globals().get("JSON")?;
+    let json: Object = Builtin::JSON.get(ctx)?;
     Ok(call::<Coerced<String>>(&json, "stringify", (value,))?.0)
 }
 
@@ -123,7 +125,7 @@ fn reconfig<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>
         config.set("protocolVersion", current.get::<_, Value>("protocolVersion")?)?;
     }
     let cmd = command(ctx, "replSetReconfig", config)?;
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     call::<Object>(&object, "assign", (cmd.clone(), argument(ctx, &args, 1)))?;
     call(&receiver, "_admin", (cmd,))
 }
@@ -330,11 +332,10 @@ fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;
@@ -369,12 +370,11 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     description.set("type", "ReplicaSet")?;
     description.set("help", "Replica Set Class")?;
     description.set("prefix", "ReplicaSet")?;
-    let docs: Object = internals.get("docs")?;
-    let manual: String = docs.get("manual")?;
+    let manual = crate::help::MANUAL;
     description.set("docs", format!("{manual}/js-replication"))?;
     description.set("methods", methods)?;
     help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
-    internals.set("ReplicaSet", constructor)
+    ShellClass::ReplicaSet.define(ctx, constructor)
 }
 
 #[cfg(test)]
@@ -384,11 +384,12 @@ mod tests {
     #[test]
     fn step_down_and_freeze_preserve_numeric_arguments_and_defaults() {
         let engine = Engine::new().unwrap();
+        engine.expose_internals();
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
                 r#"
-                const replicaSet = new __msh.ReplicaSet({});
+                const replicaSet = new internals.ReplicaSet({});
                 const commands = [];
                 replicaSet._admin = command => { commands.push(command); };
                 replicaSet.stepDown();

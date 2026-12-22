@@ -3,6 +3,7 @@
 use rquickjs::{
     context::EvalOptions, qjs, CatchResultExt, Class, Context, Ctx, Exception, Object, Promise, Runtime, Value,
 };
+use source::SourceFrame;
 
 use crate::{
     bson_bindings, cursor, database, ejson, errors, help, lexer, mongo, native, replica_set, scheduler, session,
@@ -10,7 +11,6 @@ use crate::{
 };
 
 pub(crate) mod source;
-use source::SourceFrame;
 
 // Leave space for the interpreter to unwind and for Rust bindings that
 // re-enter JavaScript on the same thread.
@@ -42,6 +42,9 @@ impl Engine {
             let bindings: &[(&str, Register)] = &[
                 ("shell", shell_core::register),
                 ("warnings", crate::warnings::register),
+                ("classes", crate::classes::register),
+                ("connection state", crate::active::register),
+                ("settings", shell::config::register_state),
                 ("locale formatting", crate::locale::register),
                 ("value formatting", crate::inspect::register),
                 ("BSON", bson_bindings::register),
@@ -56,6 +59,7 @@ impl Engine {
                 ("replica set helpers", replica_set::register),
                 ("sharding helpers", sharding::register),
                 ("shell commands", shell::register),
+                ("job queue", scheduler::register),
                 ("timers", timers::register),
                 ("runtime globals", crate::runtime_globals::register),
             ];
@@ -76,6 +80,21 @@ impl Engine {
     pub(crate) fn collect_garbage(&self) {
         self._runtime.run_gc();
     }
+
+    /// Give a test's scripts an `internals` global with the shell's own classes.
+    #[cfg(test)]
+    pub(crate) fn expose_internals(&self) {
+        use crate::classes::ShellClass::{BatchCursor, Collection, ReplicaSet, Session};
+        self.context
+            .with(|ctx| {
+                let internals = crate::js::object!(ctx; "bson" => bson_bindings::library(&ctx), "inspect" => crate::inspect::function(&ctx));
+                for class in [BatchCursor, Collection, ReplicaSet, Session] {
+                    internals.set(class.name(), class.constructor(&ctx))?;
+                }
+                ctx.globals().set("internals", internals)
+            })
+            .unwrap();
+    }
 }
 
 /// Take the pending exception off the context as a JS value.
@@ -87,10 +106,6 @@ pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'
         Ok(exception) => exception.into_object().into_value(),
         Err(_) => Value::new_undefined(ctx.clone()),
     }
-}
-
-pub fn msh<'js>(ctx: &Ctx<'js>) -> Object<'js> {
-    ctx.globals().get("__msh").expect("shell internals are installed at startup")
 }
 
 fn eval_script<'js>(ctx: &Ctx<'js>, code: &str, filename: &str) -> rquickjs::Result<Promise<'js>> {

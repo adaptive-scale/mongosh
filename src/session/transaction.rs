@@ -1,6 +1,5 @@
 //! Manual transactions and the shell's withTransaction retry policy.
 
-use crate::errors::ErrorClass;
 use std::time::{Duration, Instant};
 
 use rquickjs::{
@@ -9,7 +8,7 @@ use rquickjs::{
 };
 
 use crate::{
-    errors,
+    errors::{self, ErrorClass},
     js::{argument, assign, call, callback_value, nullish},
     native,
 };
@@ -187,9 +186,7 @@ impl<'js> Transaction<'js> {
             call::<()>(&self.session, "abortTransaction", ())?;
         }
         let ctx = self.session.ctx();
-        let classes: Object = crate::engine::msh(ctx).get("errors")?;
-        let mongo_error: Object = classes.get("MongoError")?;
-        let driver_error = error.as_object().is_some_and(|error| error.is_instance_of(mongo_error));
+        let driver_error = errors::is_instance(&error, ErrorClass::MongoError)?;
         if driver_error && Instant::now() < self.deadline && has_label(&error, "TransientTransactionError")? {
             Ok(())
         } else {
@@ -252,11 +249,12 @@ mod tests {
     #[test]
     fn commit_retry_distinguishes_the_callback_from_the_commit() {
         let engine = Engine::new().unwrap();
+        engine.expose_internals();
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
                 r#"
-                const withTransaction = __msh.Session.prototype.withTransaction;
+                const withTransaction = internals.Session.prototype.withTransaction;
                 function run(code, labels) {
                     const log = [];
                     let attempted = 0;

@@ -1,7 +1,5 @@
 //! Database-level user, role, and authentication helpers.
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
 use md5::{Digest, Md5};
 use rquickjs::{
     function::{Rest, This},
@@ -9,12 +7,12 @@ use rquickjs::{
     Coerced, Ctx, Exception, Function, Object, Result, Value,
 };
 
-use crate::errors::ArgumentType as Arg;
-
-use super::{argument, assign, call, mongo, required, truthy, without, write};
-use super::{run_raw, CommandTarget};
-use crate::js::object;
-use crate::{errors::validate_argument, js::strict_equal, native};
+use super::{argument, assign, call, mongo, required, run_raw, truthy, without, write, CommandTarget};
+use crate::{
+    errors::{self, validate_argument, ArgumentType as Arg, ErrorClass, ErrorCode},
+    js::{object, strict_equal},
+    native,
+};
 
 fn create_principal<'js>(
     db: Object<'js>,

@@ -1,12 +1,12 @@
 //! Collection statistics commands and reduction of per-shard results.
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{function::This, Array, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use crate::js::{assign, call, object, truthy, typeof_name};
-
 use super::{active_namespace, array, full_name_method, invalid, mongo, or_object, reads, text, to_number};
+use crate::{
+    errors::{self, ErrorClass, ErrorCode},
+    js::{assign, call, object, truthy, typeof_name, Builtin},
+};
 
 fn aggregate<'js>(collection: &Object<'js>, stages: Array<'js>) -> Result<Array<'js>> {
     let cursor = reads::aggregation_cursor(collection, stages, Object::new(collection.ctx().clone())?)?;
@@ -155,7 +155,7 @@ pub(in crate::collection) fn stats<'js>(
     } else {
         if !options.is_undefined() && !options.is_object() {
             let kind = typeof_name(&options);
-            let string: rquickjs::Function = ctx.globals().get("String")?;
+            let string: rquickjs::Function = Builtin::String.get(ctx)?;
             let value: String = string.call((options,))?;
             return Err(Exception::throw_type(ctx, &format!("Cannot create property 'scale' on {kind} '{value}'")));
         }

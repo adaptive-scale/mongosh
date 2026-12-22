@@ -1,8 +1,11 @@
 //! Legacy bulk builder and its public result classes.
 
 use super::*;
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass, ErrorCode},
+    js::ShellSymbol,
+};
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {
     let bulk = Object::new(ctx.clone())?;
@@ -62,7 +65,7 @@ fn bulk_find<'js>(This(bulk): This<Object<'js>>, query: Value<'js>) -> Result<Ob
     if !truthy(&query)? {
         return Err(errors::argument(&ctx, "Bulk find operation must specify a selector"));
     }
-    construct(&ctx, "BulkFindOp", (bulk, query))
+    ShellClass::BulkFindOp.construct(&ctx, (bulk, query))
 }
 
 fn helper_required(ctx: &Ctx<'_>, method: &str, value: &Value<'_>) -> Result<()> {
@@ -199,12 +202,10 @@ fn write_error<'js>(ctx: &Ctx<'js>) -> Result<()> {
     method(&proto, "toString", 0, |This(o): This<Object<'js>>| {
         Ok::<_, Error>(format!("WriteError({})", json_string(call(&o, "toJSON", ())?)?))
     })?;
-    msh(ctx).set(
-        "WriteError",
-        class(proto, "WriteError", 1, |ctx: Ctx<'js>, error: Value<'js>| {
-            Ok::<_, Error>(object!(&ctx; "err" => error))
-        })?,
-    )
+    let ctor = class(proto, "WriteError", 1, |ctx: Ctx<'js>, error: Value<'js>| {
+        Ok::<_, Error>(object!(&ctx; "err" => error))
+    })?;
+    ShellClass::WriteError.define(ctx, ctor)
 }
 
 fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
@@ -229,7 +230,7 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
         },
     )?;
     describe(&ctor, "BulkWriteResult", None, &[], true)?;
-    msh(ctx).set("BulkWriteResult", ctor)?;
+    ShellClass::BulkWriteResult.define(ctx, ctor)?;
     let driver_proto = Object::new(ctx.clone())?;
     method(&driver_proto, "getRawResponse", 0, |This(result): This<Object<'js>>| result.get::<_, Object>("result"))?;
     method(&driver_proto, "getWriteErrors", 0, |This(result): This<Object<'js>>| {
@@ -250,8 +251,7 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
         Accessor::from(|This(result): This<Object<'js>>| result.get::<_, Object>("result")?.get::<_, Value>("ok"))
             .configurable(),
     )?;
-    msh(ctx).set(
-        "DriverBulkWriteResult",
+    let ctor =
         class(driver_proto, "BulkWriteResult", 1, |ctx: Ctx<'js>, counts: Object<'js>| -> Result<Object<'js>> {
             let result = Object::new(ctx)?;
             for key in [
@@ -266,8 +266,8 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
                 result.set(key, counts.get::<_, Value>(key)?)?;
             }
             Ok(result)
-        })?,
-    )
+        })?;
+    ShellClass::DriverBulkWriteResult.define(ctx, ctor)
 }
 
 fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
@@ -315,14 +315,14 @@ fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
     }
     let ctor = class(proto, "BulkFindOp", 2, finder)?;
     describe(&ctor, "Bulk Find Operation", Some("js-bulk"), FIND_METHODS, false)?;
-    msh(ctx).set("BulkFindOp", ctor)
+    ShellClass::BulkFindOp.define(ctx, ctor)
 }
 
 pub(in crate::collection) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     let ctx = collection.ctx();
     write_error(ctx)?;
     result(ctx)?;
-    let symbol = crate::js::ShellSymbol::Printable.get(ctx)?;
+    let symbol = ShellSymbol::Printable.get(ctx);
     finder_class(ctx, symbol.clone())?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(
@@ -339,13 +339,13 @@ pub(in crate::collection) fn register<'js>(collection: &Object<'js>) -> Result<(
     method(&proto, "getOperations", 0, operations)?;
     let ctor = class(proto, "Bulk", 2, bulk_constructor)?;
     describe(&ctor, "Bulk Operations Builder", Some("js-bulk"), BULK_METHODS, false)?;
-    msh(ctx).set("Bulk", ctor)?;
+    ShellClass::Bulk.define(ctx, ctor)?;
     method(collection, "insertMany", 2, positional!(|This(c), docs, opts| insert_many(c, docs, opts, false); 0, 1))?;
     method(collection, "insert", 2, positional!(|This(c), docs, opts| insert_many(c, docs, opts, true); 0, 1))?;
     method(collection, "bulkWrite", 2, positional!(bulk_write; 0, 1))?;
     for (name, ordered) in [("initializeOrderedBulkOp", true), ("initializeUnorderedBulkOp", false)] {
         method(collection, name, 0, move |This(collection): This<Object<'js>>| {
-            construct::<Object>(collection.ctx(), "Bulk", (collection.clone(), ordered))
+            ShellClass::Bulk.construct::<Object>(collection.ctx(), (collection.clone(), ordered))
         })?;
     }
     Ok(())

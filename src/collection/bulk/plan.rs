@@ -1,12 +1,12 @@
 //! Batch layout and BSON size accounting for collection bulk operations.
 
+use rquickjs::{Ctx, Exception, Result};
+
 use super::{Kind, Operation};
-use crate::errors;
 use crate::{
     convert::{array_entry_size, Conv},
-    write_batch,
+    errors, write_batch,
 };
-use rquickjs::{Ctx, Exception, Result};
 
 // Leave room for the command envelope in the server's BSON document limit.
 const MAX_BATCH_BYTES: usize = write_batch::MAX_BSON_BYTES - 16 * 1024;

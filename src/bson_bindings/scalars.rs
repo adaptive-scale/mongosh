@@ -6,13 +6,14 @@ use rquickjs::{
     Atom, Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::errors::{validate_argument, ArgumentType as Arg};
-
 use super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
     tagged,
 };
-use crate::engine::msh;
+use crate::{
+    errors::{validate_argument, ArgumentType as Arg},
+    js::Builtin,
+};
 
 mod date;
 pub(crate) mod decimal;
@@ -50,7 +51,7 @@ fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
         } else {
             ("options", rquickjs::String::from_str(ctx.clone(), &options)?.into_value())
         };
-        let json: Object = ctx.globals().get("JSON")?;
+        let json: Object = Builtin::JSON.get(&ctx)?;
         let text: Coerced<String> = call(&json, "stringify", (input,))?;
         return Err(bson_error(&ctx, format!("BSON Regex {kind} cannot contain null bytes, found: {}", text.0)));
     }
@@ -196,7 +197,7 @@ fn dbref_json<'js>(This(object): This<Object<'js>>, extended: bool) -> Result<Ob
     let out = tagged(ctx, "$ref", object.get::<_, Value>("collection")?)?;
     out.set("$id", object.get::<_, Value>("oid")?)?;
     let db: Value = object.get("db")?;
-    let object_class: Object = ctx.globals().get("Object")?;
+    let object_class: Object = Builtin::Object.get(ctx)?;
     if extended && db.get::<Coerced<bool>>()?.0 {
         out.set("$db", db.clone())?;
     }
@@ -248,11 +249,14 @@ pub fn register(bson: &Object<'_>) -> Result<()> {
     register_symbol(bson)?;
     register_code(bson)?;
     register_dbref(bson)?;
-    let ctx = bson.ctx();
+    Ok(())
+}
+
+pub(super) fn iso_date<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     let function =
         Function::new(ctx.clone(), date::iso_date)?.with_name("ISODate")?.with_length(1)?.with_constructor(true);
     let prototype = Object::new(ctx.clone())?;
     prototype.prop("constructor", rquickjs::object::Property::from(function.clone()).writable().configurable())?;
     function.prop("prototype", rquickjs::object::Property::from(prototype).writable())?;
-    msh(ctx).set("ISODate", function)
+    Ok(function)
 }

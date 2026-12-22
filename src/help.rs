@@ -1,15 +1,28 @@
 //! Shell documentation and the printable protocol used by the REPL.
 
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
 use rquickjs::{
     function::{FuncArg, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
 
-use crate::engine::msh;
+use crate::{
+    classes::ShellClass,
+    js::{install, js_state, state, Builtin, ShellSymbol},
+};
 
 mod methods;
 pub(crate) use methods::completion_result;
+
+/// Base address of the pages that method help links to.
+pub(crate) const MANUAL: &str = "https://mongodb.com/docs/manual/reference/method";
+pub(crate) const REPOSITORY: &str = "https://github.com/adaptive-scale/mongosh";
 
 const NAME_COLUMN: usize = 47;
 
@@ -27,8 +40,7 @@ fn help_value<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Object<'js>> {
 }
 
 pub(crate) fn format_help(value: Object<'_>) -> Result<String> {
-    let config: Object = msh(value.ctx()).get("config")?;
-    let colors = config.get::<_, Coerced<bool>>("colors")?.0;
+    let colors = crate::shell::config::startup(value.ctx()).colors;
     let paint = |text: &str, codes: &str| {
         if colors {
             format!("\x1b[{codes}m{text}\x1b[0m")
@@ -72,82 +84,82 @@ pub(crate) fn format_help(value: Object<'_>) -> Result<String> {
     Ok(lines.join("\n"))
 }
 
-fn spec_for<'js>(function: Function<'js>) -> Result<Object<'js>> {
-    let specs: Object = msh(function.ctx()).get("helpSpecs")?;
-    let get: Function = specs.get("get")?;
-    let payload: Object = get.call((This(specs), function))?;
-    if let Some(method) = payload.as_array() {
-        resolve_method_spec(method)
-    } else {
-        Ok(payload)
-    }
-}
-
-fn deferred_method_spec<'js>(
-    ctx: &Ctx<'js>,
-    prefix: &str,
-    name: &str,
+/// The help of one method, built when a script first asks for it.
+struct MethodHelp<'js> {
+    title: String,
     docs: Value<'js>,
     description: Value<'js>,
-) -> Result<Object<'js>> {
-    // Prefix, method, docs, and description precede the materialized spec.
-    let payload = Array::new(ctx.clone())?;
-    payload.as_object().set_prototype(None)?;
-    payload.set(0, prefix)?;
-    payload.set(1, name)?;
-    payload.set(2, docs)?;
-    payload.set(3, description)?;
-    Ok(payload.into_object())
+    resolved: OnceCell<Object<'js>>,
 }
 
-fn resolve_method_spec<'js>(payload: &Array<'js>) -> Result<Object<'js>> {
-    if let Some(resolved) = payload.get::<Option<Object>>(4)? {
-        return Ok(resolved);
+impl<'js> MethodHelp<'js> {
+    /// The callable, printable and inspector views share the same object.
+    fn resolve(&self) -> Result<Object<'js>> {
+        if let Some(resolved) = self.resolved.get() {
+            return Ok(resolved.clone());
+        }
+        let ctx = self.docs.ctx();
+        let attributes = Array::new(ctx.clone())?;
+        let item = Object::new(ctx.clone())?;
+        // User code may have changed the prototypes since method registration.
+        item.prop("description", Property::from(self.description.clone()).writable().enumerable().configurable())?;
+        attributes.as_object().prop(0_u32, Property::from(item).writable().enumerable().configurable())?;
+        let resolved = Object::new_proto(ctx.clone(), None)?;
+        resolved.set("help", self.title.as_str())?;
+        resolved.set("docs", self.docs.clone())?;
+        resolved.set("attr", attributes)?;
+        Ok(self.resolved.get_or_init(|| resolved).clone())
     }
-    let ctx = payload.ctx();
-    let prefix: String = payload.get(0)?;
-    let name: String = payload.get(1)?;
-    let method_attr = Array::new(ctx.clone())?;
-    let item = Object::new(ctx.clone())?;
-    // User code may have changed the prototypes since method registration.
-    item.prop("description", Property::from(payload.get::<Value>(3)?).writable().enumerable().configurable())?;
-    method_attr.as_object().prop(0_u32, Property::from(item).writable().enumerable().configurable())?;
-    let resolved = Object::new_proto(ctx.clone(), None)?;
-    resolved.set("help", format!("{prefix}.{name}"))?;
-    resolved.set("docs", payload.get::<Value>(2)?)?;
-    resolved.set("attr", method_attr)?;
-    // The callable, printable and inspector views share the same help payload.
-    payload.set(4, resolved.clone())?;
-    Ok(resolved)
+}
+
+#[derive(Clone)]
+enum Spec<'js> {
+    Ready(Object<'js>),
+    Method(Rc<MethodHelp<'js>>),
+}
+
+#[derive(Default)]
+struct HelpState<'js> {
+    /// What each help function describes.
+    specs: RefCell<HashMap<Value<'js>, Spec<'js>>>,
+    /// What each documented method returns, for completion.
+    results: RefCell<HashMap<Value<'js>, methods::ReturnKind>>,
+}
+
+js_state!(HelpState);
+
+fn spec_for<'js>(function: &Function<'js>) -> Result<Object<'js>> {
+    let spec = state::<HelpState>(function.ctx()).specs.borrow().get(function.as_value()).cloned();
+    match spec.expect("help functions are registered when they are created") {
+        Spec::Ready(spec) => Ok(spec),
+        Spec::Method(method) => method.resolve(),
+    }
 }
 
 fn help_callback<'js>(ctx: Ctx<'js>, FuncArg(function): FuncArg<Function<'js>>) -> Result<Object<'js>> {
-    let ctor: Constructor = msh(&ctx).get("Help")?;
-    ctor.construct((spec_for(function)?,))
+    let ctor = ShellClass::Help.constructor(&ctx);
+    ctor.construct((spec_for(&function)?,))
 }
 
 fn inspect_help_callback(FuncArg(function): FuncArg<Function<'_>>) -> Result<String> {
-    format_help(spec_for(function)?)
+    format_help(spec_for(&function)?)
 }
 
-pub(crate) fn help_function<'js>(spec: Object<'js>) -> Result<Function<'js>> {
-    let ctx = spec.ctx();
+fn help_function<'js>(ctx: &Ctx<'js>, spec: Spec<'js>) -> Result<Function<'js>> {
     let help = Function::new(ctx.clone(), help_callback)?.with_name("help")?;
     let printable = Function::new(ctx.clone(), help_callback)?;
     let inspect = Function::new(ctx.clone(), inspect_help_callback)?;
-    let specs: Object = msh(ctx).get("helpSpecs")?;
-    let set: Function = specs.get("set")?;
     for function in [&help, &printable, &inspect] {
-        set.call::<_, ()>((This(specs.clone()), function.clone(), spec.clone()))?;
+        state::<HelpState>(ctx).specs.borrow_mut().insert(function.clone().into_value(), spec.clone());
     }
-    help.prop(crate::js::ShellSymbol::Printable.get(ctx)?, Property::from(printable))?;
-    help.prop(crate::js::ShellSymbol::ApiType.get(ctx)?, Property::from("Help"))?;
-    help.prop(crate::js::ShellSymbol::Inspect.get(ctx)?, Property::from(inspect))?;
+    help.prop(ShellSymbol::Printable.get(ctx), Property::from(printable))?;
+    help.prop(ShellSymbol::ApiType.get(ctx), Property::from("Help"))?;
+    help.prop(ShellSymbol::Inspect.get(ctx), Property::from(inspect))?;
     Ok(help)
 }
 
 pub(crate) fn help_with_metadata(spec: Object<'_>) -> Result<Function<'_>> {
-    let help = help_function(spec.clone())?;
+    let help = help_function(spec.ctx(), Spec::Ready(spec.clone()))?;
     for key in ["help", "docs", "attr"] {
         help.prop(key, Property::from(spec.get::<_, Value>(key)?).configurable())?;
     }
@@ -179,7 +191,7 @@ pub(crate) fn attach_help<'js>(
 
 pub(crate) fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = value.as_object() {
-        let method: Value = object.get(crate::js::ShellSymbol::Printable.get(value.ctx())?)?;
+        let method: Value = object.get(ShellSymbol::Printable.get(value.ctx()))?;
         if let Some(method) = method.into_function() {
             return method.call((This(value),));
         }
@@ -189,7 +201,7 @@ pub(crate) fn printable<'js>(value: Value<'js>) -> Result<Value<'js>> {
 
 pub(crate) fn shell_type<'js>(value: &Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = value.as_object() {
-        let name: Value = object.get(crate::js::ShellSymbol::ApiType.get(value.ctx())?)?;
+        let name: Value = object.get(ShellSymbol::ApiType.get(value.ctx()))?;
         if name.is_string() {
             return Ok(name);
         }
@@ -199,7 +211,7 @@ pub(crate) fn shell_type<'js>(value: &Value<'js>) -> Result<Value<'js>> {
 
 fn default_printable<'js>(ctx: Ctx<'js>, This(value): This<Object<'js>>) -> Result<Value<'js>> {
     if value.is_array() {
-        let array: Object = ctx.globals().get("Array")?;
+        let array: Object = Builtin::Array.get(&ctx)?;
         let from: Function = array.get("from")?;
         return from.call((This(array), value));
     }
@@ -207,11 +219,11 @@ fn default_printable<'js>(ctx: Ctx<'js>, This(value): This<Object<'js>>) -> Resu
 }
 
 fn inspect_printable<'js>(This(value): This<Object<'js>>) -> Result<Value<'js>> {
-    let method: Function = value.get(crate::js::ShellSymbol::Printable.get(value.ctx())?)?;
+    let method: Function = value.get(ShellSymbol::Printable.get(value.ctx()))?;
     method.call((This(value),))
 }
 
-fn spec<'js>(ctx: &Ctx<'js>, help: Value<'js>, docs: Value<'js>, attr: Array<'js>) -> Result<Object<'js>> {
+fn spec_object<'js>(ctx: &Ctx<'js>, help: Value<'js>, docs: Value<'js>, attr: Array<'js>) -> Result<Object<'js>> {
     let spec = Object::new(ctx.clone())?;
     spec.set("help", help)?;
     spec.set("docs", docs)?;
@@ -229,10 +241,10 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
     } else {
         kind.get::<Coerced<String>>()?
     };
-    proto.prop(crate::js::ShellSymbol::ApiType.get(&ctx)?, Property::from(kind).configurable())?;
+    proto.prop(ShellSymbol::ApiType.get(&ctx), Property::from(kind).configurable())?;
     let attr = Array::new(ctx.clone())?;
     if let Some(methods) = description.get::<_, Option<Object>>("methods")? {
-        let object: Object = ctx.globals().get("Object")?;
+        let object: Object = Builtin::Object.get(&ctx)?;
         let has_own: Function = object.get("hasOwn")?;
         for (index, entry) in methods.props::<String, Value>().enumerate() {
             let (name, description) = entry?;
@@ -242,24 +254,30 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
             attr.set(index, item)?;
             let value: Value = proto.get(name.as_str())?;
             if let Some(function) = value.into_function() {
-                methods::record(&receiver, &name, &function)?;
+                methods::record(&receiver, &name, &function);
                 if !has_own.call::<_, bool>((function.clone(), "help"))? {
-                    let help = deferred_method_spec(&ctx, &prefix.0, &name, docs.clone(), description)?;
-                    function.prop("help", Property::from(help_function(help)?).configurable())?;
+                    let help = MethodHelp {
+                        title: format!("{}.{name}", prefix.0),
+                        docs: docs.clone(),
+                        description,
+                        resolved: OnceCell::new(),
+                    };
+                    let help = help_function(&ctx, Spec::Method(Rc::new(help)))?;
+                    function.prop("help", Property::from(help).configurable())?;
                 }
             }
         }
     }
-    let help = spec(&ctx, description.get("help")?, docs, attr)?;
-    proto.prop("help", Property::from(help_function(help)?).writable().configurable())?;
-    let as_printable = crate::js::ShellSymbol::Printable.get(&ctx)?;
+    let help = spec_object(&ctx, description.get("help")?, docs, attr)?;
+    proto.prop("help", Property::from(help_function(&ctx, Spec::Ready(help))?).writable().configurable())?;
+    let as_printable = ShellSymbol::Printable.get(&ctx);
     if !proto.contains_key(as_printable.clone())? {
         proto.prop(
             as_printable,
             Property::from(Function::new(ctx.clone(), default_printable)?).writable().configurable(),
         )?;
     }
-    let inspect_custom = crate::js::ShellSymbol::Inspect.get(&ctx)?;
+    let inspect_custom = ShellSymbol::Inspect.get(&ctx);
     if !description.get::<_, Coerced<bool>>("plain")?.0 && !proto.contains_key(inspect_custom.clone())? {
         proto.prop(inspect_custom, Property::from(Function::new(ctx, inspect_printable)?).writable().configurable())?;
     }
@@ -268,13 +286,10 @@ pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
-    let internals = msh(ctx);
-    let weak_map: Constructor = global.get("WeakMap")?;
-    internals.prop("helpSpecs", Property::from(weak_map.construct::<_, Object>(())?))?;
-    internals.prop("methodResults", Property::from(weak_map.construct::<_, Object>(())?))?;
+    install(ctx, HelpState::default())?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), |This(value): This<Value<'js>>| value)?).writable().configurable(),
     )?;
     proto.prop(
@@ -283,40 +298,38 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .writable()
             .configurable(),
     )?;
-    proto.prop(crate::js::ShellSymbol::ApiType.get(ctx)?, Property::from("Help"))?;
+    proto.prop(ShellSymbol::ApiType.get(ctx), Property::from("Help"))?;
     let ctor = Constructor::new_prototype(ctx, proto, help_value)?.into_inner().with_name("Help")?;
-    internals.set("Help", ctor)?;
+    ShellClass::Help.define(ctx, ctor)?;
 
-    let classes: Object = internals.get("bsonClasses")?;
+    let classes = crate::bson_bindings::value_classes(ctx);
     for entry in classes.props::<String, Object>() {
         let (name, class) = entry?;
         let spec = Object::new(ctx.clone())?;
         spec.set("help", format!("The {name} BSON Class"))?;
         spec.set("docs", format!("https://mongodb.github.io/node-mongodb-native/Next/classes/BSON.{name}.html"))?;
-        let help = help_function(spec)?;
+        let help = help_function(ctx, Spec::Ready(spec))?;
         class.prop("help", Property::from(help.clone()).writable().configurable())?;
         class.get::<_, Object>("prototype")?.prop("help", Property::from(help).writable().configurable())?;
     }
-    for entry in internals.get::<_, Object>("bsonAliases")?.props::<String, String>() {
-        let (alias, name) = entry?;
+    for (alias, name) in crate::bson_bindings::DOCUMENTED_GLOBALS {
         let help: Function = classes.get::<_, Object>(name)?.get("help")?;
         global.get::<_, Object>(alias)?.prop("help", Property::from(help).writable().configurable())?;
     }
-    let docs = Object::new(ctx.clone())?;
-    docs.set("manual", "https://mongodb.com/docs/manual/reference/method")?;
-    docs.set("shell", "https://github.com/adaptive-scale/mongo-sh")?;
-    internals.set("docs", docs)
+    Ok(())
 }
 
 #[cfg(test)]
 #[test]
 fn deferred_method_help_keeps_its_descriptor_and_shared_attributes() {
-    crate::engine::Engine::new().unwrap().context().with(|ctx| {
+    let engine = crate::engine::Engine::new().unwrap();
+    engine.expose_internals();
+    engine.context().with(|ctx| {
         let unchanged: bool = ctx
             .eval(
                 r#"
             (() => {
-                const method = __msh.Collection.prototype.find;
+                const method = internals.Collection.prototype.find;
                 const descriptor = Object.getOwnPropertyDescriptor(method, 'help');
                 const callable = method.help;
                 function unexpectedSetter() { throw Error('help called an inherited setter'); }
@@ -325,7 +338,7 @@ fn deferred_method_help_keeps_its_descriptor_and_shared_attributes() {
                 let first, second;
                 try {
                     first = callable();
-                    second = callable[__msh.symbols.asPrintable]();
+                    second = callable[Symbol.for('@@mongosh.asPrintable')]();
                 } finally {
                     delete Object.prototype.description;
                     delete Array.prototype[0];

@@ -1,16 +1,16 @@
 //! Database-level replication and sharding reports.
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     Array, Coerced, Constructor, Ctx, Error, Object, Result, Value,
 };
 
-use super::{argument, assign, call, command_result, mongo, truthy};
-use super::{run_raw, CommandTarget};
-use crate::js::object;
-use crate::sharding;
+use super::{argument, assign, call, command_result, mongo, run_raw, truthy, CommandTarget};
+use crate::{
+    errors::{self, ErrorClass, ErrorCode},
+    js::{object, Builtin},
+    sharding,
+};
 
 fn endpoint<'js>(oplog: &Object<'js>, direction: i32) -> Result<Option<Object<'js>>> {
     let cursor: Object = call(oplog, "find", ())?;
@@ -35,7 +35,7 @@ fn round(value: f64) -> f64 {
 }
 
 fn date_string(ctx: &Ctx<'_>, seconds: f64) -> Result<String> {
-    let ctor: Constructor = ctx.globals().get("Date")?;
+    let ctor: Constructor = Builtin::Date.get(ctx)?;
     let date: Object = ctor.construct((seconds * 1000.0,))?;
     call(&date, "toString", ())
 }
@@ -58,7 +58,7 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     let max_size = match max {
         Some(max) if truthy(&max)? => max.get::<Coerced<f64>>()?.0,
         _ => {
-            let json: Object = ctx.globals().get("JSON")?;
+            let json: Object = Builtin::JSON.get(ctx)?;
             let stats: Coerced<String> = call(&json, "stringify", (stats,))?;
             return Err(errors::coded(
                 ctx,
@@ -89,7 +89,7 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
         result.set("timeDiffHours", round(diff / 36.0) / 100.0)?;
         result.set("tFirst", date_string(ctx, first)?)?;
         result.set("tLast", date_string(ctx, last)?)?;
-        let now: Object = ctx.globals().get::<_, Constructor>("Date")?.construct(())?;
+        let now: Object = Builtin::Date.get::<Constructor>(ctx)?.construct(())?;
         result.set("now", call::<String>(&now, "toString", ())?)?;
     } else {
         result.set("errmsg", "ts element not found in oplog objects")?;

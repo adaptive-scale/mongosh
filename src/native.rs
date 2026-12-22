@@ -3,8 +3,6 @@
 //! The shell runs on one thread. Driver operations block it until the Tokio
 //! runtime returns a result or the user interrupts the operation.
 
-use crate::errors;
-use crate::errors::ErrorClass;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -12,13 +10,17 @@ use std::{
     time::Duration,
 };
 
+use deadline::{run_until, Deadline};
 use futures_util::future::join_all;
+use handles::{Completion, Registry};
 use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
 
 use crate::{
     command::Request,
     convert::Conv,
+    errors::{self, ErrorClass},
+    js::Builtin,
     mongo::preferences::driver::{parse_read_preference, selection_criteria},
 };
 
@@ -34,9 +36,7 @@ mod sessions;
 pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
 pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
 pub(crate) use deadline::TimeoutError;
-use deadline::{run_until, Deadline};
 pub(crate) use handles::{ClientId, CursorId, SessionId};
-use handles::{Completion, Registry};
 pub(crate) use process::*;
 #[cfg(unix)]
 pub(crate) use runtime::restore_terminal_on_termination;
@@ -243,7 +243,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         let message = format!(
             "The value of \"offset\" is out of range. It must be >= 0 && <= {INSERT_BUFFER_SIZE}. Received {overflow_offset}"
         );
-        let constructor: Constructor = ctx.globals().get("RangeError")?;
+        let constructor: Constructor = Builtin::RangeError.get(ctx)?;
         let error: Object = constructor.construct((message,))?;
         error.set("code", "ERR_OUT_OF_RANGE")?;
         return Err(ctx.throw(error.into_value()));

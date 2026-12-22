@@ -3,23 +3,26 @@ use mongodb::bson::oid::ObjectId;
 use rquickjs::{
     function::{Opt, Rest, This},
     object::Accessor,
-    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, TypedArray, Value,
+    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, TypedArray, Value,
 };
-
-use crate::errors::{validate_argument, ArgumentType as Arg};
 
 use super::super::{
     argument, binary, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method,
     tagged,
 };
-use crate::{engine::msh, shell_core};
+use crate::{
+    bson_bindings::BsonState,
+    errors::{validate_argument, ArgumentType as Arg},
+    js::{js_state, state, Builtin},
+    shell_core,
+};
 
 const OBJECT_ID_BYTES: usize = 12;
 
 fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
     validate_argument(&input, &[Arg::Undefined, Arg::String, Arg::Number, Arg::Object], 0, "ObjectId")?;
-    let views: Object = ctx.globals().get("ArrayBuffer")?;
+    let views: Object = Builtin::ArrayBuffer.get(&ctx)?;
     let mut id = input.clone();
     if let Some(obj) = input.as_object().filter(|_| !input.is_function()) {
         if obj.contains_key("id")? {
@@ -40,7 +43,7 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
         let number = match id.as_number() {
             Some(number) => number,
             None => {
-                let date = crate::js::Intrinsics::get(&ctx)?.date()?;
+                let date = Builtin::Date.get(&ctx)?;
                 call::<Coerced<f64>>(&date, "now", ())?.0 / 1000.0
             }
         };
@@ -56,14 +59,13 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
         if !call::<bool>(&views, "isView", (view.clone(),))? {
             return Err(bson_error(&ctx, "Argument passed in does not match the accepted types"));
         }
-        call(&ctx.globals().get("Uint8Array")?, "from", (binary::as_view(&ctx, view)?,))?
+        call(&Builtin::Uint8Array.get(&ctx)?, "from", (binary::as_view(&ctx, view)?,))?
     } else {
         return Err(bson_error(&ctx, "Argument passed in does not match the accepted types"));
     };
     let object = tagged(&ctx, "buffer", buffer)?;
     if id.is_string() && oid_cache_enabled(&ctx)?.get::<Coerced<bool>>()?.0 {
-        let cache: Object = msh(&ctx).get("objectIdHexCache")?;
-        call::<Value>(&cache, "set", (object.clone(), id))?;
+        HexCache::remember(&object, id)?;
     }
     Ok(object)
 }
@@ -82,12 +84,12 @@ fn oid_hex(This(oid): This<Object<'_>>) -> Result<String> {
     if !oid_cache_enabled(ctx)?.get::<Coerced<bool>>()?.0 {
         return oid_buffer_hex(&oid);
     }
-    let cache: Object = msh(ctx).get("objectIdHexCache")?;
+    let cache = HexCache::texts(ctx);
     if let Some(hex) = call::<Option<String>>(&cache, "get", (oid.clone(),))? {
         return Ok(hex);
     }
     let hex = oid_buffer_hex(&oid)?;
-    call::<Value>(&cache, "set", (oid, hex.as_str()))?;
+    HexCache::remember(&oid, hex.as_str())?;
     Ok(hex)
 }
 
@@ -105,9 +107,35 @@ fn oid_serialize<'js>(
     Ok(OBJECT_ID_BYTES as i32)
 }
 
+/// The hexadecimal text of identifiers whose class has `cacheHexString` set.
+pub(crate) struct HexCache<'js> {
+    texts: Object<'js>,
+    /// JavaScript addition, which decides what an unusual offset means.
+    add: Function<'js>,
+}
+
+js_state!(HexCache);
+
+impl<'js> HexCache<'js> {
+    pub(in crate::bson_bindings) fn new(ctx: &Ctx<'js>) -> Result<Self> {
+        Ok(Self {
+            texts: Builtin::WeakMap.get::<Constructor>(ctx)?.construct(())?,
+            add: ctx.eval("(offset, index) => offset + index")?,
+        })
+    }
+
+    fn texts(ctx: &Ctx<'js>) -> Object<'js> {
+        state::<BsonState>(ctx).object_ids.texts.clone()
+    }
+
+    fn remember(oid: &Object<'js>, hex: impl IntoJs<'js>) -> Result<()> {
+        call::<Value>(&Self::texts(oid.ctx()), "set", (oid.clone(), hex)).map(drop)
+    }
+}
+
 fn byte_keys<'js>(offset: Value<'js>) -> Result<impl Iterator<Item = Result<Atom<'js>>>> {
     let ctx = offset.ctx().clone();
-    let add: Function = msh(&ctx).get("objectIdOffset")?;
+    let add = state::<BsonState>(&ctx).object_ids.add.clone();
     // The first access uses the offset itself. Subsequent accesses apply JS addition.
     Ok((0..OBJECT_ID_BYTES).map(move |index| {
         let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
@@ -144,7 +172,7 @@ fn oid_set_from_bytes<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<
         return Err(crate::errors::nullish_property(&input, &position));
     }
     let keys = byte_keys(offset)?;
-    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
+    let input: Object = Builtin::Object.get::<Function>(ctx)?.call((input,))?;
     let mut bytes = [0u8; OBJECT_ID_BYTES];
     for (byte, key) in bytes.iter_mut().zip(keys) {
         *byte = input.get::<_, Coerced<i32>>(key?)?.0 as u8;
@@ -156,8 +184,7 @@ fn oid_replace_bytes(oid: &Object<'_>, bytes: [u8; OBJECT_ID_BYTES]) -> Result<(
     let ctx = oid.ctx();
     oid.set("buffer", TypedArray::new_copy(ctx.clone(), bytes)?)?;
     if oid_cache_enabled(ctx)?.get::<Coerced<bool>>()?.0 {
-        let cache: Object = msh(ctx).get("objectIdHexCache")?;
-        call::<Value>(&cache, "set", (oid.clone(), hex::encode(bytes)))?;
+        HexCache::remember(oid, hex::encode(bytes))?;
     }
     Ok(())
 }
@@ -199,7 +226,7 @@ fn oid_timestamp<'js>(This(oid): This<Object<'js>>) -> Result<Object<'js>> {
     let len = data.len().min(4);
     bytes[..len].copy_from_slice(&data[..len]);
     let ms = f64::from(u32::from_be_bytes(bytes)) * 1000.0;
-    oid.ctx().globals().get::<_, Constructor>("Date")?.construct((ms,))
+    Builtin::Date.get::<Constructor>(oid.ctx())?.construct((ms,))
 }
 
 fn oid_from_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -221,9 +248,6 @@ fn oid_from_hex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Obje
 
 pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     let ctx = bson.ctx();
-    let weak_map: Constructor = ctx.globals().get("WeakMap")?;
-    msh(ctx).set("objectIdHexCache", weak_map.construct::<_, Object>(())?)?;
-    msh(ctx).set("objectIdOffset", ctx.eval::<Function, _>("(offset, index) => offset + index")?)?;
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "ObjectId", 1, proto.clone(), object_id)?;
     describe(&proto, "ObjectId", |This(oid): This<Object<'js>>, Rest(args)| {
@@ -236,8 +260,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
             .set(|This(oid): This<Object<'js>>, value: Value<'js>| -> Result<()> {
                 oid.set("buffer", value)?;
                 if oid_cache_enabled(oid.ctx())?.get::<Coerced<bool>>()?.0 {
-                    let cache: Object = msh(oid.ctx()).get("objectIdHexCache")?;
-                    call::<Value>(&cache, "set", (oid.clone(), oid_buffer_hex(&oid)?))?;
+                    HexCache::remember(&oid, oid_buffer_hex(&oid)?)?;
                 }
                 Ok(())
             })
@@ -248,8 +271,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         if !enabled.get::<Coerced<bool>>()?.0 {
             return Ok(enabled);
         }
-        let cache: Object = msh(oid.ctx()).get("objectIdHexCache")?;
-        call(&cache, "has", (oid,))
+        call(&HexCache::texts(oid.ctx()), "has", (oid,))
     })?;
     method(&proto, "serializeInto", 2, oid_serialize)?;
     method(&proto, "setFromBytes", 1, oid_set_from_bytes)?;

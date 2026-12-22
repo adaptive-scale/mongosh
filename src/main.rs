@@ -1,6 +1,8 @@
 //! mongo-sh: a MongoDB shell compatible with mongosh, written in Rust.
 
+mod active;
 mod bson_bindings;
+mod classes;
 mod cli;
 mod collection;
 mod command;
@@ -137,14 +139,13 @@ fn run(cli: cli::Cli) -> i32 {
     let json = cli.json.is_some();
     let options = shell::config::StartupOptions {
         interactive,
-        quiet: cli.quiet,
         colors,
         tty: stdout_tty,
         json: cli.json,
         deep_inspect: cli.deep_inspect,
         skip_startup_warnings: cli.skip_startup_warnings,
         server_api: cli.api_version.as_deref().map(|version| shell::config::ServerApi {
-            version,
+            version: version.to_owned(),
             strict: cli.api_strict.unwrap_or(false),
             deprecation_errors: cli.api_deprecation_errors.unwrap_or(false),
         }),
@@ -181,7 +182,7 @@ fn run(cli: cli::Cli) -> i32 {
         code = repl::run(&engine, repl::Options { quiet: cli.quiet, norc: cli.norc, stdin_tty });
     }
     if code == 0 {
-        code = engine.context().with(|ctx| runtime_globals::exit_code(&ctx).unwrap_or_default());
+        code = engine.context().with(|ctx| runtime_globals::exit_code(&ctx));
     }
 
     let _ = std::io::stdout().flush();

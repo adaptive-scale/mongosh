@@ -1,17 +1,18 @@
 //! Collection location and distribution from sharded-cluster metadata.
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     Array, Ctx, IntoJs, Object, Result, Value,
 };
 
-use crate::js::{assign, call, object, truthy};
-
-use super::{active_namespace, array, construct, database, full_name_method, get, mongo, name, text, to_number};
-
-use super::stats::storage_stats;
+use super::{
+    active_namespace, array, database, full_name_method, get, mongo, name, stats::storage_stats, text, to_number,
+};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass, ErrorCode},
+    js::{assign, call, object, truthy},
+};
 
 fn config_collection<'js>(config: &Object<'js>, name: &str) -> Result<Object<'js>> {
     call(config, "getCollection", (name,))
@@ -168,5 +169,5 @@ pub(super) fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Re
         )?;
     }
     result.set("Totals", totals)?;
-    construct(ctx, "CommandResult", ("StatsResult", result))
+    ShellClass::CommandResult.construct(ctx, ("StatsResult", result))
 }

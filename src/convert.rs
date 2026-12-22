@@ -21,7 +21,7 @@ use rquickjs::{
 
 use crate::{
     bson_bindings::{binary, buffer, constructor, long, object_id_from_bytes, timestamp},
-    js::{nullish, property, stack::StackBudget, truthy, Intrinsics},
+    js::{nullish, property, stack::StackBudget, truthy, Builtin, Intrinsics},
 };
 
 mod encode;
@@ -88,17 +88,16 @@ pub struct Conv<'js> {
 
 impl<'js> Conv<'js> {
     pub fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
-        let intrinsics = Intrinsics::get(ctx)?;
-        let internals = crate::engine::msh(ctx);
+        let intrinsics = Intrinsics::get(ctx);
         Ok(Conv {
             ctx: ctx.clone(),
-            date_ctor: intrinsics.date()?,
-            regexp_ctor: intrinsics.regexp()?,
-            server_regexp_ctor: intrinsics.server_regexp()?,
-            map_ctor: intrinsics.map()?,
-            map_entries: intrinsics.map_entries()?,
-            bson_classes: internals.get("bsonClasses")?,
-            bson_version: internals.get("bsonVersionSymbol")?,
+            date_ctor: Builtin::Date.get(ctx)?,
+            regexp_ctor: Builtin::RegExp.get(ctx)?,
+            server_regexp_ctor: intrinsics.server_regexp.clone(),
+            map_ctor: Builtin::Map.get(ctx)?,
+            map_entries: intrinsics.map_entries.clone(),
+            bson_classes: crate::bson_bindings::value_classes(ctx),
+            bson_version: crate::bson_bindings::version_symbol(ctx),
             decoding: Decoding::default(),
         })
     }

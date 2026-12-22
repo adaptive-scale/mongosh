@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{argument, call, inspect, print_formatted, print_options};
 use crate::{
-    js::{instance_of, typeof_name, Intrinsics},
+    js::{instance_of, typeof_name, Builtin, Intrinsics},
     native,
 };
 
@@ -75,7 +75,7 @@ fn invalid_properties<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>
         let kind = typeof_name(&value);
         format!("type {kind} ({})", inspect(ctx, value, opts.clone())?)
     };
-    let constructor: Constructor = ctx.globals().get("TypeError")?;
+    let constructor: Constructor = Builtin::TypeError.get(ctx)?;
     let error: Object = constructor
         .construct((format!("The \"properties\" argument must be an instance of Array. Received {actual}"),))?;
     error.set("code", "ERR_INVALID_ARG_TYPE")?;
@@ -87,7 +87,7 @@ fn record_rows<'js>(
     object: &Object<'js>,
     explicit: Option<Vec<String>>,
 ) -> Result<(Vec<String>, Vec<Row<'js>>)> {
-    let has_own: Function = ctx.globals().get::<_, Object>("Object")?.get("hasOwn")?;
+    let has_own: Function = Builtin::Object.get::<Object>(ctx)?.get("hasOwn")?;
     let mut columns = Vec::new();
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
@@ -132,16 +132,16 @@ fn record_rows<'js>(
 }
 
 fn collection_rows<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> Result<Option<(Vec<String>, Vec<Row<'js>>)>> {
-    let intrinsics = Intrinsics::get(ctx)?;
-    let is_map = instance_of(object, &intrinsics.map::<Object>()?)?;
-    let set = ctx.globals().get::<_, Object>("Set")?;
+    let intrinsics = Intrinsics::get(ctx);
+    let is_map = instance_of(object, &Builtin::Map.get(ctx)?)?;
+    let set = Builtin::Set.get::<Object>(ctx)?;
     if !is_map && !instance_of(object, &set)? {
         return Ok(None);
     }
     let entries: Array = if is_map {
-        intrinsics.map_entries()?.call((object.clone(),))?
+        intrinsics.map_entries.call((object.clone(),))?
     } else {
-        let array: Object = ctx.globals().get("Array")?;
+        let array: Object = Builtin::Array.get(ctx)?;
         call(&array, "from", (object.clone(),))?
     };
     let mut rows = Vec::new();

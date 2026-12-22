@@ -1,7 +1,5 @@
 //! Aggregation and raw command cursors.
 
-use crate::errors;
-use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -10,8 +8,10 @@ use rquickjs::{
 
 use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, truthy};
 use crate::{
+    classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
-    js::{assign, object},
+    errors::{self, ErrorClass},
+    js::{assign, object, Builtin},
 };
 
 const FIELDS: &Fields = &[
@@ -39,7 +39,7 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     cursor.set("_database", argument(&ctx, &args, 1))?;
     cursor.set("_collectionName", argument(&ctx, &args, 2))?;
     cursor.set("_pipeline", call::<Value>(pipeline.as_object(), "slice", ())?)?;
-    let options: Object = call(&ctx.globals().get("Object")?, "assign", (Object::new(ctx.clone())?, options))?;
+    let options: Object = call(&Builtin::Object.get(&ctx)?, "assign", (Object::new(ctx.clone())?, options))?;
     if options.contains_key("background")? {
         crate::native::write_text("Warning: the background option is not supported by the aggregate method and will be ignored, use runCommand to use { background: true } with Atlas Data Federation\n", false);
     }
@@ -199,7 +199,7 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
         "toArray" => super::documentation::TO_ARRAY,
         "tryNext" => super::documentation::TRY_NEXT,
     );
-    describe_cursor(parent, proto, "AggregationCursor", "Aggregation Cursor", 5, aggregation, methods)
+    describe_cursor(parent, proto, ShellClass::AggregationCursor, "Aggregation Cursor", 5, aggregation, methods)
 }
 
 fn register_command(ctx: &Ctx<'_>) -> Result<()> {
@@ -234,7 +234,7 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
         "toArray" => super::documentation::TO_ARRAY,
         "tryNext" => super::documentation::TRY_NEXT,
     );
-    describe_cursor(parent, proto, "RunCommandCursor", "Command Cursor", 4, run_command, methods)
+    describe_cursor(parent, proto, ShellClass::RunCommandCursor, "Command Cursor", 4, run_command, methods)
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {

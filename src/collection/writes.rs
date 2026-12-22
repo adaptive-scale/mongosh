@@ -1,5 +1,5 @@
 use super::*;
-use crate::errors;
+use crate::{classes::ShellClass, errors, js::Builtin};
 
 mod modify;
 
@@ -83,7 +83,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
         }
         copy
     } else {
-        let source: Object = ctx.globals().get::<_, Function>("Object")?.call((doc,))?;
+        let source: Object = Builtin::Object.get::<Function>(&ctx)?.call((doc,))?;
         without(&source, &[])?
     };
     ensure_id(copy.into_value())
@@ -101,7 +101,7 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
     let concern = crate::database::write_concern(&database(&collection)?, &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
     crate::errors::check_write_errors(&run_write(&collection, command, concern, resolved.execution)?)?;
-    construct(ctx, "InsertOneResult", (acknowledged, get::<Value>(&doc, "_id")?))
+    ShellClass::InsertOneResult.construct(ctx, (acknowledged, get::<Value>(&doc, "_id")?))
 }
 
 /// The options of one update statement. Only single updates can be sorted.
@@ -157,7 +157,7 @@ fn update<'js>(
     if !crate::js::nullish(&explain) {
         return match run_write_explain(collection, explain, || Ok(command))? {
             Some(plan) => Ok(plan),
-            None => construct(ctx, "UpdateResult", (false,)),
+            None => ShellClass::UpdateResult.construct(ctx, (false,)),
         };
     }
     let concern = crate::database::write_concern(&database(collection)?, &options)?;
@@ -176,7 +176,7 @@ fn update<'js>(
     } else {
         (Value::new_undefined(ctx.clone()), Value::new_undefined(ctx.clone()))
     };
-    construct(ctx, "UpdateResult", (acknowledged, matched, modified, count, id))
+    ShellClass::UpdateResult.construct(ctx, (acknowledged, matched, modified, count, id))
 }
 
 fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'js>> {
@@ -283,7 +283,7 @@ fn delete<'js>(
     crate::errors::check_write_errors(&reply)?;
     let deleted =
         if acknowledged { to_number(reply.get("n")?)?.into_js(ctx)? } else { Value::new_undefined(ctx.clone()) };
-    construct(ctx, "DeleteResult", (acknowledged, deleted))
+    ShellClass::DeleteResult.construct(ctx, (acknowledged, deleted))
 }
 
 fn delete_method<'js>(
@@ -304,7 +304,7 @@ fn delete_method<'js>(
     }
     match run_write_explain(&collection, explain, || delete_command(&collection, filter, &options, single))? {
         Some(plan) => Ok(plan),
-        None => construct(collection.ctx(), "DeleteResult", (false,)),
+        None => ShellClass::DeleteResult.construct(collection.ctx(), (false,)),
     }
 }
 
@@ -331,11 +331,12 @@ fn remove<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: 
 
 fn result_class<'js>(
     ctx: &Ctx<'js>,
-    name: &str,
+    kind: ShellClass,
     keys: &'static [&'static str],
     indices: &'static [usize],
     length: usize,
 ) -> Result<()> {
+    let name = kind.name();
     let ctor = class(Object::new(ctx.clone())?, name, length, move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
         let result = Object::new(ctx.clone())?;
         for (&key, &index) in keys.iter().zip(indices) {
@@ -344,21 +345,21 @@ fn result_class<'js>(
         Ok::<_, Error>(result)
     })?;
     describe(&ctor, name, None, &[], true)?;
-    msh(ctx).set(name, ctor)
+    kind.define(ctx, ctor)
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
     let ctx = proto.ctx();
-    result_class(ctx, "InsertOneResult", &["acknowledged", "insertedId"], &[0, 1], 2)?;
-    result_class(ctx, "InsertManyResult", &["acknowledged", "insertedIds"], &[0, 1], 2)?;
+    result_class(ctx, ShellClass::InsertOneResult, &["acknowledged", "insertedId"], &[0, 1], 2)?;
+    result_class(ctx, ShellClass::InsertManyResult, &["acknowledged", "insertedIds"], &[0, 1], 2)?;
     result_class(
         ctx,
-        "UpdateResult",
+        ShellClass::UpdateResult,
         &["acknowledged", "insertedId", "matchedCount", "modifiedCount", "upsertedCount"],
         &[0, 4, 1, 2, 3],
         5,
     )?;
-    result_class(ctx, "DeleteResult", &["acknowledged", "deletedCount"], &[0, 1], 2)?;
+    result_class(ctx, ShellClass::DeleteResult, &["acknowledged", "deletedCount"], &[0, 1], 2)?;
     method(proto, "insertOne", 2, positional!(insert_one; 0, 1))?;
     for method_name in ["updateOne", "updateMany", "replaceOne"] {
         method(

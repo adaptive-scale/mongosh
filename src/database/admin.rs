@@ -1,19 +1,17 @@
 //! Database-level server administration and diagnostic commands.
 
-use crate::errors;
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Error, Object, Result, Value,
+    Array, Atom, Coerced, Error, Object, Result, Value,
 };
 
-use crate::errors::ArgumentType as Arg;
-
-use super::{argument, assign, call, command_result, mongo, pick, truthy, without};
-use super::{run_raw, CommandTarget};
-use crate::engine::msh;
-use crate::js::object;
+use super::{argument, assign, call, command_result, mongo, pick, run_raw, truthy, without, CommandTarget};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    js::object,
+};
 
 fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
@@ -35,7 +33,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     }
     let admin: Object = call(&db, "getSiblingDB", ("admin",))?;
     let aggregate = || {
-        let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
+        let ctor = ShellClass::AggregationCursor.constructor(ctx);
         let read = object!(ctx; "readPreference" => object!(ctx; "mode" => "primaryPreferred"));
         let cursor: Object =
             ctor.construct((mongo(&db)?, admin.clone(), Value::new_null(ctx.clone()), pipeline.clone(), read))?;

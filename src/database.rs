@@ -1,22 +1,24 @@
 //! Database objects and dynamic collection properties.
 
-use crate::errors::{ErrorClass, ErrorCode};
+use namespace::{collection, new_database, sibling};
 use rquickjs::{
     function::{Rest, This},
     object::{Accessor, Property},
     Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
-use crate::errors::ArgumentType as Arg;
-
-use crate::js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without};
-use crate::{bson_bindings, engine::msh, errors, help};
+use crate::{
+    bson_bindings,
+    classes::ShellClass,
+    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    help,
+    js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without, ShellSymbol},
+};
 
 mod admin;
 mod namespace;
 
 pub(crate) use namespace::{cached, child_collection, valid_database_name, Owner};
-use namespace::{collection, new_database, sibling};
 mod replication;
 mod users_roles;
 
@@ -29,7 +31,7 @@ fn mongo<'js>(db: &Object<'js>) -> Result<Object<'js>> {
 }
 
 fn command_result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {
-    msh(ctx).get::<_, Constructor>("CommandResult")?.construct((kind, value))
+    ShellClass::CommandResult.construct(ctx, (kind, value))
 }
 
 fn command_value<'js>(This(result): This<Object<'js>>) -> Result<Value<'js>> {
@@ -41,17 +43,15 @@ fn cmd_constructor<'js>(ctx: Ctx<'js>, kind: Value<'js>, value: Value<'js>) -> R
 }
 
 fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
-
     let proto = Object::new(ctx.clone())?;
     let flags = |value| Property::from(value).writable().configurable();
-    proto.prop(crate::js::ShellSymbol::Printable.get(ctx)?, flags(Function::new(ctx.clone(), command_value)?))?;
+    proto.prop(ShellSymbol::Printable.get(ctx), flags(Function::new(ctx.clone(), command_value)?))?;
     proto.prop(
-        crate::js::ShellSymbol::ApiType.get(ctx)?,
+        ShellSymbol::ApiType.get(ctx),
         Accessor::from(|This(result): This<Object<'js>>| result.get::<_, Value>("type")).configurable(),
     )?;
     proto.prop(
-        crate::js::ShellSymbol::Inspect.get(ctx)?,
+        ShellSymbol::Inspect.get(ctx),
         flags(
             Function::new(
                 ctx.clone(),
@@ -67,7 +67,7 @@ fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
         .into_inner()
         .with_name("CommandResult")?
         .with_length(2)?;
-    internals.set("CommandResult", ctor)
+    ShellClass::CommandResult.define(ctx, ctor)
 }
 
 fn session_handle<'js>(This(db): This<Object<'js>>) -> Result<Value<'js>> {
@@ -199,7 +199,7 @@ fn new_command_cursor<'js>(
     command: Object<'js>,
     options: Option<Object<'js>>,
 ) -> Result<Object<'js>> {
-    let ctor: Constructor = msh(db.ctx()).get("RunCommandCursor")?;
+    let ctor = ShellClass::RunCommandCursor.constructor(db.ctx());
     let mongo = mongo(db)?;
     let proxy: Value = db.get("_proxy")?;
     match options {
@@ -306,7 +306,7 @@ fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let ctx = db.ctx();
     let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     let rest = without(&options, &["explain"])?;
-    let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
+    let ctor = ShellClass::AggregationCursor.constructor(ctx);
     let cursor: Object =
         ctor.construct((mongo(&db)?, db.get::<_, Value>("_proxy")?, Value::new_null(ctx.clone()), pipeline, rest))?;
     crate::cursor::finish_aggregation(cursor, &options)
@@ -411,7 +411,7 @@ fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result
     let pipeline = Array::new(ctx.clone())?;
     let stage = object!(ctx; "statement" => argument(ctx, &args, 0), "format" => "jdbc", "dialect" => "mongosql", "formatVersion" => 1);
     pipeline.set(0, object!(ctx; "$sql" => stage))?;
-    let ctor: Constructor = msh(ctx).get("AggregationCursor")?;
+    let ctor = ShellClass::AggregationCursor.constructor(ctx);
     let cursor: Object = ctor.construct((
         mongo(&db)?,
         db.get::<_, Value>("_proxy")?,
@@ -466,12 +466,11 @@ fn metadata_cursor<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
     register_result(ctx)?;
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), |This(db): This<Object<'js>>| db.get::<_, Value>("_name"))?)
             .writable()
             .configurable(),
@@ -533,9 +532,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     let ctor =
         Constructor::new_prototype(ctx, proto, new_database)?.into_inner().with_name("Database")?.with_length(3)?;
-    let docs: Object = internals.get("docs")?;
     let spec = object!(ctx; "type" => "Database", "help" => "Database Class", "prefix" => "Database",
-        "docs" => format!("{}/js-database", docs.get::<_, String>("manual")?), "methods" => methods);
+        "docs" => format!("{}/js-database", crate::help::MANUAL), "methods" => methods);
     help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    internals.set("Database", ctor)
+    ShellClass::Database.define(ctx, ctor)
 }

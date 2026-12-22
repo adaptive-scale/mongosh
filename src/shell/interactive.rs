@@ -2,21 +2,24 @@
 
 use std::{
     collections::BTreeSet,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
-use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, Object, Result, Value};
+use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Value};
 
 use super::{call, output, require_mongo, show, DIRECT_COMMANDS};
 use crate::{
+    active::{Active, NameCache},
     database::child_collection,
-    engine::msh,
     js::{
         properties::{own_named_property, passive_property, proxy_target, PrototypeChain},
-        Intrinsics,
+        state, Builtin, Intrinsics,
     },
     mongo::topology::{direct_display, Topology},
 };
+
+/// How long completion reuses the names it read from the server.
+const NAME_LIFETIME: Duration = Duration::from_secs(5);
 
 macro_rules! regex {
     ($pattern:literal) => {{
@@ -71,25 +74,13 @@ pub fn prompt(ctx: &Ctx<'_>) -> Result<String> {
     if let Some(custom) = ignored(ctx, custom_prompt(ctx)).flatten() {
         return Ok(custom);
     }
-    let internals = msh(ctx);
-    let Some(db) = internals.get::<_, Option<Object>>("currentDb")? else { return Ok("> ".to_owned()) };
+    let Some(db) = crate::active::database(ctx) else { return Ok("> ".to_owned()) };
     let mongo: Object = db.get("_mongo")?;
     let uri: String = mongo.get("_uri")?;
     let host = if regex!(r"\.mongodb(-dev|-qa|-stage)?\.net(:[0-9]+)?([,/?]|$)").is_match(&uri) {
         "Atlas"
-    } else if let Some(build) = internals.get::<_, Option<Object>>("serverBuildInfo")? {
-        let modules: Value = build.get("modules")?;
-        if modules.as_array().is_some_and(|array| {
-            array.iter::<Value>().any(|value| {
-                value.is_ok_and(|value| {
-                    value.as_string().is_some_and(|value| value.to_string().is_ok_and(|value| value == "enterprise"))
-                })
-            })
-        }) {
-            "Enterprise"
-        } else {
-            ""
-        }
+    } else if state::<Active>(ctx).enterprise.get() {
+        "Enterprise"
     } else {
         ""
     };
@@ -105,11 +96,20 @@ pub fn prompt(ctx: &Ctx<'_>) -> Result<String> {
     ))
 }
 
+fn is_enterprise(build_info: &Object<'_>) -> Result<bool> {
+    let modules: Value = build_info.get("modules")?;
+    let Some(modules) = modules.as_array() else { return Ok(false) };
+    Ok(modules
+        .iter::<Value>()
+        .flatten()
+        .any(|module| module.as_string().is_some_and(|name| name.to_string().is_ok_and(|name| name == "enterprise"))))
+}
+
 fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Object<'js>) -> Result<String> {
     let command = Object::new(ctx.clone())?;
     command.set("buildInfo", 1)?;
     let info: Object = crate::command::run_named(mongo, "admin", command, Default::default())?;
-    msh(ctx).set("serverBuildInfo", info.clone())?;
+    state::<Active>(ctx).enterprise.set(is_enterprise(&info)?);
     let version = info.get::<_, Coerced<String>>("version")?.0;
     let hello: Object = call(mongo, "_hello", ())?;
     Ok(match Topology::from_hello(&hello)? {
@@ -126,12 +126,10 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: Object<'js>) -> Result<String> {
 }
 
 pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
-    let internals = msh(ctx);
-    let config: Object = internals.get("config")?;
-    let colors = config.get::<_, Coerced<bool>>("colors")?.0;
+    let colors = super::config::startup(ctx).colors;
     let green = |text: &str| if colors { format!("\x1b[38;5;35m{text}\x1b[39m") } else { text.to_owned() };
     let dim = |text: &str| if colors { format!("\x1b[2m{text}\x1b[22m") } else { text.to_owned() };
-    let version: String = internals.get("version")?;
+    let version = env!("CARGO_PKG_VERSION");
     let title = format!("mongo-sh {version}");
     let tagline = "MongoDB shell, written in Rust";
     let rule = "─".repeat(title.len() + tagline.len() + 9);
@@ -141,7 +139,7 @@ pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
         green(&format!("╰{rule}╯")),
     ];
     let mut rows = Vec::new();
-    let active = internals.get::<_, Option<Object>>("currentDb")?;
+    let active = crate::active::database(ctx);
     let mongo = active.as_ref().map(|db| db.get::<_, Object>("_mongo")).transpose()?;
     if let Some(mongo) = &mongo {
         rows.push(("Connecting to", mongo.get::<_, String>("_redactedUri")?));
@@ -149,7 +147,7 @@ pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
             rows.push(("Using MongoDB", server));
         }
     }
-    rows.push(("Using mongo-sh", version));
+    rows.push(("Using mongo-sh", version.to_owned()));
     rows.push(("Database", if let Some(db) = active { db.get("_name")? } else { "not connected (--nodb)".to_owned() }));
     let width = rows.iter().map(|(label, _)| label.len() + 1).max().unwrap_or(0);
     lines.push(String::new());
@@ -164,8 +162,7 @@ pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
         dim("to list databases,"),
         dim("to quit.")
     ));
-    let skip_warnings = super::config::config(ctx)?.get::<_, Option<bool>>("skipStartupWarnings")?.unwrap_or(false);
-    if !skip_warnings {
+    if !super::config::startup(ctx).skip_startup_warnings {
         if let Some(warnings) =
             mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, mongo))).filter(|warnings| !warnings.is_empty())
         {
@@ -221,38 +218,27 @@ fn identifier(text: &str) -> bool {
     regex!(r"^[A-Za-z_$][A-Za-z0-9_$]*$").is_match(text)
 }
 
-fn now_seconds() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
-}
-
 fn collection_names(db: &Object<'_>) -> Result<Vec<String>> {
     let ctx = db.ctx();
-    let internals = msh(ctx);
     let mongo: Object = db.get("_mongo")?;
     let client: Value = mongo.get("_clientId")?;
-    let now = now_seconds();
-    if let Some(cache) = internals.get::<_, Option<Object>>("collectionNameCache")? {
-        if cache.get::<_, Object>("db")? == *db
-            && crate::js::strict_equal(&client, &cache.get("client")?)
-            && now - cache.get::<_, f64>("at")? <= 5.0
-        {
-            return cache.get("names");
+    if let Some(cache) = &*state::<Active>(ctx).collection_names.borrow() {
+        let same_client = cache.client.as_ref().is_some_and(|cached| crate::js::strict_equal(&client, cached));
+        if cache.owner == *db && same_client && cache.at.elapsed() <= NAME_LIFETIME {
+            return Ok(cache.names.clone());
         }
     }
+    let at = Instant::now();
     let Some(names) = ignored(ctx, call::<Vec<String>>(db, "getCollectionNames", ())) else {
         return Ok(Vec::new());
     };
-    let cache = Object::new(ctx.clone())?;
-    cache.set("at", now)?;
-    cache.set("db", db.clone())?;
-    cache.set("client", client)?;
-    cache.set("names", names.clone())?;
-    internals.set("collectionNameCache", cache)?;
+    let cache = NameCache { owner: db.clone(), client: Some(client), names: names.clone(), at };
+    state::<Active>(ctx).collection_names.replace(Some(cache));
     Ok(names)
 }
 
 fn property_names(object: Object<'_>) -> Result<BTreeSet<String>> {
-    let object_proto = Intrinsics::get(object.ctx())?.object_prototype()?;
+    let object_proto = Intrinsics::get(object.ctx()).object_prototype.clone();
     let mut names = BTreeSet::new();
     for current in PrototypeChain::passive(object)? {
         let current = current?;
@@ -317,7 +303,7 @@ fn boxed(value: Value<'_>) -> Result<Option<Object<'_>>> {
     let Some(value) = proxy_target(value).filter(|value| !value.is_null() && !value.is_undefined()) else {
         return Ok(None);
     };
-    let object: Function = value.ctx().globals().get("Object")?;
+    let object: Function = Builtin::Object.get(value.ctx())?;
     object.call((value,)).map(Some)
 }
 
@@ -327,9 +313,10 @@ fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>>
     let mut pieces = chain.split('.');
     let root = pieces.next().unwrap_or_default();
     let mut target: Value = match (root, passive_property(ctx.globals(), root)?) {
-        ("db", _) => msh(ctx).get("currentDb")?,
+        ("db", _) => crate::active::database(ctx).into_js(ctx)?,
         // The shell defines these two as accessors until a script assigns them.
-        ("rs" | "sh", Some(property)) if property.getter.is_some() => msh(ctx).get(root)?,
+        ("rs", Some(property)) if property.getter.is_some() => crate::active::replica_set(ctx).into_js(ctx)?,
+        ("sh", Some(property)) if property.getter.is_some() => crate::active::sharding(ctx).into_js(ctx)?,
         (_, Some(property)) => property.value,
         (_, None) => return Ok(None),
     };
@@ -403,25 +390,26 @@ pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::classes::ShellClass;
     use crate::{engine::Engine, js::ShellSymbol};
 
     #[test]
     fn prompt_does_not_call_the_connections_hello_method() {
         Engine::new().unwrap().context().with(|ctx| {
-            let called: bool = ctx
+            let db: Object = ctx
                 .eval(
                     r#"
                 globalThis.helloCalled = false;
-                __msh.currentDb = {_name: 'sample', _mongo: {
+                ({_name: 'sample', _mongo: {
                     _clientId: 1,
                     _uri: 'mongodb://localhost/',
                     _hello() { helloCalled = true; return {setName: 'rs0', isWritablePrimary: true}; }
-                }};
-                helloCalled
+                }})
             "#,
                 )
                 .unwrap();
-            assert!(!called);
+            crate::active::set_database(&ctx, db).unwrap();
+            assert!(!ctx.globals().get::<_, bool>("helloCalled").unwrap());
             assert_eq!(prompt(&ctx).unwrap(), "sample> ");
             assert!(!ctx.globals().get::<_, bool>("helloCalled").unwrap());
         });
@@ -433,7 +421,7 @@ mod tests {
         engine
             .context()
             .with(|ctx| -> Result<()> {
-                let database_type = ShellSymbol::ApiType.get(&ctx)?;
+                let database_type = ShellSymbol::ApiType.get(&ctx);
                 for (name, collection) in [("firstDb", "fromFirst"), ("secondDb", "fromSecond")] {
                     let db = Object::new(ctx.clone())?;
                     db.set(database_type.clone(), "Database")?;
@@ -445,7 +433,7 @@ mod tests {
                 assert_eq!(complete(&ctx, "firstDb.from")?.1, ["fromFirst"]);
                 assert_eq!(complete(&ctx, "secondDb.from")?.1, ["fromSecond"]);
 
-                let collection = msh(&ctx).get::<_, Object>("Collection")?.get::<_, Object>("prototype")?;
+                let collection = ShellClass::Collection.prototype(&ctx)?;
                 ctx.globals().set("exampleCollection", Object::new_proto(ctx.clone(), Some(&collection))?)?;
                 assert!(complete(&ctx, "exampleCollection.find().lim")?.1.contains(&"limit".to_owned()));
                 ctx.eval::<(), _>(

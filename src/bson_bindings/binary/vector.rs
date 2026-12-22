@@ -1,7 +1,9 @@
 //! BSON vector payload layout and JS typed-array adapters.
 
-use super::*;
 use rquickjs::Exception;
+
+use super::*;
+use crate::js::Builtin;
 
 pub(super) const PACKED: u8 = 0x10;
 pub(super) const FLOAT32: u8 = 0x27;
@@ -86,7 +88,7 @@ pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>
     if nullish(&input) {
         return Err(crate::errors::nullish_property(&input, "byteLength"));
     }
-    let input: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
+    let input: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
     let input = as_view(&ctx, &input)?;
     let padding = if kind == PACKED {
         let padding = argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u8;
@@ -103,7 +105,7 @@ pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
     if nullish(&input) {
         return Err(crate::errors::nullish_property(&input, "length"));
     }
-    let bits: Object = ctx.globals().get::<_, Function>("Object")?.call((input,))?;
+    let bits: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
     let length = bits.get::<_, Coerced<f64>>("length")?.0 as u32;
     let mut packed = vec![0; (length as usize).div_ceil(8)];
     for index in 0..length {

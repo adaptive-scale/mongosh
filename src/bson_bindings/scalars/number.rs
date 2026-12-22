@@ -9,10 +9,11 @@ use rquickjs::{
 use super::super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, option, show, static_method, tagged,
 };
+use crate::js::Builtin;
 
 fn numeric<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: bool) -> Result<Object<'js>> {
     let value = argument(&ctx, &args, 0);
-    let number: Object = ctx.globals().get("Number")?;
+    let number: Object = Builtin::Number.get(&ctx)?;
     let value = if value.as_object().is_some_and(|object| object.is_instance_of(number)) {
         call(value.as_object().expect("number object"), "valueOf", ())?
     } else {
@@ -33,7 +34,7 @@ pub(super) fn number_value<'js>(This(object): This<Object<'js>>) -> Result<Value
 
 fn number_to_string<'js>(This(object): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let ctx = object.ctx();
-    let number: Object = ctx.globals().get("Number")?;
+    let number: Object = Builtin::Number.get(ctx)?;
     let prototype: Object = number.get("prototype")?;
     let to_string: Function = prototype.get("toString")?;
     to_string.call((This(value::<Value>(&object)?), argument(ctx, &args, 0)))
@@ -47,7 +48,7 @@ fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: boo
         return Err(crate::errors::nullish_property(&arg, property));
     }
     let kind = if int { "Int32" } else { "Double" };
-    let value: f64 = ctx.globals().get::<_, Function>("Number")?.call((arg.clone(),))?;
+    let value: f64 = Builtin::Number.get::<Function>(&ctx)?.call((arg.clone(),))?;
     if int {
         let input = js_string(&ctx, arg.clone())?;
         let reason = if value < f64::from(i32::MIN) {
@@ -103,7 +104,7 @@ fn number_extended_json<'js>(
     let text = if !int && n == 0.0 && n.is_sign_negative() {
         "-0.0".to_owned()
     } else if !int && n.fract() == 0.0 {
-        let proto: Object = ctx.globals().get::<_, Object>("Number")?.get("prototype")?;
+        let proto: Object = Builtin::Number.get::<Object>(ctx)?.get("prototype")?;
         proto.get::<_, Function>("toFixed")?.call((This(value), 1))?
     } else {
         value.get::<Coerced<String>>()?.0

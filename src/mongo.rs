@@ -1,20 +1,24 @@
 //! Mongo connections and connection-level shell helpers.
 
-use crate::errors::{ErrorClass, ErrorCode};
+use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, assign, call, object};
-use crate::{engine::msh, errors, help, shell};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass, ErrorCode},
+    help,
+    js::{argument, assign, call, object, Builtin, ShellSymbol},
+    shell,
+};
 
 pub(crate) mod bulk;
 mod lifecycle;
 pub(crate) mod preferences;
 
-use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
 pub(crate) mod topology;
 
 fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], api: &str) -> Result<String> {
@@ -35,7 +39,7 @@ fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Res
 fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
     let cache: Value = mongo.get("_helloCache")?;
-    let date: Object = ctx.globals().get("Date")?;
+    let date: Object = Builtin::Date.get(ctx)?;
     let now: f64 = call(&date, "now", ())?;
     let max_age = argument(ctx, &args, 0);
     let max_age = if max_age.is_undefined() { 5000.0 } else { max_age.get::<Coerced<f64>>()?.0 };
@@ -83,9 +87,9 @@ fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'j
 fn use_database<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let ctx = mongo.ctx();
     let name = required_name(ctx, &args, "Mongo.use")?;
-    let prev: Option<Object> = msh(ctx).get("currentDb")?;
+    let prev: Option<Object> = crate::active::database(ctx);
     let db: Object = call(&mongo, "getDB", (name.as_str(),))?;
-    shell::set_current_db(ctx.clone(), db)?;
+    crate::active::set_database(ctx, db)?;
     if let Some(prev) = prev {
         if prev.get::<_, String>("_name")? == name && prev.get::<_, Object>("_mongo")? == mongo {
             return Ok(format!("already on db {name}"));
@@ -176,14 +180,13 @@ fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
     bulk::register_result(ctx)?;
-    lifecycle::register_close_promise(ctx, &internals)?;
-    preferences::register_types(ctx, &internals)?;
+    lifecycle::register_close_promise(ctx)?;
+    preferences::register_types(ctx)?;
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), |This(mongo): This<Object<'js>>| {
             mongo.get::<_, Value>("_redactedUri")
         })?)
@@ -212,7 +215,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "startSession"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let options = argument(ctx, &args, 0);
-            msh(ctx).get::<_, Constructor>("Session")?.construct::<_, Object>((mongo.clone(), options))
+            ShellClass::Session.construct::<Object>(ctx, (mongo.clone(), options))
         }, "Starts a session, the entry point for transactions.";
         "setCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {
             Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "It is not possible to set causal consistency for an entire connection due to the driver, use startSession({causalConsistency: <>}) instead."))
@@ -246,9 +249,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     let ctor: Function = callable.call((ctor,))?;
     ctor.get::<_, Object>("prototype")?.set("constructor", ctor.clone())?;
-    let docs: Object = internals.get("docs")?;
     let spec = object!(ctx; "type" => "Mongo", "help" => "The Mongo Class. Represents a connection to a server",
-        "prefix" => "Mongo", "docs" => format!("{}/js-connection", docs.get::<_, String>("manual")?), "methods" => methods);
+        "prefix" => "Mongo", "docs" => format!("{}/js-connection", crate::help::MANUAL), "methods" => methods);
     help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    internals.set("Mongo", ctor)
+    ShellClass::Mongo.define(ctx, ctor)
 }

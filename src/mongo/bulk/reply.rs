@@ -1,7 +1,7 @@
 //! Client bulk command reply decoding and partial results.
 
 use super::*;
-use crate::errors::ErrorClass;
+use crate::{classes::ShellClass, errors::ErrorClass};
 
 pub(super) struct BulkResult<'js> {
     pub(super) result: Object<'js>,
@@ -12,7 +12,7 @@ pub(super) struct BulkResult<'js> {
 
 impl<'js> BulkResult<'js> {
     pub(super) fn new(ctx: &Ctx<'js>, acknowledged: bool, verbose: bool) -> Result<Self> {
-        let result: Object = crate::engine::msh(ctx).get::<_, Constructor>("ClientBulkWriteResult")?.construct(())?;
+        let result: Object = ShellClass::ClientBulkWriteResult.construct(ctx, ())?;
         result.set("acknowledged", acknowledged)?;
         for (field, _) in COUNTS {
             result.set(field, 0)?;

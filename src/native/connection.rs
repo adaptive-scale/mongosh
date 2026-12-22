@@ -1,7 +1,5 @@
 //! MongoDB connection preparation and handle publication.
 
-use crate::errors;
-use crate::errors::ErrorClass;
 use std::sync::{Arc, Mutex};
 
 use mongodb::{
@@ -17,7 +15,12 @@ use super::{
     block_on, cursors::CursorEntry, drive, drop_driver_resource, handles::Pending, opt_object, runtime,
     throw_driver_error, throw_interrupted, ClientId, CursorId, Registry, STATE,
 };
-use crate::{convert::Conv, js::nullish, mongo::topology::Topology};
+use crate::{
+    convert::Conv,
+    errors::{self, ErrorClass},
+    js::nullish,
+    mongo::topology::Topology,
+};
 
 pub(super) struct ClientEntry {
     pub(super) client: Client,

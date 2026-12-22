@@ -1,14 +1,18 @@
 //! MongoDB client sessions and shell transaction callbacks.
 
-use crate::errors::ErrorClass;
 use rquickjs::{
     function::{Rest, This},
     object::Property,
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::js::{argument, call, pick};
-use crate::{engine::msh, errors, help, native};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass},
+    help,
+    js::{argument, call, pick, ShellSymbol},
+    native,
+};
 
 mod transaction;
 
@@ -138,11 +142,10 @@ fn advance_cluster_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), |This(session): This<Object<'js>>| session.get::<_, Value>("id"))?)
             .writable()
             .configurable(),
@@ -171,9 +174,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     spec.set("type", "Session")?;
     spec.set("help", "The Session Class. Represents a server session")?;
     spec.set("prefix", "Session")?;
-    let docs: Object = internals.get("docs")?;
-    spec.set("docs", format!("{}/js-session", docs.get::<_, String>("manual")?))?;
+    spec.set("docs", format!("{}/js-session", crate::help::MANUAL))?;
     spec.set("methods", methods)?;
     help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    internals.set("Session", ctor)
+    ShellClass::Session.define(ctx, ctor)
 }

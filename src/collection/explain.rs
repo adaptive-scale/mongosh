@@ -1,4 +1,5 @@
 use super::*;
+use crate::{classes::ShellClass, js::ShellSymbol};
 
 fn owner<'js>(explain: &Object<'js>) -> Result<Object<'js>> {
     explain.get("_collection")
@@ -9,11 +10,8 @@ fn verbosity<'js>(explain: &Object<'js>) -> Result<Value<'js>> {
 }
 
 fn explain<'js>(This(collection): This<Object<'js>>, verbosity: Value<'js>) -> Result<Object<'js>> {
-    construct(
-        collection.ctx(),
-        "Explainable",
-        (mongo(&collection)?, collection.clone(), explain_verbosity_value(verbosity)?),
-    )
+    ShellClass::Explainable
+        .construct(collection.ctx(), (mongo(&collection)?, collection.clone(), explain_verbosity_value(verbosity)?))
 }
 
 fn explain_command<'js>(This(explain): This<Object<'js>>, command: Value<'js>) -> Result<Value<'js>> {
@@ -29,7 +27,8 @@ fn find<'js>(
 ) -> Result<Object<'js>> {
     let ctx = explain.ctx();
     let options = reads::find_options(ctx, projection, options)?;
-    construct(ctx, "ExplainableCursor", (mongo(&explain)?, owner(&explain)?, query, options, verbosity(&explain)?))
+    ShellClass::ExplainableCursor
+        .construct(ctx, (mongo(&explain)?, owner(&explain)?, query, options, verbosity(&explain)?))
 }
 
 fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -43,11 +42,8 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     }
     let options = without(&options, &["explain"])?;
     let collection = owner(&explain)?;
-    let cursor: Object = construct(
-        ctx,
-        "AggregationCursor",
-        (mongo(&explain)?, database(&collection)?, name(&collection)?, pipeline, options),
-    )?;
+    let cursor: Object = ShellClass::AggregationCursor
+        .construct(ctx, (mongo(&explain)?, database(&collection)?, name(&collection)?, pipeline, options))?;
     call(&cursor, "explain", (verbosity(&explain)?,))
 }
 
@@ -131,11 +127,11 @@ fn explained<'js>(This(cursor): This<Object<'js>>) -> Result<Value<'js>> {
 }
 
 fn as_printable<'js>(ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
-    crate::js::ShellSymbol::Printable.get(ctx)
+    Ok(ShellSymbol::Printable.get(ctx))
 }
 
 fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let parent: Object = msh(ctx).get("Cursor")?;
+    let parent: Object = ShellClass::Cursor.constructor(ctx).into_inner().into_inner();
     let parent_proto: Object = parent.get("prototype")?;
     let proto = Object::new_proto(ctx.clone(), Some(&parent_proto))?;
     proto.prop(as_printable(ctx)?, Property::from(Function::new(ctx.clone(), explained)?).writable().configurable())?;
@@ -154,7 +150,7 @@ fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
          options: Value<'js>,
          verbosity: Value<'js>|
          -> Result<Object<'js>> {
-            let cursor: Object = construct(&ctx, "Cursor", (mongo, owner, filter, options))?;
+            let cursor: Object = ShellClass::Cursor.construct(&ctx, (mongo, owner, filter, options))?;
             cursor.set("_verbosity", verbosity)?;
             cursor.set("_explained", Value::new_null(ctx))?;
             Ok(cursor)
@@ -162,7 +158,7 @@ fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     ctor.set_prototype(Some(&parent))?;
     describe(&ctor, "Explainable Cursor", None, &[], false)?;
-    msh(ctx).set("ExplainableCursor", ctor)
+    ShellClass::ExplainableCursor.define(ctx, ctor)
 }
 
 pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
@@ -231,7 +227,7 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
         },
     )?;
     describe(&ctor, "Explainable Class", Some("db.collection.explain"), METHODS, false)?;
-    msh(ctx).set("Explainable", ctor)?;
+    ShellClass::Explainable.define(ctx, ctor)?;
     method(collection, "explain", 1, positional!(explain; 0)).map(drop)
 }
 

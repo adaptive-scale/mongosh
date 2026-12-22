@@ -6,10 +6,12 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::errors::{validate_argument, validate_arguments, ArgumentType as Arg, Signature};
-
-use crate::js::{argument, call, object, truthy};
-use crate::{engine::msh, errors, help};
+use crate::{
+    classes::ShellClass,
+    errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
+    help,
+    js::{argument, call, object, truthy, Builtin, ShellSymbol},
+};
 
 pub(crate) mod status;
 
@@ -18,7 +20,7 @@ pub(crate) fn chunk_filter<'js>(
     namespace: impl FnOnce() -> Result<Value<'js>>,
 ) -> Result<Object<'js>> {
     let ctx = entry.ctx();
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     if call::<bool>(&object, "hasOwn", (entry.clone(), "timestamp"))? {
         Ok(object!(ctx; "uuid" => entry.get::<_, Value>("uuid")?))
     } else {
@@ -120,7 +122,7 @@ fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     let supplied_database = db.get::<Coerced<bool>>()?.0;
     let config = if supplied_database { db.get::<Object>()? } else { call(&shard, "_config", ())? };
     let result = status::printable_status(config, verbose, !supplied_database)?;
-    let command_result: Constructor = msh(ctx).get("CommandResult")?;
+    let command_result = ShellClass::CommandResult.constructor(ctx);
     command_result.construct(("StatsResult", result))
 }
 
@@ -248,7 +250,7 @@ fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, metho
     if !unique.is_undefined() {
         command.set("unique", unique)?;
     }
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     let command: Object = call(&object, "assign", (command, options))?;
     command_not_found(ctx, call(&shard, "_admin", (command,)), ". Are you connected to mongos?")
 }
@@ -263,7 +265,7 @@ fn shard_and_distribute<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Va
         (ns.clone(), key.clone(), argument(ctx, &args, 2), argument(ctx, &args, 3)),
     )?;
     let (unique, options) = collection_args(ctx, &args);
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     let force = object!(ctx; "forceRedistribution" => true);
     let options: Object = call(&object, "assign", (Object::new(ctx.clone())?, options, force))?;
     options.remove("presplitHashedZones")?;
@@ -409,11 +411,10 @@ pub fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<S
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let internals = msh(ctx);
     let proto = Object::new(ctx.clone())?;
 
     proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
+        ShellSymbol::Printable.get(ctx),
         Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
     )?;
     let methods = Object::new(ctx.clone())?;
@@ -622,9 +623,9 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
 
     let constructor =
         Constructor::new_prototype(ctx, proto, new_shard)?.into_inner().with_name("Shard")?.with_length(1)?;
-    let manual: String = internals.get::<_, Object>("docs")?.get("manual")?;
+    let manual = crate::help::MANUAL;
     let description = object!(ctx; "type" => "Shard", "help" => "The Shard Class",
         "prefix" => "Shard", "docs" => format!("{manual}/js-sharding"), "methods" => methods);
     help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
-    internals.set("Shard", constructor)
+    ShellClass::Shard.define(ctx, constructor)
 }

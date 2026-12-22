@@ -1,18 +1,18 @@
 //! Shell commands, active database state, and script loading.
 
-use crate::errors::{ErrorClass, ErrorCode};
 use rquickjs::{
     function::Rest,
     object::{Accessor, Property},
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::errors::ArgumentType as Arg;
-
-use crate::js::{argument, call};
 use crate::{
-    engine::{self, msh},
-    errors, help, native,
+    classes::ShellClass,
+    engine,
+    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    help,
+    js::{argument, call, js_state, Builtin},
+    native,
 };
 
 pub mod config;
@@ -28,23 +28,11 @@ fn no_database(ctx: &Ctx<'_>) -> Error {
 }
 
 fn get_db(ctx: Ctx<'_>) -> Result<Object<'_>> {
-    msh(&ctx).get::<_, Option<Object>>("currentDb")?.ok_or_else(|| no_database(&ctx))
+    crate::active::database(&ctx).ok_or_else(|| no_database(&ctx))
 }
 
 pub fn require_mongo(ctx: Ctx<'_>) -> Result<Object<'_>> {
     get_db(ctx)?.get("_mongo")
-}
-
-pub(crate) fn set_current_db<'js>(ctx: Ctx<'js>, db: Object<'js>) -> Result<()> {
-    let internals = msh(&ctx);
-    if internals.get::<_, Option<Object>>("currentDb")?.as_ref() != Some(&db) {
-        internals.remove("currentCursor")?;
-    }
-    internals.set("currentDb", db.clone())?;
-    let rs: Constructor = internals.get("ReplicaSet")?;
-    internals.set("rs", rs.construct::<_, Object>((db.clone(),))?)?;
-    let sh: Constructor = internals.get("Shard")?;
-    internals.set("sh", sh.construct::<_, Object>((db,))?)
 }
 
 fn set_db<'js>(ctx: Ctx<'js>, db: Value<'js>) -> Result<()> {
@@ -57,7 +45,7 @@ fn set_db<'js>(ctx: Ctx<'js>, db: Value<'js>) -> Result<()> {
             "Cannot reassign 'db' to non-Database type",
         ));
     }
-    set_current_db(ctx, db.get()?)
+    crate::active::set_database(&ctx, db.get()?)
 }
 
 fn use_database<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -76,11 +64,10 @@ fn show_current<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Valu
 }
 
 fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
-    let internals = msh(&ctx);
-    if let Some(cursor) = internals.get::<_, Option<Object>>("currentCursor")? {
+    if let Some(cursor) = crate::active::cursor(&ctx) {
         call(&cursor, "_it", ())
     } else {
-        internals.get::<_, Constructor>("CursorIterationResult")?.construct(())
+        ShellClass::CursorIterationResult.construct(&ctx, ())
     }
 }
 
@@ -117,14 +104,12 @@ pub(crate) fn is_file_shell_command(source: &str) -> bool {
 }
 
 pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
-    let internals = msh(ctx);
     let Some((name, args)) = direct_parts(source) else { return Ok(None) };
     let mut values: Vec<&str> = args.split(js_whitespace).filter(|word| !word.is_empty()).collect();
     if args.ends_with(js_whitespace) {
         values.push("");
     }
-    let commands: Object = internals.get("shellFunctions")?;
-    let command: Function = commands.get(name)?;
+    let command: Function = crate::js::state::<Commands>(ctx).0.get(name)?;
     command.call((Rest(values),)).map(Some)
 }
 
@@ -162,16 +147,15 @@ pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<(
     input.set("__normalized", true)?;
     input.set("uri", uri)?;
     input.set("redacted", redacted)?;
-    let internals = msh(ctx);
-    let mongo: Object = internals.get::<_, Constructor>("Mongo")?.construct((input,))?;
+    let mongo: Object = ShellClass::Mongo.construct(ctx, (input,))?;
     let db = call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))?;
-    set_current_db(ctx.clone(), db)
+    crate::active::set_database(ctx, db)
 }
 
 fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let uri = argument(&ctx, &args, 0);
     crate::errors::validate_argument(&uri, &[Arg::String], 0, "connect")?;
-    let mongo: Object = msh(&ctx).get::<_, Constructor>("Mongo")?.construct((uri,))?;
+    let mongo: Object = ShellClass::Mongo.construct(&ctx, (uri,))?;
     let username = argument(&ctx, &args, 1);
     let password = argument(&ctx, &args, 2);
     if !username.is_undefined() || !password.is_undefined() {
@@ -184,8 +168,7 @@ fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
 }
 
 fn telemetry(ctx: &Ctx<'_>, state: &str) -> Result<String> {
-    let config: Object = msh(ctx).get("config")?;
-    config.get::<_, Object>("user")?.set("enableTelemetry", false)?;
+    config::user(ctx).set("enableTelemetry", false)?;
     Ok(format!("Telemetry is not collected by mongo-sh; nothing to {state}."))
 }
 
@@ -229,14 +212,13 @@ fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     }
     let spec = Object::new(ctx.clone())?;
     spec.set("help", "Shell Help")?;
-    spec.set("docs", msh(ctx).get::<_, Object>("docs")?.get::<_, Value>("manual")?)?;
+    spec.set("docs", crate::help::MANUAL)?;
     spec.set("attr", attr)?;
     help::help_with_metadata(spec)
 }
 
-fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
+fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object<'js>) -> Result<()> {
     let global = ctx.globals();
-    let internals = msh(ctx);
     let install = |name, value: Value<'js>, enumerable| {
         let prop = Property::from(value).writable().configurable();
         global.prop(name, if enumerable { prop.enumerable() } else { prop })
@@ -244,23 +226,17 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     commands.set(
         "sleep",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            let number: Function = ctx.globals().get("Number")?;
+            let number: Function = Builtin::Number.get(&ctx)?;
             let ms: f64 = number.call((argument(&ctx, &args, 0),))?;
             crate::scheduler::sleep(&ctx, ms)
         })?
         .with_name("sleep")?
         .with_length(1)?,
     )?;
-    commands.set(
-        "version",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| msh(&ctx).get::<_, String>("version"))?.with_name("version")?,
-    )?;
+    commands.set("version", Function::new(ctx.clone(), || env!("CARGO_PKG_VERSION"))?.with_name("version")?)?;
     commands.set(
         "isInteractive",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| {
-            msh(&ctx).get::<_, Object>("config")?.get::<_, Value>("interactive")
-        })?
-        .with_name("isInteractive")?,
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| config::startup(&ctx).interactive)?.with_name("isInteractive")?,
     )?;
     commands.set(
         "passwordPrompt",
@@ -269,7 +245,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     )?;
     commands.set("connect", Function::new(ctx.clone(), connect)?.with_name("connect")?.with_length(3)?)?;
     help::attach_help(&commands.get("print")?, "print({ some: \"value\" })", None, Some(PRINT_HELP))?;
-    let docs: String = internals.get::<_, Object>("docs")?.get("manual")?;
+    let docs = crate::help::MANUAL;
     help::attach_help(&commands.get("connect")?, "", Some(&format!("{docs}/connect")), Some(CONNECT_HELP))?;
     for name in [
         "use",
@@ -290,10 +266,10 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
         install(name, commands.get(name)?, true)?;
     }
     install("help", shell_help(ctx)?.into_value(), true)?;
-    for (name, field) in
-        [("console", "outputConsole"), ("Mongo", "Mongo"), ("config", "configObject"), ("DBQuery", "DBQuery")]
-    {
-        install(name, internals.get(field)?, true)?;
+    install("console", console.into_value(), true)?;
+    install("Mongo", ShellClass::Mongo.constructor(ctx).into_value(), true)?;
+    for (name, value) in config::globals(ctx)? {
+        install(name, value.into_value(), true)?;
     }
     macro_rules! def {
         ($($name:literal($length:literal, $enumerable:literal) => $func:expr;)+) => {
@@ -309,7 +285,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
         };
         "buildInfo"(0, true) => |ctx: Ctx<'js>| {
             let info = Object::new(ctx.clone())?;
-            info.set("version", msh(&ctx).get::<_, Value>("version")?)?;
+            info.set("version", env!("CARGO_PKG_VERSION"))?;
             info.set("runtimeArch", std::env::consts::ARCH)?;
             info.set("runtimePlatform", std::env::consts::OS)?;
             info.set("runtime", "QuickJS")?;
@@ -324,7 +300,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
         };
         "require"(1, true) => |ctx: Ctx<'js>, Rest(args)| -> Result<()> {
             let name = argument(&ctx, &args, 0);
-            let json: Object = ctx.globals().get("JSON")?;
+            let json: Object = Builtin::JSON.get(&ctx)?;
             let name: Coerced<String> = call(&json, "stringify", (name,))?;
             Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, format!("require({}) is not available: mongo-sh does not embed Node.js. Use load() for local scripts.", name.0)))
         };
@@ -335,7 +311,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
         "hostname"(0, false) => crate::os_hostname;
         "pwd"(0, false) => native::cwd;
         "cd"(1, false) => |ctx: Ctx<'js>, Rest(args)| {
-            let string: Function = ctx.globals().get("String")?;
+            let string: Function = Builtin::String.get(&ctx)?;
             let path: String = string.call((argument(&ctx, &args, 0),))?;
             native::chdir(&ctx, &path)
         };
@@ -343,19 +319,23 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     install("globalThis", global.clone().into_value(), false)
 }
 
+/// The commands that also work without parentheses.
+struct Commands<'js>(Object<'js>);
+
+js_state!(Commands);
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
-    let internals = msh(ctx);
-    internals.set("currentDb", Value::new_null(ctx.clone()))?;
-    internals.set("currentCursor", Value::new_null(ctx.clone()))?;
     engine::source::register(ctx)?;
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
-    for name in ["rs", "sh"] {
+    type Select = for<'js> fn(&Ctx<'js>) -> Option<Object<'js>>;
+    let helpers: [(&str, Select); 2] = [("rs", crate::active::replica_set), ("sh", crate::active::sharding)];
+    for (name, helper) in helpers {
         global.prop(
             name,
             Accessor::from(move |ctx: Ctx<'js>| {
                 get_db(ctx.clone())?;
-                msh(&ctx).get::<_, Option<Object>>(name)?.ok_or_else(|| no_database(&ctx))
+                helper(&ctx).ok_or_else(|| no_database(&ctx))
             })
             .set(move |ctx: Ctx<'js>, value: Value<'js>| {
                 ctx.globals().prop(name, Property::from(value).writable().enumerable().configurable())
@@ -377,10 +357,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     commands.set("quit", exit)?;
     commands.set("cls", Function::new(ctx.clone(), clear)?.with_name("cls")?)?;
     commands.set("load", Function::new(ctx.clone(), load)?.with_name("load")?.with_length(1)?)?;
-    internals.prop("shellFunctions", Property::from(commands.clone()))?;
-    config::register(ctx)?;
-    output::register(ctx)?;
-    register_globals(ctx, &commands)
+    output::register_commands(ctx, &commands)?;
+    let console = output::console::register(ctx)?;
+    register_globals(ctx, &commands, console)?;
+    crate::js::install(ctx, Commands(commands))
 }
 
 #[cfg(test)]
@@ -413,7 +393,7 @@ mod tests {
             "#
             );
             let error = crate::engine::evaluate(&ctx, crate::engine::Input::Eval(&parent)).unwrap_err();
-            let last = crate::engine::source::current(&ctx).unwrap().unwrap();
+            let last = crate::engine::source::current(&ctx).unwrap();
             assert_eq!(last.borrow().source, parent);
             let frame = crate::engine::source::of_error(error.as_object().unwrap()).unwrap().unwrap();
             let frame = frame.borrow();

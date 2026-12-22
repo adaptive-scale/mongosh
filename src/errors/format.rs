@@ -9,11 +9,8 @@ use rquickjs::{
 };
 
 use crate::{
-    engine::{
-        msh,
-        source::{self, SourceFrame},
-    },
-    js::stack::StackBudget,
+    engine::source::{self, SourceFrame},
+    js::{stack::StackBudget, state, Builtin},
     shell_core::display_text,
 };
 
@@ -31,10 +28,10 @@ pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Objec
         let options = Object::new(ctx.clone())?;
         options.set("depth", 6)?;
         options.set("breakLength", f64::INFINITY)?;
-        let inspect: Function = msh(ctx).get("inspect")?;
+        let inspect: Function = crate::inspect::function(ctx);
         inspect.call((thrown, options))?
     };
-    msh(ctx).get::<_, Constructor>("errorConstructor")?.construct((text,))
+    Builtin::Error.get::<Constructor>(ctx)?.construct((text,))
 }
 
 fn coerced_text(value: &Value<'_>) -> Result<String> {
@@ -65,7 +62,7 @@ fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, Sourc
             None => false,
         };
         if !matches_provenance {
-            let file = source::for_file(error.ctx(), location)?;
+            let file = source::for_file(error.ctx(), location);
             if file.is_some() {
                 return Ok((file, stack));
             }
@@ -73,7 +70,7 @@ fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, Sourc
     }
     let source = match provenance {
         Some(frame) => Some(frame),
-        None => source::current(error.ctx())?,
+        None => source::current(error.ctx()),
     };
     Ok((source, stack))
 }
@@ -412,8 +409,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
         return Err(Exception::throw_range(ctx, "Maximum call stack size exceeded"));
     }
     seen.push(error.clone());
-    let config: Object = msh(ctx).get("config")?;
-    let colored = config.get::<_, Coerced<bool>>("colors")?.0;
+    let colored = crate::shell::config::startup(ctx).colors;
     let name = if error.get_prototype().is_none() && error.get::<_, Value>("name")?.is_undefined() {
         "MongoshInternalError".to_owned()
     } else {
@@ -489,20 +485,23 @@ pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     doc.set("message", message)?;
     doc.set("stack", if stack.is_empty() { head } else { stack.to_owned() })?;
     doc.set("name", name)?;
-    let config: Object = msh(&ctx).get("config")?;
-    let relaxed = config.get::<_, Option<String>>("json")?.as_deref() == Some("relaxed");
+    let relaxed = crate::shell::config::startup(&ctx).json == Some(crate::cli::JsonMode::Relaxed);
     let options = Object::new(ctx.clone())?;
     options.set("relaxed", relaxed)?;
-    let api: Object = msh(&ctx).get("EJSON")?;
+    let api = crate::ejson::api(&ctx);
     api.get::<_, Function>("stringify")?.call((This(api), doc, Value::new_null(ctx), 2, options))
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let ctor: Object = msh(ctx).get("errorConstructor")?;
-    let prototype: Object = ctor.get("prototype")?;
+pub(super) fn raw_stack_getter<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
+    let prototype: Object = Builtin::Error.get::<Object>(ctx)?.get("prototype")?;
     let descriptor: Object =
-        crate::js::call(&ctx.globals().get("Object")?, "getOwnPropertyDescriptor", (prototype.clone(), "stack"))?;
-    msh(ctx).prop("rawErrorStack", Property::from(descriptor.get::<_, Function>("get")?))?;
+        crate::js::call(&Builtin::Object.get(ctx)?, "getOwnPropertyDescriptor", (prototype, "stack"))?;
+    descriptor.get("get")
+}
+
+pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+    let ctor: Object = Builtin::Error.get(ctx)?;
+    let prototype: Object = ctor.get("prototype")?;
     prototype.prop("stack", Accessor::from(stack).set(set_stack).configurable())?;
     ctor.set("stackTraceLimit", 10)
 }
@@ -513,10 +512,10 @@ pub(crate) fn escape_controls(text: &str) -> bool {
 
 fn raw_stack<'js>(error: &Object<'js>) -> Result<Value<'js>> {
     let ctx = error.ctx();
-    if crate::js::Intrinsics::get(ctx)?.has_own_property(error.clone(), "stack")? {
+    if crate::js::Intrinsics::get(ctx).has_own_property(error.clone(), "stack")? {
         return error.get("stack");
     }
-    msh(ctx).get::<_, Function>("rawErrorStack")?.call((This(error.clone()),))
+    state::<super::ErrorState>(ctx).raw_stack.call((This(error.clone()),))
 }
 
 fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
@@ -537,7 +536,7 @@ fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
             format!("{name}: {text}")
         }
     };
-    let ctor: Object = msh(ctx).get("errorConstructor")?;
+    let ctor: Object = Builtin::Error.get(ctx)?;
     let limit = ctor.get::<_, Value>("stackTraceLimit")?.as_number().unwrap_or_default().max(0.0) as usize;
     for frame in display_text(raw)?.lines().take(limit) {
         formatted.push('\n');

@@ -5,6 +5,7 @@ use std::{fmt, io::Write, time::Duration};
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult};
 
 use super::{block_on, shutdown, throw_interrupted, WasInterrupted};
+use crate::js::Builtin;
 
 pub fn write_text(text: &str, to_stderr: bool) {
     // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
@@ -66,7 +67,7 @@ fn file_error<'js>(ctx: &Ctx<'js>, path: &std::path::Path, err: std::io::Error) 
     } else {
         format!("{code}: {message}, {syscall} '{path}'")
     };
-    let constructor: Constructor = crate::engine::msh(ctx).get("errorConstructor")?;
+    let constructor: Constructor = Builtin::Error.get(ctx)?;
     let error: Object = constructor.construct((message,))?;
     if let Some(errno) = err.raw_os_error() {
         error.set("errno", -errno.saturating_abs())?;

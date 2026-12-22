@@ -1,9 +1,12 @@
 //! Console methods built on the shell's print and inspection policies.
 
-use rquickjs::{function::Rest, object::Property, Coerced, Constructor, Ctx, Function, Object, Result, Value};
+use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Function, Object, Result, Value};
 
 use super::{argument, call, inspect, print_values, simple};
-use crate::{engine::msh, native};
+use crate::{
+    js::{install, js_state, Builtin},
+    native,
+};
 
 fn node_inspect_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let opts = Object::new(ctx.clone())?;
@@ -60,7 +63,7 @@ fn debug_substitution<'js>(ctx: &Ctx<'js>, token: char, value: Value<'js>, opts:
             if value.is_big_int() {
                 inspect(ctx, value, opts.clone())
             } else {
-                let string: Function = ctx.globals().get("String")?;
+                let string: Function = Builtin::String.get(ctx)?;
                 let text: Value = string.call((value,))?;
                 simple(ctx, text, opts)
             }
@@ -112,17 +115,17 @@ fn label<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> Result<Value<'js>> {
 }
 
 fn now(ctx: &Ctx<'_>) -> Result<f64> {
-    call(&ctx.globals().get("Date")?, "now", ())
+    call(&Builtin::Date.get(ctx)?, "now", ())
 }
 
 fn console_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let map: Object = msh(&ctx).get("consoleTimers")?;
+    let map: Object = crate::js::state::<ConsoleState>(&ctx).timers.clone();
     call::<Value>(&map, "set", (label(&ctx, &args)?, now(&ctx)?))?;
     Ok(())
 }
 
 fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let map: Object = msh(&ctx).get("consoleTimers")?;
+    let map: Object = crate::js::state::<ConsoleState>(&ctx).timers.clone();
     let label = label(&ctx, &args)?;
     if call::<bool>(&map, "has", (label.clone(),))? {
         let at: f64 = call(&map, "get", (label.clone(),))?;
@@ -136,15 +139,14 @@ fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<
 
 fn console_time_end<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let label = label(&ctx, &args)?;
-    let internals = msh(&ctx);
-    let console: Object = internals.get("outputConsole")?;
+    let console = crate::js::state::<ConsoleState>(&ctx).console.clone();
     call::<Value>(&console, "timeLog", (label.clone(),))?;
-    call::<bool>(&internals.get("consoleTimers")?, "delete", (label,))?;
+    call::<bool>(&crate::js::state::<ConsoleState>(&ctx).timers, "delete", (label,))?;
     Ok(())
 }
 
 fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let counts: Object = msh(&ctx).get("consoleCounts")?;
+    let counts: Object = crate::js::state::<ConsoleState>(&ctx).counts.clone();
     let label = label(&ctx, &args)?;
     let count = call::<Option<f64>>(&counts, "get", (label.clone(),))?.unwrap_or_default() + 1.0;
     call::<Value>(&counts, "set", (label.clone(), count))?;
@@ -153,15 +155,22 @@ fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()>
 }
 
 fn console_count_reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    call::<bool>(&msh(&ctx).get("consoleCounts")?, "delete", (label(&ctx, &args)?,))?;
+    call::<bool>(&crate::js::state::<ConsoleState>(&ctx).counts, "delete", (label(&ctx, &args)?,))?;
     Ok(())
 }
 
-pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
+struct ConsoleState<'js> {
+    console: Object<'js>,
+    timers: Object<'js>,
+    counts: Object<'js>,
+}
+
+js_state!(ConsoleState);
+
+/// Build the `console` global.
+pub(in crate::shell) fn register<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let console = Object::new(ctx.clone())?;
-    let map: Constructor = ctx.globals().get("Map")?;
-    internals.prop("consoleTimers", Property::from(map.construct::<_, Object>(())?))?;
-    internals.prop("consoleCounts", Property::from(map.construct::<_, Object>(())?))?;
+    let map: Constructor = Builtin::Map.get(ctx)?;
     for name in ["log", "info", "warn", "error", "trace"] {
         console
             .set(name, Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, false))?)?;
@@ -176,7 +185,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
         "dir"(2) => |ctx: Ctx<'js>, Rest(args)| {
             let opts = node_inspect_options(&ctx)?;
             opts.set("customInspect", false)?;
-            let object: Object = ctx.globals().get("Object")?;
+            let object: Object = Builtin::Object.get(&ctx)?;
             call::<Value>(&object, "assign", (opts.clone(), argument(&ctx, &args, 1)))?;
             let text = inspect(&ctx, argument(&ctx, &args, 0), opts)?;
             native::write_text(&format!("{text}\n"), false);
@@ -193,7 +202,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
             Ok::<_, rquickjs::Error>(())
         };
         "clear"(0) => |ctx: Ctx<'js>| {
-            if crate::shell::config::config(&ctx)?.get::<_, bool>("isTTY")? {
+            if crate::shell::config::startup(&ctx).tty {
                 native::write_text("\x1b[2J\x1b[3J\x1b[H", false);
             }
             Ok::<_, rquickjs::Error>(())
@@ -211,7 +220,9 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
         };
         "groupEnd"(0) => || ();
     }
-    internals.prop("outputConsole", Property::from(console))
+    let state = ConsoleState { console: console.clone(), timers: map.construct(())?, counts: map.construct(())? };
+    install(ctx, state)?;
+    Ok(console)
 }
 
 #[cfg(test)]
@@ -221,9 +232,8 @@ mod tests {
     #[test]
     fn time_registers_a_label_until_time_end() {
         crate::engine::Engine::new().unwrap().context().with(|ctx| {
-            let internals = msh(&ctx);
-            let console: Object = internals.get("outputConsole").unwrap();
-            let timers: Object = internals.get("consoleTimers").unwrap();
+            let state = crate::js::state::<ConsoleState>(&ctx);
+            let (console, timers) = (state.console.clone(), state.timers.clone());
             let result: Value = call(&console, "time", ("trial",)).unwrap();
             assert!(result.is_undefined());
             assert!(call::<bool>(&timers, "has", ("trial",)).unwrap());

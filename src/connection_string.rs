@@ -1,6 +1,9 @@
 //! MongoDB connection strings and their safe display forms.
 
-use std::{collections::HashMap, fmt, fmt::Write as _};
+use std::{
+    collections::HashMap,
+    fmt::{self, Write as _},
+};
 
 mod address;
 pub(crate) use address::AddressError;
