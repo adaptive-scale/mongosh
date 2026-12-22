@@ -27,6 +27,8 @@ fn argument_error(ctx: &Ctx<'_>, api: &str, mut message: String) -> rquickjs::Er
 
 #[derive(Clone, Copy)]
 pub(crate) enum ArgumentType {
+    /// Any value except undefined.
+    Any,
     Boolean,
     Function,
     Number,
@@ -39,6 +41,7 @@ pub(crate) enum ArgumentType {
 impl ArgumentType {
     fn name(self) -> &'static str {
         match self {
+            Self::Any => "any",
             Self::Boolean => "boolean",
             Self::Function => "function",
             Self::Number => "number",
@@ -50,6 +53,21 @@ impl ArgumentType {
     }
 }
 
+/// The accepted types of each positional argument.
+pub(crate) type Signature = [&'static [ArgumentType]];
+
+pub(crate) fn validate_arguments<'js>(
+    ctx: &Ctx<'js>,
+    args: &[Value<'js>],
+    signature: &Signature,
+    api: &str,
+) -> Result<()> {
+    for (index, expected) in signature.iter().enumerate() {
+        validate_argument(&argument(ctx, args, index), expected, index, api)?;
+    }
+    Ok(())
+}
+
 /// Validate before coercion. An empty API name omits the method suffix in diagnostics.
 pub(crate) fn validate_argument(value: &Value<'_>, expected: &[ArgumentType], index: usize, api: &str) -> Result<()> {
     let actual = typeof_name(value);
@@ -59,6 +77,9 @@ pub(crate) fn validate_argument(value: &Value<'_>, expected: &[ArgumentType], in
     let ctx = value.ctx();
     if value.is_undefined() {
         return Err(missing_at(ctx, index, api));
+    }
+    if expected.iter().any(|kind| matches!(kind, ArgumentType::Any)) {
+        return Ok(());
     }
     // Read a BSON tag only when the signature accepts a BSON wrapper.
     if expected.iter().any(|kind| matches!(kind, ArgumentType::Bson(_))) {

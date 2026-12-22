@@ -6,9 +6,9 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
 };
 
-use crate::errors::ArgumentType as Arg;
+use crate::errors::{validate_argument, validate_arguments, ArgumentType as Arg, Signature};
 
-use crate::js::{argument, call, object};
+use crate::js::{argument, call, object, truthy};
 use crate::{engine::msh, errors, help};
 
 mod status;
@@ -38,8 +38,14 @@ fn invalid_input(ctx: &Ctx<'_>, message: String, code: &str) -> Error {
     errors::raise(ctx, "MongoshInvalidInputError", (message, code))
 }
 
-fn require<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], count: usize, method: &str) -> Result<()> {
-    crate::errors::require_arguments(ctx, args, "Shard", method, count)
+const NAMESPACE: &Signature = &[&[Arg::String]];
+const NAMESPACE_AND_NAME: &Signature = &[&[Arg::String], &[Arg::String]];
+const NAMESPACE_AND_QUERY: &Signature = &[&[Arg::String], &[Arg::Object]];
+const ZONE_RANGE: &Signature = &[&[Arg::String], &[Arg::Object], &[Arg::Object]];
+const NAMED_ZONE_RANGE: &Signature = &[&[Arg::String], &[Arg::Object], &[Arg::Object], &[Arg::Any]];
+
+fn validate<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], signature: &Signature, method: &str) -> Result<()> {
+    validate_arguments(ctx, args, signature, &format!("Shard.{method}"))
 }
 
 fn new_shard<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'js>> {
@@ -129,30 +135,9 @@ fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 struct RawCommand {
     method: &'static str,
     command: &'static str,
-    arguments: CommandArguments,
+    signature: &'static Signature,
     fields: &'static [&'static str],
     constants: &'static [(&'static str, Constant)],
-}
-
-#[derive(Clone, Copy)]
-enum CommandArguments {
-    Required(usize),
-    Typed(&'static [Arg]),
-}
-
-impl CommandArguments {
-    fn validate<'js>(self, ctx: &Ctx<'js>, args: &[Value<'js>], method: &str) -> Result<()> {
-        match self {
-            Self::Required(count) => require(ctx, args, count, method),
-            Self::Typed(types) => {
-                let api = format!("Shard.{method}");
-                for (index, &kind) in types.iter().enumerate() {
-                    crate::errors::validate_argument(&argument(ctx, args, index), &[kind], index, &api)?;
-                }
-                Ok(())
-            }
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -161,16 +146,30 @@ enum Constant {
     Null,
 }
 
+/// Commands that use the config database, and so warn without a mongos.
+const CONFIG_COMMANDS: &[&str] = &[
+    "addShard",
+    "addShardToZone",
+    "getTransitionToDedicatedConfigServerStatus",
+    "isBalancerRunning",
+    "moveRange",
+    "removeRangeFromZone",
+    "removeShardFromZone",
+    "shardDrainingStatus",
+    "updateZoneKeyRange",
+];
+
 fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    spec.arguments.validate(ctx, &args.0, spec.method)?;
-    if spec.command != "enableSharding" {
+    validate(ctx, &args.0, spec.signature, spec.method)?;
+    if CONFIG_COMMANDS.contains(&spec.method) {
         call::<Object>(&shard, "_config", ())?;
     }
-    let primary = if matches!(spec.arguments, CommandArguments::Required(0)) {
+    let primary = argument(ctx, &args.0, 0);
+    let primary = if spec.signature.is_empty() || crate::js::nullish(&primary) {
         Value::new_int(ctx.clone(), 1)
     } else {
-        argument(ctx, &args.0, 0)
+        primary
     };
     let cmd = object!(ctx; spec.command => primary);
     for (index, key) in spec.fields.iter().enumerate() {
@@ -193,29 +192,16 @@ fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand
     }
 }
 
-fn list_shards<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>> {
-    let cmd = object!(shard.ctx(); "listShards" => 1);
-    call::<Object>(&shard, "_config", ())?;
-    call::<Object>(&shard, "_admin", (cmd,))?.get("shards")
-}
-
-fn move_range<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn list_shards<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    for (index, expected) in
-        [&[Arg::String][..], &[Arg::String], &[Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]]
-            .into_iter()
-            .enumerate()
-    {
-        crate::errors::validate_argument(&argument(ctx, &args, index), expected, index, "Shard.moveRange")?;
+    validate(ctx, &args, &[&[Arg::Undefined, Arg::Object]], "listShards")?;
+    call::<Object>(&shard, "_config", ())?;
+    let cmd = object!(ctx; "listShards" => 1);
+    let filter = argument(ctx, &args, 0);
+    if truthy(&filter)? {
+        cmd.set("filter", filter)?;
     }
-    let spec = RawCommand {
-        method: "moveRange",
-        command: "moveRange",
-        arguments: CommandArguments::Required(2),
-        fields: &["toShard", "min", "max"],
-        constants: &[],
-    };
-    raw_command(shard, Rest(args), spec)
+    call::<Object>(&shard, "_admin", (cmd,))?.get("shards")
 }
 
 fn zone_alias<'js>(
@@ -224,10 +210,10 @@ fn zone_alias<'js>(
     alias: &str,
     method: &str,
     command: &str,
-    count: usize,
+    signature: &Signature,
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    require(ctx, &args, count, alias)?;
+    validate(ctx, &args, signature, alias)?;
     let suffix = format!(". This method aliases to {command} which exists only for server versions > 3.4.");
     command_not_found(ctx, call(&shard, method, (Rest(args),)), &suffix)
 }
@@ -259,13 +245,11 @@ fn collection_args<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> (Value<'js>, Val
 
 fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    let api = format!("Shard.{method}");
+    let signature: &Signature =
+        &[&[Arg::String], &[Arg::Object], &[Arg::Boolean, Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]];
+    validate(ctx, &args, signature, method)?;
     let namespace = argument(ctx, &args, 0);
     let key = argument(ctx, &args, 1);
-    crate::errors::validate_argument(&namespace, &[Arg::String], 0, &api)?;
-    crate::errors::validate_argument(&key, &[Arg::Object], 1, &api)?;
-    crate::errors::validate_argument(&argument(ctx, &args, 2), &[Arg::Boolean, Arg::Object, Arg::Undefined], 2, &api)?;
-    crate::errors::validate_argument(&argument(ctx, &args, 3), &[Arg::Object, Arg::Undefined], 3, &api)?;
     let (unique, options) = collection_args(ctx, &args);
     let command = object!(ctx; method => namespace, "key" => key);
     if !unique.is_undefined() {
@@ -307,7 +291,7 @@ fn balance_collection<'js>(
     method: &str,
     disabled: bool,
 ) -> Result<Value<'js>> {
-    require(shard.ctx(), &args, 1, method)?;
+    validate(shard.ctx(), &args, NAMESPACE, method)?;
     call(&shard, "_setBalancing", (argument(shard.ctx(), &args, 0), disabled))
 }
 
@@ -319,9 +303,9 @@ fn get_balancer_state(This(shard): This<Object<'_>>) -> Result<bool> {
     }
 }
 
-fn balancer<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str) -> Result<Value<'js>> {
+fn balancer<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str, command: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    call::<Object>(&shard, "_config", ())?;
+    validate(ctx, &args, &[&[Arg::Undefined, Arg::Number]], method)?;
     let timeout = argument(ctx, &args, 0);
     let timeout = if timeout.is_undefined() { Value::new_int(ctx.clone(), 60000) } else { timeout };
     call(&shard, "_admin", (object!(ctx; command => 1, "maxTimeMS" => timeout),))
@@ -329,7 +313,7 @@ fn balancer<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str
 
 fn set_balancer_state<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let enabled = argument(shard.ctx(), &args, 0);
-    crate::errors::validate_argument(&enabled, &[Arg::Boolean], 0, "Shard.setBalancerState")?;
+    validate_argument(&enabled, &[Arg::Boolean], 0, "Shard.setBalancerState")?;
     let enabled = enabled.get::<bool>()?;
     call(&shard, if enabled { "startBalancer" } else { "stopBalancer" }, ())
 }
@@ -374,7 +358,7 @@ fn auto_merge_collection<'js>(
     enabled: bool,
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    require(ctx, &args, 1, method)?;
+    validate(ctx, &args, NAMESPACE, method)?;
     let filter = object!(ctx; "_id" => argument(ctx, &args, 0));
     let update = if enabled {
         object!(ctx; "$unset" => object!(ctx; "enableAutoMerge" => 1))
@@ -446,11 +430,8 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         }};
     }
     macro_rules! cmd {
-        ($name:literal($length:literal, $required:literal), $wire:literal, $fields:expr, $constants:expr, $description:literal) => {{
-            cmd!($name($length), CommandArguments::Required($required), $wire, $fields, $constants, $description);
-        }};
-        ($name:literal($length:literal), $arguments:expr, $wire:literal, $fields:expr, $constants:expr, $description:literal) => {{
-            let spec = RawCommand { method: $name, command: $wire, arguments: $arguments, fields: $fields, constants: $constants };
+        ($name:literal($length:literal), $signature:expr, $wire:literal, $fields:expr, $constants:expr, $description:literal) => {{
+            let spec = RawCommand { method: $name, command: $wire, signature: $signature, fields: $fields, constants: $constants };
             def!($name($length) => move |This(shard), args| raw_command(shard, args, spec), $description);
         }};
     }
@@ -459,21 +440,24 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("_setting"(2) => setting);
     def!("_setBalancing"(2) => set_balancing);
     cmd!(
-        "enableSharding"(2, 1),
+        "enableSharding"(2),
+        &[&[Arg::String], &[Arg::Undefined, Arg::String]],
         "enableSharding",
         &["primaryShard"],
         &[],
         "Creates a database in the cluster, optionally on a chosen primary shard."
     );
     cmd!(
-        "commitReshardCollection"(1, 1),
+        "commitReshardCollection"(1),
+        NAMESPACE,
         "commitReshardCollection",
         &[],
         &[],
         "Forces a resharding operation to finish its commit phase."
     );
     cmd!(
-        "abortReshardCollection"(1, 1),
+        "abortReshardCollection"(1),
+        NAMESPACE,
         "abortReshardCollection",
         &[],
         &[],
@@ -484,37 +468,47 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("status"(2) => get_status, "Prints the sharding configuration, balancer state and chunk distribution. Pass true for more detail.");
     cmd!(
         "addShard"(2),
-        CommandArguments::Typed(&[Arg::String]),
+        NAMESPACE,
         "addShard",
         &["name"],
         &[],
         "Adds a shard (replica set connection string) to the cluster."
     );
-    cmd!("addShardToZone"(2, 2), "addShardToZone", &["zone"], &[], "Assigns a shard to a zone.");
-    def!("addShardTag"(2) => |This(shard), args| zone_alias(shard, args, "addShardTag", "addShardToZone", "addShardToZone", 2), "Alias of addShardToZone.");
+    cmd!("addShardToZone"(2), NAMESPACE_AND_NAME, "addShardToZone", &["zone"], &[], "Assigns a shard to a zone.");
+    def!("addShardTag"(2) => |This(shard), args| zone_alias(shard, args, "addShardTag", "addShardToZone", "addShardToZone", NAMESPACE_AND_NAME), "Alias of addShardToZone.");
     cmd!(
-        "updateZoneKeyRange"(4, 4),
+        "updateZoneKeyRange"(4),
+        NAMED_ZONE_RANGE,
         "updateZoneKeyRange",
         &["min", "max", "zone"],
         &[],
         "Assigns a range of shard key values to a zone."
     );
-    def!("addTagRange"(4) => |This(shard), args| zone_alias(shard, args, "addTagRange", "updateZoneKeyRange", "updateZoneKeyRange", 4), "Alias of updateZoneKeyRange.");
+    def!("addTagRange"(4) => |This(shard), args| zone_alias(shard, args, "addTagRange", "updateZoneKeyRange", "updateZoneKeyRange", NAMED_ZONE_RANGE), "Alias of updateZoneKeyRange.");
     cmd!(
-        "removeRangeFromZone"(3, 3),
+        "removeRangeFromZone"(3),
+        ZONE_RANGE,
         "updateZoneKeyRange",
         &["min", "max"],
         &[("zone", Constant::Null)],
         "Removes the zone assignment of a range of shard key values."
     );
-    def!("removeTagRange"(3) => |This(shard), args| zone_alias(shard, args, "removeTagRange", "removeRangeFromZone", "updateZoneKeyRange", 3), "Alias of updateZoneKeyRange.");
-    cmd!("removeShardFromZone"(2, 2), "removeShardFromZone", &["zone"], &[], "Removes a shard from a zone.");
-    def!("removeShardTag"(2) => |This(shard), args| zone_alias(shard, args, "removeShardTag", "removeShardFromZone", "removeShardFromZone", 2), "Alias of removeShardFromZone.");
+    def!("removeTagRange"(3) => |This(shard), args| zone_alias(shard, args, "removeTagRange", "removeRangeFromZone", "updateZoneKeyRange", ZONE_RANGE), "Alias of updateZoneKeyRange.");
+    cmd!(
+        "removeShardFromZone"(2),
+        NAMESPACE_AND_NAME,
+        "removeShardFromZone",
+        &["zone"],
+        &[],
+        "Removes a shard from a zone."
+    );
+    def!("removeShardTag"(2) => |This(shard), args| zone_alias(shard, args, "removeShardTag", "removeShardFromZone", "removeShardFromZone", NAMESPACE_AND_NAME), "Alias of removeShardFromZone.");
     def!("enableAutoSplit"(0) => |This(shard)| set_autosplit(shard, true), "Enables automatic chunk splitting (servers before 6.0.3).");
     def!("disableAutoSplit"(0) => |This(shard)| set_autosplit(shard, false), "Disables automatic chunk splitting (servers before 6.0.3).");
-    cmd!("splitAt"(2, 2), "split", &["middle"], &[], "Splits a chunk at the given shard key value.");
+    cmd!("splitAt"(2), NAMESPACE_AND_QUERY, "split", &["middle"], &[], "Splits a chunk at the given shard key value.");
     cmd!(
-        "splitFind"(2, 2),
+        "splitFind"(2),
+        NAMESPACE_AND_QUERY,
         "split",
         &["find"],
         &[],
@@ -522,15 +516,23 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     );
     cmd!(
         "moveChunk"(3),
-        CommandArguments::Typed(&[Arg::String, Arg::Object, Arg::String]),
+        &[&[Arg::String], &[Arg::Object], &[Arg::String]],
         "moveChunk",
         &["find", "to"],
         &[],
         "Moves the chunk containing the matching document to another shard."
     );
-    def!("moveRange"(4) => move_range, "Moves a range of shard key values to another shard.");
     cmd!(
-        "balancerCollectionStatus"(1, 1),
+        "moveRange"(4),
+        &[&[Arg::String], &[Arg::String], &[Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]],
+        "moveRange",
+        &["toShard", "min", "max"],
+        &[],
+        "Moves a range of shard key values to another shard."
+    );
+    cmd!(
+        "balancerCollectionStatus"(1),
+        NAMESPACE,
         "balancerCollectionStatus",
         &[],
         &[],
@@ -540,14 +542,15 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("disableBalancing"(1) => |This(shard), args| balance_collection(shard, args, "disableBalancing", true), "Stops the balancer from moving chunks of a collection.");
     def!("getBalancerState"(0) => get_balancer_state, "Returns true when the balancer is enabled.");
     cmd!(
-        "isBalancerRunning"(0, 0),
+        "isBalancerRunning"(0),
+        &[],
         "balancerStatus",
         &[],
         &[],
         "Returns the balancer status, including whether a round is in progress."
     );
-    def!("startBalancer"(1) => |This(shard), args| balancer(shard, args, "balancerStart"), "Enables the balancer.");
-    def!("stopBalancer"(1) => |This(shard), args| balancer(shard, args, "balancerStop"), "Disables the balancer and waits for the current round to end.");
+    def!("startBalancer"(1) => |This(shard), args| balancer(shard, args, "startBalancer", "balancerStart"), "Enables the balancer.");
+    def!("stopBalancer"(1) => |This(shard), args| balancer(shard, args, "stopBalancer", "balancerStop"), "Disables the balancer and waits for the current round to end.");
     def!("setBalancerState"(1) => set_balancer_state, "Enables or disables the balancer.");
     def!("getShardedDataDistribution"(1) => data_distribution, "Returns a cursor over the data distribution of sharded collections.");
     def!("startAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", true), "Enables automatic merging of chunks.");
@@ -558,28 +561,32 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("checkMetadataConsistency"(1) => check_metadata, "Returns a cursor over sharding metadata inconsistencies in the cluster.");
     def!("shardAndDistributeCollection"(4) => shard_and_distribute, "Shards a collection and immediately redistributes its data.");
     cmd!(
-        "moveCollection"(2, 2),
+        "moveCollection"(2),
+        NAMESPACE_AND_NAME,
         "moveCollection",
         &["toShard"],
         &[],
         "Moves an unsharded collection to another shard."
     );
     cmd!(
-        "abortMoveCollection"(1, 1),
+        "abortMoveCollection"(1),
+        NAMESPACE,
         "abortMoveCollection",
         &[],
         &[],
         "Aborts a moveCollection operation in progress."
     );
     cmd!(
-        "unshardCollection"(2, 1),
+        "unshardCollection"(2),
+        NAMESPACE_AND_NAME,
         "unshardCollection",
         &["toShard"],
         &[],
         "Turns a sharded collection back into an unsharded one."
     );
     cmd!(
-        "abortUnshardCollection"(1, 1),
+        "abortUnshardCollection"(1),
+        NAMESPACE,
         "abortUnshardCollection",
         &[],
         &[],
@@ -588,28 +595,32 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     def!("listShards"(0) => list_shards, "Returns the shards of the cluster.");
     def!("isConfigShardEnabled"(0) => config_shard_enabled, "Reports whether the config server also acts as a shard.");
     cmd!(
-        "enableMigrations"(1, 1),
+        "enableMigrations"(1),
+        &[&[Arg::Any]],
         "setAllowMigrations",
         &[],
         &[("allowMigrations", Constant::Bool(true))],
         "Allows chunk migrations for a collection."
     );
     cmd!(
-        "disableMigrations"(1, 1),
+        "disableMigrations"(1),
+        &[&[Arg::Any]],
         "setAllowMigrations",
         &[],
         &[("allowMigrations", Constant::Bool(false))],
         "Blocks chunk migrations for a collection."
     );
     cmd!(
-        "getTransitionToDedicatedConfigServerStatus"(0, 0),
+        "getTransitionToDedicatedConfigServerStatus"(0),
+        &[],
         "getTransitionToDedicatedConfigServerStatus",
         &[],
         &[],
         "Reports progress of moving data off a config shard."
     );
     cmd!(
-        "shardDrainingStatus"(1, 1),
+        "shardDrainingStatus"(1),
+        &[&[Arg::Undefined, Arg::String]],
         "shardDrainingStatus",
         &[],
         &[],

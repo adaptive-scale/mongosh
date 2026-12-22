@@ -327,7 +327,7 @@ fn step_down<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>
 fn sync_from<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
     let host = argument(ctx, &args, 0);
-    require(ctx, &host, 0, "syncFrom")?;
+    errors::validate_argument(&host, &[Arg::String], 0, "ReplicaSet.syncFrom")?;
     call(&receiver, "_admin", (command(ctx, "replSetSyncFrom", host)?,))
 }
 

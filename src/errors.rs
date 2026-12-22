@@ -21,7 +21,8 @@ pub(crate) mod driver;
 pub mod format;
 
 pub(crate) use arguments::{
-    missing_argument, nullish_property, require_arguments, required_first, validate_argument, ArgumentType,
+    missing_argument, nullish_property, require_arguments, required_first, validate_argument, validate_arguments,
+    ArgumentType, Signature,
 };
 
 #[derive(Clone, Copy)]
