@@ -62,13 +62,32 @@ impl Highlighter for ShellHelper {
     }
 }
 impl Validator for ShellHelper {}
-impl Helper for ShellHelper {}
+impl Helper for ShellHelper {
+    fn idle_timeout(&self) -> Option<std::time::Duration> {
+        self.context.with(|ctx| crate::timers::idle_delay(&ctx).catch(&ctx).ok().flatten())
+    }
+
+    fn on_idle(&self) {
+        let _evaluation = native::Evaluating::start();
+        self.context.with(|ctx| {
+            let _ = crate::scheduler::run_idle_tasks(&ctx).catch(&ctx);
+        });
+    }
+}
 
 struct ContinuationEof;
 
 impl ConditionalEventHandler for ContinuationEof {
     fn handle(&self, _: &Event, _: RepeatCount, _: bool, ctx: &EventContext<'_>) -> Option<Cmd> {
         ctx.line().is_empty().then_some(Cmd::Noop)
+    }
+}
+
+struct CancelInput;
+
+impl ConditionalEventHandler for CancelInput {
+    fn handle(&self, _: &Event, _: RepeatCount, _: bool, ctx: &EventContext<'_>) -> Option<Cmd> {
+        (!ctx.line().is_empty()).then_some(Cmd::Kill(Movement::WholeLine))
     }
 }
 
@@ -98,10 +117,14 @@ pub(super) fn run(engine: &Engine) -> i32 {
     };
     editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
     editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
+    editor.bind_sequence(KeyEvent::ctrl('C'), EventHandler::Conditional(Box::new(CancelInput)));
     let mut history = TerminalHistory::load(editor.history_mut());
 
     let mut interrupted_once = false;
     'repl: loop {
+        engine.context().with(|ctx| {
+            let _ = crate::scheduler::report_repl_rejections(&ctx).catch(&ctx);
+        });
         let line = match editor.readline(&prompt(engine)) {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => {
@@ -119,6 +142,26 @@ pub(super) fn run(engine: &Engine) -> i32 {
             }
         };
         interrupted_once = false;
+        if line.trim() == ".editor" {
+            println!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
+            let mut source = String::new();
+            loop {
+                match editor.readline("") {
+                    Ok(line) => {
+                        source.push_str(&line);
+                        source.push('\n');
+                    }
+                    Err(ReadlineError::Interrupted) => continue 'repl,
+                    Err(ReadlineError::Eof) => break,
+                    Err(err) => {
+                        eprintln!("mongo-sh: {err}");
+                        break 'repl;
+                    }
+                }
+            }
+            eval_and_print(engine, &source, None);
+            continue;
+        }
         if line.trim().is_empty() {
             eval_and_print(engine, &line, None);
             continue;

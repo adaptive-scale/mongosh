@@ -43,6 +43,10 @@ pub fn interrupt_requested() -> bool {
 
 pub(crate) struct Evaluating;
 
+pub(crate) fn evaluation_in_progress() -> bool {
+    EVALUATING.load(Ordering::SeqCst)
+}
+
 impl Evaluating {
     pub(crate) fn start() -> Self {
         clear_interrupt();

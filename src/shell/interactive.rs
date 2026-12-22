@@ -50,11 +50,16 @@ fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
     let descriptor: Option<Object> = call(&object, "getOwnPropertyDescriptor", (global, "prompt"))?;
     let Some(descriptor) = descriptor else { return Ok(None) };
     let value: Value = descriptor.get("value")?;
-    if let Some(function) = value.as_function() {
-        let value: Value = function.call(())?;
-        let string: Function = ctx.globals().get("String")?;
-        return string.call::<_, String>((value,)).map(Some);
-    }
+    let value = if let Some(function) = value.as_function() {
+        let value: Value = crate::js::completion_value(function.call(())?)?;
+        if let Some(promise) = value.as_promise() {
+            crate::scheduler::settle(ctx, promise).map_err(|error| ctx.throw(error))?
+        } else {
+            value
+        }
+    } else {
+        value
+    };
     value.as_string().map(|string| string.to_string()).transpose()
 }
 

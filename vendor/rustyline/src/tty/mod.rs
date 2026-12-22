@@ -20,6 +20,7 @@ pub trait RawMode: Sized {
 pub enum Event {
     KeyPress(KeyEvent),
     ExternalPrint(String),
+    Idle,
     #[cfg(target_os = "macos")]
     Timeout(bool),
 }
@@ -28,7 +29,7 @@ pub enum Event {
 pub trait RawReader {
     type Buffer;
     /// Blocking wait for either a key press or an external print
-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event>; // TODO replace calls to `next_key` by `wait_for_input` where relevant
+    fn wait_for_input(&mut self, single_esc_abort: bool, idle: Option<std::time::Duration>) -> Result<Event>;
     /// Blocking read of key pressed.
     fn next_key(&mut self, single_esc_abort: bool) -> Result<KeyEvent>;
     /// For CTRL-V support

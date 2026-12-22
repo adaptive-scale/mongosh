@@ -27,7 +27,9 @@ pub(crate) use handles::{ClientId, CursorId, SessionId};
 use handles::{Completion, Registry};
 pub(crate) use process::*;
 pub(crate) use runtime::{block_on, WasInterrupted};
-pub(crate) use runtime::{clear_interrupt, install_interrupt_handler, interrupt_requested, runtime, Evaluating};
+pub(crate) use runtime::{
+    clear_interrupt, evaluation_in_progress, install_interrupt_handler, interrupt_requested, runtime, Evaluating,
+};
 pub(crate) use sessions::{
     session_advance, session_end, session_start, session_state, session_transaction, SessionTime, TransactionAction,
 };
@@ -138,7 +140,12 @@ fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) ->
 
 pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
     match crate::errors::interrupted(ctx.clone()) {
-        Ok(value) => ctx.throw(value.into_value()),
+        Ok(value) => {
+            // QuickJS owns the active context and recognizes this Error as an
+            // interruption while unwinding JavaScript catch/finally blocks.
+            unsafe { rquickjs::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw()) };
+            ctx.throw(value.into_value())
+        }
         Err(e) => e,
     }
 }

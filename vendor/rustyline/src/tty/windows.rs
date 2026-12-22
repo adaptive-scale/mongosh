@@ -113,15 +113,23 @@ impl ConsoleRawReader {
         Self { conin, pipe_reader }
     }
 
-    fn select(&mut self) -> Result<Event> {
-        use foundation::WAIT_OBJECT_0;
+    fn select(&mut self, idle: Option<std::time::Duration>) -> Result<Event> {
+        use foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
         use threading::{WaitForMultipleObjects, INFINITE};
 
-        let pipe_reader = self.pipe_reader.as_ref().unwrap();
-        let handles = [self.conin, pipe_reader.event.0];
-        let n = handles.len().try_into().unwrap();
+        let mut handles = [self.conin, self.conin];
+        let n = if let Some(pipe_reader) = &self.pipe_reader {
+            handles[1] = pipe_reader.event.0;
+            2
+        } else {
+            1
+        };
+        let start = std::time::Instant::now();
         loop {
-            let rc = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), FALSE, INFINITE) };
+            let timeout = idle.map_or(INFINITE, |delay| {
+                delay.saturating_sub(start.elapsed()).as_nanos().div_ceil(1_000_000).min((INFINITE - 1) as u128) as u32
+            });
+            let rc = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), FALSE, timeout) };
             if rc == WAIT_OBJECT_0 {
                 let mut count = 0;
                 check(unsafe { console::GetNumberOfConsoleInputEvents(self.conin, &mut count) })?;
@@ -130,12 +138,15 @@ impl ConsoleRawReader {
                     key => return Ok(Event::KeyPress(key)),
                 };
             } else if rc == WAIT_OBJECT_0 + 1 {
+                let pipe_reader = self.pipe_reader.as_ref().unwrap();
                 debug!(target: "rustyline", "ExternalPrinter::receive");
                 check(unsafe { threading::ResetEvent(pipe_reader.event.0) })?;
                 match pipe_reader.receiver.recv() {
                     Ok(msg) => return Ok(Event::ExternalPrint(msg)),
                     Err(e) => Err(io::Error::new(io::ErrorKind::InvalidInput, e))?,
                 }
+            } else if rc == WAIT_TIMEOUT {
+                return Ok(Event::Idle);
             } else {
                 Err(io::Error::last_os_error())?;
             }
@@ -146,10 +157,11 @@ impl ConsoleRawReader {
 impl RawReader for ConsoleRawReader {
     type Buffer = ConsoleBuffer;
 
-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
-        match self.pipe_reader {
-            Some(_) => self.select(),
-            None => self.next_key(single_esc_abort).map(Event::KeyPress),
+    fn wait_for_input(&mut self, single_esc_abort: bool, idle: Option<std::time::Duration>) -> Result<Event> {
+        if self.pipe_reader.is_some() || idle.is_some() {
+            self.select(idle)
+        } else {
+            self.next_key(single_esc_abort).map(Event::KeyPress)
         }
     }
 

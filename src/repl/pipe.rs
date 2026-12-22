@@ -24,6 +24,9 @@ pub(super) fn run(engine: &Engine) -> i32 {
         if write!(out, "{}{continuation}", prompt(engine)).and_then(|()| out.flush()).is_err() {
             return 0;
         }
+        if matches!(pending.source().trim().trim_end_matches(';'), ".exit" | ".quit") {
+            return 0;
+        }
         if !pending.evaluate(engine) && writeln!(out).is_err() {
             return 0;
         }
@@ -41,10 +44,14 @@ pub(super) fn run(engine: &Engine) -> i32 {
         return 0;
     }
     if last_ending.is_some() {
-        return engine.context().with(|ctx| match scheduler::finish_pipe(&ctx) {
-            Ok(()) => 0,
-            Err(error) => shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false),
+        let (code, reported) = engine.context().with(|ctx| match scheduler::finish_pipe(&ctx) {
+            Ok(()) => (0, scheduler::report_repl_rejections(&ctx).unwrap_or(false)),
+            Err(error) => (shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false), false),
         });
+        if reported {
+            let _ = write!(out, "{}", prompt(engine)).and_then(|()| out.flush());
+        }
+        return code;
     }
     0
 }

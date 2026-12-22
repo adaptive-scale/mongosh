@@ -38,6 +38,9 @@ pub fn require_mongo(ctx: Ctx<'_>) -> Result<Object<'_>> {
 
 pub(crate) fn set_current_db<'js>(ctx: Ctx<'js>, db: Object<'js>) -> Result<()> {
     let internals = msh(&ctx);
+    if internals.get::<_, Option<Object>>("currentDb")?.as_ref() != Some(&db) {
+        internals.remove("currentCursor")?;
+    }
     internals.set("currentDb", db.clone())?;
     let rs: Constructor = internals.get("ReplicaSet")?;
     internals.set("rs", rs.construct::<_, Object>((db.clone(),))?)?;

@@ -192,7 +192,12 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
             }
             Ok::<_, rquickjs::Error>(())
         };
-        "clear"(0) => || native::write_text("\x1b[2J\x1b[3J\x1b[H", false);
+        "clear"(0) => |ctx: Ctx<'js>| {
+            if crate::shell::config::config(&ctx)?.get::<_, bool>("isTTY")? {
+                native::write_text("\x1b[2J\x1b[3J\x1b[H", false);
+            }
+            Ok::<_, rquickjs::Error>(())
+        };
         "time"(0) => console_time;
         "timeLog"(0) => console_time_log;
         "timeEnd"(0) => console_time_end;

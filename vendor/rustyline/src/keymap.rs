@@ -401,6 +401,12 @@ pub trait Refresher {
     fn pos(&self) -> usize;
     /// Display `msg` above currently edited line.
     fn external_print(&mut self, msg: String) -> Result<()>;
+    fn idle_timeout(&self) -> Option<std::time::Duration> {
+        None
+    }
+    fn on_idle(&mut self) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl<'b> InputState<'b> {
@@ -439,7 +445,7 @@ impl<'b> InputState<'b> {
             key = rdr.next_key(single_esc_abort)?;
         } else {
             loop {
-                let event = rdr.wait_for_input(single_esc_abort)?;
+                let event = rdr.wait_for_input(single_esc_abort, wrt.idle_timeout())?;
                 match event {
                     tty::Event::KeyPress(k) => {
                         key = k;
@@ -448,6 +454,7 @@ impl<'b> InputState<'b> {
                     tty::Event::ExternalPrint(msg) => {
                         wrt.external_print(msg)?;
                     }
+                    tty::Event::Idle => wrt.on_idle()?,
                     #[cfg(target_os = "macos")]
                     _ => {}
                 }

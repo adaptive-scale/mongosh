@@ -48,6 +48,8 @@ fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
         )?;
     }
     internals.set("replHistory", Array::new(ctx.clone())?)?;
+    internals.set("replSources", Array::new(ctx.clone())?)?;
+    crate::scheduler::install_repl_rejection_tracker(ctx)?;
     ctx.globals().set(
         "history",
         Function::new(ctx.clone(), |ctx: Ctx<'js>| {
@@ -70,6 +72,19 @@ fn update_repl_slot<'js>(ctx: &Ctx<'js>, name: &str, value: Value<'js>) -> rquic
 fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bool {
     let evaluating = native::Evaluating::start();
     let printed = engine.context().with(|ctx| {
+        if let Some(result) = dot_command(&ctx, input) {
+            return result.unwrap_or_else(|error| {
+                let thrown = engine::thrown_value(&ctx, error);
+                println!("{}", crate::errors::format::describe_interactive(&ctx, thrown));
+                true
+            });
+        }
+        if !input.trim().is_empty() {
+            let _ = engine::msh(&ctx)
+                .get::<_, Array>("replSources")
+                .and_then(|sources| sources.set(sources.len(), input))
+                .catch(&ctx);
+        }
         let outcome = engine::evaluate(&ctx, engine::Input::Repl(input, scan)).and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
             let printed = shell::output::print_result(&ctx, value)?;
@@ -100,6 +115,44 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
     native::clear_interrupt();
     let _ = std::io::stdout().flush();
     printed
+}
+
+fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
+    let command = source.trim().strip_prefix('.')?;
+    if !command.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    let (name, args) =
+        command.split_once(char::is_whitespace).map_or((command, ""), |(name, args)| (name, args.trim()));
+    Some(match name {
+        "help" => {
+            println!(".break   Sometimes you get stuck, this gets you out\n.clear\n.exit    Exit the REPL\n.help    Print this help message\n.load    Load JS from a file into the REPL session\n.save    Save all evaluated commands in this REPL session to a file\n\nPress Ctrl+C to abort current expression, Ctrl+D to exit the REPL");
+            Ok(true)
+        }
+        "break" | "clear" => Ok(true),
+        "load" => {
+            if shell::load_file(ctx, args).catch(ctx).is_err() {
+                println!("Failed to load: {args}");
+            }
+            Ok(true)
+        }
+        "save" => (|| {
+            let source = engine::msh(ctx)
+                .get::<_, Array>("replSources")?
+                .iter::<String>()
+                .collect::<rquickjs::Result<Vec<_>>>()?
+                .join("\n");
+            match std::fs::write(args, format!("{source}\n")) {
+                Ok(()) => println!("Session saved to: {args}"),
+                Err(_) => println!("Failed to save: {args}"),
+            }
+            Ok(true)
+        })(),
+        _ => {
+            println!("Invalid REPL keyword");
+            Ok(true)
+        }
+    })
 }
 
 fn startup(engine: &Engine, options: &Options) {

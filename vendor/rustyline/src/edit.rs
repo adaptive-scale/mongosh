@@ -341,6 +341,19 @@ impl<H: Helper, P: Prompt + ?Sized> Refresher for State<'_, '_, H, P> {
         self.repaint(RefreshKind::Min)?;
         self.out.end_synchronized_update()
     }
+
+    fn idle_timeout(&self) -> Option<std::time::Duration> {
+        self.helper.and_then(Helper::idle_timeout)
+    }
+
+    fn on_idle(&mut self) -> Result<()> {
+        if let Some(helper) = self.helper {
+            self.out.clear_rows(&self.layout)?;
+            helper.on_idle();
+            self.repaint(RefreshKind::Min)?;
+        }
+        Ok(())
+    }
 }
 
 impl<H: Helper, P: Prompt + ?Sized> fmt::Debug for State<'_, '_, H, P> {

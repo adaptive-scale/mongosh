@@ -306,6 +306,11 @@ pub(crate) fn tick_until(
     Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
 }
 
+pub(crate) fn idle_delay(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
+    let deadline = queue(ctx)?.try_borrow()?.next_deadline(None);
+    Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
+}
+
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     let internals = crate::engine::msh(ctx);

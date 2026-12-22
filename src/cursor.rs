@@ -511,7 +511,14 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
 
     let proto = Object::new(ctx.clone())?;
-    let display = Function::new(ctx.clone(), |This(cursor): This<Object<'js>>| call::<Value>(&cursor, "_it", ()))?;
+    let display = Function::new(ctx.clone(), |This(cursor): This<Object<'js>>| {
+        if let Some(page) = cursor.get::<_, Option<Object>>("_displayedPage")? {
+            return Ok::<_, Error>(page);
+        }
+        let page: Object = call(&cursor, "_it", ())?;
+        crate::js::hidden(&cursor, "_displayedPage", page.clone())?;
+        Ok(page)
+    })?;
     proto.prop(crate::js::ShellSymbol::Printable.get(ctx)?, Property::from(display).writable().configurable())?;
     proto.prop(
         crate::js::ShellSymbol::Inspect.get(ctx)?,

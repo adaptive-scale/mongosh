@@ -45,6 +45,14 @@ fn tick_timers(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> JsResult<Option<Durati
     })
 }
 
+pub(crate) fn run_idle_tasks(ctx: &Ctx<'_>) -> JsResult<()> {
+    if let Err(error) = tick_timers(ctx, None) {
+        let thrown = thrown_value(ctx, error);
+        println!("{}", errors::format::describe_interactive(ctx, thrown));
+    }
+    report_repl_rejections(ctx).map(|_| ())
+}
+
 pub(crate) fn abort_reason<'js>(signal: &Object<'js>) -> JsResult<Option<Value<'js>>> {
     if signal.get::<_, Value>("aborted")?.as_bool() == Some(true) {
         Ok(Some(signal.get("reason")?))
@@ -146,7 +154,11 @@ fn active_script<'js>(ctx: &Ctx<'js>) -> JsResult<Option<Class<'js, ScriptState<
 }
 
 pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: Value<'js>, handled: bool) {
-    if let Ok(Some(state)) = active_script(&ctx) {
+    let state = match active_script(&ctx) {
+        Ok(None) => msh(&ctx).get("replRejections"),
+        state => state,
+    };
+    if let Ok(Some(state)) = state {
         if let Ok(mut state) = state.try_borrow_mut() {
             if handled {
                 state.pending.retain(|(pending, _)| pending != &promise);
@@ -155,6 +167,20 @@ pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: V
             }
         }
     }
+}
+
+pub(crate) fn install_repl_rejection_tracker(ctx: &Ctx<'_>) -> JsResult<()> {
+    msh(ctx).set("replRejections", Class::instance(ctx.clone(), ScriptState::default())?)
+}
+
+pub(crate) fn report_repl_rejections(ctx: &Ctx<'_>) -> JsResult<bool> {
+    let state: Class<ScriptState> = msh(ctx).get("replRejections")?;
+    let reasons = std::mem::take(&mut state.try_borrow_mut()?.pending);
+    let reported = !reasons.is_empty();
+    for (_, reason) in reasons {
+        println!("{}", errors::format::describe_interactive(ctx, reason));
+    }
+    Ok(reported)
 }
 
 #[derive(Clone)]
@@ -240,6 +266,12 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
             continue;
         }
         let Some(delay) = tick_timers(ctx, None).map_err(|e| thrown_value(ctx, e))? else {
+            let interactive =
+                msh(ctx).get::<_, Object>("config").and_then(|cfg| cfg.get::<_, bool>("isTTY")).unwrap_or(false);
+            if interactive && native::evaluation_in_progress() {
+                let _ = native::block_on(std::future::pending::<()>());
+                return Err(errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?.into_value());
+            }
             let message = "Promise never settled: no pending timers or operations remain";
             return Err(match Exception::from_message(ctx.clone(), message) {
                 Ok(exception) => exception.into_object().into_value(),

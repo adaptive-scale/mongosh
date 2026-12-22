@@ -566,6 +566,13 @@ pub trait Helper
 where
     Self: Completer + Hinter + Highlighter + Validator,
 {
+    /// Time until the application needs to run work while waiting for input.
+    fn idle_timeout(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// Run application work with the input line cleared before it is redrawn.
+    fn on_idle(&self) {}
 }
 
 impl Helper for () {}

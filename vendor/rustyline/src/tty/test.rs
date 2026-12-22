@@ -24,7 +24,7 @@ impl RawMode for Mode {
 impl RawReader for Iter<'_, KeyEvent> {
     type Buffer = Buffer;
 
-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
+    fn wait_for_input(&mut self, single_esc_abort: bool, _: Option<std::time::Duration>) -> Result<Event> {
         self.next_key(single_esc_abort).map(Event::KeyPress)
     }
 
@@ -56,7 +56,7 @@ impl RawReader for Iter<'_, KeyEvent> {
 impl RawReader for IntoIter<KeyEvent> {
     type Buffer = Buffer;
 
-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
+    fn wait_for_input(&mut self, single_esc_abort: bool, _: Option<std::time::Duration>) -> Result<Event> {
         self.next_key(single_esc_abort).map(Event::KeyPress)
     }
 

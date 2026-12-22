@@ -721,7 +721,7 @@ impl PosixRawReader {
         #[cfg(target_os = "macos")]
         if self.is_dev_tty {
             // poll doesn't work for /dev/tty on MacOS but select does
-            return Ok(match self.select(Some(timeout), false /* ignored */)? {
+            return Ok(match self.select(Some(timeout), false /* ignored */, true)? {
                 Event::Timeout(true) => false,
                 _ => true,
             });
@@ -743,11 +743,10 @@ impl PosixRawReader {
         }
     }
 
-    // timeout is used only with /dev/tty on MacOs
-    fn select(&mut self, timeout: Option<PollTimeout>, single_esc_abort: bool) -> Result<Event> {
+    fn select(&mut self, timeout: Option<PollTimeout>, single_esc_abort: bool, probe: bool) -> Result<Event> {
         let tty_in = self.as_fd();
         let sig_pipe = self.tty_in.get_ref().sig_fd();
-        let pipe_reader = if timeout.is_some() {
+        let pipe_reader = if probe {
             None
         } else {
             self.pipe_reader
@@ -788,17 +787,22 @@ impl PosixRawReader {
                 }
             } else if readfds.contains(tty_in) {
                 #[cfg(target_os = "macos")]
-                if timeout.is_some() {
+                if probe {
                     return Ok(Event::Timeout(false));
                 }
                 // prefer user input over external print
                 return self.next_key(single_esc_abort).map(Event::KeyPress);
             } else if timeout.is_some() {
                 #[cfg(target_os = "macos")]
-                return Ok(Event::Timeout(true));
-                #[cfg(not(target_os = "macos"))]
-                unreachable!()
-            } else if let Some(ref pipe_reader) = self.pipe_reader {
+                if probe {
+                    return Ok(Event::Timeout(true));
+                }
+                if !pipe_reader.is_some_and(|fd| readfds.contains(fd)) {
+                    return Ok(Event::Idle);
+                }
+            }
+            if pipe_reader.is_some_and(|fd| readfds.contains(fd)) {
+                let pipe_reader = self.pipe_reader.as_ref().unwrap();
                 let mut guard = pipe_reader.lock().unwrap();
                 let mut buf = [0; 1];
                 guard.0.read_exact(&mut buf)?;
@@ -813,13 +817,17 @@ impl PosixRawReader {
 impl RawReader for PosixRawReader {
     type Buffer = PosixBuffer;
 
-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
+    fn wait_for_input(&mut self, single_esc_abort: bool, idle: Option<std::time::Duration>) -> Result<Event> {
         if self.tty_in.buffer().is_empty()
-            && (self.pipe_reader.is_some() || self.tty_in.get_ref().sig_fd().is_some())
+            && (idle.is_some() || self.pipe_reader.is_some() || self.tty_in.get_ref().sig_fd().is_some())
         {
             // A signal can wake another thread instead of interrupting the
             // tty read. Watch the signal pipe along with the terminal.
-            self.select(None, single_esc_abort)
+            let timeout = idle.map(|delay| {
+                let ms = delay.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+                PollTimeout::try_from(ms).expect("bounded poll timeout")
+            });
+            self.select(timeout, single_esc_abort, false)
         } else {
             self.next_key(single_esc_abort).map(Event::KeyPress)
         }
@@ -1087,17 +1095,15 @@ impl Renderer for PosixRenderer {
         {
             self.buffer.push('\n');
         }
-        // position the cursor
-        let new_cursor_row_movement = end_pos.row - cursor.row;
-        // move the cursor up as required
-        if new_cursor_row_movement > 0 {
-            write!(self.buffer, "\x1b[{new_cursor_row_movement}A")?;
-        }
-        // position the cursor within the line
-        if cursor.col > 0 {
-            write!(self.buffer, "\r\x1b[{}C", cursor.col)?;
-        } else {
+        if cursor != end_pos {
+            let rows_up = end_pos.row - cursor.row;
+            if rows_up > 0 {
+                write!(self.buffer, "\x1b[{rows_up}A")?;
+            }
             self.buffer.push('\r');
+            if cursor.col > 0 {
+                write!(self.buffer, "\x1b[{}C", cursor.col)?;
+            }
         }
 
         write_all(self.out, self.buffer.as_str())?;
