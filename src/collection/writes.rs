@@ -2,6 +2,13 @@ use super::*;
 
 mod modify;
 
+pub(super) fn reject_write_explain(options: &Value<'_>) -> Result<()> {
+    if !crate::js::nullish(&get(options, "explain")?) {
+        return Err(argument_error(options.ctx(), "Option \"explain\" is not supported on this command"));
+    }
+    Ok(())
+}
+
 fn run_write_explain<'js, T: rquickjs::FromJs<'js>>(
     collection: &Object<'js>,
     explain: Value<'js>,
@@ -94,6 +101,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
 fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
+    reject_write_explain(&options)?;
     let doc = copy_with_id(doc)?;
     reject_operation_session(&options)?;
     let command = assign(
@@ -123,6 +131,14 @@ pub(super) fn update_statement_options<'js>(ctx: &Ctx<'js>, options: Value<'js>,
     let options = pick(ctx, options, fields)?;
     if !options.get::<_, Value>("upsert")?.is_bool() {
         options.remove("upsert")?;
+    }
+    if options.contains_key("sort")? {
+        let sort = crate::cursor::sort_document(options.get("sort")?, None)?;
+        if sort.is_undefined() {
+            options.remove("sort")?;
+        } else {
+            options.set("sort", sort)?;
+        }
     }
     omit_empty_hint(&options)?;
     Ok(options)
@@ -256,8 +272,8 @@ fn update_method<'js>(
         update
     };
     check_update(&update, replacement)?;
-    if replacement && !crate::js::nullish(&get(&options, "explain")?) {
-        return Err(argument_error(collection.ctx(), "Option \"explain\" is not supported on this command"));
+    if replacement {
+        reject_write_explain(&options)?;
     }
     call(&collection, "_update", (filter, update, options, method == "updateMany"))
 }

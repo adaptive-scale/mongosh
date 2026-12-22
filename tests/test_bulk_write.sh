@@ -119,6 +119,36 @@ assert_contains "$output" "upsertedCount" "bulkWrite upsert returns upsertedCoun
 output=$(run_eval "${COLL}.findOne({name: 'NewDoc'}).v")
 assert_contains "$output" "999" "bulkWrite upsert created document with correct value"
 
+print_group "Write option validation"
+output=$(run_eval "
+    const c = ${COLL};
+    c.insertOne({_id: 'keep'});
+    const errors = [];
+    for (const operation of [
+        () => c.bulkWrite([{deleteMany: {filter: {_id: 'keep'}}}], {explain: true}),
+        () => c.insertOne({_id: 'reject1'}, {explain: true}),
+        () => c.insertMany([{_id: 'reject2'}], {explain: false})
+    ]) {
+        try { operation(); } catch (error) { errors.push(error.name); }
+    }
+    const counts = [c.countDocuments({_id: 'keep'}), c.countDocuments({_id: {\$in: ['reject1', 'reject2']}})];
+    [...errors, ...counts].join(',');
+")
+assert_equals "$output" "MongoInvalidArgumentError,MongoInvalidArgumentError,MongoInvalidArgumentError,1,0" \
+    "Unsupported explain options cause no writes"
+
+output=$(run_eval "
+    const c = ${COLL};
+    const bulk = c.initializeOrderedBulkOp();
+    const finder = bulk.find({_id: 'new-upsert'}).upsert();
+    finder.updateOne({\$set: {reused: false}});
+    let errorName;
+    try { finder.updateOne({\$set: {reused: true}}); } catch (error) { errorName = error.name; }
+    bulk.execute();
+    [errorName, c.findOne({_id: 'new-upsert'}).reused].join(',');
+")
+assert_equals "$output" "MongoInvalidArgumentError,false" "A used bulk finder cannot enqueue a second update"
+
 teardown_test_db
 
 print_summary

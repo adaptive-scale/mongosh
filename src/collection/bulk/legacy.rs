@@ -140,7 +140,9 @@ fn finder<'js>(ctx: Ctx<'js>, bulk: Value<'js>, selector: Value<'js>) -> Result<
 fn finder_push<'js>(This(finder): This<Object<'js>>, kind: Value<'js>, payload: Value<'js>) -> Result<Object<'js>> {
     let statement: Object = finder.get("_statement")?;
     let payload = assign(finder.ctx(), (payload, statement))?.into_value();
-    push(finder.get("_bulk")?, Kind::parse(&kind)?, payload)
+    let bulk = push(finder.get("_bulk")?, Kind::parse(&kind)?, payload)?;
+    finder.set("_selector", Value::new_undefined(finder.ctx().clone()))?;
+    Ok(bulk)
 }
 
 fn finder_update<'js>(finder: Object<'js>, update: Value<'js>, method: &str) -> Result<Object<'js>> {
@@ -277,7 +279,11 @@ fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
     })?;
     for (method_name, limit) in [("delete", 0), ("deleteOne", 1)] {
         method(&proto, method_name, 0, move |This(finder): This<Object<'js>>| {
-            let payload = object!(finder.ctx(); "q" => finder.get::<_, Value>("_selector")?, "limit" => limit);
+            let selector: Value = finder.get("_selector")?;
+            if selector.is_undefined() {
+                return Err(argument_error(finder.ctx(), "Selector must be a valid JavaScript object"));
+            }
+            let payload = object!(finder.ctx(); "q" => selector, "limit" => limit);
             call::<Object>(&finder, "_push", ("delete", payload))
         })?;
     }

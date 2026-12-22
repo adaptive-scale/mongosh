@@ -79,7 +79,7 @@ fn modify_command<'js>(
     }
     let sort: Value = command.get("sort")?;
     if !sort.is_undefined() {
-        command.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
+        command.set("sort", crate::cursor::sort_document(sort, None)?)?;
     }
     if mode == CommandMode::Explain {
         set_modify_flags(&command)?;
@@ -104,7 +104,15 @@ fn modify<'js>(
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let command = modify_command(&collection, query, body.get()?, options.clone(), CommandMode::Execute)?;
-    let command: Object = call(&collection, "_withWriteConcern", (command, options))?;
+    let command: Object = call(&collection, "_withWriteConcern", (command, options.clone()))?;
+    let explicit: Value = get(&options, "writeConcern")?;
+    if truthy(&explicit)?
+        && !command.contains_key("writeConcern")?
+        && !call::<bool>(&super::database(&collection)?, "_inTransaction", ())?
+    {
+        // Keep malformed explicit concerns visible to server validation.
+        command.set("writeConcern", explicit)?;
+    }
     let acknowledged = super::concern_acknowledged(&command.get("writeConcern")?)?;
     let reply: Object = run_write(&collection, command)?;
     crate::errors::check_single_write(&reply)?;

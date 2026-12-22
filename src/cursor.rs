@@ -123,14 +123,18 @@ fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
 }
 
 pub fn format_sort<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let sort = argument(&ctx, &args, 0);
+    sort_document(argument(&ctx, &args, 0), args.get(1).cloned())
+}
+
+pub(crate) fn sort_document<'js>(sort: Value<'js>, direction: Option<Value<'js>>) -> Result<Value<'js>> {
+    let ctx = sort.ctx().clone();
     if sort.is_undefined() || sort.is_null() {
         return Ok(Value::new_undefined(ctx));
     }
     let out = Object::new(ctx.clone())?;
     if sort.is_string() {
-        let direction = argument(&ctx, &args, 1);
-        let direction = if direction.is_undefined() { Value::new_int(ctx.clone(), 1) } else { direction };
+        let direction =
+            direction.filter(|value| !value.is_undefined()).unwrap_or_else(|| Value::new_int(ctx.clone(), 1));
         let key = Atom::from_value(ctx.clone(), &sort)?;
         out.prop(key, Property::from(sort_order(&ctx, direction)?).writable().enumerable().configurable())?;
         return Ok(out.into_value());
