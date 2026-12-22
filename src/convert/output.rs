@@ -1,45 +1,197 @@
-//! Shared BSON traversal output for writing a document or only measuring it.
+//! Typed output modes for the shared JavaScript-to-BSON traversal.
 
 use mongodb::bson::{
     raw::{RawArrayBuf, RawBson, RawDocumentBuf},
     spec::BinarySubtype,
+    Binary, RawJavaScriptCodeWithScope,
 };
+use rquickjs::{Ctx, Error, Object, Result, String as JsString};
+
+use crate::bson_bindings::{binary, bson_error};
 
 const EMPTY_CONTAINER: usize = 5;
 
-pub(super) enum Field {
-    Raw(RawBson),
-    DocumentLength(usize),
-    ValueLength(usize),
+pub(super) trait Output {
+    type Value;
+    type Document: Default;
+    type Array: Default;
+
+    fn scalar(value: RawBson) -> Self::Value;
+    fn string(value: &JsString<'_>) -> Result<Self::Value>;
+    fn uint8(value: &Object<'_>) -> Option<Self::Value>;
+    fn scope(code: String, document: Self::Document) -> Self::Value;
+
+    fn document(value: Self::Document) -> Self::Value;
+    fn into_document(value: Self::Value) -> Option<Self::Document>;
+    fn append(document: &mut Self::Document, key: &str, value: Self::Value);
+    fn append_property(document: &mut Self::Document, key: &JsString<'_>, value: Self::Value) -> Result<()>;
+    fn append_fields(document: &mut Self::Document, fields: Self::Document) -> mongodb::bson::raw::Result<()>;
+
+    fn array(value: Self::Array) -> Self::Value;
+    fn push(array: &mut Self::Array, index: usize, value: Self::Value);
 }
 
-impl From<RawBson> for Field {
-    fn from(value: RawBson) -> Self {
-        Self::Raw(value)
-    }
-}
+pub(super) struct Wire;
 
-impl Field {
-    pub(super) fn into_raw(self) -> RawBson {
-        match self {
-            Self::Raw(value) => value,
-            _ => unreachable!("measured field has no encoded bytes"),
-        }
+impl Output for Wire {
+    type Value = RawBson;
+    type Document = RawDocumentBuf;
+    type Array = RawArrayBuf;
+
+    fn scalar(value: RawBson) -> RawBson {
+        value
     }
 
-    pub(super) fn document_len(self) -> Option<usize> {
-        match self {
-            Self::Raw(RawBson::Document(value)) => Some(value.as_bytes().len()),
-            Self::DocumentLength(size) => Some(size),
+    fn string(value: &JsString<'_>) -> Result<RawBson> {
+        Ok(RawBson::String(bson_string(value)?))
+    }
+
+    fn uint8(value: &Object<'_>) -> Option<RawBson> {
+        let bytes = binary::uint8_bytes(value)?;
+        Some(RawBson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }))
+    }
+
+    fn scope(code: String, scope: RawDocumentBuf) -> RawBson {
+        RawBson::JavaScriptCodeWithScope(RawJavaScriptCodeWithScope { code, scope })
+    }
+
+    fn document(value: RawDocumentBuf) -> RawBson {
+        RawBson::Document(value)
+    }
+
+    fn into_document(value: RawBson) -> Option<RawDocumentBuf> {
+        match value {
+            RawBson::Document(document) => Some(document),
             _ => None,
         }
     }
 
-    fn len(&self) -> usize {
-        match self {
-            Self::Raw(value) => raw_value_len(value),
-            Self::DocumentLength(size) | Self::ValueLength(size) => *size,
+    fn append(document: &mut RawDocumentBuf, key: &str, value: RawBson) {
+        document.append(key, value);
+    }
+
+    fn append_property(document: &mut RawDocumentBuf, key: &JsString<'_>, value: RawBson) -> Result<()> {
+        let name = bson_string(key)?;
+        check_key(key.ctx(), &name)?;
+        Self::append(document, &name, value);
+        Ok(())
+    }
+
+    fn append_fields(document: &mut RawDocumentBuf, fields: RawDocumentBuf) -> mongodb::bson::raw::Result<()> {
+        for field in &fields {
+            let (key, value) = field?;
+            document.append_ref(key, value);
         }
+        Ok(())
+    }
+
+    fn array(value: RawArrayBuf) -> RawBson {
+        RawBson::Array(value)
+    }
+
+    fn push(array: &mut RawArrayBuf, _: usize, value: RawBson) {
+        array.push(value);
+    }
+}
+
+pub(super) struct Measure;
+
+pub(super) struct ContainerSize(pub(super) usize);
+
+impl Default for ContainerSize {
+    fn default() -> Self {
+        Self(EMPTY_CONTAINER)
+    }
+}
+
+pub(super) enum MeasuredValue {
+    Document(ContainerSize),
+    Scalar(usize),
+}
+
+impl MeasuredValue {
+    fn len(self) -> usize {
+        match self {
+            Self::Document(size) => size.0,
+            Self::Scalar(size) => size,
+        }
+    }
+}
+
+impl Output for Measure {
+    type Value = MeasuredValue;
+    type Document = ContainerSize;
+    type Array = ContainerSize;
+
+    fn scalar(value: RawBson) -> MeasuredValue {
+        MeasuredValue::Scalar(raw_value_len(&value))
+    }
+
+    fn string(value: &JsString<'_>) -> Result<MeasuredValue> {
+        // QuickJS encodes a lone surrogate in three bytes, the same width as
+        // the replacement character written by the wire encoder.
+        Ok(MeasuredValue::Scalar(value.clone().to_cstring()?.len() + 5))
+    }
+
+    fn uint8(value: &Object<'_>) -> Option<MeasuredValue> {
+        Some(MeasuredValue::Scalar(binary::uint8_len(value)? + 5))
+    }
+
+    fn scope(code: String, document: ContainerSize) -> MeasuredValue {
+        MeasuredValue::Scalar(4 + 5 + code.len() + document.0)
+    }
+
+    fn document(value: ContainerSize) -> MeasuredValue {
+        MeasuredValue::Document(value)
+    }
+
+    fn into_document(value: MeasuredValue) -> Option<ContainerSize> {
+        match value {
+            MeasuredValue::Document(document) => Some(document),
+            MeasuredValue::Scalar(_) => None,
+        }
+    }
+
+    fn append(document: &mut ContainerSize, key: &str, value: MeasuredValue) {
+        document.0 += 2 + key.len() + value.len();
+    }
+
+    fn append_property(document: &mut ContainerSize, key: &JsString<'_>, value: MeasuredValue) -> Result<()> {
+        let bytes = key.clone().to_cstring()?;
+        // The live CString owns these bytes, including any embedded NULs.
+        let raw = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), bytes.len()) };
+        if raw.contains(&0) {
+            check_key(key.ctx(), &bson_string(key)?)?;
+        }
+        document.0 += 2 + bytes.len() + value.len();
+        Ok(())
+    }
+
+    fn append_fields(document: &mut ContainerSize, fields: ContainerSize) -> mongodb::bson::raw::Result<()> {
+        document.0 += fields.0 - EMPTY_CONTAINER;
+        Ok(())
+    }
+
+    fn array(value: ContainerSize) -> MeasuredValue {
+        MeasuredValue::Scalar(value.0)
+    }
+
+    fn push(array: &mut ContainerSize, index: usize, value: MeasuredValue) {
+        array.0 += 3 + index.checked_ilog10().unwrap_or(0) as usize + value.len();
+    }
+}
+
+fn check_key(ctx: &Ctx<'_>, key: &str) -> Result<()> {
+    if key.contains('\0') {
+        return Err(bson_error(ctx, &format!("BSON keys cannot contain null bytes, found: {key:?}")));
+    }
+    Ok(())
+}
+
+pub(super) fn bson_string(text: &JsString<'_>) -> Result<String> {
+    match text.to_string() {
+        Err(Error::Utf8(_)) => Ok(String::from_utf16_lossy(&crate::shell_core::code_units(text.clone())?)),
+        result => result,
     }
 }
 
@@ -65,84 +217,6 @@ fn raw_value_len(value: &RawBson) -> usize {
             let mut element = RawDocumentBuf::new();
             element.append_ref("", value.as_raw_bson_ref());
             element.as_bytes().len() - EMPTY_CONTAINER - 2
-        }
-    }
-}
-
-pub(super) enum Document {
-    Raw(RawDocumentBuf),
-    Size(usize),
-}
-
-impl Document {
-    pub(super) fn new(measure: bool) -> Self {
-        if measure {
-            Self::Size(EMPTY_CONTAINER)
-        } else {
-            Self::Raw(RawDocumentBuf::new())
-        }
-    }
-
-    pub(super) fn append(&mut self, key: &str, value: impl Into<Field>) {
-        let value = value.into();
-        match self {
-            Self::Raw(doc) => doc.append(key, value.into_raw()),
-            Self::Size(bytes) => *bytes += 2 + key.len() + value.len(),
-        }
-    }
-
-    pub(super) fn append_length(&mut self, key_len: usize, value: Field) {
-        let Self::Size(bytes) = self else { unreachable!("key bytes required for writing") };
-        *bytes += 2 + key_len + value.len();
-    }
-
-    pub(super) fn finish(self) -> Field {
-        match self {
-            Self::Raw(doc) => RawBson::Document(doc).into(),
-            Self::Size(bytes) => Field::DocumentLength(bytes),
-        }
-    }
-
-    pub(super) fn append_fields(&mut self, fields: Field) -> mongodb::bson::raw::Result<()> {
-        match self {
-            Self::Raw(doc) => {
-                let RawBson::Document(fields) = fields.into_raw() else { unreachable!("document expected") };
-                for field in &fields {
-                    let (key, value) = field?;
-                    doc.append_ref(key, value);
-                }
-            }
-            Self::Size(bytes) => *bytes += fields.document_len().expect("document expected") - EMPTY_CONTAINER,
-        }
-        Ok(())
-    }
-}
-
-pub(super) enum Array {
-    Raw(RawArrayBuf),
-    Size(usize),
-}
-
-impl Array {
-    pub(super) fn new(measure: bool) -> Self {
-        if measure {
-            Self::Size(EMPTY_CONTAINER)
-        } else {
-            Self::Raw(RawArrayBuf::new())
-        }
-    }
-
-    pub(super) fn push(&mut self, index: usize, value: Field) {
-        match self {
-            Self::Raw(array) => array.push(value.into_raw()),
-            Self::Size(bytes) => *bytes += 3 + index.checked_ilog10().unwrap_or(0) as usize + value.len(),
-        }
-    }
-
-    pub(super) fn finish(self) -> Field {
-        match self {
-            Self::Raw(array) => RawBson::Array(array).into(),
-            Self::Size(bytes) => Field::ValueLength(bytes),
         }
     }
 }
