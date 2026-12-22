@@ -83,7 +83,7 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 ### From source
 
-Requires a Rust toolchain and a C compiler (QuickJS is compiled from source).
+Requires Rust 1.94.1 or later and a C compiler (QuickJS is compiled from source).
 
 ```bash
 git clone https://github.com/adaptive-scale/mongosh.git

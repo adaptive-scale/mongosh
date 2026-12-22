@@ -10,13 +10,15 @@
 # building the static image for another architecture needs no emulation.
 FROM --platform=$BUILDPLATFORM ghcr.io/rust-cross/cargo-zigbuild:latest AS build
 ARG TARGETARCH
+# The base image can lag behind the Rust version that the dependencies need.
+ENV RUSTUP_TOOLCHAIN=1.100.1
 
 RUN case "$TARGETARCH" in \
         amd64) echo x86_64-unknown-linux-musl ;; \
         arm64) echo aarch64-unknown-linux-musl ;; \
         *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac > /rust-target \
-    && rustup target add "$(cat /rust-target)"
+    && rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$(cat /rust-target)"
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
