@@ -253,6 +253,9 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let input = argument(ctx, &args, 0);
     let arbiter = argument(ctx, &args, 1);
     require(ctx, &input, 0, "add")?;
+    if !arbiter.is_undefined() {
+        require_type(ctx, &arbiter, "boolean", 1, "add")?;
+    }
     let (config, members) = config_members(&receiver)?;
     let mut max = f64::NEG_INFINITY;
     for member in members.iter::<Object>() {

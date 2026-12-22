@@ -177,9 +177,10 @@ fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 
 fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, "setLogLevel", 1)?;
+    let level = argument(ctx, &args, 0);
+    crate::bson_bindings::assert_arg(ctx, &level, &["number"], 0, "Database.setLogLevel")?;
     let component = argument(ctx, &args, 1);
-    let mut doc = object!(ctx; "verbosity" => argument(ctx, &args, 0));
+    let mut doc = object!(ctx; "verbosity" => level);
     if let Some(component) = component.as_string() {
         for name in component.to_string()?.split('.').rev() {
             let wrapped = Object::new(ctx.clone())?;

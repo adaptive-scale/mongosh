@@ -292,7 +292,10 @@ fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
 
 fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    let reply: Object = write(&db, object!(ctx; "dropDatabase" => 1), argument(ctx, &args, 0))?.get()?;
+    let concern = argument(ctx, &args, 0);
+    let concern =
+        if concern.is_object() && !concern.is_function() { concern } else { Value::new_undefined(ctx.clone()) };
+    let reply: Object = write(&db, object!(ctx; "dropDatabase" => 1), concern)?.get()?;
     Ok(object!(ctx; "ok" => reply.get::<_, Value>("ok")?, "dropped" => db.get::<_, Value>("_name")?))
 }
 
@@ -301,23 +304,6 @@ fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'j
     let name = argument(ctx, &args, 0);
     bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.createCollection")?;
     let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
-    let timeseries: Value = opts.get("timeseries")?;
-    let object: Function = ctx.globals().get("Object")?;
-    if truthy(&timeseries)? {
-        let timeseries: Object = object.call((timeseries,))?;
-        if !timeseries.get::<_, Coerced<bool>>("timeField")?.0 {
-            return Err(invalid(ctx, "Missing required property: \"timeseries.timeField\""));
-        }
-    }
-    let clustered: Value = opts.get("clusteredIndex")?;
-    if truthy(&clustered)? {
-        let clustered: Object = object.call((clustered,))?;
-        for key in ["key", "unique"] {
-            if clustered.get::<_, Value>(key)?.is_undefined() {
-                return Err(invalid(ctx, format!("Missing required property: \"clusteredIndex.{key}\"")));
-            }
-        }
-    }
     let command = assign(ctx, (object!(ctx; "create" => name), opts))?;
     run_raw::<Value>(&db, command, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => 1))
@@ -361,7 +347,10 @@ fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
 
 fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, "sql", 1)?;
+    crate::native::write_text(
+        "Note: this is an experimental feature that may be subject to change in future releases.\n",
+        false,
+    );
     let pipeline = Array::new(ctx.clone())?;
     let stage = object!(ctx; "statement" => argument(ctx, &args, 0), "format" => "jdbc", "dialect" => "mongosql", "formatVersion" => 1);
     pipeline.set(0, object!(ctx; "$sql" => stage))?;
@@ -381,12 +370,7 @@ fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result
                 .as_object()
                 .is_some_and(|error| error.get::<_, Value>("code").is_ok_and(|code| code.as_number() == Some(40324.0)))
             {
-                return Err(thrown(
-                    ctx,
-                    "MongoshCommandFailed",
-                    "db.sql currently only works with Atlas Data Lake",
-                    "SHAPI-10005",
-                ));
+                return Err(runtime_error(ctx, "db.sql currently only works when connected to a Data Lake"));
             }
             Err(ctx.throw(error))
         }

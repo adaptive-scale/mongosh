@@ -1,5 +1,6 @@
 //! Database-level user, role, and authentication helpers.
 
+use md5::{Digest, Md5};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
@@ -40,33 +41,58 @@ fn create_principal<'js>(
     }
     let command =
         assign(ctx, (object!(ctx; method => principal.get::<_, Value>(kind)?), without(&principal, &[kind])?))?;
+    if kind == "user" {
+        apply_password_digestor(&command, principal.get(kind)?)?;
+    }
     write(&db, command, argument(ctx, &args, 1))
 }
 
 fn update_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     required(ctx, &args, method, 2)?;
-    let change = argument(ctx, &args, 1);
+    let user = argument(ctx, &args, 0);
+    let command = assign(ctx, (object!(ctx; method => user.clone()), argument(ctx, &args, 1)))?;
     if method == "updateUser" {
-        if let Some(doc) = change.as_object() {
-            let digest: Value = doc.get("passwordDigestor")?;
-            if truthy(&digest)?
-                && !digest.as_string().is_some_and(|digest| {
-                    digest.to_string().is_ok_and(|digest| matches!(digest.as_str(), "server" | "client"))
-                })
-            {
+        apply_password_digestor(&command, user)?;
+    }
+    write(&db, command, argument(ctx, &args, 2))
+}
+
+fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Result<()> {
+    let ctx = command.ctx();
+    let digestor: Value = command.get("passwordDigestor")?;
+    command.remove("passwordDigestor")?;
+    if digestor.is_undefined() {
+        return Ok(());
+    }
+    let name = digestor.as_string().map(|value| value.to_string()).transpose()?;
+    match name.as_deref() {
+        Some("server") => command.set("digestPassword", true),
+        Some("client") => {
+            let password: Value = command.get("pwd")?;
+            let Some(password) = password.as_string() else {
+                let kind = crate::js::typeof_name(&password);
                 return Err(invalid(
                     ctx,
-                    format!(
-                        "Invalid field: passwordDigestor must be 'client' or 'server', got {}",
-                        digest.get::<Coerced<String>>()?.0
-                    ),
+                    format!("User passwords must be of type string. Was given password with type {kind}"),
                 ));
-            }
+            };
+            // MongoDB's legacy client-side digest format for SCRAM-SHA-1.
+            let mut md5 = Md5::new();
+            md5.update(user.get::<Coerced<String>>()?.0);
+            md5.update(":mongo:");
+            md5.update(password.to_string()?);
+            command.set("pwd", hex::encode(md5.finalize()))?;
+            command.set("digestPassword", false)
         }
+        _ => Err(invalid(
+            ctx,
+            format!(
+                "Invalid field: passwordDigestor must be 'client' or 'server', got {}",
+                digestor.get::<Coerced<String>>()?.0
+            ),
+        )),
     }
-    let command = assign(ctx, (object!(ctx; method => argument(ctx, &args, 0)), change))?;
-    write(&db, command, argument(ctx, &args, 2))
 }
 
 fn change_password<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

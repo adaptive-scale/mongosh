@@ -173,7 +173,7 @@ fn field<'js>(object: &Object<'js>, field: &str, name: &str, fallback: Value<'js
 
 fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = mongo.ctx();
-    let value = required(ctx, &args, "setWriteConcern")?;
+    let value = argument(ctx, &args, 0);
     let timeout = argument(ctx, &args, 1);
     let journal = argument(ctx, &args, 2);
     let update = if let Some(concern) = value.as_object().filter(|_| !value.is_function()) {
@@ -186,11 +186,32 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
         }
         concern.clone()
     } else {
+        if !value.is_number() && !value.is_string() {
+            let actual = crate::js::typeof_name(&value);
+            return Err(crate::errors::invalid(ctx, format!("w value must be a number or string, got: {actual}")));
+        }
+        if let Some(w) = value.as_number().filter(|w| *w < 0.0) {
+            return Err(crate::errors::invalid(ctx, format!("w value must be equal to or greather than 0, got: {w}")));
+        }
         let concern = object!(ctx; "w" => value);
         if !timeout.is_undefined() {
+            let Some(ms) = timeout.as_number() else {
+                let actual = crate::js::typeof_name(&timeout);
+                return Err(crate::errors::invalid(ctx, format!("wtimeoutMS value must be a number, got: {actual}")));
+            };
+            if ms < 0.0 {
+                return Err(crate::errors::invalid(
+                    ctx,
+                    format!("wtimeoutMS must be equal to or greather than 0, got: {ms}"),
+                ));
+            }
             concern.set("wtimeout", timeout)?;
         }
         if !journal.is_undefined() {
+            if !journal.is_bool() {
+                let actual = crate::js::typeof_name(&journal);
+                return Err(crate::errors::invalid(ctx, format!("j value must be a boolean, got: {actual}")));
+            }
             concern.set("j", journal)?;
         }
         concern
