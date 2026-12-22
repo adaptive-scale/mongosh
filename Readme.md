@@ -68,7 +68,7 @@ The [compatibility check](tests/compatibility/legacy.sh) covers authenticated re
 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
-- **No Node.js APIs.** `require()`, npm packages, `fs`, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available, and `process` only has `exitCode`. Use `load()` for local scripts.
+- **Limited Node.js APIs.** Use `load()` for local scripts, and `fs.readFileSync(path, "utf8")` or the legacy `cat(path)` for text files. npm packages, other Node built-in modules, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available.
 - **Not included:** client-side field level encryption, OIDC authentication, the `edit` command, telemetry and the `log` global.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.

@@ -139,6 +139,22 @@ fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
     load_file(&ctx, &filename.get::<String>()?)
 }
 
+fn cat(ctx: Ctx<'_>, filename: String) -> Result<String> {
+    native::read_text_file(&ctx, &filename)
+}
+
+fn read_file_sync<'js>(ctx: Ctx<'js>, filename: String, options: Value<'js>) -> Result<String> {
+    let encoding = if let Some(options) = options.as_object() {
+        options.get::<_, Option<String>>("encoding")?
+    } else {
+        options.get::<Option<String>>()?
+    };
+    if !encoding.is_some_and(|encoding| matches!(encoding.to_ascii_lowercase().as_str(), "utf8" | "utf-8")) {
+        return Err(rquickjs::Exception::throw_type(&ctx, "fs.readFileSync requires UTF-8 encoding"));
+    }
+    native::read_text_file(&ctx, &filename)
+}
+
 pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<()> {
     let input = Object::new(ctx.clone())?;
     input.set("__normalized", true)?;
@@ -354,6 +370,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
         )?;
     }
+    global.set("cat", Function::new(ctx.clone(), cat)?.with_name("cat")?.with_length(1)?)?;
+    let fs = Object::new(ctx.clone())?;
+    fs.set("readFileSync", Function::new(ctx.clone(), read_file_sync)?.with_name("readFileSync")?.with_length(2)?)?;
+    global.set("fs", fs)?;
     let commands = Object::new(ctx.clone())?;
     commands.set("use", Function::new(ctx.clone(), use_database)?.with_name("use")?.with_length(1)?)?;
     commands.set("show", Function::new(ctx.clone(), show_current)?.with_name("show")?.with_length(2)?)?;
@@ -373,6 +393,19 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::engine::{evaluate, Engine, Input};
+
+    #[test]
+    fn reads_utf8_files_for_node_and_legacy_connection_programs() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let filename = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parity/fixtures/throws.js");
+            let check = format!(
+                r#"cat({filename:?}) === fs.readFileSync({filename:?}, "utf8") &&
+                fs.readFileSync({filename:?}, {{encoding: "utf-8"}}).includes("script failure")"#
+            );
+            assert!(evaluate(&ctx, Input::Eval(&check)).unwrap().as_bool().unwrap());
+        });
+    }
 
     #[test]
     fn nested_load_restores_source_and_keeps_thrown_source() {
