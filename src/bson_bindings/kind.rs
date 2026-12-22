@@ -2,6 +2,8 @@
 
 macro_rules! bson_kinds {
     ($($kind:ident),+ $(,)?) => {
+        // The names are also the JavaScript BSON tags.
+        #[allow(clippy::upper_case_acronyms)]
         #[derive(Clone, Copy)]
         pub(crate) enum Kind { $($kind),+ }
 

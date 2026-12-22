@@ -15,17 +15,17 @@ fn position(marker: &u8) -> usize {
     std::hint::black_box(marker) as *const u8 as usize
 }
 
-pub(crate) struct StackBudget {
+pub(crate) struct StackBudget<'frame> {
     previous: Option<usize>,
-    thread: PhantomData<Rc<()>>,
+    frame: PhantomData<(&'frame u8, Rc<()>)>,
 }
 
-impl StackBudget {
+impl<'frame> StackBudget<'frame> {
     // Keep the marker in the caller's frame for the lifetime of the guard.
-    pub(crate) fn enter(marker: &u8) -> Self {
+    pub(crate) fn enter(marker: &'frame u8) -> Self {
         let previous = ORIGIN.get();
         ORIGIN.set(Some(previous.unwrap_or_else(|| position(marker))));
-        Self { previous, thread: PhantomData }
+        Self { previous, frame: PhantomData }
     }
 
     pub(crate) fn exceeded() -> bool {
@@ -41,7 +41,7 @@ impl StackBudget {
     }
 }
 
-impl Drop for StackBudget {
+impl Drop for StackBudget<'_> {
     fn drop(&mut self) {
         ORIGIN.set(self.previous);
     }

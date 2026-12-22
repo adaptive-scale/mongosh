@@ -87,13 +87,20 @@ impl<'js> Conv<'js> {
     // ----------------------------------------------------------------
 
     pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        self.decode_document(doc)
+    }
+
+    fn decode_document(&self, doc: &Document) -> JsResult<Value<'js>> {
+        StackBudget::check(&self.ctx)?;
         let obj = Object::new(self.ctx.clone())?;
         let mut reference = DbRefFields::default();
         for (key, value) in doc {
             if key.starts_with('$') {
                 reference.observe(key, value.element_type());
             }
-            let value = self.to_js(value)?;
+            let value = self.decode_value(value)?;
             // Define an own field without invoking a setter on the prototype.
             obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
         }
@@ -115,16 +122,23 @@ impl<'js> Conv<'js> {
     }
 
     pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        self.decode_value(value)
+    }
+
+    fn decode_value(&self, value: &Bson) -> JsResult<Value<'js>> {
         let ctx = &self.ctx;
         Ok(match value {
             // new_float keeps negative zero, which new_number would fold to 0.
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
             Bson::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
-            Bson::Document(doc) => self.document_to_js(doc)?,
+            Bson::Document(doc) => self.decode_document(doc)?,
             Bson::Array(items) => {
+                StackBudget::check(ctx)?;
                 let arr = Array::new(ctx.clone())?;
                 for (i, item) in items.iter().enumerate() {
-                    arr.set(i, self.to_js(item)?)?;
+                    arr.set(i, self.decode_value(item)?)?;
                 }
                 arr.into_value()
             }
@@ -168,7 +182,7 @@ impl<'js> Conv<'js> {
             }
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
-                let scope = self.document_to_js(&cws.scope)?;
+                let scope = self.decode_document(&cws.scope)?;
                 constructor(ctx, "Code")?.construct((cws.code.as_str(), scope))?
             }
             // promoteValues: deprecated symbols come back as plain strings.
@@ -285,6 +299,27 @@ mod tests {
             assert_eq!(ctx.eval::<String, _>("visits.join(',')").unwrap(), "array,hook");
             assert_eq!(measured, conv.to_raw_document(&value).unwrap().as_bytes().len());
             assert_eq!(ctx.eval::<String, _>("visits.join(',')").unwrap(), "array,hook,array,hook");
+        });
+    }
+
+    #[test]
+    fn owned_reply_decoding_uses_the_native_stack_budget() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let mut document = Document::new();
+            for _ in 0..8192 {
+                document = mongodb::bson::doc! { "nested": document };
+            }
+            let conv = Conv::new(&ctx).unwrap();
+            let result = conv.document_to_js(&document);
+            // Dispose of the input iteratively so BSON's destructor does not
+            // walk this deliberately deep document on the test thread's stack.
+            while let Some(Bson::Document(nested)) = document.remove("nested") {
+                document = nested;
+            }
+            assert!(matches!(result, Err(rquickjs::Error::Exception)));
+            let error: Object = ctx.catch().get().unwrap();
+            assert_eq!(error.get::<_, String>("name").unwrap(), "RangeError");
         });
     }
 

@@ -214,7 +214,7 @@ fn check_cycle<'js>(ctx: &Ctx<'js>, value: &Value<'js>, seen: &Ancestors<'js>, k
     }
     let indent = " ".repeat(start / 2);
     let link = "-".repeat((end.saturating_sub(start) / 2).saturating_sub(1));
-    Err(bson_error(ctx, &format!("Converting circular structure to EJSON:\n    {path}\n    {indent}\\{link}/")))
+    Err(bson_error(ctx, format!("Converting circular structure to EJSON:\n    {path}\n    {indent}\\{link}/")))
 }
 
 fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Ancestors<'js>) -> Result<Value<'js>> {

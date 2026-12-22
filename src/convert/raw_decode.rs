@@ -185,7 +185,7 @@ impl<'js> Conv<'js> {
                 let scope = self.raw_document(cws.scope, unique, content)?;
                 constructor(ctx, "Code")?.construct((cws.code, scope))?
             }
-            other => self.to_js(&other.try_into().map_err(|error| self.raw_error(error))?)?,
+            other => self.decode_value(&other.try_into().map_err(|error| self.raw_error(error))?)?,
         })
     }
 }

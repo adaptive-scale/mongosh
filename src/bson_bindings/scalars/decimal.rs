@@ -212,7 +212,7 @@ pub(crate) fn to_bson(object: &Object<'_>) -> Result<Decimal128> {
     let bytes: Object = bytes(object)?;
     let raw = bytes
         .as_typed_array::<u8>()
-        .and_then(|bytes| raw_bytes(&bytes))
+        .and_then(raw_bytes)
         .ok_or_else(|| bson_error(object.ctx(), "invalid Decimal128"))?;
     Ok(Decimal128::from_bytes(raw))
 }

@@ -183,7 +183,7 @@ impl Output for Measure {
 
 fn check_key(ctx: &Ctx<'_>, key: &str) -> Result<()> {
     if key.contains('\0') {
-        return Err(bson_error(ctx, &format!("BSON keys cannot contain null bytes, found: {key:?}")));
+        return Err(bson_error(ctx, format!("BSON keys cannot contain null bytes, found: {key:?}")));
     }
     Ok(())
 }
