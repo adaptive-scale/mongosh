@@ -49,7 +49,11 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         .map(|(index, mut values)| {
             let mut cells = vec![index];
             for column in &columns {
-                let cell = values.remove(column).map(|value| inspect(&ctx, value, opts.clone())).transpose()?;
+                let cell = values
+                    .remove(column)
+                    .filter(|value| !value.is_function())
+                    .map(|value| inspect(&ctx, value, opts.clone()))
+                    .transpose()?;
                 cells.push(cell.unwrap_or_default());
             }
             Ok(cells)

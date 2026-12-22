@@ -21,6 +21,8 @@ enum Contents {
     Array,
     TypedArray,
     ArrayBuffer,
+    SharedArrayBuffer,
+    DataView,
     Set,
     Map,
     Promise,
@@ -136,7 +138,7 @@ fn keys<'js>(value: &Object<'js>, hidden: bool) -> Result<Vec<Value<'js>>> {
     let names = if hidden {
         call::<Array>(&object, "getOwnPropertyNames", (value.clone(),))?
     } else {
-        match call::<Array>(&object, "keys", (value.clone(),)) {
+        match captured(value, "objectKeys")?.call::<_, Array>((value.clone(),)) {
             Err(Error::Exception) => {
                 value.ctx().catch();
                 call(&object, "getOwnPropertyNames", (value.clone(),))?
@@ -174,7 +176,7 @@ fn nonindex_keys<'js>(value: &Object<'js>, hidden: bool) -> Result<Vec<Value<'js
 fn function_base(value: &Object<'_>, constructor: Option<&str>, tag: &str) -> Result<String> {
     static CLASS_WITH_SUPER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s+[^(]*?\s+extends\s+[^(]*?\{").unwrap());
-    let source: String = method_on(value, "Function", "toString")?.call((This(value.clone()),))?;
+    let source: String = captured(value, "functionToString")?.call((This(value.clone()),))?;
     let class = source.strip_prefix("class").and_then(|source| source.strip_suffix('}')).is_some_and(|source| {
         source.find('{').is_some_and(|offset| !source[..offset].contains('(') || CLASS_WITH_SUPER.is_match(source))
     });
@@ -203,7 +205,9 @@ fn function_base(value: &Object<'_>, constructor: Option<&str>, tag: &str) -> Re
         "AsyncGeneratorFunction"
     } else if source.starts_with("async") {
         "AsyncFunction"
-    } else if source.starts_with("function*") {
+    } else if source.starts_with('*')
+        || source.strip_prefix("function").is_some_and(|rest| rest.trim_start().starts_with('*'))
+    {
         "GeneratorFunction"
     } else {
         "Function"
@@ -226,28 +230,32 @@ fn function_base(value: &Object<'_>, constructor: Option<&str>, tag: &str) -> Re
     Ok(base)
 }
 
-fn error_base<'js>(value: &Object<'js>, indentation: usize, keys: &mut Vec<Value<'js>>) -> Result<String> {
+fn error_base<'js>(
+    value: &Object<'js>,
+    constructor: Option<&str>,
+    indentation: usize,
+    keys: &mut Vec<Value<'js>>,
+) -> Result<String> {
     keys.retain(|key| !["name", "message", "stack"].iter().any(|name| equals_string(key, name)));
-    if value.contains_key("cause")? && !keys.iter().any(|key| equals_string(key, "cause")) {
-        keys.push("cause".into_js(value.ctx())?);
+    for key in ["cause", "errors"] {
+        if value.contains_key(key)? && !keys.iter().any(|entry| equals_string(entry, key)) {
+            keys.push(key.into_js(value.ctx())?);
+        }
     }
     let name: Value = value.get("name")?;
     let name = if name.is_null() || name.is_undefined() { "Error".into() } else { js_text(name)? };
     let message: Value = value.get("message")?;
     let message = if message.is_null() || message.is_undefined() { String::new() } else { js_text(message)? };
-    let head = if message.is_empty() { name } else { format!("{name}: {message}") };
-    let frames = quiet(value.ctx(), value.get::<_, Value>("stack"))?
-        .and_then(Value::into_string)
-        .map(|frames| frames.to_string())
-        .transpose()?
-        .unwrap_or_default();
-    let frames = frames.trim_end();
-    let stack = if frames.starts_with(&head) {
-        frames.to_owned()
-    } else if frames.is_empty() {
-        head
+    let head = if message.is_empty() { name.clone() } else { format!("{name}: {message}") };
+    let stack =
+        value.get::<_, Value>("stack")?.into_string().map(|stack| stack.to_string()).transpose()?.unwrap_or_default();
+    let stack = if stack.trim_end().is_empty() { head.as_str() } else { stack.trim_end() };
+    let class = constructor.filter(|constructor| *constructor != name && stack.starts_with(&head));
+    let stack = if let Some(class) = class {
+        let label = if name == "Error" { class.to_owned() } else { format!("{class} [{name}]") };
+        format!("{label}{}", &stack[name.len()..])
     } else {
-        format!("{head}\n{frames}")
+        stack.to_owned()
     };
     let stack = if stack.contains("\n    at") { stack } else { format!("[{stack}]") };
     Ok(text::line_indent(&stack, indentation))
@@ -270,24 +278,10 @@ impl<'js> Inspector<'js> {
                 '[',
                 ']',
             )
-        } else if brand(value, "setSize")?.is_some() {
-            (
-                Contents::Set,
-                "Set".into(),
-                js_text(value.get("size")?)?,
-                keys(value, self.settings.show_hidden)?,
-                '{',
-                '}',
-            )
-        } else if brand(value, "mapSize")?.is_some() {
-            (
-                Contents::Map,
-                "Map".into(),
-                js_text(value.get("size")?)?,
-                keys(value, self.settings.show_hidden)?,
-                '{',
-                '}',
-            )
+        } else if let Some(size) = brand(value, "setSize")? {
+            (Contents::Set, "Set".into(), js_text(size)?, keys(value, self.settings.show_hidden)?, '{', '}')
+        } else if let Some(size) = brand(value, "mapSize")? {
+            (Contents::Map, "Map".into(), js_text(size)?, keys(value, self.settings.show_hidden)?, '{', '}')
         } else {
             let tag: Value = captured(value, "typedArrayTag")?.call((This(value.clone()),))?;
             if tag.is_undefined() {
@@ -340,7 +334,7 @@ impl<'js> Inspector<'js> {
                 return Ok(Display::Complete(format!("{open}}}")));
             }
         } else if value != &global_prototype(&self.ctx, "RegExp")? && brand(value, "regexpSource")?.is_some() {
-            base = method_on(value, "RegExp", "toString")?.call((This(value.clone()),))?;
+            base = captured(value, "regexpToString")?.call((This(value.clone()),))?;
             let prefix = prefix(constructor, tag, "RegExp", "");
             if prefix != "RegExp " {
                 base = prefix + &base;
@@ -349,28 +343,40 @@ impl<'js> Inspector<'js> {
                 return Ok(Display::Complete(self.stylize(&base, "regexp")?));
             }
         } else if let Some(time) = brand(value, "dateGetTime")? {
-            base = if time.as_number().is_some_and(f64::is_nan) {
-                self.stylize("Invalid Date", "date")?
+            if time.as_number().is_some_and(f64::is_nan) {
+                return Ok(Display::Complete(self.stylize("Invalid Date", "date")?));
+            }
+            let date = crate::js::Intrinsics::get(&self.ctx)?.date()?;
+            let date: String =
+                date.get::<_, Object>("prototype")?.get::<_, Function>("toISOString")?.call((This(value.clone()),))?;
+            if constructor.is_none() {
+                return Ok(Display::Complete(format!("[Date: null prototype] {date}")));
+            }
+            base = if self.settings.node_dates {
+                self.stylize(&date, "date")?
             } else {
-                let date: String = method_on(value, "Date", "toISOString")?.call((This(value.clone()),))?;
-                if self.settings.node_dates {
-                    self.stylize(&date, "date")?
-                } else {
-                    format!("ISODate('{date}')")
-                }
+                return Ok(Display::Complete(format!("ISODate('{date}')")));
             };
             if keys.is_empty() {
                 return Ok(Display::Complete(base));
             }
-        } else if instance_of(value, &self.ctx.globals().get("Error")?)? || object_tag(value)? == "[object Error]" {
-            base = error_base(value, self.indentation, &mut keys)?;
+        } else if value.as_value().is_error() {
+            let Some(error) = quiet(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? else {
+                return Ok(Display::Complete("[object Error]".into()));
+            };
+            base = error;
             if keys.is_empty() {
                 return Ok(Display::Complete(base));
             }
         } else if brand(value, "bufferByteLength")?.is_some() {
             contents = Contents::ArrayBuffer;
             open = format!("{}{{", prefix(constructor, tag, "ArrayBuffer", ""));
-            keys.insert(0, "byteLength".into_js(&self.ctx)?);
+        } else if brand(value, "sharedBufferByteLength")?.is_some() {
+            contents = Contents::SharedArrayBuffer;
+            open = format!("{}{{", prefix(constructor, tag, "SharedArrayBuffer", ""));
+        } else if brand(value, "dataViewBuffer")?.is_some() {
+            contents = Contents::DataView;
+            open = format!("{}{{", prefix(constructor, tag, "DataView", ""));
         } else if instance_of(value, &self.ctx.globals().get("Promise")?)? {
             contents = Contents::Promise;
             open = format!("{}{{", prefix(constructor, tag, "Promise", ""));
@@ -516,12 +522,23 @@ pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -
     let object: Object = ctx.globals().get("Object")?;
     intrinsics.set("objectPrototype", object.get::<_, Object>("prototype")?)?;
     intrinsics.set("objectGetPrototypeOf", object.get::<_, Function>("getPrototypeOf")?)?;
+    intrinsics.set("objectKeys", object.get::<_, Function>("keys")?)?;
     intrinsics.set("dateGetTime", global_prototype(ctx, "Date")?.get::<_, Function>("getTime")?)?;
+    for (name, class) in [("functionToString", "Function"), ("regexpToString", "RegExp")] {
+        intrinsics.set(name, method_on(&intrinsics, class, "toString")?)?;
+    }
+    for (name, class, key) in [("mapEntries", "Map", "entries"), ("setValues", "Set", "values")] {
+        intrinsics.set(name, method_on(&intrinsics, class, key)?)?;
+    }
     for (name, class, key) in [
         ("regexpSource", "RegExp", "source"),
         ("mapSize", "Map", "size"),
         ("setSize", "Set", "size"),
         ("bufferByteLength", "ArrayBuffer", "byteLength"),
+        ("sharedBufferByteLength", "SharedArrayBuffer", "byteLength"),
+        ("dataViewBuffer", "DataView", "buffer"),
+        ("dataViewByteLength", "DataView", "byteLength"),
+        ("dataViewByteOffset", "DataView", "byteOffset"),
     ] {
         let descriptor = descriptor(&global_prototype(ctx, class)?, key)?.expect("built-in accessor exists");
         intrinsics.set(name, descriptor.get::<_, Function>("get")?)?;

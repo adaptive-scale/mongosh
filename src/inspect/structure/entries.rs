@@ -2,10 +2,10 @@
 
 use rquickjs::{
     function::This, promise::PromiseState, qjs, Atom, Coerced, Constructor, Error, Exception, Function, IntoJs, Object,
-    Result, Symbol, TypedArray, Value,
+    Result, TypedArray, Value,
 };
 
-use super::{array_index, equals_string, method_on, Contents, Shape};
+use super::{array_index, captured, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
     shell_core::with_code_units,
@@ -55,17 +55,15 @@ impl<'js> Inspector<'js> {
             Contents::Properties => Vec::new(),
             Contents::Array => self.array_entries(value, depth)?,
             Contents::TypedArray => self.typed_array(value)?,
-            Contents::ArrayBuffer => self.array_buffer(value)?,
+            Contents::ArrayBuffer => self.array_buffer(value, "bufferByteLength")?,
+            Contents::SharedArrayBuffer => self.array_buffer(value, "sharedBufferByteLength")?,
+            Contents::DataView => self.data_view(value, depth)?,
             Contents::Set | Contents::Map => self.collection_entries(value, shape.contents, depth)?,
             Contents::Promise => vec![self.promise(value, depth)?],
             Contents::Unknown => vec![self.stylize("<items unknown>", "special")?],
         };
         for key in &shape.keys {
-            if shape.contents == Contents::ArrayBuffer && equals_string(key, "byteLength") {
-                output.push(format!("[byteLength]: {}", self.primitive(value.get("byteLength")?, true)?));
-            } else {
-                output.push(self.property(value, key.clone(), depth, false, !shape.contents.is_array())?);
-            }
+            output.push(self.property(value, key.clone(), depth, false, !shape.contents.is_array())?);
         }
         Ok(output)
     }
@@ -238,7 +236,8 @@ impl<'js> Inspector<'js> {
         Ok(output)
     }
 
-    fn array_buffer(&self, value: &Object<'js>) -> Result<Vec<String>> {
+    fn array_buffer(&self, value: &Object<'js>, length_getter: &str) -> Result<Vec<String>> {
+        let length: Value = captured(value, length_getter)?.call((This(value.clone()),))?;
         let uint8: Constructor = self.ctx.globals().get("Uint8Array")?;
         let view: TypedArray<u8> = uint8.construct((value.clone(),))?;
         // No JavaScript runs while these bytes are borrowed.
@@ -248,14 +247,32 @@ impl<'js> Inspector<'js> {
         if bytes.len() as f64 > max {
             text.push_str(&format!(" {}", text::remaining(bytes.len() as f64 - max, "byte")));
         }
-        Ok(vec![format!("{}: <{text}>", self.stylize("[Uint8Contents]", "special")?)])
+        Ok(vec![
+            format!("{}: <{text}>", self.stylize("[Uint8Contents]", "special")?),
+            format!("[byteLength]: {}", self.primitive(length, true)?),
+        ])
+    }
+
+    fn data_view(&mut self, value: &Object<'js>, depth: usize) -> Result<Vec<String>> {
+        let mut entries = Vec::new();
+        for (key, getter) in
+            [("byteLength", "dataViewByteLength"), ("byteOffset", "dataViewByteOffset"), ("buffer", "dataViewBuffer")]
+        {
+            let field = captured(value, getter)?.call((This(value.clone()),))?;
+            self.indentation += 2;
+            let rendered = self.value(field, depth);
+            self.indentation -= 2;
+            entries.push(format!("[{key}]: {}", rendered?));
+        }
+        Ok(entries)
     }
 
     fn collection_entries(&mut self, value: &Object<'js>, contents: Contents, depth: usize) -> Result<Vec<String>> {
-        let size = number(value.get("size")?)?;
+        let (size, items) =
+            if contents == Contents::Map { ("mapSize", "mapEntries") } else { ("setSize", "setValues") };
+        let size = number(captured(value, size)?.call((This(value.clone()),))?)?;
         let max = limit(self.limits().array_length, size);
-        let iterator_symbol: Symbol = self.ctx.globals().get::<_, Object>("Symbol")?.get("iterator")?;
-        let iterator: Object = value.get::<_, Function>(iterator_symbol)?.call((This(value.clone()),))?;
+        let iterator: Object = captured(value, items)?.call((This(value.clone()),))?;
         let next: Function = iterator.get("next")?;
         let mut output = Vec::new();
         self.indentation += 2;

@@ -13,6 +13,7 @@ pub(crate) struct SourceFrame {
     pub filename: String,
     pub source: String,
     pub map: SourceMap,
+    pub syntax_error: bool,
 }
 
 impl SourceFrame {
@@ -24,7 +25,12 @@ impl SourceFrame {
     ) -> Result<Class<'js, Self>> {
         let frame = Class::instance(
             ctx.clone(),
-            Self { filename: filename.to_owned(), source: source.to_owned(), map: SourceMap::default() },
+            Self {
+                filename: filename.to_owned(),
+                source: source.to_owned(),
+                map: SourceMap::default(),
+                syntax_error: false,
+            },
         )?;
         let internals = msh(ctx);
         internals.set("lastSource", frame.clone())?;

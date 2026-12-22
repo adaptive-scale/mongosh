@@ -4,7 +4,7 @@ use std::{borrow::Cow, fmt::Write};
 
 use rquickjs::{
     function::This,
-    object::{Filter, Property},
+    object::{Accessor, Filter, Property},
     Atom, CatchResultExt, Class, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
@@ -16,20 +16,15 @@ use crate::{
     js::stack::StackBudget,
 };
 
-fn is_error_like<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<bool> {
-    let Some(object) = value.as_object() else { return Ok(false) };
-    let error: Object = ctx.globals().get("Error")?;
-    Ok(object.is_instance_of(error)
-        || (!value.is_function()
-            && object.get::<_, Value>("message")?.is_string()
-            && object.get::<_, Value>("name")?.is_string()))
-}
-
 pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Object<'js>> {
-    if is_error_like(ctx, &thrown)? {
+    if thrown.is_error() {
         return thrown.get();
     }
-    let text = if let Some(text) = thrown.as_string() {
+    let text = if thrown.is_undefined() {
+        rquickjs::String::from_str(ctx.clone(), "")?.into_value()
+    } else if let Some(text) =
+        thrown.as_string().filter(|text| !text.to_string().is_ok_and(|text| escape_controls(&text)))
+    {
         text.clone().into_value()
     } else {
         let options = Object::new(ctx.clone())?;
@@ -38,7 +33,7 @@ pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Objec
         let inspect: Function = msh(ctx).get("inspect")?;
         inspect.call((thrown, options))?
     };
-    ctx.globals().get::<_, Constructor>("Error")?.construct((text,))
+    msh(ctx).get::<_, Constructor>("errorConstructor")?.construct((text,))
 }
 
 fn error_name(error: &Object<'_>) -> Result<String> {
@@ -52,7 +47,7 @@ fn error_name(error: &Object<'_>) -> Result<String> {
 
 fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, SourceFrame>>, String)> {
     let provenance = source::of_error(error)?;
-    let stack: Value = error.get("stack")?;
+    let stack = raw_stack(error)?;
     let stack = if stack.get::<Coerced<bool>>()?.0 { stack.get::<Coerced<String>>()?.0 } else { String::new() };
     let frame = stack.lines().next().unwrap_or_default();
     if let Some(position) = regex!(r"(?:\(|\bat )(.+):[0-9]+:[0-9]+\)?\s*$").captures(frame) {
@@ -93,6 +88,9 @@ fn source_position(frame: &SourceFrame, capture: &regex::Captures<'_>) -> Option
 
 fn syntax_location(error: &Object<'_>) -> Result<String> {
     let (source, stack) = source_and_stack(error)?;
+    if source.as_ref().is_some_and(|frame| frame.try_borrow().is_ok_and(|frame| !frame.syntax_error)) {
+        return Ok(String::new());
+    }
     let Some(position) = regex!(r":([0-9]+):([0-9]+)").captures(&stack) else { return Ok(String::new()) };
     let fallback = position[2].parse::<usize>().unwrap_or_default().saturating_sub(1);
     let source = source.as_ref().map(Class::try_borrow).transpose()?;
@@ -312,6 +310,13 @@ fn callee_at(error: &Object<'_>) -> Result<Option<(String, bool)>> {
 
 fn display_message(error: &Object<'_>, name: &str) -> Result<String> {
     let Coerced(message): Coerced<String> = error.get("message")?;
+    if name == "AggregateError" && message.is_empty() && error.get::<_, Value>("errors")?.is_array() {
+        // QuickJS leaves the message empty when Promise.any rejects all inputs.
+        // Explicitly constructed AggregateErrors also have an errors field.
+        if raw_stack(error)?.is_undefined() {
+            return Ok("All promises were rejected".into());
+        }
+    }
     if name == "TypeError" {
         if let Some(parts) = regex!(r"^cannot read property '(.*)' of (undefined|null)$").captures(&message) {
             return Ok(format!("Cannot read properties of {} (reading '{}')", &parts[2], &parts[1]));
@@ -352,7 +357,7 @@ pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
 }
 
 pub fn script_task_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, rejection: bool) -> Result<String> {
-    if rejection && !is_error_like(ctx, &thrown)? {
+    if rejection && !thrown.is_error() {
         let reason: Coerced<String> = thrown.get()?;
         return Ok(format!(
             "UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"{}\".\n  code: 'ERR_UNHANDLED_REJECTION'",
@@ -428,7 +433,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
         }
     }
     let cause: Value = error.get("cause")?;
-    if is_error_like(ctx, &cause)? {
+    if cause.is_error() {
         result.push_str("\nCaused by: \n");
         result.push_str(&render(cause.get()?, seen, escape)?);
     }
@@ -455,7 +460,7 @@ pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let error = normalize(&ctx, thrown)?;
     let stack: Value = error.get("stack")?;
     let stack = stack.as_string().map(|stack| stack.to_string()).transpose()?.unwrap_or_default();
-    let frames = stack.trim_end_matches(space);
+    let stack = stack.trim_end_matches(space);
     let name: Value = error.get("name")?;
     let message: Value = error.get("message")?;
     let head = format!("{}: {}", name.get::<Coerced<String>>()?.0, message.get::<Coerced<String>>()?.0);
@@ -465,7 +470,7 @@ pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
         doc.prop(key, Property::from(value).writable().enumerable().configurable())?;
     }
     doc.set("message", message)?;
-    doc.set("stack", if frames.is_empty() { head } else { format!("{head}\n{frames}") })?;
+    doc.set("stack", if stack.is_empty() { head } else { stack.to_owned() })?;
     doc.set("name", name)?;
     let config: Object = msh(&ctx).get("config")?;
     let relaxed = config.get::<_, Option<String>>("json")?.as_deref() == Some("relaxed");
@@ -476,7 +481,57 @@ pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+    let ctor: Object = msh(ctx).get("errorConstructor")?;
+    let prototype: Object = ctor.get("prototype")?;
+    let descriptor: Object =
+        crate::js::call(&ctx.globals().get("Object")?, "getOwnPropertyDescriptor", (prototype.clone(), "stack"))?;
+    msh(ctx).prop("rawErrorStack", Property::from(descriptor.get::<_, Function>("get")?))?;
+    prototype.prop("stack", Accessor::from(stack).set(set_stack).configurable())?;
+    ctor.set("stackTraceLimit", 10)?;
     msh(ctx).set("formatError", Function::new(ctx.clone(), display)?)
+}
+
+pub(crate) fn escape_controls(text: &str) -> bool {
+    text.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+}
+
+fn raw_stack<'js>(error: &Object<'js>) -> Result<Value<'js>> {
+    let ctx = error.ctx();
+    if crate::js::Intrinsics::get(ctx)?.has_own_property(error.clone(), "stack")? {
+        return error.get("stack");
+    }
+    msh(ctx).get::<_, Function>("rawErrorStack")?.call((This(error.clone()),))
+}
+
+fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
+    let ctx = error.ctx();
+    let raw = raw_stack(&error)?;
+    let Some(raw) = raw.as_string() else { return Ok(raw) };
+    let name = error_name(&error)?;
+    let message: Value = error.get("message")?;
+    let mut formatted = if message.is_undefined() {
+        name.clone()
+    } else {
+        let text = display_message(&error, &name)?;
+        if text.is_empty() {
+            name.clone()
+        } else if name.is_empty() {
+            text
+        } else {
+            format!("{name}: {text}")
+        }
+    };
+    let ctor: Object = msh(ctx).get("errorConstructor")?;
+    let limit = ctor.get::<_, Value>("stackTraceLimit")?.as_number().unwrap_or_default().max(0.0) as usize;
+    for frame in raw.to_string()?.lines().take(limit) {
+        formatted.push('\n');
+        formatted.push_str(frame);
+    }
+    Ok(rquickjs::String::from_str(ctx.clone(), &formatted)?.into_value())
+}
+
+fn set_stack<'js>(This(error): This<Object<'js>>, value: Value<'js>) -> Result<()> {
+    error.prop("stack", Property::from(value).writable().configurable())
 }
 
 #[cfg(test)]

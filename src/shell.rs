@@ -108,6 +108,10 @@ pub fn is_direct_command(source: &str) -> bool {
     direct_parts(source).is_some()
 }
 
+pub(crate) fn is_file_shell_command(source: &str) -> bool {
+    direct_parts(source).is_some_and(|(name, args)| matches!(name, "use" | "show") && !args.trim().is_empty())
+}
+
 pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
     let internals = msh(ctx);
     let Some((name, args)) = direct_parts(source) else { return Ok(None) };

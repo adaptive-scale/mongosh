@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Ctx, Function, IntoJs, Object, Result, Value,
+    Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
 use super::{argument, call, js_whitespace};
@@ -279,7 +279,8 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
 
 fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, display: bool) -> Result<String> {
     let internals = msh(ctx);
-    if has_type(&value, ctx.globals().get("Error")?) {
+    let errors: Object = internals.get("errors")?;
+    if has_type(&value, errors.get("MongoshBaseError")?) || has_type(&value, errors.get("MongoError")?) {
         return internals.get::<_, Function>("formatError")?.call((value, display));
     }
     let iteration_type: Object = internals.get("CursorIterationResult")?;
@@ -308,20 +309,28 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
     let json: Value = config(ctx)?.get("json")?;
     if json.get::<Coerced<bool>>()?.0 {
         let internals = msh(ctx);
+        if has_type(&value, internals.get("errorConstructor")?) {
+            return crate::errors::format::json(ctx.clone(), value).map(Some);
+        }
         let printable: Value = help::printable(value)?;
         let printable = if has_type(&printable, internals.get("CursorIterationResult")?) {
             printable.get::<Object>()?.get("documents")?
-        } else if has_type(&printable, internals.get("Help")?) {
-            help::format_help(printable.get()?)?.into_js(ctx)?
         } else {
             printable
         };
+        if has_type(&printable, internals.get("Help")?) {
+            return Ok(Some("undefined".into()));
+        }
         let opts = Object::new(ctx.clone())?;
         opts.set("relaxed", json.as_string().is_some_and(|json| json.to_string().is_ok_and(|json| json == "relaxed")))?;
         let ejson: Object = internals.get("EJSON")?;
-        call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))
+        let text: Option<String> = call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))?;
+        Ok(Some(text.unwrap_or_else(|| "undefined".into())))
     } else {
         if let Some(string) = value.as_string() {
+            if string.to_string().is_ok_and(|text| crate::errors::format::escape_controls(&text)) {
+                return inspect(ctx, value, options(ctx, true)?).map(Some);
+            }
             return display_string(string).map(Some);
         }
         if !value.is_object() {

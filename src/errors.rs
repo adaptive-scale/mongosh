@@ -29,7 +29,7 @@ enum Fields {
     BulkWrite,
 }
 
-fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, fields: Fields) -> Result<Object<'js>> {
+fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, fields: Fields) -> Result<Object<'js>> {
     let message = argument(&ctx, &args, 0);
     let constructor: Constructor = msh(&ctx).get("errorConstructor")?;
     let error = constructor.construct::<_, Object>((message.clone(),))?;
@@ -38,13 +38,14 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, fields: Fields) -
         Fields::Shell => {
             let code = argument(&ctx, &args, 1);
             let metadata = argument(&ctx, &args, 2);
+            error.set("name", name)?;
+            error.set("code", code.clone())?;
+            let scope = code.as_string().map(|text| text.to_string()).transpose()?;
+            error.set("scope", scope.as_deref().and_then(|code| code.split_once('-').map(|(scope, _)| scope)))?;
+            error.set("metadata", metadata)?;
             if code.get::<Coerced<bool>>()?.0 {
                 let text = format!("[{}] {}", code.get::<Coerced<String>>()?.0, message.get::<Coerced<String>>()?.0);
-                error.set("code", code)?;
                 error.set("message", text)?;
-            }
-            if metadata.get::<Coerced<bool>>()?.0 {
-                error.set("metadata", metadata)?;
             }
         }
         Fields::Driver | Fields::Server | Fields::BulkWrite => {
@@ -82,14 +83,14 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, fields: Fields) -
 fn define_class<'js>(
     ctx: &Ctx<'js>,
     classes: &Object<'js>,
-    name: &str,
+    name: &'static str,
     base: &Object<'js>,
     fields: Fields,
 ) -> Result<Object<'js>> {
     let proto: Object = base.get("prototype")?;
     let proto = Object::new_proto(ctx.clone(), Some(&proto))?;
     proto.prop("name", Property::from(name).writable().configurable())?;
-    let ctor = Constructor::new_prototype(ctx, proto.clone(), move |ctx, args| new_error(ctx, args, fields))?
+    let ctor = Constructor::new_prototype(ctx, proto.clone(), move |ctx, args| new_error(ctx, args, name, fields))?
         .into_inner()
         .with_name(name)?
         .with_length(1)?;

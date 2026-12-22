@@ -160,8 +160,11 @@ fn evaluate_source<'js>(
     frame: &Class<'js, SourceFrame>,
 ) -> Result<Value<'js>, Value<'js>> {
     let (source, filename) = input.text_and_name();
-    if !input.is_file() {
+    if !input.is_file() || shell::is_file_shell_command(source) {
         if let Some(value) = shell::run_direct_command(ctx, source).map_err(|error| thrown_value(ctx, error))? {
+            if input.is_file() {
+                shell::output::print_result(ctx, value.clone())?;
+            }
             return Ok(value);
         }
     }
@@ -172,6 +175,9 @@ fn evaluate_source<'js>(
         _ => None,
     };
     let prepared = lexer::prepare(source, repl, scan).map_err(|message| {
+        if let Ok(mut frame) = frame.try_borrow_mut() {
+            frame.syntax_error = true;
+        }
         Exception::throw_syntax(ctx, "");
         let error = ctx.catch();
         if let Some(object) = error.as_object() {
@@ -182,7 +188,12 @@ fn evaluate_source<'js>(
         error
     })?;
     frame.try_borrow_mut().map_err(|error| thrown_value(ctx, error))?.map = prepared.map;
-    let promise = eval_script(ctx, &prepared.code, filename).map_err(|error| thrown_value(ctx, error))?;
+    let promise = eval_script(ctx, &prepared.code, filename).map_err(|error| {
+        if let Ok(mut frame) = frame.try_borrow_mut() {
+            frame.syntax_error = true;
+        }
+        thrown_value(ctx, error)
+    })?;
     let completion: Object = scheduler::settle(ctx, &promise)?;
     let value: Value = completion.get("value").map_err(|error| thrown_value(ctx, error))?;
 
