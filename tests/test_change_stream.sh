@@ -17,7 +17,7 @@ if [ "$supports_change_streams" != "true" ]; then
 fi
 
 setup_test_db
-trap teardown_test_db EXIT
+on_exit() { teardown_test_db; }
 
 output=$(run_eval "
     const database = db.getSiblingDB('${TEST_DB}');

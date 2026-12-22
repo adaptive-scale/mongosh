@@ -33,6 +33,16 @@ fi
 
 CONN_ARGS=("${MONGO_URI}" -u "${MONGO_USER}" -p "${MONGO_PASS}" --authenticationDatabase "${MONGO_AUTH_DB:-admin}")
 
+# A private home keeps the developer's own settings and history out of the tests.
+HOME="$(mktemp -d)"
+export HOME
+# A test file defines on_exit to clean up after itself.
+finish() {
+    if declare -F on_exit > /dev/null; then on_exit; fi
+    rm -rf "$HOME"
+}
+trap finish EXIT
+
 # Test database used for all tests (cleaned up at end)
 TEST_DB="${TEST_DB:-mongo_sh_test_db}"
 

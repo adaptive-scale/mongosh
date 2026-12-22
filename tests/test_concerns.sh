@@ -8,7 +8,7 @@ source "${SCRIPT_DIR}/helpers.sh"
 print_header "Read and Write Concern Tests"
 
 setup_test_db
-trap teardown_test_db EXIT
+on_exit() { teardown_test_db; }
 db_expr="db.getSiblingDB('${TEST_DB}')"
 
 print_group "Read concern sent on cursor commands"

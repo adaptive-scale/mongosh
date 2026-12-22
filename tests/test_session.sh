@@ -17,7 +17,7 @@ if [ "$supports_transactions" != "true" ]; then
 fi
 
 setup_test_db
-trap teardown_test_db EXIT
+on_exit() { teardown_test_db; }
 run_eval "db.getSiblingDB('${TEST_DB}').createCollection('transactions')" >/dev/null
 
 output=$(run_eval "

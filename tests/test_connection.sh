@@ -87,7 +87,7 @@ print_group "Connection made with db = connect() in a --nodb shell"
 # ──────────────────────────────────────────────
 # Adaptive starts mongo-sh this way so the password stays off the command line.
 nodb_init="$(mktemp)"
-trap 'rm -f "$nodb_init"' EXIT
+on_exit() { rm -f "$nodb_init"; }
 printf 'db = connect(%s, %s, %s);\n' "\"${MONGO_URI}\"" "\"${MONGO_USER}\"" "\"${MONGO_PASS}\"" > "$nodb_init"
 output=$(printf 'show dbs\nuse admin\ndb.getName()\nshow collections\n' | "${MONGOSH}" --nodb --quiet --shell "$nodb_init" 2>&1)
 assert_not_contains "$output" "No connected database" "use and show work on the connection from db = connect()"
