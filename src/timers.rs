@@ -199,7 +199,7 @@ enum TimerKind {
 fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Result<Object<'js>> {
     let mut args = args.0.into_iter();
     let value = args.next().unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-    let callback = crate::runtime_globals::callback(&ctx, value)?;
+    let callback = callback(&ctx, value)?;
     let immediate = matches!(kind, TimerKind::Immediate);
     let milliseconds = if immediate {
         0.0
@@ -393,9 +393,44 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Function<'js>> {
+    if let Some(function) = value.as_function() {
+        return Ok(function.clone());
+    }
+
+    let actual = if value.is_null() {
+        "null".to_owned()
+    } else if value.is_undefined() {
+        "undefined".to_owned()
+    } else if let Some(object) = value.as_object() {
+        let ctor: Value = object.get("constructor")?;
+        let name = ctor.as_object().map(|ctor| ctor.get::<_, Value>("name")).transpose()?;
+        match name.and_then(Value::into_string) {
+            Some(name) => format!("an instance of {}", name.to_string()?),
+            None => "an object".to_owned(),
+        }
+    } else {
+        let kind = crate::js::typeof_name(&value);
+        let inspect: Function = crate::inspect::function(ctx);
+        let mut rendered: String = inspect.call((value,))?;
+        if kind == "string" && rendered.chars().count() > 28 {
+            let quote = rendered.chars().next().unwrap_or('\'');
+            rendered = rendered.chars().take(26).collect();
+            rendered.push_str("...");
+            rendered.push(quote);
+        }
+        format!("type {kind} ({rendered})")
+    };
+    let ctor: Constructor = Builtin::TypeError.get(ctx)?;
+    let error: Object =
+        ctor.construct((format!("The \"callback\" argument must be of type function. Received {actual}"),))?;
+    error.set("code", "ERR_INVALID_ARG_TYPE")?;
+    Err(ctx.throw(error.into_value()))
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn refresh_moves_a_ready_callback_out_of_the_current_tick() {

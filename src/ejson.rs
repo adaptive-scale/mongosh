@@ -80,7 +80,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn canonical_ejson_preserves_numeric_types_and_signed_bigints() {

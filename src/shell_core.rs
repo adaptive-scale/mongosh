@@ -9,6 +9,16 @@ use rquickjs::{
 
 use crate::js::Builtin;
 
+/// A pattern that is compiled once.
+macro_rules! regex {
+    ($pattern:literal) => {{
+        static REGEX: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new($pattern).expect("valid pattern"));
+        &*REGEX
+    }};
+}
+pub(crate) use regex;
+
 pub(crate) fn js_string<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> Result<JsString<'js>> {
     let string: Function = Builtin::String.get(ctx)?;
     string.call((value.unwrap_or_else(|| Value::new_undefined(ctx.clone())),))
@@ -179,7 +189,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{from_base64, JsString};
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn base64_input_is_read_as_leniently_as_in_node() {

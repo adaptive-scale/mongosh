@@ -13,6 +13,7 @@ use crate::{
     shell_core::with_code_units,
 };
 
+pub(crate) mod display;
 mod layout;
 mod structure;
 mod text;
@@ -397,7 +398,7 @@ fn default_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 /// worklist so marking deeply nested replies does not recurse on the stack.
 pub(crate) fn mark_server<'js>(value: Value<'js>, recursive: bool) -> Result<Value<'js>> {
     let ctx = &value.ctx().clone();
-    if !crate::shell::config::startup(ctx).deep_inspect() {
+    if !crate::settings::startup(ctx).deep_inspect() {
         return Ok(value);
     }
     let marked = crate::js::state::<InspectState>(ctx).server_values.clone();
@@ -469,10 +470,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::mark_server;
-    use crate::{
-        engine::{eval_user, Engine},
-        shell::config::StartupOptions,
-    };
+    use crate::{engine::Engine, settings::StartupOptions, shell::evaluate::eval_user};
 
     #[test]
     fn plain_objects_do_not_call_boxed_primitive_methods() {
@@ -495,7 +493,7 @@ mod tests {
         engine.expose_internals();
         engine.context().with(|ctx| {
             let options = StartupOptions { deep_inspect: Some(true), ..StartupOptions::default() };
-            crate::shell::config::set_startup(&ctx, options);
+            crate::settings::set_startup(&ctx, options);
             let server = ctx
                 .eval(
                     r#"

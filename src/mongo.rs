@@ -10,14 +10,12 @@ use crate::{
     classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass, ErrorCode},
     js::{argument, assign, call, object, Builtin},
-    shell,
 };
 
 pub(crate) mod bulk;
 mod lifecycle;
 pub(crate) mod preferences;
-
-pub(crate) mod topology;
+pub(crate) mod show;
 
 fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], api: &str) -> Result<String> {
     let name = argument(ctx, args, 0);
@@ -219,7 +217,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "use"(1) => use_database, "Switches the current database, like the `use` command.";
         "show"(2) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
-            shell::show::for_mongo(ctx, mongo.clone(), argument(ctx, &args, 0), argument(ctx, &args, 1))
+            show::for_mongo(ctx, mongo.clone(), argument(ctx, &args, 0), argument(ctx, &args, 1))
         }, "Runs a `show` command and returns its result.";
         "getKeyVault"(0) => |This(mongo): This<Object<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
         "getClientEncryption"(0) => |This(mongo): This<Object<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";

@@ -16,11 +16,10 @@ use super::{
     change_stream::{self, ResumePoint},
     drive, drop_driver_resource,
     handles::{Completion, Pending, Registry},
-    prepare_driver_command, run_until, runtime, selection_criteria, with_session, ClientId, CursorId, Deadline,
-    SessionId, STATE,
+    prepare_driver_command, run_until, selection_criteria, with_session, ClientId, CursorId, Deadline, Operation,
+    Request, SessionId, STATE,
 };
 use crate::{
-    command::{Operation, Request},
     convert::{Conv, CursorReply, Decoding},
     errors::{self, ErrorClass},
 };
@@ -215,7 +214,7 @@ fn drive_with_signal<'js, T>(
 ) -> JsResult<T> {
     let Some(signal) = signal.as_object() else { return drive(ctx, conv, future) };
     // A cancelled cursor-producing future needs the driver runtime during drop.
-    let _runtime = runtime().enter();
+    let _runtime = crate::runtime::shared().enter();
     crate::scheduler::wait_with_signal(ctx, signal, || operation.check_connection(ctx), future)?
         .map_err(|error| super::throw_driver_error(ctx, conv, error))
 }
@@ -281,7 +280,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         if !matches!(operation, Operation::ClientBulkWrite) && matches!(reply.get("writeConcernError"), Ok(Some(_))) {
             let reply =
                 reply.try_into().map_err(|error| super::throw_driver_error(ctx, &conv, MongoError::from(error)))?;
-            crate::errors::driver::check_write_concern(ctx, &reply)?;
+            super::errors::check_write_concern(ctx, &reply)?;
         }
         conv.decode_cursor_reply(reply, reply_kind)
     });

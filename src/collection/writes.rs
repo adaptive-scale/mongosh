@@ -35,7 +35,7 @@ fn run_write_explain<'js, T: rquickjs::FromJs<'js>>(
     build: impl FnOnce() -> Result<Object<'js>>,
 ) -> Result<Option<T>> {
     let show_plan = truthy(&explain)?;
-    let verbosity = command_explain_verbosity(explain)?;
+    let verbosity = crate::command::command_explain_verbosity(explain)?;
     // Delete and find-and-modify resolve verbosity before reading command options.
     let command = build()?;
     let plan = run(collection, object!(collection.ctx(); "explain" => command, "verbosity" => verbosity), false)?;

@@ -9,9 +9,9 @@ use rquickjs::{
 };
 
 use crate::{
-    engine::source::{self, SourceFrame},
-    js::{stack::StackBudget, state, Builtin},
-    shell_core::display_text,
+    js::{install, js_state, stack::StackBudget, state, Builtin},
+    shell_core::{display_text, regex},
+    source::{self, SourceFrame},
 };
 
 pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Object<'js>> {
@@ -109,41 +109,6 @@ fn syntax_location(error: &Object<'_>) -> Result<String> {
         result.push_str(&format!("\n\n> {line} | {text}\n  {} | {}^", " ".repeat(gutter), " ".repeat(column)));
     }
     Ok(result)
-}
-
-pub(crate) fn duplicate_binding_message(source: &str, name: &str, offset: usize) -> String {
-    syntax_frame(source, &format!("Identifier '{name}' has already been declared."), offset)
-}
-
-pub(crate) fn syntax_frame(source: &str, reason: &str, offset: usize) -> String {
-    const LINE_ENDINGS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
-    let before = source[..offset].replace("\r\n", "\n");
-    let line = before.split(LINE_ENDINGS).count();
-    let column_text = before.rsplit(LINE_ENDINGS).next().unwrap_or_default();
-    let column = column_text.encode_utf16().count();
-    let caret_indent: String = column_text.encode_utf16().map(|unit| if unit == 9 { '\t' } else { ' ' }).collect();
-    let source = source.replace("\r\n", "\n");
-    let lines: Vec<_> = source.split(LINE_ENDINGS).collect();
-    let start = line.saturating_sub(3);
-    let end = (line + 3).min(lines.len());
-    let width = end.to_string().len();
-    let mut message = format!("{reason} ({line}:{column})\n");
-    for (index, text) in lines.iter().enumerate().take(end).skip(start) {
-        let number = index + 1;
-        if number == line {
-            message.push_str(&format!("\n> {number:>width$} |"));
-        } else {
-            message.push_str(&format!("\n  {number:>width$} |"));
-        }
-        if !text.is_empty() {
-            message.push(' ');
-            message.push_str(text);
-        }
-        if number == line {
-            message.push_str(&format!("\n  {:width$} | {caret_indent}^", ""));
-        }
-    }
-    message
 }
 
 fn unit(source: &[u16], index: isize) -> Option<char> {
@@ -344,7 +309,7 @@ pub(crate) fn describe<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
 
 /// How a script reports an uncaught error with --json.
 pub(crate) fn describe_json<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| crate::engine::thrown_value(ctx, error));
+    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| crate::js::thrown_value(ctx, error));
     // An error can hold values that EJSON rejects. Like mongosh, report why instead.
     serialize(thrown.clone()).or_else(serialize).unwrap_or_else(|_| describe(ctx, thrown))
 }
@@ -409,7 +374,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
         return Err(Exception::throw_range(ctx, "Maximum call stack size exceeded"));
     }
     seen.push(error.clone());
-    let colored = crate::shell::config::startup(ctx).colors;
+    let colored = crate::settings::startup(ctx).colors;
     let name = if error.get_prototype().is_none() && error.get::<_, Value>("name")?.is_undefined() {
         "MongoshInternalError".to_owned()
     } else {
@@ -441,7 +406,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
         };
         if display {
             let label = if colored { format!("\x1b[1m\x1b[33m{title}\x1b[39m\x1b[22m") } else { title.to_owned() };
-            let text = crate::shell::output::inspect_for_display(ctx, value)?;
+            let text = crate::inspect::display::inspect_for_display(ctx, value)?;
             result.push_str(&format!("\n{label}: {text}"));
         }
     }
@@ -485,21 +450,27 @@ pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     doc.set("message", message)?;
     doc.set("stack", if stack.is_empty() { head } else { stack.to_owned() })?;
     doc.set("name", name)?;
-    let relaxed = crate::shell::config::startup(&ctx).json == Some(crate::cli::JsonMode::Relaxed);
+    let relaxed = crate::settings::startup(&ctx).json == Some(crate::cli::JsonMode::Relaxed);
     let options = Object::new(ctx.clone())?;
     options.set("relaxed", relaxed)?;
     let api = crate::ejson::api(&ctx);
     api.get::<_, Function>("stringify")?.call((This(api), doc, Value::new_null(ctx), 2, options))
 }
 
-pub(super) fn raw_stack_getter<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
+fn raw_stack_getter<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     let prototype: Object = Builtin::Error.get::<Object>(ctx)?.get("prototype")?;
     let descriptor: Object =
         crate::js::call(&Builtin::Object.get(ctx)?, "getOwnPropertyDescriptor", (prototype, "stack"))?;
     descriptor.get("get")
 }
 
+/// The engine's getter for `Error.prototype.stack`.
+struct EngineStack<'js>(Function<'js>);
+
+js_state!(EngineStack);
+
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+    install(ctx, EngineStack(raw_stack_getter(ctx)?))?;
     let ctor: Object = Builtin::Error.get(ctx)?;
     let prototype: Object = ctor.get("prototype")?;
     prototype.prop("stack", Accessor::from(stack).set(set_stack).configurable())?;
@@ -515,7 +486,7 @@ fn raw_stack<'js>(error: &Object<'js>) -> Result<Value<'js>> {
     if crate::js::Intrinsics::get(ctx).has_own_property(error.clone(), "stack")? {
         return error.get("stack");
     }
-    state::<super::ErrorState>(ctx).raw_stack.call((This(error.clone()),))
+    state::<EngineStack>(ctx).0.call((This(error.clone()),))
 }
 
 fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
@@ -552,7 +523,10 @@ fn set_stack<'js>(This(error): This<Object<'js>>, value: Value<'js>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{evaluate, Engine, Input};
+    use crate::{
+        engine::Engine,
+        shell::evaluate::{evaluate, Input},
+    };
 
     #[test]
     fn a_reused_filename_keeps_the_mapping_for_an_already_thrown_error() {

@@ -9,10 +9,7 @@ use rquickjs::{function::Rest, Array, Coerced, Constructor, Ctx, Function, Objec
 use unicode_width::UnicodeWidthStr;
 
 use super::{argument, call, inspect, print_formatted, print_options};
-use crate::{
-    js::{instance_of, typeof_name, Builtin, Intrinsics},
-    native,
-};
+use crate::js::{instance_of, typeof_name, Builtin, Intrinsics};
 
 type Row<'js> = (String, HashMap<String, Value<'js>>);
 
@@ -55,7 +52,7 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         })
         .collect::<Result<Vec<_>>>()?;
     let header = std::iter::once(index.to_owned()).chain(columns).collect();
-    native::write_text(&render_table(header, body), false);
+    crate::process::write_text(&render_table(header, body), false);
     Ok(())
 }
 

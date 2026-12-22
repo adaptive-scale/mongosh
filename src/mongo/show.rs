@@ -2,11 +2,10 @@
 
 use rquickjs::{Coerced, Ctx, Error, Object, Result, Value};
 
-use super::call;
 use crate::{
     classes::ShellClass,
     errors,
-    js::{object, Builtin},
+    js::{call, object, Builtin},
 };
 
 fn result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {

@@ -55,7 +55,7 @@ fn admin<'js>(This(shard): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<
 }
 
 pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
-    let result = call::<Object>(&mongo, "_hello", ()).and_then(|hello| crate::mongo::topology::is_mongos(&hello));
+    let result = call::<Object>(&mongo, "_hello", ()).and_then(|hello| crate::native::is_mongos(&hello));
     let is_mongos = match result {
         Ok(router) => router,
         Err(Error::Exception) => {

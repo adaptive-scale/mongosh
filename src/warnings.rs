@@ -23,7 +23,7 @@ pub(crate) fn once(ctx: &Ctx<'_>, text: impl Into<String>) {
     let text = text.into();
     let printed = state::<Printed>(ctx);
     if !printed.0.borrow().contains(&text) {
-        crate::native::write_text(&format!("{text}\n"), false);
+        crate::process::write_text(&format!("{text}\n"), false);
         printed.0.borrow_mut().insert(text);
     }
 }

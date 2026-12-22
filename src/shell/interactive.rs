@@ -7,7 +7,7 @@ use std::{
 
 use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Value};
 
-use super::{call, output, require_mongo, show, DIRECT_COMMANDS};
+use super::{call, output, require_mongo, DIRECT_COMMANDS};
 use crate::{
     active::{Active, NameCache},
     database::child_collection,
@@ -15,7 +15,7 @@ use crate::{
         properties::{own_named_property, passive_property, proxy_target, PrototypeChain},
         state, Builtin, Intrinsics,
     },
-    mongo::topology::{direct_display, Topology},
+    native::{direct_display, Topology},
 };
 
 /// How long completion reuses the names it read from the server.
@@ -121,12 +121,13 @@ fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Object<'js>) -> Result<String> {
 
 fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: Object<'js>) -> Result<String> {
     let topic = rquickjs::String::from_str(ctx.clone(), "startupWarnings")?.into_value();
-    let warnings: Object = show::for_mongo(ctx, mongo, topic, Value::new_undefined(ctx.clone()))?.get()?;
+    let warnings: Object =
+        crate::mongo::show::for_mongo(ctx, mongo, topic, Value::new_undefined(ctx.clone()))?.get()?;
     output::show_banner(warnings.get("value")?)
 }
 
 pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
-    let colors = super::config::startup(ctx).colors;
+    let colors = crate::settings::startup(ctx).colors;
     let green = |text: &str| if colors { format!("\x1b[38;5;35m{text}\x1b[39m") } else { text.to_owned() };
     let dim = |text: &str| if colors { format!("\x1b[2m{text}\x1b[22m") } else { text.to_owned() };
     let version = env!("CARGO_PKG_VERSION");
@@ -162,7 +163,7 @@ pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
         dim("to list databases,"),
         dim("to quit.")
     ));
-    if !super::config::startup(ctx).skip_startup_warnings {
+    if !crate::settings::startup(ctx).skip_startup_warnings {
         if let Some(warnings) =
             mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, mongo))).filter(|warnings| !warnings.is_empty())
         {

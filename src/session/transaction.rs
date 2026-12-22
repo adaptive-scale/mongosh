@@ -244,7 +244,7 @@ pub(super) fn with_transaction<'js>(
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn commit_retry_distinguishes_the_callback_from_the_commit() {

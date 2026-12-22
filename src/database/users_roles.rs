@@ -11,7 +11,6 @@ use crate::{
     classes::ClassBuilder,
     errors::{self, validate_argument, ArgumentType as Arg, ErrorClass, ErrorCode},
     js::{object, strict_equal},
-    native,
 };
 
 fn create_principal<'js>(
@@ -128,7 +127,7 @@ fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn prompt(ctx: &Ctx<'_>) -> Result<String> {
-    native::password_prompt(ctx, None)
+    crate::process::password_prompt(ctx, None)
 }
 
 fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

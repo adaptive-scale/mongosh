@@ -9,12 +9,11 @@ use mongodb::{
 };
 use rquickjs::{function::This, object::Property, Constructor, Ctx, Object, Result};
 
-use super::{add_error_label, construct};
+use super::TimeoutError;
 use crate::{
     convert::{Conv, Decoding},
-    errors::ErrorClass,
+    errors::{add_error_label, construct, ErrorClass},
     js::Builtin,
-    native::TimeoutError,
 };
 
 pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {

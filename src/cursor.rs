@@ -275,7 +275,7 @@ fn append_page<'js>(
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let output = new_page(&cursor)?;
-    let size: Coerced<f64> = crate::shell::config::display_batch_size(cursor.ctx().clone())?.get()?;
+    let size: Coerced<f64> = crate::settings::display_batch_size(cursor.ctx().clone())?.get()?;
     let docs: Array = output.get("documents")?;
     if !call::<bool>(&cursor, "_killed", ())? && !append_page(&cursor, &docs, |index| Ok((index as f64) < size.0))? {
         output.set("cursorHasMore", false)?;
@@ -323,7 +323,7 @@ fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
             }
             Err(error) => {
                 // Closing must not replace the exception of the callback.
-                let thrown = crate::engine::thrown_value(ctx, error);
+                let thrown = crate::js::thrown_value(ctx, error);
                 let _ = iterator::stop(&documents).catch(ctx);
                 return Err(ctx.throw(thrown));
             }
@@ -415,7 +415,7 @@ fn initial_max_time(cursor: &Object<'_>, options: &Object<'_>) -> Result<()> {
     let time: Value = options.get("maxTimeMS")?;
     if time.is_number() {
         crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
-    } else if let Some(time) = crate::shell::config::max_time(cursor.ctx())? {
+    } else if let Some(time) = crate::settings::max_time(cursor.ctx())? {
         options.set("maxTimeMS", time)?;
         crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
     }

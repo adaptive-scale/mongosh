@@ -12,11 +12,13 @@ use rquickjs::{
 };
 
 use crate::{
-    engine::thrown_value,
     errors,
-    js::{install, js_state, try_state},
-    native, timers,
+    js::{install, js_state, thrown_value, try_state},
+    process, runtime, timers,
 };
+
+mod ticks;
+pub(crate) use ticks::next_tick;
 
 pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
     while run_job(ctx) {}
@@ -41,7 +43,7 @@ pub(crate) fn run_job(ctx: &Ctx<'_>) -> bool {
 pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
     loop {
         drain_jobs(ctx);
-        if !crate::runtime_globals::run_next_ticks(ctx)? {
+        if !ticks::run_next_ticks(ctx)? {
             return Ok(());
         }
     }
@@ -49,9 +51,9 @@ pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
 
 fn timer_checkpoint(ctx: &Ctx<'_>) -> JsResult<()> {
     loop {
-        crate::runtime_globals::run_next_ticks(ctx)?;
+        ticks::run_next_ticks(ctx)?;
         drain_jobs(ctx);
-        if !crate::runtime_globals::has_next_ticks(ctx) {
+        if !ticks::has_next_ticks(ctx) {
             return Ok(());
         }
     }
@@ -66,7 +68,7 @@ fn timer_turn<'js>(
     cutoff: Option<Instant>,
     stop_on_failure: Option<&Class<'js, ScriptState<'js>>>,
 ) -> JsResult<Option<Duration>> {
-    if crate::runtime_globals::run_next_ticks(ctx)? {
+    if ticks::run_next_ticks(ctx)? {
         return Ok(Some(Duration::ZERO));
     }
     timers::run_due(ctx, cutoff, || {
@@ -81,7 +83,7 @@ fn timer_turn<'js>(
 pub(crate) fn run_idle_tasks(ctx: &Ctx<'_>) -> JsResult<()> {
     if let Err(error) = tick_timers(ctx, None) {
         let thrown = thrown_value(ctx, error);
-        native::print_line!("{}", errors::format::describe_interactive(ctx, thrown));
+        process::print_line!("{}", crate::diagnostics::describe_interactive(ctx, thrown));
     }
     report_repl_rejections(ctx).map(|_| ())
 }
@@ -113,7 +115,7 @@ pub(crate) fn wait_with_signal<'js, T>(
             return Err(ctx.throw(reason));
         }
         check_connection()?;
-        let result = native::block_on(async {
+        let result = runtime::block_on(async {
             match delay {
                 Some(delay) => tokio::select! {
                     biased;
@@ -123,7 +125,7 @@ pub(crate) fn wait_with_signal<'js, T>(
                 None => Some(future.as_mut().await),
             }
         })
-        .map_err(|_| native::throw_interrupted(ctx))?;
+        .map_err(|_| runtime::throw_interrupted(ctx))?;
         if let Some(result) = result {
             return Ok(result);
         }
@@ -132,7 +134,7 @@ pub(crate) fn wait_with_signal<'js, T>(
 
 fn wait(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
     if !delay.is_zero() {
-        native::sleep_for(ctx, delay)?;
+        runtime::sleep_for(ctx, delay)?;
     }
     Ok(())
 }
@@ -200,6 +202,7 @@ struct Trackers<'js> {
 js_state!(Trackers);
 
 pub(crate) fn register(ctx: &Ctx<'_>) -> JsResult<()> {
+    ticks::register(ctx)?;
     install(ctx, Trackers::default())
 }
 
@@ -244,7 +247,7 @@ pub(crate) fn report_repl_rejections(ctx: &Ctx<'_>) -> JsResult<bool> {
     let uncaught = uncaught.map(|(ScriptTaskError::Rejection(thrown) | ScriptTaskError::Callback(thrown))| thrown);
     let reported = uncaught.is_some() || !pending.is_empty();
     for reason in uncaught.into_iter().chain(pending.into_iter().map(|(_, reason)| reason)) {
-        native::print_line!("{}", errors::format::describe_interactive(ctx, reason));
+        process::print_line!("{}", crate::diagnostics::describe_interactive(ctx, reason));
     }
     Ok(reported)
 }
@@ -294,7 +297,7 @@ impl<'js> ScriptTasks<'js> {
             if failure.is_some() {
                 return Ok(failure);
             }
-            if !crate::runtime_globals::has_next_ticks(ctx) && !timers::keep_script_alive(ctx)? {
+            if !ticks::has_next_ticks(ctx) && !timers::keep_script_alive(ctx)? {
                 return Ok(None);
             }
             if let Some(delay) = timer_turn(ctx, None, Some(&self.state))? {
@@ -322,7 +325,7 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
                 thrown
             });
         }
-        if native::interrupt_requested() {
+        if runtime::interrupt_requested() {
             let error = errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?;
             return Err(error.into_value());
         }
@@ -330,8 +333,8 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
             continue;
         }
         let Some(delay) = tick_timers(ctx, None).map_err(|e| thrown_value(ctx, e))? else {
-            if crate::shell::config::startup(ctx).tty && native::evaluation_in_progress() {
-                let _ = native::block_on(std::future::pending::<()>());
+            if crate::settings::startup(ctx).tty && runtime::evaluation_in_progress() {
+                let _ = runtime::block_on(std::future::pending::<()>());
                 return Err(errors::interrupted(ctx.clone()).map_err(|e| thrown_value(ctx, e))?.into_value());
             }
             let message = "Promise never settled: no pending timers or operations remain";
@@ -361,7 +364,7 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
             return Ok(());
         }
         let next_wake = next_timer.map_or(remaining, |next| next.min(remaining));
-        native::sleep_for(ctx, next_wake)?;
+        runtime::sleep_for(ctx, next_wake)?;
     }
 }
 

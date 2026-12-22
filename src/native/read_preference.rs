@@ -8,8 +8,30 @@ use mongodb::{
 };
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
-use super::Mode;
-use crate::{command::Selection, convert::Conv, errors::ErrorClass};
+use super::Selection;
+use crate::{convert::Conv, errors::ErrorClass};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadPreferenceMode {
+    Primary,
+    PrimaryPreferred,
+    Secondary,
+    SecondaryPreferred,
+    Nearest,
+}
+
+impl ReadPreferenceMode {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "primary" => Self::Primary,
+            "primaryPreferred" => Self::PrimaryPreferred,
+            "secondary" => Self::Secondary,
+            "secondaryPreferred" => Self::SecondaryPreferred,
+            "nearest" => Self::Nearest,
+            _ => return None,
+        })
+    }
+}
 
 pub(crate) fn parse_read_preference<'js>(
     ctx: &Ctx<'js>,
@@ -44,14 +66,14 @@ pub(crate) fn parse_read_preference<'js>(
     } else {
         None
     };
-    let mode = Mode::parse(&mode)
+    let mode = ReadPreferenceMode::parse(&mode)
         .ok_or_else(|| Exception::throw_type(ctx, &format!("Invalid read preference mode \"{mode}\"")))?;
     let pref = match mode {
-        Mode::Primary => ReadPreference::Primary,
-        Mode::PrimaryPreferred => ReadPreference::PrimaryPreferred { options },
-        Mode::Secondary => ReadPreference::Secondary { options },
-        Mode::SecondaryPreferred => ReadPreference::SecondaryPreferred { options },
-        Mode::Nearest => ReadPreference::Nearest { options },
+        ReadPreferenceMode::Primary => ReadPreference::Primary,
+        ReadPreferenceMode::PrimaryPreferred => ReadPreference::PrimaryPreferred { options },
+        ReadPreferenceMode::Secondary => ReadPreference::Secondary { options },
+        ReadPreferenceMode::SecondaryPreferred => ReadPreference::SecondaryPreferred { options },
+        ReadPreferenceMode::Nearest => ReadPreference::Nearest { options },
     };
     Ok(Some(SelectionCriteria::ReadPreference(pref)))
 }

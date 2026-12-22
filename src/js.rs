@@ -360,6 +360,17 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
     call(&Builtin::Promise.get(&ctx)?, "resolve", (thenable,))
 }
 
+/// Take the pending exception off the context as a JS value.
+pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'js> {
+    if err.is_exception() {
+        return ctx.catch();
+    }
+    match Exception::from_message(ctx.clone(), &err.to_string()) {
+        Ok(exception) => exception.into_object().into_value(),
+        Err(_) => Value::new_undefined(ctx.clone()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,4 +1,4 @@
-//! Blocking MongoDB driver operations and process helpers used by the shell.
+//! Blocking MongoDB driver operations used by the shell.
 //!
 //! The shell runs on one thread. Driver operations block it until the Tokio
 //! runtime returns a result or the user interrupts the operation.
@@ -10,46 +10,42 @@ use std::{
     time::Duration,
 };
 
-use deadline::{run_until, Deadline};
+use deadline::{run_until, Deadline, TimeoutError};
 use futures_util::future::join_all;
 use handles::{Completion, Registry};
 use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
+use read_preference::{parse_read_preference, selection_criteria};
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
 
 use crate::{
-    command::Request,
     convert::Conv,
-    errors::{self, ErrorClass},
+    errors::{thrown, ErrorClass},
     js::Builtin,
-    mongo::preferences::driver::{parse_read_preference, selection_criteria},
 };
 
 mod change_stream;
 mod connection;
 mod cursors;
 mod deadline;
+mod errors;
 mod handles;
-mod process;
-mod runtime;
+mod read_preference;
+mod request;
 mod sessions;
+mod topology;
 
 pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
 pub(crate) use cursors::{
     cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, cursor_session_ended, CursorOptions,
 };
-pub(crate) use deadline::TimeoutError;
 pub(crate) use handles::{ClientId, CursorId, SessionId};
-pub(crate) use process::*;
-#[cfg(unix)]
-pub(crate) use runtime::restore_terminal_on_termination;
-pub(crate) use runtime::{block_on, WasInterrupted};
-pub(crate) use runtime::{
-    clear_interrupt, evaluation_in_progress, install_interrupt_handler, interrupt_requested, runtime, Evaluating,
-};
+pub(crate) use read_preference::{validate_connection_hedge, ReadPreferenceMode};
+pub(crate) use request::{Execution, Operation, Request, Selection};
 pub(crate) use sessions::{
     advance_cluster_time, advance_operation_time, finish_transaction, session_end, session_start, session_state,
     start_transaction, OperationTimeUpdate, SessionTime, TransactionEnd,
 };
+pub(crate) use topology::{direct_display, is_mongos, Topology};
 
 #[derive(Default)]
 struct State {
@@ -70,7 +66,14 @@ thread_local! {
 }
 
 /// Release driver handles when the shell leaves its execution scope.
-pub(crate) struct DriverScope;
+pub(crate) struct DriverScope(());
+
+impl DriverScope {
+    pub(crate) fn enter() -> Self {
+        crate::process::before_exit(shutdown);
+        Self(())
+    }
+}
 
 impl Drop for DriverScope {
     fn drop(&mut self) {
@@ -92,7 +95,7 @@ fn shutdown() {
     // Dropping a handle only schedules its cleanup, and the process would
     // exit before that runs.
     let cleanup = async { tokio::time::timeout(CLEANUP_LIMIT, end_server_work(&mut sessions, &mut clients)).await };
-    let _ = runtime().block_on(cleanup);
+    let _ = crate::runtime::shared().block_on(cleanup);
     drop_driver_resource((clients, sessions));
 }
 
@@ -109,7 +112,7 @@ async fn end_server_work(
 
 fn drop_driver_resource(resource: impl Sized) {
     // Driver Drop implementations can schedule their asynchronous cleanup.
-    let _runtime = runtime().enter();
+    let _runtime = crate::runtime::shared().enter();
     drop(resource);
 }
 
@@ -132,7 +135,7 @@ fn client_for<'js>(ctx: &Ctx<'js>, id: ClientId) -> JsResult<Client> {
         .ok_or_else(|| Exception::throw_message(ctx, "This connection has been closed"))
 }
 
-pub(crate) fn prompt_topology(id: ClientId) -> Option<crate::mongo::topology::Topology> {
+pub(crate) fn prompt_topology(id: ClientId) -> Option<Topology> {
     STATE.with(|state| {
         let state = state.borrow();
         let topology = state.clients.get(&id)?.prompt_topology.lock().ok()?.clone();
@@ -149,11 +152,7 @@ fn with_session<T>(
         if STATE.with(|state| state.borrow().sessions.is_active(id)) {
             return Err(Exception::throw_message(ctx, "Cannot use a session while another operation is in progress"));
         }
-        return Err(errors::thrown(
-            ctx,
-            ErrorClass::MongoExpiredSessionError,
-            "Use of expired sessions is not permitted",
-        ));
+        return Err(thrown(ctx, ErrorClass::MongoExpiredSessionError, "Use of expired sessions is not permitted"));
     };
     let result = operation(&mut session);
     let release = STATE.with(|state| state.borrow_mut().sessions.complete(id, session, Completion::Restore));
@@ -169,21 +168,9 @@ fn with_session<T>(
 
 /// Turn a driver error into the shell error mongosh users expect.
 fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) -> rquickjs::Error {
-    match crate::errors::driver::translate(ctx, conv, &err) {
+    match errors::translate(ctx, conv, &err) {
         Ok(error) => ctx.throw(error.into_value()),
         Err(error) => error,
-    }
-}
-
-pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
-    match crate::errors::interrupted(ctx.clone()) {
-        Ok(value) => {
-            // QuickJS owns the active context and recognizes this Error as an
-            // interruption while unwinding JavaScript catch/finally blocks.
-            unsafe { rquickjs::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw()) };
-            ctx.throw(value.into_value())
-        }
-        Err(e) => e,
     }
 }
 
@@ -192,10 +179,10 @@ fn drive<'js, T, F>(ctx: &Ctx<'js>, conv: &Conv<'js>, fut: F) -> JsResult<T>
 where
     F: Future<Output = Result<T, MongoError>>,
 {
-    match block_on(fut) {
+    match crate::runtime::block_on(fut) {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(err)) => Err(throw_driver_error(ctx, conv, err)),
-        Err(WasInterrupted) => Err(throw_interrupted(ctx)),
+        Err(crate::runtime::WasInterrupted) => Err(crate::runtime::throw_interrupted(ctx)),
     }
 }
 
@@ -260,7 +247,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         })?,
         None => drive(ctx, &conv, run_until(deadline, async { action.await }))?,
     };
-    crate::errors::driver::check_write_concern(ctx, &reply)?;
+    errors::check_write_concern(ctx, &reply)?;
     conv.document_to_js(&reply)
 }
 
@@ -281,9 +268,4 @@ fn insert_overflow_offset(command: &bson::RawDocument, capacity: usize) -> usize
         }
     }
     capacity + std::mem::size_of::<i32>()
-}
-
-/// Size in bytes of a document's BSON encoding.
-pub(crate) fn bson_size<'js>(_ctx: &Ctx<'js>, document: &Value<'js>) -> JsResult<f64> {
-    crate::convert::encoded_size(document, true).map(|size| size as f64)
 }

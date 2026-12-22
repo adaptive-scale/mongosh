@@ -166,32 +166,8 @@ fn constructor<'js>(ctx: Ctx<'js>, mongo: Value<'js>, database: Value<'js>, name
     Ok(collection)
 }
 
-pub(crate) fn explain_verbosity<'js>(ctx: Ctx<'js>, verbosity: Value<'js>) -> Result<Value<'js>> {
-    match verbosity.as_bool() {
-        Some(true) => "allPlansExecution".into_js(&ctx),
-        Some(false) => "queryPlanner".into_js(&ctx),
-        None if verbosity.is_undefined() => "queryPlanner".into_js(&ctx),
-        None if verbosity.is_string() => Ok(verbosity),
-        _ => Err(invalid(&ctx, "verbosity must be a string")),
-    }
-}
-
 fn explain_verbosity_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
-    explain_verbosity(value.ctx().clone(), value)
-}
-
-/// Resolve an explain option as the driver does. An object can name its verbosity.
-pub(crate) fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Value<'js>> {
-    let ctx = explain.ctx().clone();
-    if explain.is_string() || explain.is_bool() {
-        return explain_verbosity(ctx, explain);
-    }
-    let verbosity: Value = get(&explain, "verbosity")?;
-    if crate::js::nullish(&verbosity) {
-        "allPlansExecution".into_js(&ctx)
-    } else {
-        Ok(verbosity)
-    }
+    crate::command::explain_verbosity(value.ctx().clone(), value)
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

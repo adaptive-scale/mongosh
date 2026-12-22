@@ -1,4 +1,4 @@
-//! Shell error classes and translation of Rust driver errors.
+//! Shell error classes and argument validation.
 
 use rquickjs::{
     function::{IntoArgs, Rest, This},
@@ -8,18 +8,8 @@ use rquickjs::{
 
 use crate::js::{argument as js_argument, install, js_state, state, Builtin};
 
-macro_rules! regex {
-    ($pattern:literal) => {{
-        static REGEX: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new($pattern).expect("valid error pattern"));
-        &*REGEX
-    }};
-}
-
 mod arguments;
 mod class;
-pub(crate) mod driver;
-pub mod format;
 
 pub(crate) use arguments::{
     missing_argument, nullish_property, require_arguments, required_first, validate_argument, validate_arguments,
@@ -118,7 +108,7 @@ fn has_error_label<'js>(This(error): This<Object<'js>>, label: Value<'js>) -> Re
     labels.get::<_, Function>("has")?.call((This(labels), label))
 }
 
-fn add_error_label<'js>(This(error): This<Object<'js>>, label: Value<'js>) -> Result<()> {
+pub(crate) fn add_error_label<'js>(This(error): This<Object<'js>>, label: Value<'js>) -> Result<()> {
     let labels: Object = error.get("errorLabelSet")?;
     labels.get::<_, Function>("add")?.call((This(labels), label))
 }
@@ -188,8 +178,6 @@ pub(crate) fn interrupted(ctx: Ctx<'_>) -> Result<Object<'_>> {
 
 struct ErrorState<'js> {
     classes: Object<'js>,
-    /// The engine's getter for `Error.prototype.stack`.
-    raw_stack: Function<'js>,
 }
 
 js_state!(ErrorState);
@@ -243,7 +231,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
         )?;
     }
-    let raw_stack = format::raw_stack_getter(ctx)?;
-    install(ctx, ErrorState { classes, raw_stack })?;
-    format::register(ctx)
+    install(ctx, ErrorState { classes })
 }

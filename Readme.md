@@ -287,12 +287,17 @@ src/
   main.rs               entry point and execution modes
   cli.rs                command-line options
   connection_string.rs  connection strings and their redacted form
-  engine.rs             QuickJS setup and script evaluation
+  engine.rs             QuickJS setup and the shell's bindings
+  js.rs                 helpers for QuickJS values and per-context state
+  classes.rs            the shell's JavaScript classes
   lexer.rs              source preparation, multi-line input
   repl.rs               read-eval-print loop, input and history
-  shell.rs              shell commands, script loading, tab completion
+  shell.rs              shell commands, script evaluation, tab completion
+  settings.rs           startup options and the saved configuration
   scheduler.rs          jobs, timers and promise rejections
-  native.rs             driver commands, cursors, sessions and timeouts
+  runtime.rs            the async runtime and Ctrl-C
+  process.rs            terminal output, files and exit
+  native.rs             driver commands, cursors, sessions, timeouts and errors
   command.rs            command routing and operation options
   mongo.rs              connections
   database.rs           database methods
@@ -307,7 +312,8 @@ src/
   inspect.rs            value formatting
   locale.rs             locale-aware formatting (Intl)
   help.rs               help texts
-  errors.rs             error classes and driver error translation
+  errors.rs             error classes and argument checks
+  diagnostics.rs        error messages and stack traces
   tls/                  TLS configuration, certificate stores
 vendor/                 patched MongoDB driver and rustyline
 tests/                  end-to-end, parity, TLS and compatibility tests

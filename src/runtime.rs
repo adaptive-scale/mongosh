@@ -6,8 +6,10 @@ use std::{
         atomic::{AtomicBool, Ordering},
         OnceLock,
     },
+    time::Duration,
 };
 
+use rquickjs::{Ctx, Result as JsResult};
 use tokio::sync::Notify;
 
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -16,7 +18,7 @@ static EVALUATING: AtomicBool = AtomicBool::new(false);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static INTERRUPT_NOTIFY: Notify = Notify::const_new();
 
-pub fn runtime() -> &'static tokio::runtime::Runtime {
+pub(crate) fn shared() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             // Keep driver tasks and the signal listener running while JS is busy.
@@ -63,7 +65,7 @@ impl Drop for Evaluating {
 
 pub(crate) fn install_interrupt_handler() {
     SIGNAL_HANDLER.get_or_init(|| {
-        let runtime = runtime();
+        let runtime = shared();
         let _guard = runtime.enter();
         #[cfg(unix)]
         let listener = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
@@ -92,9 +94,9 @@ pub(crate) fn restore_terminal_on_termination() {
         return;
     }
     let saved = unsafe { saved.assume_init() };
-    let _guard = runtime().enter();
+    let _guard = shared().enter();
     let Ok(mut listener) = signal(SignalKind::terminate()) else { return };
-    runtime().spawn(async move {
+    shared().spawn(async move {
         if listener.recv().await.is_none() {
             return;
         }
@@ -113,7 +115,7 @@ pub(crate) struct WasInterrupted;
 
 /// Block the JS thread on a driver future, giving up early on Ctrl-C.
 pub(crate) fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
-    runtime().block_on(async {
+    shared().block_on(async {
         let interrupted = INTERRUPT_NOTIFY.notified();
         tokio::pin!(interrupted);
         // Register before checking the flag so a signal cannot slip between.
@@ -127,4 +129,20 @@ pub(crate) fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
             out = fut => Ok(out),
         }
     })
+}
+
+pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
+    match crate::errors::interrupted(ctx.clone()) {
+        Ok(value) => {
+            // QuickJS owns the active context and recognizes this Error as an
+            // interruption while unwinding JavaScript catch/finally blocks.
+            unsafe { rquickjs::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw()) };
+            ctx.throw(value.into_value())
+        }
+        Err(e) => e,
+    }
+}
+
+pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
+    block_on(async { tokio::time::sleep(delay).await }).map_err(|WasInterrupted| throw_interrupted(ctx))
 }

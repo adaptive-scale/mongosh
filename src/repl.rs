@@ -5,9 +5,10 @@ use std::{cell::RefCell, io::Write};
 use rquickjs::{object::Accessor, CatchResultExt, Ctx, Function, Object, Value};
 
 use crate::{
-    engine::{self, Engine},
+    diagnostics,
+    engine::Engine,
     js::{install, js_state},
-    lexer, native, shell,
+    lexer, process, runtime, shell,
 };
 
 mod history;
@@ -27,7 +28,7 @@ pub struct Options {
 
 fn prompt(engine: &Engine) -> String {
     // A custom prompt() can run for any time, so let Ctrl+C stop it.
-    let _evaluating = native::Evaluating::start();
+    let _evaluating = runtime::Evaluating::start();
     engine.context().with(|ctx| shell::interactive::prompt(&ctx).catch(&ctx).unwrap_or_else(|_| "> ".to_string()))
 }
 
@@ -79,7 +80,7 @@ fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                     let state = crate::js::state::<ReplState>(&ctx);
                     let previous = slot(&state).replace(Slot { value, assigned: true });
                     if !previous.assigned {
-                        native::print_line!("Expression assignment to {name} now disabled.");
+                        process::print_line!("Expression assignment to {name} now disabled.");
                     }
                 })
                 .enumerable()
@@ -96,37 +97,38 @@ fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
 /// Evaluate one complete input and print its result or error. Returns false
 /// when nothing was printed.
 fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bool {
-    let evaluating = native::Evaluating::start();
+    let evaluating = runtime::Evaluating::start();
     let printed = engine.context().with(|ctx| {
         if let Some(result) = dot_command(&ctx, input) {
             return result.unwrap_or_else(|error| {
-                let thrown = engine::thrown_value(&ctx, error);
-                native::print_line!("{}", crate::errors::format::describe_interactive(&ctx, thrown));
+                let thrown = crate::js::thrown_value(&ctx, error);
+                process::print_line!("{}", diagnostics::describe_interactive(&ctx, thrown));
                 true
             });
         }
         if !input.trim().is_empty() {
             crate::js::state::<ReplState>(&ctx).sources.borrow_mut().push(input.to_owned());
         }
-        let outcome = engine::evaluate(&ctx, engine::Input::Repl(input, scan)).and_then(|value| {
-            Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
-            let printed = shell::output::print_result(&ctx, value)?;
-            crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| engine::thrown_value(&ctx, error))?;
-            Ok(printed)
-        });
+        let outcome = crate::shell::evaluate::evaluate(&ctx, crate::shell::evaluate::Input::Repl(input, scan))
+            .and_then(|value| {
+                Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
+                let printed = shell::output::print_result(&ctx, value)?;
+                crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| crate::js::thrown_value(&ctx, error))?;
+                Ok(printed)
+            });
         drop(evaluating);
         let printed = match outcome {
             Ok(printed) => printed,
             Err(thrown) => {
-                if native::interrupt_requested() {
-                    native::print_line!("Stopping execution...");
+                if runtime::interrupt_requested() {
+                    process::print_line!("Stopping execution...");
                 } else {
-                    let thrown = crate::errors::format::normalize(&ctx, thrown.clone())
+                    let thrown = diagnostics::normalize(&ctx, thrown.clone())
                         .catch(&ctx)
                         .map(Object::into_value)
                         .unwrap_or(thrown);
                     Slot::update(&crate::js::state::<ReplState>(&ctx).error, thrown.clone());
-                    native::print_line!("{}", crate::errors::format::describe_interactive(&ctx, thrown));
+                    process::print_line!("{}", diagnostics::describe_interactive(&ctx, thrown));
                 }
                 true
             }
@@ -135,7 +137,7 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
         crate::scheduler::drain_jobs(&ctx);
         printed
     });
-    native::clear_interrupt();
+    runtime::clear_interrupt();
     let _ = std::io::stdout().flush();
     printed
 }
@@ -149,26 +151,26 @@ fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
         command.split_once(char::is_whitespace).map_or((command, ""), |(name, args)| (name, args.trim()));
     Some(match name {
         "help" => {
-            native::print_line!(".break   Sometimes you get stuck, this gets you out\n.clear\n.exit    Exit the REPL\n.help    Print this help message\n.load    Load JS from a file into the REPL session\n.save    Save all evaluated commands in this REPL session to a file\n\nPress Ctrl+C to abort current expression, Ctrl+D to exit the REPL");
+            process::print_line!(".break   Sometimes you get stuck, this gets you out\n.clear\n.exit    Exit the REPL\n.help    Print this help message\n.load    Load JS from a file into the REPL session\n.save    Save all evaluated commands in this REPL session to a file\n\nPress Ctrl+C to abort current expression, Ctrl+D to exit the REPL");
             Ok(true)
         }
         "break" | "clear" => Ok(true),
         "load" => {
             if shell::load_file(ctx, args).catch(ctx).is_err() {
-                native::print_line!("Failed to load: {args}");
+                process::print_line!("Failed to load: {args}");
             }
             Ok(true)
         }
         "save" => {
             let source = crate::js::state::<ReplState>(ctx).sources.borrow().join("\n");
             match std::fs::write(args, format!("{source}\n")) {
-                Ok(()) => native::print_line!("Session saved to: {args}"),
-                Err(_) => native::print_line!("Failed to save: {args}"),
+                Ok(()) => process::print_line!("Session saved to: {args}"),
+                Err(_) => process::print_line!("Failed to save: {args}"),
             }
             Ok(true)
         }
         _ => {
-            native::print_line!("Invalid REPL keyword");
+            process::print_line!("Invalid REPL keyword");
             Ok(true)
         }
     })
@@ -179,7 +181,7 @@ fn startup(engine: &Engine, options: &Options) {
         if !options.quiet {
             if let Ok(banner) = shell::interactive::banner(&ctx).catch(&ctx) {
                 if !banner.is_empty() {
-                    native::print_line!("{banner}");
+                    process::print_line!("{banner}");
                 }
             }
         }
@@ -188,15 +190,15 @@ fn startup(engine: &Engine, options: &Options) {
                 crate::state_file::home_directory().map(|home| home.join(".mongoshrc.js")).filter(|p| p.exists())
             {
                 if rc.is_dir() {
-                    native::print_line!(
+                    process::print_line!(
                         "Error while running ~/.mongoshrc.js:\n\rError: EISDIR: illegal operation on a directory, read"
                     );
                     return;
                 }
                 let path = rc.to_string_lossy().into_owned();
                 if let Err(error) = shell::load_file(&ctx, &path) {
-                    native::print_line!("Error while running ~/.mongoshrc.js:");
-                    native::print_line!("{}", crate::errors::format::describe(&ctx, engine::thrown_value(&ctx, error)));
+                    process::print_line!("Error while running ~/.mongoshrc.js:");
+                    process::print_line!("{}", diagnostics::describe(&ctx, crate::js::thrown_value(&ctx, error)));
                 }
             }
         }

@@ -11,7 +11,7 @@ use crate::{
     database::{mongo, of_helper as database},
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     js::{argument, call, json_string, strict_equal, Builtin},
-    native,
+    process,
 };
 
 fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Object<'js>> {
@@ -170,13 +170,13 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
     }
     let priority: Value = member.get("priority")?;
     member.set("priority", 0)?;
-    native::write_text(
+    process::write_text(
         &format!("Running first reconfig to give member at index {index} {{ votes: 1, priority: 0 }}\n"),
         false,
     );
     call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()))?;
     let text = priority.get::<Coerced<String>>()?.0;
-    native::write_text(
+    process::write_text(
         &format!("Running second reconfig to give member at index {index} {{ priority: {text} }}\n"),
         false,
     );
@@ -185,7 +185,7 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
         match call(&receiver, "reconfig", (config.clone(), options.clone())) {
             Err(Error::Exception) if attempt < 12 => {
                 let _ = ctx.catch();
-                native::write_text("Reconfig did not succeed yet, starting new attempt...\n", false);
+                process::write_text("Reconfig did not succeed yet, starting new attempt...\n", false);
                 crate::scheduler::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
             }
             result => return result,
@@ -348,7 +348,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn step_down_and_freeze_preserve_numeric_arguments_and_defaults() {

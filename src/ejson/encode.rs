@@ -10,7 +10,8 @@ use rquickjs::{
 
 use super::{construct, ejson_number_tag, options, OptionMode};
 use crate::{
-    bson_bindings::{bson_error, Kind},
+    bson_bindings::bson_error,
+    bson_kind::Kind,
     js::{argument, call, instance_of, stack::StackBudget, truthy, Builtin, Intrinsics},
 };
 

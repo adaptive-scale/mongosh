@@ -40,7 +40,7 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     cursor.set("_pipeline", call::<Value>(pipeline.as_object(), "slice", ())?)?;
     let options: Object = call(&Builtin::Object.get(&ctx)?, "assign", (Object::new(ctx.clone())?, options))?;
     if options.contains_key("background")? {
-        crate::native::write_text("Warning: the background option is not supported by the aggregate method and will be ignored, use runCommand to use { background: true } with Atlas Data Federation\n", false);
+        crate::process::write_text("Warning: the background option is not supported by the aggregate method and will be ignored, use runCommand to use { background: true } with Atlas Data Federation\n", false);
     }
     super::initial_max_time(&cursor, &options)?;
     options.set("readConcern", resolved.read_concern)?;
@@ -134,7 +134,7 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let ctx = cursor.ctx();
     let cmd: Object = call(&cursor, "_command", ())?;
     cmd.remove("writeConcern")?;
-    let verbosity = crate::collection::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
+    let verbosity = crate::command::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
     let command = object!(ctx; "explain" => cmd, "verbosity" => verbosity);
     let options = crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() };
     crate::database::execute(

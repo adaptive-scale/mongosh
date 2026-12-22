@@ -13,8 +13,9 @@ use crate::{
     bson_bindings::{
         binary, bson_error, bson_version_error, long,
         scalars::{decimal, number, object_id},
-        timestamp, Kind, BSON_MAJOR_VERSION,
+        timestamp, BSON_MAJOR_VERSION,
     },
+    bson_kind::Kind,
     js::{assign, instance_of, nullish, object, stack::StackBudget, Builtin, Intrinsics},
 };
 

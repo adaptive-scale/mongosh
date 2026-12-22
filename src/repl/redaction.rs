@@ -5,7 +5,7 @@ use std::{borrow::Cow, sync::LazyLock};
 use regex::Regex;
 use rquickjs::CatchResultExt;
 
-use crate::{engine::Engine, shell::config::redact_history};
+use crate::{engine::Engine, settings::redact_history};
 
 /// The `redactHistory` setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

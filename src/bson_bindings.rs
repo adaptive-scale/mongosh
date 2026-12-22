@@ -6,18 +6,19 @@ use rquickjs::{
     Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
-use crate::js::{argument, call, install, js_state, method, nullish, state, typeof_name, Builtin, ShellSymbol};
+use crate::{
+    bson_kind::Kind,
+    js::{argument, call, install, js_state, method, nullish, state, typeof_name, Builtin, ShellSymbol},
+};
 
 mod aliases;
 pub(crate) mod binary;
 pub(crate) mod buffer;
-mod kind;
 pub(crate) mod long;
 pub(crate) mod scalars;
 pub(crate) mod timestamp;
 
 pub(crate) use aliases::DOCUMENTED_GLOBALS;
-pub(crate) use kind::Kind;
 
 pub(crate) const BSON_MAJOR_VERSION: i32 = 7;
 
@@ -150,6 +151,25 @@ pub(crate) fn value_classes<'js>(ctx: &Ctx<'js>) -> Object<'js> {
 /// The symbol that marks a value with the version of its BSON library.
 pub(crate) fn version_symbol<'js>(ctx: &Ctx<'js>) -> Symbol<'js> {
     state::<BsonState>(ctx).version.clone()
+}
+
+/// Document the value classes and the globals that share their help.
+pub(crate) fn register_help<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let classes = value_classes(ctx);
+    for entry in classes.props::<String, Object>() {
+        let (name, class) = entry?;
+        let spec = Object::new(ctx.clone())?;
+        spec.set("help", format!("The {name} BSON Class"))?;
+        spec.set("docs", format!("https://mongodb.github.io/node-mongodb-native/Next/classes/BSON.{name}.html"))?;
+        let help = crate::help::ready(ctx, spec)?;
+        class.prop("help", Property::from(help.clone()).writable().configurable())?;
+        class.get::<_, Object>("prototype")?.prop("help", Property::from(help).writable().configurable())?;
+    }
+    for (alias, name) in DOCUMENTED_GLOBALS {
+        let help: Function = classes.get::<_, Object>(name)?.get("help")?;
+        ctx.globals().get::<_, Object>(alias)?.prop("help", Property::from(help).writable().configurable())?;
+    }
+    Ok(())
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

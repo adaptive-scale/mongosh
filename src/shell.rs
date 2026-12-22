@@ -8,18 +8,17 @@ use rquickjs::{
 
 use crate::{
     classes::ShellClass,
-    engine,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     help,
     js::{argument, call, js_state, Builtin},
-    native,
+    process,
 };
 
-pub mod config;
+mod config;
+pub(crate) mod evaluate;
 pub mod interactive;
 pub mod output;
 pub(crate) mod script;
-pub(crate) mod show;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
 
@@ -60,7 +59,7 @@ fn show_current<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Valu
     let command = argument(&ctx, &args, 0);
     let arg = argument(&ctx, &args, 1);
     let mongo = require_mongo(ctx.clone())?;
-    show::for_mongo(&ctx, mongo, command, arg)
+    crate::mongo::show::for_mongo(&ctx, mongo, command, arg)
 }
 
 fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
@@ -75,7 +74,7 @@ fn exit<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let code = argument(&ctx, &args, 0);
     crate::errors::validate_argument(&code, &[Arg::Number, Arg::Undefined], 0, "exit")?;
     let code = code.as_number().unwrap_or_default();
-    native::exit_process(code as i32)
+    process::exit_process(code as i32)
 }
 
 fn clear(ctx: Ctx<'_>) -> Result<()> {
@@ -115,8 +114,8 @@ pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Va
 
 /// Evaluate files from both the CLI and the `load()` helper.
 pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
-    let source = native::read_text_file(ctx, filename)?;
-    engine::source::evaluate_file(ctx, &source, filename)?;
+    let source = process::read_text_file(ctx, filename)?;
+    evaluate::evaluate_file(ctx, &source, filename)?;
     Ok(true)
 }
 
@@ -127,7 +126,7 @@ fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
 }
 
 fn cat(ctx: Ctx<'_>, filename: String) -> Result<String> {
-    native::read_text_file(&ctx, &filename)
+    process::read_text_file(&ctx, &filename)
 }
 
 fn read_file_sync<'js>(ctx: Ctx<'js>, filename: String, options: Value<'js>) -> Result<String> {
@@ -139,7 +138,7 @@ fn read_file_sync<'js>(ctx: Ctx<'js>, filename: String, options: Value<'js>) -> 
     if !encoding.is_some_and(|encoding| matches!(encoding.to_ascii_lowercase().as_str(), "utf8" | "utf-8")) {
         return Err(rquickjs::Exception::throw_type(&ctx, "fs.readFileSync requires UTF-8 encoding"));
     }
-    native::read_text_file(&ctx, &filename)
+    process::read_text_file(&ctx, &filename)
 }
 
 pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<()> {
@@ -168,7 +167,7 @@ fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
 }
 
 fn telemetry(ctx: &Ctx<'_>, state: &str) -> Result<String> {
-    config::user(ctx).set("enableTelemetry", false)?;
+    crate::settings::user(ctx).set("enableTelemetry", false)?;
     Ok(format!("Telemetry is not collected by mongo-sh; nothing to {state}."))
 }
 
@@ -236,11 +235,12 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
     commands.set("version", Function::new(ctx.clone(), || env!("CARGO_PKG_VERSION"))?.with_name("version")?)?;
     commands.set(
         "isInteractive",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| config::startup(&ctx).interactive)?.with_name("isInteractive")?,
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| crate::settings::startup(&ctx).interactive)?
+            .with_name("isInteractive")?,
     )?;
     commands.set(
         "passwordPrompt",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| native::password_prompt(&ctx, Some("Enter password\n")))?
+        Function::new(ctx.clone(), |ctx: Ctx<'js>| process::password_prompt(&ctx, Some("Enter password\n")))?
             .with_name("passwordPrompt")?,
     )?;
     commands.set("connect", Function::new(ctx.clone(), connect)?.with_name("connect")?.with_length(3)?)?;
@@ -268,7 +268,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
     install("help", shell_help(ctx)?.into_value(), true)?;
     install("console", console.into_value(), true)?;
     install("Mongo", ShellClass::Mongo.constructor(ctx).into_value(), true)?;
-    for (name, value) in config::globals(ctx)? {
+    for (name, value) in config::register(ctx)? {
         install(name, value.into_value(), true)?;
     }
     macro_rules! def {
@@ -309,11 +309,11 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
     install("tojsononeline", commands.get("tojsononeline")?, false)?;
     def! {
         "hostname"(0, false) => crate::os_hostname;
-        "pwd"(0, false) => native::cwd;
+        "pwd"(0, false) => process::cwd;
         "cd"(1, false) => |ctx: Ctx<'js>, Rest(args)| {
             let string: Function = Builtin::String.get(&ctx)?;
             let path: String = string.call((argument(&ctx, &args, 0),))?;
-            native::chdir(&ctx, &path)
+            process::chdir(&ctx, &path)
         };
     }
     install("globalThis", global.clone().into_value(), false)
@@ -326,7 +326,6 @@ js_state!(Commands);
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
-    engine::source::register(ctx)?;
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
     type Select = for<'js> fn(&Ctx<'js>) -> Option<Object<'js>>;
     let helpers: [(&str, Select); 2] = [("rs", crate::active::replica_set), ("sh", crate::active::sharding)];
@@ -365,7 +364,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{evaluate, Engine, Input};
+    use crate::{
+        engine::Engine,
+        shell::evaluate::{evaluate, Input},
+    };
 
     #[test]
     fn reads_utf8_files_for_node_and_legacy_connection_programs() {
@@ -392,10 +394,11 @@ mod tests {
                 }}
             "#
             );
-            let error = crate::engine::evaluate(&ctx, crate::engine::Input::Eval(&parent)).unwrap_err();
-            let last = crate::engine::source::current(&ctx).unwrap();
+            let error =
+                crate::shell::evaluate::evaluate(&ctx, crate::shell::evaluate::Input::Eval(&parent)).unwrap_err();
+            let last = crate::source::current(&ctx).unwrap();
             assert_eq!(last.borrow().source, parent);
-            let frame = crate::engine::source::of_error(error.as_object().unwrap()).unwrap().unwrap();
+            let frame = crate::source::of_error(error.as_object().unwrap()).unwrap().unwrap();
             let frame = frame.borrow();
             assert_eq!(frame.filename, filename);
             assert!(frame.source.contains("throw new Error('script failure')"));

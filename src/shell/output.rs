@@ -5,12 +5,18 @@ use rquickjs::{
     Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use super::{
-    argument, call,
-    config::{startup, user},
-    js_whitespace,
+use super::{argument, call, js_whitespace};
+use crate::{
+    classes::ShellClass,
+    diagnostics,
+    errors::ErrorClass,
+    help,
+    inspect::display::{inspect, options, unlimited_options},
+    js::Builtin,
+    process,
+    settings::startup,
+    shell_core::display_text,
 };
-use crate::{classes::ShellClass, errors::ErrorClass, help, js::Builtin, native, shell_core::display_text};
 
 pub(super) mod console;
 mod table;
@@ -35,28 +41,6 @@ pub fn tint(text: &str, code: u8, color: bool) -> String {
     }
 }
 
-fn unlimited_options(opts: &Object<'_>) -> Result<()> {
-    for key in crate::inspect::UNLIMITED_OPTIONS {
-        opts.set(key, f64::INFINITY)?;
-    }
-    Ok(())
-}
-
-fn options<'js>(ctx: &Ctx<'js>, display: bool) -> Result<Object<'js>> {
-    let startup = startup(ctx);
-    let user = user(ctx);
-    let opts = Object::new(ctx.clone())?;
-    opts.set("colors", startup.colors)?;
-    opts.set("breakLength", 80)?;
-    if display && startup.inspect_batch_fully() {
-        unlimited_options(&opts)?;
-    } else {
-        opts.set("depth", user.get::<_, Value>("inspectDepth")?)?;
-    }
-    opts.set("compact", user.get::<_, Value>("inspectCompact")?)?;
-    Ok(opts)
-}
-
 fn print_options<'js>(ctx: &Ctx<'js>, json: bool) -> Result<Object<'js>> {
     let opts = options(ctx, false)?;
     if json {
@@ -64,14 +48,6 @@ fn print_options<'js>(ctx: &Ctx<'js>, json: bool) -> Result<Object<'js>> {
         opts.set("compact", false)?;
     }
     Ok(opts)
-}
-
-fn inspect<'js>(ctx: &Ctx<'js>, value: Value<'js>, options: Object<'js>) -> Result<String> {
-    crate::inspect::function(ctx).call((value, options))
-}
-
-pub(crate) fn inspect_for_display<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    inspect(ctx, value, options(ctx, true)?)
 }
 
 fn stripped_width(value: &str) -> usize {
@@ -273,7 +249,7 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, disp
         || crate::errors::is_instance(&value, ErrorClass::MongoshBaseError)?
         || crate::errors::is_instance(&value, ErrorClass::MongoError)?
     {
-        return crate::errors::format::display(ctx.clone(), value, display);
+        return diagnostics::display(ctx.clone(), value, display);
     }
     if ShellClass::CursorIterationResult.is_instance(&value) {
         return iteration(value.get()?, opts);
@@ -299,7 +275,7 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
     }
     if let Some(json) = startup(ctx).json {
         if has_type(&value, Builtin::Error.get(ctx)?) {
-            return crate::errors::format::json(ctx.clone(), value).map(Some);
+            return diagnostics::json(ctx.clone(), value).map(Some);
         }
         let printable: Value = help::printable(value)?;
         let printable = if ShellClass::CursorIterationResult.is_instance(&printable) {
@@ -317,7 +293,7 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
         Ok(Some(text.unwrap_or_else(|| "undefined".into())))
     } else {
         if let Some(string) = value.as_string() {
-            if string.to_string().is_ok_and(|text| crate::errors::format::escape_controls(&text)) {
+            if string.to_string().is_ok_and(|text| diagnostics::escape_controls(&text)) {
                 return inspect(ctx, value, options(ctx, true)?).map(Some);
             }
             return display_text(string).map(Some);
@@ -333,9 +309,9 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
 
 /// Emit an evaluation result and report whether it produced any text.
 pub(crate) fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> std::result::Result<bool, Value<'js>> {
-    let formatted = format_result(ctx, value).map_err(|error| crate::engine::thrown_value(ctx, error))?;
+    let formatted = format_result(ctx, value).map_err(|error| crate::js::thrown_value(ctx, error))?;
     if let Some(text) = formatted {
-        native::write_stdout(format_args!("{text}\n"));
+        process::write_stdout(format_args!("{text}\n"));
         Ok(true)
     } else {
         Ok(false)
@@ -349,7 +325,7 @@ fn write_values<'js>(values: Vec<Value<'js>>, mut render: impl FnMut(Value<'js>)
         line.push(' ');
         line.push_str(&render(value)?);
     }
-    native::write_stdout(format_args!("{line}\n"));
+    process::write_stdout(format_args!("{line}\n"));
     Ok(())
 }
 

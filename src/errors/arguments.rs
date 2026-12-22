@@ -4,7 +4,7 @@ use rquickjs::{Ctx, Result, Value};
 
 use super::invalid;
 use crate::{
-    bson_bindings::Kind,
+    bson_kind::Kind,
     js::{argument, typeof_name},
 };
 

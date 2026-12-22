@@ -142,7 +142,7 @@ fn unsigned_part(value: &Object<'_>, field: &str) -> Result<f64> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn timestamp_preserves_unsigned_components() {

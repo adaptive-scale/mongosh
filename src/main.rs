@@ -2,6 +2,7 @@
 
 mod active;
 mod bson_bindings;
+mod bson_kind;
 mod classes;
 mod cli;
 mod collection;
@@ -10,6 +11,7 @@ mod connection_string;
 mod convert;
 mod cursor;
 mod database;
+mod diagnostics;
 mod ejson;
 mod engine;
 mod errors;
@@ -20,14 +22,18 @@ mod lexer;
 mod locale;
 mod mongo;
 mod native;
+mod process;
 mod repl;
 mod replica_set;
+mod runtime;
 mod runtime_globals;
 mod scheduler;
 mod session;
+mod settings;
 mod sharding;
 mod shell;
 mod shell_core;
+mod source;
 mod state_file;
 mod terminal_color;
 mod timers;
@@ -101,7 +107,7 @@ fn prepare_connection(cli: &cli::Cli) -> Result<Option<connection_string::ConnSt
 
     let prompt_error = |error| format!("Error: could not read password: {error}");
     if cli.password_prompt && has_username || connection.needs_password() {
-        connection.password = Some(native::read_password("Enter password: ").map_err(prompt_error)?);
+        connection.password = Some(crate::process::read_password("Enter password: ").map_err(prompt_error)?);
     }
     if connection.tls_key_needs_password() {
         let password = rpassword::prompt_password("Enter TLS key file password: ").map_err(prompt_error)?;
@@ -135,28 +141,28 @@ fn run(cli: cli::Cli) -> i32 {
         }
     };
 
-    let _driver_scope = native::DriverScope;
+    let _driver_scope = native::DriverScope::enter();
     let json = cli.json.is_some();
-    let options = shell::config::StartupOptions {
+    let options = settings::StartupOptions {
         interactive,
         colors,
         tty: stdout_tty,
         json: cli.json,
         deep_inspect: cli.deep_inspect,
         skip_startup_warnings: cli.skip_startup_warnings,
-        server_api: cli.api_version.as_deref().map(|version| shell::config::ServerApi {
+        server_api: cli.api_version.as_deref().map(|version| settings::ServerApi {
             version: version.to_owned(),
             strict: cli.api_strict.unwrap_or(false),
             deprecation_errors: cli.api_deprecation_errors.unwrap_or(false),
         }),
     };
     let setup = engine.context().with(|ctx| -> Result<(), i32> {
-        if let Err(error) = shell::config::setup(&ctx, options) {
-            return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
+        if let Err(error) = settings::setup(&ctx, options) {
+            return Err(shell::script::fail(&ctx, crate::js::thrown_value(&ctx, error), false));
         }
         if let Some(conn) = &conn {
             if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
-                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
+                return Err(shell::script::fail(&ctx, crate::js::thrown_value(&ctx, error), false));
             }
         }
         Ok(())
@@ -170,7 +176,7 @@ fn run(cli: cli::Cli) -> i32 {
     if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
         engine.context().with(|ctx| {
             if let Ok(banner) = shell::interactive::banner(&ctx) {
-                native::write_stdout(format_args!("{banner}\n"));
+                crate::process::write_stdout(format_args!("{banner}\n"));
             }
         });
     }
@@ -218,15 +224,15 @@ fn main() {
         }
     }
     if cli.help {
-        native::write_stdout(format_args!("{}", cli::USAGE));
+        crate::process::write_stdout(format_args!("{}", cli::USAGE));
         return;
     }
     if cli.version {
-        native::write_stdout(format_args!("{}\n", env!("CARGO_PKG_VERSION")));
+        crate::process::write_stdout(format_args!("{}\n", env!("CARGO_PKG_VERSION")));
         return;
     }
     if cli.build_info {
-        native::write_stdout(format_args!("{}\n", build_info()));
+        crate::process::write_stdout(format_args!("{}\n", build_info()));
         return;
     }
 

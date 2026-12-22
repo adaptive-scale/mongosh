@@ -1,11 +1,17 @@
 //! Terminal and operating-system operations exposed to shell commands.
 
-use std::{fmt, io::Write, time::Duration};
+use std::{fmt, io::Write, sync::OnceLock};
 
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult};
 
-use super::{block_on, shutdown, throw_interrupted, WasInterrupted};
 use crate::js::Builtin;
+
+static CLEANUP: OnceLock<fn()> = OnceLock::new();
+
+/// Run a cleanup when the shell exits through `exit_process`.
+pub(crate) fn before_exit(cleanup: fn()) {
+    CLEANUP.get_or_init(|| cleanup);
+}
 
 pub fn write_text(text: &str, to_stderr: bool) {
     // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
@@ -33,14 +39,10 @@ pub(crate) fn write_stdout(text: fmt::Arguments<'_>) {
 /// Like println!, but a failed write ends the shell instead of panicking.
 macro_rules! print_line {
     ($($text:tt)*) => {
-        $crate::native::write_stdout(format_args!("{}\n", format_args!($($text)*)))
+        $crate::process::write_stdout(format_args!("{}\n", format_args!($($text)*)))
     };
 }
 pub(crate) use print_line;
-
-pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
-    block_on(async { tokio::time::sleep(delay).await }).map_err(|WasInterrupted| throw_interrupted(ctx))
-}
 
 pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     let path = if path.is_empty() { "." } else { path };
@@ -102,6 +104,8 @@ pub fn read_password(prompt: &str) -> std::io::Result<String> {
 pub fn exit_process(code: i32) -> ! {
     crate::terminal_color::reset_title();
     let _ = std::io::stdout().flush();
-    shutdown();
+    if let Some(cleanup) = CLEANUP.get() {
+        cleanup();
+    }
     std::process::exit(code);
 }

@@ -7,6 +7,7 @@ use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
 use scan::{is_ident_part, rewrite};
 
+mod frame;
 mod scan;
 
 #[cfg(test)]
@@ -141,11 +142,7 @@ fn syntax_diagnostic(src: &str, repl: bool, scan: &mut Scan) -> Option<String> {
             .map(|label| label.offset() + label.len())
         {
             let source = if repl { format!("{src}\n") } else { src.to_owned() };
-            return Some(crate::errors::format::syntax_frame(
-                &source,
-                "Missing initializer in const declaration.",
-                position,
-            ));
+            return Some(frame::syntax_frame(&source, "Missing initializer in const declaration.", position));
         }
         if let Some(position) = analysis.as_ref().and_then(|analysis| {
             analysis
@@ -156,16 +153,12 @@ fn syntax_diagnostic(src: &str, repl: bool, scan: &mut Scan) -> Option<String> {
                 .map(|label| label.offset())
         }) {
             let source = if repl { format!("{src}\n") } else { src.to_owned() };
-            return Some(crate::errors::format::syntax_frame(
-                &source,
-                "'let' is disallowed as a lexically bound name.",
-                position,
-            ));
+            return Some(frame::syntax_frame(&source, "'let' is disallowed as a lexically bound name.", position));
         }
         if let Some((name, offset)) =
             analysis.as_ref().and_then(|analysis| duplicate_top_level_binding(&analysis.semantic))
         {
-            return Some(crate::errors::format::duplicate_binding_message(src, &name, offset));
+            return Some(frame::duplicate_binding_message(src, &name, offset));
         }
     }
     if strict {
@@ -221,8 +214,7 @@ fn bare_command_diagnostic(src: &str, mut missing_semicolons: impl Iterator<Item
     missing_semicolons.find_map(|offset| {
         let before = src.get(..offset)?.trim_end();
         let previous = before.rsplit(|c| !is_ident_part(c)).next()?;
-        matches!(previous, "use" | "show")
-            .then(|| crate::errors::format::syntax_frame(src, "Missing semicolon.", before.len()))
+        matches!(previous, "use" | "show").then(|| frame::syntax_frame(src, "Missing semicolon.", before.len()))
     })
 }
 
@@ -270,9 +262,9 @@ fn strict_syntax_diagnostic<'a>(
         .min_by_key(|(offset, _)| *offset)
         .map(|(offset, text)| {
             if repl {
-                crate::errors::format::syntax_frame(&format!("{src}\n"), &text, offset)
+                frame::syntax_frame(&format!("{src}\n"), &text, offset)
             } else {
-                crate::errors::format::syntax_frame(src, &text, offset)
+                frame::syntax_frame(src, &text, offset)
             }
         })
 }

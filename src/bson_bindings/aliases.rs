@@ -6,11 +6,12 @@ use rquickjs::{
     Coerced, Ctx, Function, Object, Result, TypedArray, Value,
 };
 
-use super::{argument, binary, call, constructor, js_string, nullish, tagged, Kind};
+use super::{argument, binary, call, constructor, js_string, nullish, tagged};
 use crate::{
+    bson_kind::Kind,
     errors::{validate_argument, ArgumentType as Arg},
     js::{state, Builtin},
-    native, shell_core,
+    shell_core,
 };
 
 fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
@@ -36,7 +37,7 @@ fn number_long<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
 }
 
 fn number_warning(name: &str) {
-    native::write_text(
+    crate::process::write_text(
         &format!("Warning: {name}: specifying a number as argument is deprecated and may lead to loss of precision, pass a string instead\n"),
         false,
     );
@@ -148,7 +149,7 @@ fn legacy_uuid<'js>(
 fn bsonsize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<f64> {
     let document = argument(&ctx, &args, 0);
     validate_argument(&document, &[Arg::Object], 0, "bsonsize")?;
-    native::bson_size(&ctx, &document)
+    crate::convert::encoded_size(&document, true).map(|size| size as f64)
 }
 
 fn alias<'js, P, F>(ctx: &Ctx<'js>, name: &str, length: usize, class: Option<&str>, binding: F) -> Result<Function<'js>>

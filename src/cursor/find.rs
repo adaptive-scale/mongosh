@@ -166,7 +166,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     // resulting explain response as the cursor's only document.
     let explain: Value = opts.get("explain")?;
     let explain =
-        if crate::js::nullish(&explain) { None } else { Some(crate::collection::command_explain_verbosity(explain)?) };
+        if crate::js::nullish(&explain) { None } else { Some(crate::command::command_explain_verbosity(explain)?) };
     open_batch(&cursor, database, options, super::request::Source::Find { read_preference, explain })
 }
 
@@ -262,7 +262,7 @@ fn run_read<'js>(cursor: &Object<'js>, command: Object<'js>) -> Result<Value<'js
 fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
     let command: Value = call(&cursor, "_command", ())?;
-    let verbosity = crate::collection::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
+    let verbosity = crate::command::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
     let command = object!(ctx; "explain" => command, "verbosity" => verbosity);
     run_read(&cursor, command)
 }
@@ -316,7 +316,7 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
             ));
         }
     }
-    let pref = crate::mongo::preferences::normalize_read_preference(ctx.clone(), args)?;
+    let pref = crate::command::normalize_read_preference(ctx.clone(), args)?;
     cursor.set("_readPref", pref)?;
     Ok(cursor)
 }

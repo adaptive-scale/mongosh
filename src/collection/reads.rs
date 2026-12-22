@@ -165,7 +165,7 @@ fn count_documents<'js>(
     options.remove("background")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
     if !crate::js::nullish(&explain) {
-        call::<Value>(&cursor, "explain", (command_explain_verbosity(explain)?,))?;
+        call::<Value>(&cursor, "explain", (crate::command::command_explain_verbosity(explain)?,))?;
         return 0.into_js(ctx);
     }
     let first: Value = call(&cursor, "next", ())?;
@@ -198,7 +198,7 @@ fn distinct<'js>(
     let explain: Value = get(&options, "explain")?;
     let command = query_command(&collection, QueryCommand::Distinct(field), query, options, CommandMode::Execute)?;
     if !crate::js::nullish(&explain) {
-        let verbosity = command_explain_verbosity(explain)?;
+        let verbosity = crate::command::command_explain_verbosity(explain)?;
         return run_read(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), resolved);
     }
     run_read::<Object>(&collection, command, resolved)?.get("values")

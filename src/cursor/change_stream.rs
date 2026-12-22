@@ -153,7 +153,7 @@ fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let result = super::new_page(&cursor)?;
     let docs: Array = result.get("documents")?;
     super::append_page(&cursor, &docs, |index| {
-        let configured: Coerced<f64> = crate::shell::config::display_batch_size(cursor.ctx().clone())?.get()?;
+        let configured: Coerced<f64> = crate::settings::display_batch_size(cursor.ctx().clone())?.get()?;
         Ok((index as f64) < configured.0)
     })?;
     result.set("cursorHasMore", true)?;

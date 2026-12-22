@@ -9,10 +9,11 @@ use std::time::Duration;
 use rquickjs::{function::Rest, Atom, Coerced, Ctx, Exception, Object, Result, Value};
 
 use crate::{
+    command::normalize_read_preference,
     convert::Decoding,
     errors::{self, ErrorClass},
     js::{nullish, object, property, truthy},
-    mongo::preferences::normalize_read_preference,
+    native::Execution,
 };
 
 /// The test an option value must pass to reach the server.
@@ -115,13 +116,6 @@ impl<'js> ReadPreference<'js> {
             Self::Unrecognized => object!(ctx; "mode" => "primary").into_value(),
         })
     }
-}
-
-/// How an operation runs and how its reply is decoded.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Execution {
-    pub decoding: Decoding,
-    pub timeout: Option<Duration>,
 }
 
 impl Execution {

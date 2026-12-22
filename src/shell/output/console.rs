@@ -5,7 +5,7 @@ use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Function, Object, Resu
 use super::{argument, call, inspect, print_values, simple};
 use crate::{
     js::{install, js_state, Builtin},
-    native,
+    process,
 };
 
 fn node_inspect_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -19,7 +19,7 @@ fn console_debug<'js>(ctx: Ctx<'js>, Rest(values): Rest<Value<'js>>) -> Result<(
     let opts = node_inspect_options(&ctx)?;
     let mut args = values.into_iter().peekable();
     let Some(first) = args.next() else {
-        native::write_text("\n", false);
+        process::write_text("\n", false);
         return Ok(());
     };
     let mut output = if first.is_string() && args.peek().is_some() {
@@ -52,7 +52,7 @@ fn console_debug<'js>(ctx: Ctx<'js>, Rest(values): Rest<Value<'js>>) -> Result<(
         output.push(' ');
         output.push_str(&simple(&ctx, arg, &opts)?);
     }
-    native::write_text(&format!("{output}\n"), false);
+    process::write_text(&format!("{output}\n"), false);
     Ok(())
 }
 
@@ -150,7 +150,7 @@ fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()>
     let label = label(&ctx, &args)?;
     let count = call::<Option<f64>>(&counts, "get", (label.clone(),))?.unwrap_or_default() + 1.0;
     call::<Value>(&counts, "set", (label.clone(), count))?;
-    native::write_text(&format!("{}: {count}\n", label.get::<Coerced<String>>()?.0), false);
+    process::write_text(&format!("{}: {count}\n", label.get::<Coerced<String>>()?.0), false);
     Ok(())
 }
 
@@ -188,7 +188,7 @@ pub(in crate::shell) fn register<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
             let object: Object = Builtin::Object.get(&ctx)?;
             call::<Value>(&object, "assign", (opts.clone(), argument(&ctx, &args, 1)))?;
             let text = inspect(&ctx, argument(&ctx, &args, 0), opts)?;
-            native::write_text(&format!("{text}\n"), false);
+            process::write_text(&format!("{text}\n"), false);
             Ok::<_, rquickjs::Error>(())
         };
         "table"(1) => super::table::console_table;
@@ -202,8 +202,8 @@ pub(in crate::shell) fn register<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
             Ok::<_, rquickjs::Error>(())
         };
         "clear"(0) => |ctx: Ctx<'js>| {
-            if crate::shell::config::startup(&ctx).tty {
-                native::write_text("\x1b[2J\x1b[3J\x1b[H", false);
+            if crate::settings::startup(&ctx).tty {
+                process::write_text("\x1b[2J\x1b[3J\x1b[H", false);
             }
             Ok::<_, rquickjs::Error>(())
         };

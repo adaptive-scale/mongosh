@@ -40,7 +40,7 @@ fn help_value<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Object<'js>> {
 }
 
 pub(crate) fn format_help(value: Object<'_>) -> Result<String> {
-    let colors = crate::shell::config::startup(value.ctx()).colors;
+    let colors = crate::settings::startup(value.ctx()).colors;
     let paint = |text: &str, codes: &str| {
         if colors {
             format!("\x1b[{codes}m{text}\x1b[0m")
@@ -272,7 +272,6 @@ pub(crate) fn describe_class<'js>(proto: &Object<'js>, class: ShellClass, help: 
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let global = ctx.globals();
     install(ctx, HelpState::default())?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(
@@ -289,55 +288,50 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let ctor = Constructor::new_prototype(ctx, proto, help_value)?.into_inner().with_name("Help")?;
     ShellClass::Help.define(ctx, ctor)?;
 
-    let classes = crate::bson_bindings::value_classes(ctx);
-    for entry in classes.props::<String, Object>() {
-        let (name, class) = entry?;
-        let spec = Object::new(ctx.clone())?;
-        spec.set("help", format!("The {name} BSON Class"))?;
-        spec.set("docs", format!("https://mongodb.github.io/node-mongodb-native/Next/classes/BSON.{name}.html"))?;
-        let help = help_function(ctx, Spec::Ready(spec))?;
-        class.prop("help", Property::from(help.clone()).writable().configurable())?;
-        class.get::<_, Object>("prototype")?.prop("help", Property::from(help).writable().configurable())?;
-    }
-    for (alias, name) in crate::bson_bindings::DOCUMENTED_GLOBALS {
-        let help: Function = classes.get::<_, Object>(name)?.get("help")?;
-        global.get::<_, Object>(alias)?.prop("help", Property::from(help).writable().configurable())?;
-    }
     Ok(())
 }
 
+/// A `help` function for a complete description.
+pub(crate) fn ready<'js>(ctx: &Ctx<'js>, spec: Object<'js>) -> Result<Function<'js>> {
+    help_function(ctx, Spec::Ready(spec))
+}
+
 #[cfg(test)]
-#[test]
-fn deferred_method_help_keeps_its_descriptor_and_shared_attributes() {
-    let engine = crate::engine::Engine::new().unwrap();
-    engine.expose_internals();
-    engine.context().with(|ctx| {
-        let unchanged: bool = ctx
-            .eval(
-                r#"
-            (() => {
-                const method = internals.Collection.prototype.find;
-                const descriptor = Object.getOwnPropertyDescriptor(method, 'help');
-                const callable = method.help;
-                function unexpectedSetter() { throw Error('help called an inherited setter'); }
-                Object.defineProperty(Object.prototype, 'description', {set: unexpectedSetter, configurable: true});
-                Object.defineProperty(Array.prototype, 0, {set: unexpectedSetter, configurable: true});
-                let first, second;
-                try {
-                    first = callable();
-                    second = callable[Symbol.for('@@mongosh.asPrintable')]();
-                } finally {
-                    delete Object.prototype.description;
-                    delete Array.prototype[0];
-                }
-                return descriptor.value === callable && descriptor.configurable &&
-                    !descriptor.writable && !descriptor.enumerable &&
-                    first.help === 'Collection.find' && first.attr === second.attr &&
-                    first.attr[0].description.includes('cursor') && method.help === callable;
-            })()
-        "#,
-            )
-            .unwrap();
-        assert!(unchanged);
-    });
+mod tests {
+    use crate::engine::Engine;
+
+    #[test]
+    fn deferred_method_help_keeps_its_descriptor_and_shared_attributes() {
+        let engine = Engine::new().unwrap();
+        engine.expose_internals();
+        engine.context().with(|ctx| {
+            let unchanged: bool = ctx
+                .eval(
+                    r#"
+                (() => {
+                    const method = internals.Collection.prototype.find;
+                    const descriptor = Object.getOwnPropertyDescriptor(method, 'help');
+                    const callable = method.help;
+                    function unexpectedSetter() { throw Error('help called an inherited setter'); }
+                    Object.defineProperty(Object.prototype, 'description', {set: unexpectedSetter, configurable: true});
+                    Object.defineProperty(Array.prototype, 0, {set: unexpectedSetter, configurable: true});
+                    let first, second;
+                    try {
+                        first = callable();
+                        second = callable[Symbol.for('@@mongosh.asPrintable')]();
+                    } finally {
+                        delete Object.prototype.description;
+                        delete Array.prototype[0];
+                    }
+                    return descriptor.value === callable && descriptor.configurable &&
+                        !descriptor.writable && !descriptor.enumerable &&
+                        first.help === 'Collection.find' && first.attr === second.attr &&
+                        first.attr[0].description.includes('cursor') && method.help === callable;
+                })()
+            "#,
+                )
+                .unwrap();
+            assert!(unchanged);
+        });
+    }
 }

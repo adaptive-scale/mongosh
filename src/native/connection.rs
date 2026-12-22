@@ -12,15 +12,16 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    block_on, cursors::CursorEntry, drive, drop_driver_resource, handles::Pending, opt_object, runtime,
-    throw_driver_error, throw_interrupted, ClientId, CursorId, Registry, STATE,
+    cursors::CursorEntry, drive, drop_driver_resource, handles::Pending, opt_object, throw_driver_error, ClientId,
+    CursorId, Registry, STATE,
 };
 use crate::{
     connection_string::{encode_param, percent_decode, percent_encode, ConnString, DEFAULT_APP_NAME},
     convert::Conv,
     errors::{self, ErrorClass},
     js::nullish,
-    mongo::topology::Topology,
+    native::Topology,
+    runtime,
 };
 
 pub(super) struct ClientEntry {
@@ -50,7 +51,9 @@ struct DriverUri {
 pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsResult<ConnectionInfo<'js>> {
     let conv = Conv::new(ctx)?;
     let DriverUri { uri, parsed, tls, database, negative_write_count } = prepare_uri(ctx, uri)?;
-    let mut options = match block_on(async { ClientOptions::parse(&uri).await }).map_err(|_| throw_interrupted(ctx))? {
+    let mut options = match runtime::block_on(async { ClientOptions::parse(&uri).await })
+        .map_err(|_| runtime::throw_interrupted(ctx))?
+    {
         Ok(options) => options,
         Err(error) => return Err(uri_parse_error(ctx, &conv, parsed.as_ref(), error)),
     };
@@ -67,7 +70,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             }
         }
     }));
-    crate::tls::apply(&mut options, &tls).map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
+    crate::tls::apply(&mut options, &tls).map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         let version: String = api.get("version")?;
         if version != "1" {
@@ -105,7 +108,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         write_concern
     };
     let client = {
-        let _guard = runtime().enter();
+        let _guard = runtime::shared().enter();
         Client::with_options(options)
     };
     let client = match client {
@@ -323,12 +326,12 @@ pub(crate) fn client_close(id: ClientId) {
     } else {
         // A callback invoked by a cursor operation can close its own client.
         // The driver can finish closing once that operation releases its handle.
-        runtime().spawn(async move { client.shutdown().await });
+        runtime::shared().spawn(async move { client.shutdown().await });
     }
 }
 
 fn shutdown_client(client: Client) {
-    let _ = block_on(async { client.shutdown().await });
+    let _ = runtime::block_on(async { client.shutdown().await });
 }
 
 fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &ConnString) -> JsResult<Object<'js>> {

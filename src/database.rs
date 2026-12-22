@@ -409,7 +409,7 @@ fn watch<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
 
 fn sql<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    crate::native::write_text(
+    crate::process::write_text(
         "Note: this is an experimental feature that may be subject to change in future releases.\n",
         false,
     );

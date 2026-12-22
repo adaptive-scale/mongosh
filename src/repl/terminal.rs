@@ -22,7 +22,7 @@ use super::{
     redaction::Redaction,
     CONTINUATION_PROMPT,
 };
-use crate::{engine::Engine, native, shell};
+use crate::{engine::Engine, process, runtime, shell};
 
 struct ShellHelper {
     context: Context,
@@ -66,7 +66,7 @@ impl Helper for ShellHelper {
     }
 
     fn on_idle(&self) {
-        let _evaluation = native::Evaluating::start();
+        let _evaluation = runtime::Evaluating::start();
         self.context.with(|ctx| {
             let _ = crate::scheduler::run_idle_tasks(&ctx).catch(&ctx);
         });
@@ -91,11 +91,11 @@ impl ConditionalEventHandler for CancelInput {
 
 pub(super) fn run(engine: &Engine) -> i32 {
     // Install the handler before the editor saves and replaces it.
-    native::install_interrupt_handler();
+    runtime::install_interrupt_handler();
     #[cfg(unix)]
-    native::restore_terminal_on_termination();
+    runtime::restore_terminal_on_termination();
 
-    let colors = engine.context().with(|ctx| crate::shell::config::startup(&ctx).colors);
+    let colors = engine.context().with(|ctx| crate::settings::startup(&ctx).colors);
     let config = match Config::builder()
         .color_mode(if colors { ColorMode::Forced } else { ColorMode::Disabled })
         .keyseq_timeout(Some(500))
@@ -130,7 +130,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
                     break;
                 }
                 interrupted_once = true;
-                native::print_line!("(To exit, press Ctrl+C again or Ctrl+D or type .exit)");
+                process::print_line!("(To exit, press Ctrl+C again or Ctrl+D or type .exit)");
                 continue;
             }
             Err(ReadlineError::Eof) => break,
@@ -141,7 +141,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
         };
         interrupted_once = false;
         if line.trim() == ".editor" {
-            native::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
+            process::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
             let mut source = String::new();
             loop {
                 match editor.readline("") {

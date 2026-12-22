@@ -74,7 +74,7 @@ pub(super) fn constructor_mongo<'js>(
         .unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     let server_api = if truthy(&server_api)? {
         server_api
-    } else if let Some(api) = &crate::shell::config::startup(&ctx).server_api {
+    } else if let Some(api) = &crate::settings::startup(&ctx).server_api {
         object!(&ctx; "version" => api.version.as_str(), "strict" => api.strict, "deprecationErrors" => api.deprecation_errors)
             .into_value()
     } else {
@@ -154,7 +154,7 @@ pub(super) fn close(This(mongo): This<Object<'_>>) -> Result<Promise<'_>> {
     })();
     match result {
         Ok(()) => resolve.call::<_, ()>(())?,
-        Err(error) => reject.call::<_, ()>((crate::engine::thrown_value(ctx, error),))?,
+        Err(error) => reject.call::<_, ()>((crate::js::thrown_value(ctx, error),))?,
     }
     Ok(promise)
 }

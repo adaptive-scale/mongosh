@@ -8,34 +8,10 @@ use rquickjs::{
 use super::lifecycle::end_sessions;
 use crate::{
     classes::{ClassBuilder, ShellClass},
-    errors::{self, ErrorClass},
-    js::{argument, call, json_string, object, truthy, Builtin},
-    native,
+    errors,
+    js::{argument, call, object, truthy, Builtin},
+    process,
 };
-
-pub(crate) mod driver;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Primary,
-    PrimaryPreferred,
-    Secondary,
-    SecondaryPreferred,
-    Nearest,
-}
-
-impl Mode {
-    fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "primary" => Self::Primary,
-            "primaryPreferred" => Self::PrimaryPreferred,
-            "secondary" => Self::Secondary,
-            "secondaryPreferred" => Self::SecondaryPreferred,
-            "nearest" => Self::Nearest,
-            _ => return None,
-        })
-    }
-}
 
 pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
     let ctx = mongo.ctx();
@@ -77,68 +53,6 @@ pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()
         _ => mongo.set("_readConcern", object!(ctx; "level" => levels))?,
     }
     Ok(())
-}
-
-pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
-    let mut tag = argument(&ctx, &args, 1);
-    let mut hedge = argument(&ctx, &args, 2);
-    let mut stale = Value::new_undefined(ctx.clone());
-    let mode = if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
-        let mode: Value = object.get("mode")?;
-        let mode = if crate::js::nullish(&mode) { object.get("readPreference")? } else { mode };
-        tag = object.get("tagSet")?;
-        if !truthy(&tag)? {
-            tag = object.get("tags")?;
-        }
-        if !truthy(&tag)? {
-            tag = object.get("readPreferenceTags")?;
-        }
-        stale = object.get("maxStalenessSeconds")?;
-        hedge = object.get("hedge")?;
-        mode
-    } else {
-        input
-    };
-    let parsed = mode.as_string().and_then(|mode| Mode::parse(&mode.to_string().ok()?));
-    let Some(parsed) = parsed else {
-        let json = json_string(&ctx, mode)?;
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            format!("Invalid read preference mode {json}"),
-        ));
-    };
-    if truthy(&tag)? && !tag.is_array() {
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            "ReadPreference tags must be an array",
-        ));
-    }
-    if parsed == Mode::Primary {
-        if tag.as_array().is_some_and(|tags| !tags.is_empty()) {
-            return Err(errors::thrown(
-                &ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                "Primary read preference cannot be combined with tags",
-            ));
-        }
-        if truthy(&hedge)? {
-            return Err(errors::thrown(
-                &ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                "Primary read preference cannot be combined with hedge",
-            ));
-        }
-    }
-    let pref = object!(&ctx; "mode" => mode);
-    for (name, value) in [("tagSet", tag), ("maxStalenessSeconds", stale), ("hedge", hedge)] {
-        if !value.is_undefined() {
-            pref.set(name, value)?;
-        }
-    }
-    Ok(pref)
 }
 
 fn read_preference<'js>(ctx: Ctx<'js>, pref: Object<'js>) -> Result<Object<'js>> {
@@ -248,10 +162,10 @@ pub(super) fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
     );
     let mode: String = call(&mongo, "getReadPrefMode", ())?;
     if mode == "primary" {
-        native::write_text("Setting read preference from \"primary\" to \"primaryPreferred\"\n", false);
+        process::write_text("Setting read preference from \"primary\" to \"primaryPreferred\"\n", false);
         call(&mongo, "setReadPref", ("primaryPreferred",))
     } else {
-        native::write_text(&format!("Leaving read preference unchanged (is already \"{mode}\")\n"), false);
+        process::write_text(&format!("Leaving read preference unchanged (is already \"{mode}\")\n"), false);
         Ok(())
     }
 }
@@ -281,8 +195,8 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
         "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             crate::errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
-            let preference = normalize_read_preference(ctx.clone(), Rest(args))?;
-            driver::validate_connection_hedge(ctx, &preference)?;
+            let preference = crate::command::normalize_read_preference(ctx.clone(), Rest(args))?;
+            crate::native::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
             mongo.set("_readPref", preference)
         }, "Sets the read preference used for reads on this connection.";
