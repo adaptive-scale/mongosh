@@ -32,7 +32,13 @@ fn selected_locale(value: Value<'_>) -> Result<Locale> {
     canonicalize(value.ctx(), &text.to_string()?)
 }
 
-pub(super) fn enum_option(options: &Value<'_>, key: &str, values: &[&str], default: &str) -> Result<String> {
+pub(super) fn enum_option(
+    options: &Value<'_>,
+    service: &str,
+    key: &str,
+    values: &[&str],
+    default: &str,
+) -> Result<String> {
     let value = option(options, key)?;
     if value.is_undefined() {
         return Ok(default.to_owned());
@@ -41,7 +47,10 @@ pub(super) fn enum_option(options: &Value<'_>, key: &str, values: &[&str], defau
     if values.contains(&text.as_str()) {
         Ok(text)
     } else {
-        Err(Exception::throw_range(options.ctx(), &format!("Value {text} out of range for option {key}")))
+        Err(Exception::throw_range(
+            options.ctx(),
+            &format!("Value {text} out of range for Intl.{service} options property {key}"),
+        ))
     }
 }
 
@@ -57,15 +66,16 @@ fn collator<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Re
             CollationNumericOrdering::False
         });
     }
-    let case_first = enum_option(&options, "caseFirst", &["upper", "lower", "false"], "")?;
+    let case_first = enum_option(&options, "Collator", "caseFirst", &["upper", "lower", "false"], "")?;
     prefs.case_first = match case_first.as_str() {
         "upper" => Some(CollationCaseFirst::Upper),
         "lower" => Some(CollationCaseFirst::Lower),
         "false" => Some(CollationCaseFirst::False),
         _ => prefs.case_first,
     };
-    let usage = enum_option(&options, "usage", &["sort", "search"], "sort")?;
-    let sensitivity = enum_option(&options, "sensitivity", &["base", "accent", "case", "variant"], "variant")?;
+    let usage = enum_option(&options, "Collator", "usage", &["sort", "search"], "sort")?;
+    let sensitivity =
+        enum_option(&options, "Collator", "sensitivity", &["base", "accent", "case", "variant"], "variant")?;
     let mut settings = CollatorOptions::default();
     settings.strength = Some(match sensitivity.as_str() {
         "base" | "case" => Strength::Primary,
@@ -106,8 +116,8 @@ fn collator<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Re
 
 fn list_formatter<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let locale = selected_locale(selected)?;
-    let style = enum_option(&options, "style", &["long", "short", "narrow"], "long")?;
-    let kind = enum_option(&options, "type", &["conjunction", "disjunction", "unit"], "conjunction")?;
+    let style = enum_option(&options, "ListFormat", "style", &["long", "short", "narrow"], "long")?;
+    let kind = enum_option(&options, "ListFormat", "type", &["conjunction", "disjunction", "unit"], "conjunction")?;
     let length = match style.as_str() {
         "short" => ListLength::Short,
         "narrow" => ListLength::Narrow,
@@ -142,11 +152,11 @@ fn category_name(category: PluralCategory) -> &'static str {
 
 fn plural_rules<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
     let locale = selected_locale(selected)?;
-    let kind = enum_option(&options, "type", &["cardinal", "ordinal"], "cardinal")?;
+    let kind = enum_option(&options, "PluralRules", "type", &["cardinal", "ordinal"], "cardinal")?;
     let frac_min = digits(&options, "minimumFractionDigits", 0, 100)?;
     let frac_max = digits(&options, "maximumFractionDigits", 3.max(frac_min), 100)?;
     if frac_min > frac_max {
-        return Err(Exception::throw_range(&ctx, "maximumFractionDigits value is out of range"));
+        return Err(Exception::throw_range(&ctx, "maximumFractionDigits value is out of range."));
     }
     let int_min = digits(&options, "minimumIntegerDigits", 1, 21)?.max(1);
     let prefs = locale.clone().into();

@@ -81,14 +81,24 @@ impl Settings {
             ("longGeneric", "vvvv"),
         ];
         let styles = ["full", "long", "medium", "short"];
-        let date_style = enum_option(&options, "dateStyle", &styles, "")?;
-        let time_style = enum_option(&options, "timeStyle", &styles, "")?;
-        let zone_style =
-            enum_option(&options, "timeZoneName", &zone_fields.iter().map(|(key, _)| *key).collect::<Vec<_>>(), "")?;
+        let date_style = enum_option(&options, "DateTimeFormat", "dateStyle", &styles, "")?;
+        let time_style = enum_option(&options, "DateTimeFormat", "timeStyle", &styles, "")?;
+        let zone_style = enum_option(
+            &options,
+            "DateTimeFormat",
+            "timeZoneName",
+            &zone_fields.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+            "",
+        )?;
         let fractional_seconds = digits(&options, "fractionalSecondDigits", 0, 3)?;
         for (key, values) in date_fields.iter().chain(time_fields) {
-            let selected =
-                enum_option(&options, key, &values.iter().map(|(option, _)| *option).collect::<Vec<_>>(), "")?;
+            let selected = enum_option(
+                &options,
+                "DateTimeFormat",
+                key,
+                &values.iter().map(|(option, _)| *option).collect::<Vec<_>>(),
+                "",
+            )?;
             if !selected.is_empty() {
                 let pattern = values.iter().find(|(option, _)| *option == selected).expect("validated date field").1;
                 skeleton.push_str(pattern);

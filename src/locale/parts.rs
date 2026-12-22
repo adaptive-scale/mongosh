@@ -64,6 +64,22 @@ impl Formatted {
         output
     }
 
+    /// Name the text around the number as the currency. ICU does not mark it.
+    pub(super) fn mark_currency(&mut self) {
+        let around = |ch: char| ch.is_whitespace() || matches!(ch, '(' | ')');
+        for (kind, text) in std::mem::take(&mut self.parts) {
+            let currency = text.trim_matches(around);
+            if kind != "literal" || currency.is_empty() {
+                self.push(kind, &text);
+                continue;
+            }
+            let start = text.len() - text.trim_start_matches(around).len();
+            self.push(kind, &text[..start]);
+            self.push("currency", currency);
+            self.push(kind, &text[start + currency.len()..]);
+        }
+    }
+
     pub(super) fn push(&mut self, kind: &'static str, value: &str) {
         if !value.is_empty() {
             self.parts.push((kind, value.to_owned()));

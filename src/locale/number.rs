@@ -31,11 +31,12 @@ struct Settings {
 impl Settings {
     fn new(options: &Value<'_>) -> Result<Self> {
         let ctx = options.ctx();
-        let style = enum_option(options, "style", &["decimal", "percent", "currency", "unit"], "decimal")?;
+        let style =
+            enum_option(options, "NumberFormat", "style", &["decimal", "percent", "currency", "unit"], "decimal")?;
         let currency = if style == "currency" {
             let code = option(options, "currency")?;
             if code.is_undefined() {
-                return Err(Exception::throw_type(ctx, "Currency code is required with currency style"));
+                return Err(Exception::throw_type(ctx, "Currency code is required with currency style."));
             }
             let code = code.get::<Coerced<String>>()?.0.to_ascii_uppercase();
             if code.len() != 3 || !code.bytes().all(|byte| byte.is_ascii_alphabetic()) {
@@ -48,13 +49,16 @@ impl Settings {
         let unit = if style == "unit" {
             let unit = option(options, "unit")?;
             if unit.is_undefined() {
-                return Err(Exception::throw_type(ctx, "Unit is required with unit style"));
+                return Err(Exception::throw_type(ctx, "Invalid unit argument for Intl.NumberFormat() ''"));
             }
             let name = unit.get::<Coerced<String>>()?.0;
             if !UNITS.contains(&name.as_str())
                 && !name.split_once("-per-").is_some_and(|(a, b)| UNITS.contains(&a) && UNITS.contains(&b))
             {
-                return Err(Exception::throw_range(ctx, &format!("Invalid unit argument: {name}")));
+                return Err(Exception::throw_range(
+                    ctx,
+                    &format!("Invalid unit argument for Intl.NumberFormat() '{name}'"),
+                ));
             }
             Some(name)
         } else {
@@ -76,7 +80,7 @@ impl Settings {
         let frac_min = digits(options, "minimumFractionDigits", default_min, 100)?;
         let frac_max = if specified_max < 0 { default_max.max(frac_min) } else { specified_max };
         if frac_min > frac_max {
-            return Err(Exception::throw_range(ctx, "maximumFractionDigits value is out of range"));
+            return Err(Exception::throw_range(ctx, "maximumFractionDigits value is out of range."));
         }
         let significant = {
             let min = digits(options, "minimumSignificantDigits", 0, 21)?;
@@ -86,13 +90,18 @@ impl Settings {
             } else {
                 let (min, max) = (min.max(1), if max == 0 { 21 } else { max });
                 if min > max {
-                    return Err(Exception::throw_range(ctx, "maximumSignificantDigits value is out of range"));
+                    return Err(Exception::throw_range(ctx, "maximumSignificantDigits value is out of range."));
                 }
                 Some((min, max))
             }
         };
-        let notation =
-            enum_option(options, "notation", &["standard", "compact", "engineering", "scientific"], "standard")?;
+        let notation = enum_option(
+            options,
+            "NumberFormat",
+            "notation",
+            &["standard", "compact", "engineering", "scientific"],
+            "standard",
+        )?;
         let grouping = option(options, "useGrouping")?;
         let grouping = match (grouping.as_bool(), grouping.as_string()) {
             (Some(false), _) => "never",
@@ -112,23 +121,43 @@ impl Settings {
             significant,
             grouping,
             notation,
-            sign: enum_option(options, "signDisplay", &["auto", "always", "never", "negative", "exceptZero"], "auto")?,
+            sign: enum_option(
+                options,
+                "NumberFormat",
+                "signDisplay",
+                &["auto", "always", "never", "negative", "exceptZero"],
+                "auto",
+            )?,
             rounding: enum_option(
                 options,
+                "NumberFormat",
                 "roundingMode",
                 &["ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"],
                 "halfExpand",
             )?,
-            trailing_zero: enum_option(options, "trailingZeroDisplay", &["auto", "stripIfInteger"], "auto")?,
+            trailing_zero: enum_option(
+                options,
+                "NumberFormat",
+                "trailingZeroDisplay",
+                &["auto", "stripIfInteger"],
+                "auto",
+            )?,
             currency_display: enum_option(
                 options,
+                "NumberFormat",
                 "currencyDisplay",
                 &["code", "symbol", "narrowSymbol", "name"],
                 "symbol",
             )?,
-            currency_sign: enum_option(options, "currencySign", &["standard", "accounting"], "standard")?,
-            unit_display: enum_option(options, "unitDisplay", &["short", "narrow", "long"], "short")?,
-            compact_display: enum_option(options, "compactDisplay", &["short", "long"], "short")?,
+            currency_sign: enum_option(
+                options,
+                "NumberFormat",
+                "currencySign",
+                &["standard", "accounting"],
+                "standard",
+            )?,
+            unit_display: enum_option(options, "NumberFormat", "unitDisplay", &["short", "narrow", "long"], "short")?,
+            compact_display: enum_option(options, "NumberFormat", "compactDisplay", &["short", "long"], "short")?,
         })
     }
 
@@ -231,7 +260,6 @@ pub(super) fn number_part(part: writeable::Part) -> Option<&'static str> {
         FRACTION => Some("fraction"),
         GROUP => Some("group"),
         DECIMAL => Some("decimal"),
-        _ if part.category == "currency" => Some("currency"),
         _ if part.value == "compact" => Some("compact"),
         _ => None,
     }
@@ -317,6 +345,7 @@ fn format(value: Value<'_>, locale: &Locale, settings: &Settings) -> Result<Form
             }
             .map_err(|error| failure(error.to_string()))?;
             formatted = Formatted::write(formatter.format_fixed_decimal(&decimal), number_part);
+            formatted.mark_currency();
         } else {
             let formatter = DecimalFormatter::try_new(locale.clone().into(), grouping.into())
                 .map_err(|error| failure(error.to_string()))?;
@@ -445,5 +474,131 @@ fn unit_label(unit: &str, width: &str, value: &Decimal) -> String {
         ("long", None) => long(unit, singular),
         (_, Some((a, b))) => format!("{}/{}", short(a), short(b)),
         (_, None) => short(unit).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::engine::Engine;
+
+    /// Evaluate `Intl.NumberFormat` with options and compare with Node's output.
+    #[track_caller]
+    fn check(cases: &[(&str, &str, &str, &str)]) {
+        Engine::new().unwrap().context().with(|ctx| {
+            for (locale, options, value, expected) in cases {
+                let script = format!("new Intl.NumberFormat('{locale}', {options}).format({value})");
+                assert_eq!(ctx.eval::<String, _>(script.as_str()).unwrap(), *expected, "{script}");
+            }
+        });
+    }
+
+    #[test]
+    fn grouping_follows_the_locale() {
+        check(&[
+            ("en-US", "{}", "1234567.891", "1,234,567.891"),
+            ("de-DE", "{}", "1234567.891", "1.234.567,891"),
+            ("en-IN", "{}", "1234567.891", "12,34,567.891"),
+            ("en-US", "{useGrouping: false}", "1234567.891", "1234567.891"),
+        ]);
+    }
+
+    #[test]
+    fn digits_and_rounding_follow_the_options() {
+        check(&[
+            ("en-US", "{maximumFractionDigits: 0}", "2.5", "3"),
+            ("en-US", "{maximumFractionDigits: 0, roundingMode: 'halfEven'}", "2.5", "2"),
+            ("en-US", "{maximumFractionDigits: 0, roundingMode: 'floor'}", "-2.5", "-3"),
+            ("en-US", "{maximumFractionDigits: 0, roundingMode: 'trunc'}", "-2.5", "-2"),
+            ("en-US", "{minimumFractionDigits: 2}", "5", "5.00"),
+            ("en-US", "{minimumFractionDigits: 2, trailingZeroDisplay: 'stripIfInteger'}", "5", "5"),
+            ("en-US", "{maximumSignificantDigits: 3}", "123456", "123,000"),
+            ("en-US", "{minimumSignificantDigits: 5}", "1.5", "1.5000"),
+            ("en-US", "{minimumIntegerDigits: 4, useGrouping: false}", "7", "0007"),
+        ]);
+    }
+
+    #[test]
+    fn styles_add_their_symbols() {
+        check(&[
+            ("en-US", "{style: 'percent'}", "0.256", "26%"),
+            ("de-DE", "{style: 'percent'}", "0.25", "25\u{a0}%"),
+            ("en-US", "{style: 'currency', currency: 'USD'}", "-1234.5", "-$1,234.50"),
+            ("en-US", "{style: 'currency', currency: 'JPY'}", "1234.5", "¥1,235"),
+            ("en-US", "{style: 'currency', currency: 'USD', currencySign: 'accounting'}", "-5", "($5.00)"),
+            ("en-US", "{style: 'unit', unit: 'kilometer-per-hour'}", "50", "50 km/h"),
+            ("en-US", "{style: 'unit', unit: 'foot', unitDisplay: 'long'}", "2", "2 feet"),
+            ("en-US", "{style: 'unit', unit: 'liter', unitDisplay: 'long'}", "1", "1 liter"),
+        ]);
+    }
+
+    #[test]
+    fn notations_carry_a_rounded_exponent() {
+        check(&[
+            ("en-US", "{notation: 'scientific'}", "123456", "1.235E5"),
+            ("en-US", "{notation: 'engineering'}", "123456", "123.456E3"),
+            ("en-US", "{notation: 'scientific'}", "0.00012", "1.2E-4"),
+            ("en-US", "{notation: 'compact'}", "1234567", "1.2M"),
+            ("en-US", "{notation: 'compact', compactDisplay: 'long'}", "1234567", "1.2 million"),
+            ("en-US", "{notation: 'scientific', maximumFractionDigits: 0}", "9.9", "1E1"),
+            ("en-US", "{notation: 'engineering', maximumFractionDigits: 0}", "999.9", "1E3"),
+        ]);
+    }
+
+    #[test]
+    fn signs_and_special_values_follow_the_sign_display() {
+        check(&[
+            ("en-US", "{signDisplay: 'always'}", "5", "+5"),
+            ("en-US", "{signDisplay: 'exceptZero'}", "0", "0"),
+            ("en-US", "{signDisplay: 'never'}", "-5", "5"),
+            ("en-US", "{}", "NaN", "NaN"),
+            ("en-US", "{signDisplay: 'always'}", "-Infinity", "-∞"),
+        ]);
+    }
+
+    #[test]
+    fn invalid_options_report_the_reference_message() {
+        Engine::new().unwrap().context().with(|ctx| {
+            for (options, expected) in [
+                ("{style: 'currency'}", "Currency code is required with currency style."),
+                ("{style: 'currency', currency: 'US'}", "Invalid currency code : US"),
+                ("{style: 'unit'}", "Invalid unit argument for Intl.NumberFormat() ''"),
+                ("{style: 'unit', unit: 'parsec'}", "Invalid unit argument for Intl.NumberFormat() 'parsec'"),
+                (
+                    "{minimumFractionDigits: 4, maximumFractionDigits: 2}",
+                    "maximumFractionDigits value is out of range.",
+                ),
+                ("{maximumFractionDigits: 101}", "maximumFractionDigits value is out of range."),
+                ("{notation: 'tiny'}", "Value tiny out of range for Intl.NumberFormat options property notation"),
+            ] {
+                let script =
+                    format!("try {{ new Intl.NumberFormat('en', {options}); }} catch (error) {{ error.message }}");
+                assert_eq!(ctx.eval::<String, _>(script.as_str()).unwrap(), expected, "{options}");
+            }
+        });
+    }
+
+    #[test]
+    fn parts_name_the_currency() {
+        Engine::new().unwrap().context().with(|ctx| {
+            for (locale, options, expected) in [
+                ("en", "currencySign: 'accounting'", "literal:(|currency:$|integer:5|decimal:.|fraction:00|literal:)"),
+                (
+                    "de",
+                    "currencyDisplay: 'symbol'",
+                    "minusSign:-|integer:5|decimal:,|fraction:00|literal:\u{a0}|currency:$",
+                ),
+                (
+                    "en",
+                    "currencyDisplay: 'code'",
+                    "minusSign:-|currency:USD|literal:\u{a0}|integer:5|decimal:.|fraction:00",
+                ),
+            ] {
+                let script = format!(
+                    "new Intl.NumberFormat('{locale}', {{style: 'currency', currency: 'USD', {options}}})
+                        .formatToParts(-5).map(part => `${{part.type}}:${{part.value}}`).join('|')"
+                );
+                assert_eq!(ctx.eval::<String, _>(script.as_str()).unwrap(), expected, "{script}");
+            }
+        });
     }
 }

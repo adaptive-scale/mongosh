@@ -23,8 +23,8 @@ use crate::js::object;
 
 fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result<Object<'js>> {
     let locale = canonicalize(&ctx, &selected)?;
-    let style = enum_option(&options, "style", &["long", "short", "narrow"], "long")?;
-    let numeric = enum_option(&options, "numeric", &["always", "auto"], "always")?;
+    let style = enum_option(&options, "RelativeTimeFormat", "style", &["long", "short", "narrow"], "long")?;
+    let numeric = enum_option(&options, "RelativeTimeFormat", "numeric", &["always", "auto"], "always")?;
     let settings = RelativeTimeFormatterOptions::default().with_numeric(if numeric == "auto" {
         Numeric::Auto
     } else {
@@ -97,14 +97,20 @@ fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> R
 
 fn display_names<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result<Object<'js>> {
     let locale = canonicalize(&ctx, &selected)?;
-    let kind =
-        enum_option(&options, "type", &["language", "region", "script", "currency", "calendar", "dateTimeField"], "")?;
+    let kind = enum_option(
+        &options,
+        "DisplayNames",
+        "type",
+        &["language", "region", "script", "currency", "calendar", "dateTimeField"],
+        "",
+    )?;
     if kind.is_empty() {
         return Err(Exception::throw_type(&ctx, "invalid_argument"));
     }
-    let style = enum_option(&options, "style", &["long", "short", "narrow"], "long")?;
-    let fallback = enum_option(&options, "fallback", &["code", "none"], "code")?;
-    let language_display = enum_option(&options, "languageDisplay", &["dialect", "standard"], "dialect")?;
+    let style = enum_option(&options, "DisplayNames", "style", &["long", "short", "narrow"], "long")?;
+    let fallback = enum_option(&options, "DisplayNames", "fallback", &["code", "none"], "code")?;
+    let language_display =
+        enum_option(&options, "DisplayNames", "languageDisplay", &["dialect", "standard"], "dialect")?;
     let mut settings = DisplayNamesOptions::default();
     settings.style = Some(match style.as_str() {
         "short" => Style::Short,
@@ -181,7 +187,7 @@ fn display_names<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> R
 
 fn duration<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result<Object<'js>> {
     let locale = canonicalize(&ctx, &selected)?;
-    let style = enum_option(&options, "style", &["long", "short", "narrow", "digital"], "short")?;
+    let style = enum_option(&options, "DurationFormat", "style", &["long", "short", "narrow", "digital"], "short")?;
     let mut settings = DurationFormatterOptions::default();
     settings.base = match style.as_str() {
         "long" => BaseStyle::Long,

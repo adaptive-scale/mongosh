@@ -130,7 +130,7 @@
             const requested = optionsObject(options)?.granularity;
             const granularity = requested === undefined ? 'grapheme' : String(requested);
             if (!['grapheme', 'word', 'sentence'].includes(granularity)) {
-                throw new RangeError(`Value ${granularity} out of range for option granularity`);
+                throw new RangeError(`Value ${granularity} out of range for Intl.Segmenter options property granularity`);
             }
             this.#options = { locale, granularity };
         }

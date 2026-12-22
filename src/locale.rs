@@ -48,7 +48,7 @@ fn digits(options: &Value<'_>, key: &str, fallback: i16, max: i16) -> Result<i16
     }
     let number = value.get::<Coerced<f64>>()?.0;
     if !(0.0..=f64::from(max)).contains(&number) {
-        return Err(Exception::throw_range(options.ctx(), &format!("{key} value is out of range")));
+        return Err(Exception::throw_range(options.ctx(), &format!("{key} value is out of range.")));
     }
     Ok(number as i16)
 }
