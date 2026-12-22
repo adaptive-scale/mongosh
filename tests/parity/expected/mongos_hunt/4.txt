@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] Argument at position 0 must be of type boolean, got number instead (Shard.setBalancerState)
+[exit 1]

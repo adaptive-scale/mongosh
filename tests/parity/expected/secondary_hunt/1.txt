@@ -1,0 +1,2 @@
+MongoBulkWriteError not primary
+[exit 0]
