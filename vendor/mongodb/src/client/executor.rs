@@ -564,7 +564,26 @@ impl Client {
                         )
                         .await;
 
-                    if topology_changed && error.is_shutting_down() {
+                    // mongo-sh patch: like the Node driver, name the connection that the server
+                    // closed, and label every command that loses its connection, reads included.
+                    if let ErrorKind::Io(ref mut io_error) = *error.kind {
+                        if io_error.kind() == std::io::ErrorKind::UnexpectedEof {
+                            let id = connection.info().id;
+                            let message = format!("connection {id} to {} closed", server.address);
+                            *io_error =
+                                Arc::new(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, message));
+                        }
+                    }
+                    if error.is_network_error()
+                        && !is_transaction_op
+                        && self.inner.options.retry_writes != Some(false)
+                        && connection.stream_description()?.supports_retryable_writes()
+                    {
+                        error.add_label(RETRYABLE_WRITE_ERROR);
+                    }
+                    if topology_changed
+                        && (error.is_shutting_down() || error.is_non_timeout_network_error())
+                    {
                         error.add_label("ResetPool");
                     }
 

@@ -1,5 +1,5 @@
 diff --git a/src/client/executor.rs b/src/client/executor.rs
-index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..00b0360698d13a595b2c6fada44840566c9fb5a6 100644
+index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cbe9566b97b0dfc3c849ce60dba82b45064e9588 100644
 --- a/src/client/executor.rs
 +++ b/src/client/executor.rs
 @@ -379,14 +379,16 @@ impl Client {
@@ -35,18 +35,37 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..00b0360698d13a595b2c6fada4484056
                          .topology
                          .updater()
                          .handle_application_error(
-@@ -561,6 +564,10 @@ impl Client {
+@@ -561,6 +564,29 @@ impl Client {
                          )
                          .await;
  
-+                    if topology_changed && error.is_shutting_down() {
++                    // mongo-sh patch: like the Node driver, name the connection that the server
++                    // closed, and label every command that loses its connection, reads included.
++                    if let ErrorKind::Io(ref mut io_error) = *error.kind {
++                        if io_error.kind() == std::io::ErrorKind::UnexpectedEof {
++                            let id = connection.info().id;
++                            let message = format!("connection {id} to {} closed", server.address);
++                            *io_error =
++                                Arc::new(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, message));
++                        }
++                    }
++                    if error.is_network_error()
++                        && !is_transaction_op
++                        && self.inner.options.retry_writes != Some(false)
++                        && connection.stream_description()?.supports_retryable_writes()
++                    {
++                        error.add_label(RETRYABLE_WRITE_ERROR);
++                    }
++                    if topology_changed
++                        && (error.is_shutting_down() || error.is_non_timeout_network_error())
++                    {
 +                        error.add_label("ResetPool");
 +                    }
 +
                      drop(connection);
                      let server_address = server.address.clone();
                      drop(server);
-@@ -1092,11 +1099,13 @@ impl Client {
+@@ -1092,11 +1118,13 @@ impl Client {
          session: &mut Option<&mut ClientSession>,
      ) {
          if let Some(ref cluster_time) = cluster_time {

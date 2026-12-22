@@ -81,7 +81,10 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             None => construct(ctx, "MongoRuntimeError", (kind.to_string(),))?,
         },
     };
-    for label in error.labels() {
+    // The driver keeps labels unordered. mongosh adds the one for its pool last.
+    let mut labels: Vec<&String> = error.labels().iter().collect();
+    labels.sort_by_key(|label| (*label == "ResetPool", *label));
+    for label in labels {
         let label = rquickjs::String::from_str(ctx.clone(), label)?.into_value();
         add_error_label(This(translated.clone()), label)?;
     }
