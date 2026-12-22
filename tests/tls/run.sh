@@ -250,6 +250,17 @@ says "X.509 authentication through db.auth" "authenticated CN=mongo-sh client on
     external.auth({mechanism: "MONGODB-X509"});
     const [identity] = external.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers;
     print("authenticated", identity.user, "on", identity.db)' 2>&1)"
+X509_OPTIONS='authMechanism=MONGODB-X509&authSource=%24external'
+X509_IDENTITY='db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user'
+says "X.509 authentication with an explicit URI subject" "CN=mongo-sh client" \
+    "$("${MONGOSH}" "mongodb://CN%3Dmongo-sh%20client@${REQUIRED#mongodb://}?${X509_OPTIONS}" "${CA[@]}" \
+        --tlsCertificateKeyFile "${PKI}/client.pem" --quiet --eval "${X509_IDENTITY}" 2>&1)"
+says "X.509 authentication with an explicit CLI subject" "CN=mongo-sh client" \
+    "$("${MONGOSH}" "${REQUIRED}?${X509_OPTIONS}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client.pem" \
+        --username 'CN=mongo-sh client' --quiet --eval "${X509_IDENTITY}" 2>&1)"
+fails "X.509 rejects a mismatched explicit subject" "" \
+    "mongodb://CN%3Dmongo-sh%20Client@${REQUIRED#mongodb://}?${X509_OPTIONS}" "${CA[@]}" \
+    --tlsCertificateKeyFile "${PKI}/client.pem"
 
 echo ""
 echo "Protocol versions"

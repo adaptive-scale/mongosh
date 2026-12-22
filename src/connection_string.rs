@@ -1,6 +1,6 @@
 //! MongoDB connection strings and their safe display forms.
 
-use std::{fmt, fmt::Write as _};
+use std::{collections::HashMap, fmt, fmt::Write as _};
 
 mod address;
 pub(crate) use address::AddressError;
@@ -117,6 +117,31 @@ fn decode_credentials(input: &str) -> Result<String, &'static str> {
     String::from_utf8(percent_bytes(input, true)?).map_err(|_| "URI malformed")
 }
 
+fn query_options(query: &str) -> Result<Vec<(String, String)>, String> {
+    let mut singles = HashMap::new();
+    let mut options = Vec::new();
+    for pair in parameters(query).filter(|pair| !pair.raw.is_empty()) {
+        let name = pair.name.to_ascii_lowercase();
+        let tls_switch = matches!(name.as_str(), "tls" | "ssl");
+        // Tag sets are intentionally repeatable and their order matters.
+        if name != "readpreferencetags" {
+            if let Some(previous) = singles.insert(name, pair.value) {
+                if percent_decode(previous) != percent_decode(pair.value) {
+                    let message = if tls_switch {
+                        "All values of tls/ssl must be the same."
+                    } else {
+                        "Conflicting values for a repeated connection string option"
+                    };
+                    return Err(message.into());
+                }
+                continue;
+            }
+        }
+        options.push((pair.name.to_owned(), pair.value.to_owned()));
+    }
+    Ok(options)
+}
+
 impl ConnString {
     pub fn parse(uri: &str) -> Result<ConnString, String> {
         let (srv, rest) = if let Some(rest) = uri.strip_prefix("mongodb+srv://") {
@@ -152,10 +177,7 @@ impl ConnString {
             }
             None => (None, None),
         };
-        let params = parameters(query.unwrap_or(""))
-            .filter(|pair| !pair.raw.is_empty())
-            .map(|pair| (pair.name.to_owned(), pair.value.to_owned()))
-            .collect();
+        let params = query_options(query.unwrap_or(""))?;
         Ok(ConnString {
             srv,
             username: username.filter(|u| !u.is_empty()),
@@ -347,5 +369,26 @@ mod tests {
         let error = ConnString::parse("mongodb://alice:secret@/?tlsCertificateKeyFilePassword=tls-secret").unwrap_err();
         assert!(!error.contains("secret"));
         assert!(error.contains("mongodb://<credentials>@/"));
+    }
+
+    #[test]
+    fn identical_singleton_options_are_deduplicated_in_order() {
+        let connection = ConnString::parse(
+            "mongodb://host/?authSource=%61dmin&AUTHSOURCE=admin&readPreferenceTags=dc:one&ReadPreferenceTags=dc:two",
+        )
+        .unwrap();
+        assert_eq!(
+            connection.to_uri(),
+            "mongodb://host/?authSource=%61dmin&readPreferenceTags=dc:one&ReadPreferenceTags=dc:two"
+        );
+    }
+
+    #[test]
+    fn conflicting_singleton_options_are_rejected_without_showing_values() {
+        let error = ConnString::parse(
+            "mongodb://host/?authMechanismProperties=AWS_SESSION_TOKEN:first-secret&AUTHMECHANISMPROPERTIES=AWS_SESSION_TOKEN:other-secret",
+        )
+        .unwrap_err();
+        assert_eq!(error, "Conflicting values for a repeated connection string option");
     }
 }

@@ -25,7 +25,7 @@ pub(crate) fn build_client_first(
     };
 
     if let Some(ref username) = credential.username {
-        auth_command_doc.append(cstr!("username"), username.as_str());
+        auth_command_doc.append(cstr!("user"), username.as_str());
     }
 
     let mut command = Command::new_raw("authenticate", "$external", auth_command_doc);

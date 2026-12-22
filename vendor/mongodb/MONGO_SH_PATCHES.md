@@ -11,6 +11,7 @@ patch series is in [mongodb-patches](../mongodb-patches/series).
 | Application transport options | Pass the shell's library-backed TLS configuration to rustls and apply `socketTimeoutMS` to stalled application I/O. Monitor and pool handshakes use their own timeouts. | `tests/tls/run.sh` and the socket timeout case in `wave56_cli`. |
 | Topology recovery | Recheck a server promptly when a shutdown reply clears its pool. Preserve the command error if reselection times out. Keep the measured optimizations for topology snapshots and redundant cluster-time updates. Include the rejected preference in transaction selection errors. | `failpoint/wave_audit`, `hunt_server_arguments`, and streaming monitor recovery on a disposable replica set. |
 | Ended session transaction state | Expose the terminal transaction state so the shell can retain it after returning a session to the pool. | `hunt_server_arguments` and `trial_sessions`. |
+| Explicit X.509 subject | Send the certificate subject in the authentication command's `user` field. | `tests/tls/run.sh` covers explicit and implicit subjects and a mismatched subject. |
 
 Prompt roles come from public SDAM events. The shell sets `DriverInfo` for
 its identity and uses the driver's OS metadata. URI compressor validation
