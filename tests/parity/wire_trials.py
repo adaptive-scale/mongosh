@@ -331,8 +331,6 @@ for (let index = 0; index < 24; index++) {
 }
 // Replace the shell's current iterator without opening another server cursor.
 db.c.find();
-// Trigger collection of cursor objects and their reference cycles.
-const pressure = Array.from({length: 50000}, (_, index) => ({ index, values: [index] }));
 function closedCount() {
     return db.runCommand({ping: 1, comment: "count closed cursors"}).killed;
 }
@@ -343,7 +341,7 @@ for (let attempt = 0; attempt < 50; attempt++) {
     sleep(20);
 }
 print("unreachable closed", killed);
-print("retained", pressure.length, held.isClosed());
+print("held open", !held.isClosed());
 held.close();
 print("all closed", closedCount());
 """,

@@ -169,6 +169,9 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
     let opened = (|| {
         let request: Class<CursorCommand> = batch.get("command")?;
         let request = request.try_borrow()?.clone();
+        // The lazy request holds the cursor that owns this batch. Release it
+        // once opening begins so an abandoned cursor needs no cycle collection.
+        batch.remove("command")?;
         if let Some(reply) = request.explain_batch()? {
             return Ok((None, reply));
         }
