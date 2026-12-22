@@ -55,7 +55,7 @@ pub(super) fn check_update(update: &Value<'_>, replacement: bool) -> Result<()> 
 
 pub(super) fn ensure_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
     if let Some(object) = doc.as_object().filter(|_| !doc.is_array() && !doc.is_function()) {
-        crate::write_batch::assign_id(object, false)?;
+        crate::write_batch::assign_id(object, true)?;
     }
     Ok(doc)
 }
@@ -108,6 +108,9 @@ pub(super) fn update_statement_options<'js>(ctx: &Ctx<'js>, options: Value<'js>,
         &["upsert", "arrayFilters", "collation", "hint", "sort"]
     };
     let options = pick(ctx, options, fields)?;
+    if !options.get::<_, Value>("upsert")?.is_bool() {
+        options.remove("upsert")?;
+    }
     omit_empty_hint(&options)?;
     Ok(options)
 }

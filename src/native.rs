@@ -186,7 +186,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
     // Node's BSON serializer uses a 17 MiB command buffer.
     const INSERT_BUFFER_SIZE: usize = 17 * 1024 * 1024;
     if insert && command.as_bytes().len() > INSERT_BUFFER_SIZE {
-        let overflow_offset = INSERT_BUFFER_SIZE + std::mem::size_of::<i32>();
+        let overflow_offset = insert_overflow_offset(&command, INSERT_BUFFER_SIZE);
         let message = format!(
             "The value of \"offset\" is out of range. It must be >= 0 && <= {INSERT_BUFFER_SIZE}. Received {overflow_offset}"
         );
@@ -206,6 +206,25 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
     let promote_longs =
         matches!(operation, crate::command::Operation::CollectionWrite) && reply.contains_key("writeConcernError");
     conv.document_to_js_with_longs(&reply, promote_longs)
+}
+
+fn insert_overflow_offset(command: &bson::RawDocument, capacity: usize) -> usize {
+    // The string write fills the buffer. A following element writes the type
+    // byte and tries to start its key after the string terminator.
+    if let Ok(documents) = command.get_array("documents") {
+        for document in documents.into_iter().filter_map(|value| value.ok()?.as_document()) {
+            let mut fields = document.iter().peekable();
+            while let Some(field) = fields.next() {
+                if let Ok((_, bson::RawBsonRef::String(text))) = field {
+                    let start = text.as_ptr().addr() - command.as_bytes().as_ptr().addr();
+                    if start < capacity && text.len() >= capacity - start && fields.peek().is_some() {
+                        return capacity + 2;
+                    }
+                }
+            }
+        }
+    }
+    capacity + std::mem::size_of::<i32>()
 }
 
 /// Size in bytes of a document's BSON encoding.
