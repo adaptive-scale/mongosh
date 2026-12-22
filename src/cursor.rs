@@ -402,8 +402,7 @@ fn is_exhausted(This(cursor): This<Object<'_>>) -> Result<bool> {
 
 fn itcount(This(cursor): This<Object<'_>>) -> Result<usize> {
     let mut count = 0;
-    // The reference stops at the first falsy value a map callback returns.
-    while truthy(&call::<Value>(&cursor, "tryNext", ())?)? {
+    while !call::<Value>(&cursor, "tryNext", ())?.is_null() {
         count += 1;
     }
     Ok(count)

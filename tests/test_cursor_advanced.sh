@@ -83,6 +83,9 @@ print_group "itcount()"
 output=$(run_eval "${COLL}.find({}).itcount()")
 assert_contains "$output" "15" "itcount: returns 15 for all documents"
 
+output=$(run_eval "${COLL}.find({}).map(() => 0).itcount()")
+assert_equals "$output" "15" "itcount: counts documents that map() turns into falsy values"
+
 output=$(run_eval "${COLL}.find({category: 'A'}).itcount()")
 exit_code=$?
 assert_exit_success "$exit_code" "itcount with filter: succeeds"
