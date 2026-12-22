@@ -281,6 +281,21 @@ def lossy_state_read(binary, home):
     return contents == "#V2\nprint('before')\nprint('caf\ufffd')\nprint('after')\nprint('kept')\n"
 
 
+def private_history_symlink(binary, home):
+    base = Path(home) / ".mongodb" / "mongo-sh"
+    base.mkdir(parents=True)
+    target = base / "history-target"
+    target.write_text("#V2\n", encoding="utf-8")
+    target.chmod(0o644)
+    history = base / "repl_history"
+    history.symlink_to(target)
+    with startup_terminal(binary, home) as terminal:
+        terminal.send(b"print(4242)\r")
+        terminal.expect(rb"[\r\n]4242[\r\n]+[ ]*> ")
+    return (history.is_symlink() and (target.stat().st_mode & 0o777) == 0o600
+            and target.read_text(encoding="utf-8") == "#V2\nprint(4242)\n")
+
+
 def config_unknown_key(binary, home):
     for path in CONFIG_PATHS:
         config = Path(home) / path
@@ -387,6 +402,7 @@ def wave4_terminal_outcomes(binary, uri=None):
         ("concurrent terminal history", concurrent_history),
         ("state paths redirected to null device", discard_state_with_null_device),
         ("invalid UTF-8 in settings and terminal history", lossy_state_read),
+        ("private history through a symlink", private_history_symlink),
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),

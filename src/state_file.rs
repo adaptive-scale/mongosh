@@ -97,6 +97,11 @@ pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::
         // the open handle before truncating a regular destination.
         let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;
         if file.metadata()?.is_file() {
+            #[cfg(unix)]
+            if policy == Permissions::Private {
+                use std::os::unix::fs::PermissionsExt;
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
             file.set_len(0)?;
         }
         return file.write_all(contents);
