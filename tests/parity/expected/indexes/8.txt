@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: PlanExecutor error during aggregation :: caused by :: collection 'parity_indexes_8.c' does not exist
+[exit 1]

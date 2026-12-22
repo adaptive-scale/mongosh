@@ -1,3 +1,0 @@
-rs0 [direct: primary] test> switched to db parity_match_repl_08
-rs0 [direct: primary] parity_match_repl_08> 
-rs0 [direct: primary] parity_match_repl_08> [exit 0]

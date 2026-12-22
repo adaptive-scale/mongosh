@@ -1,3 +1,0 @@
-[stderr]
-MongoServerError: PlanExecutor error during aggregation :: caused by :: Unable to retrieve storageStats in $collStats stage :: caused by :: Collection [parity_match_indexes_25.c] not found.
-[exit 1]

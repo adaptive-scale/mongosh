@@ -1,2 +1,0 @@
-{ ok: 1, dropped: 'parity_hunt_api_arguments_36' }
-[exit 0]

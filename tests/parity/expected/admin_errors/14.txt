@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Could not find role: nope@parity_admin_errors_14
+[exit 1]

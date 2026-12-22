@@ -1,0 +1,49 @@
+dropRole [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.dropRole)',
+  'MongoServerError Could not find role: x@parity_shell_methods_12',
+  'MongoServerError Could not find role: @parity_shell_methods_12',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got boolean instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)',
+  'MongoServerError Could not find role: a@parity_shell_methods_12',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropRole)'
+]
+dropUser [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.dropUser)',
+  "MongoServerError User 'x@parity_shell_methods_12' not found",
+  "MongoServerError User '@parity_shell_methods_12' not found",
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got boolean instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)',
+  "MongoServerError User 'a@parity_shell_methods_12' not found",
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.dropUser)'
+]
+commandHelp [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Database.commandHelp)',
+  "MongoServerError no such command: 'x'",
+  "MongoServerError no such command: ''",
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got boolean instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)',
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)',
+  "MongoServerError no such command: 'a'",
+  'MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got object instead (Database.commandHelp)'
+]
+[exit 0]

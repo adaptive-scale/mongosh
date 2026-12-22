@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Could not find user "nope" for db "parity_admin_errors_2"
+[exit 1]

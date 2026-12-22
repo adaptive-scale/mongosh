@@ -1,4 +1,0 @@
-rs0 [direct: primary] test> switched to db parity_match_repl_04
-rs0 [direct: primary] parity_match_repl_04> Uncaught <CR>MongoshInvalidInputError: [COMMON-10001] Invalid database name: "foo"
-rs0 [direct: primary] parity_match_repl_04> parity_match_repl_04
-rs0 [direct: primary] parity_match_repl_04> [exit 0]

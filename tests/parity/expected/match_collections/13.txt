@@ -1,2 +1,0 @@
-parity_match_collections_13.getCollectionStats
-[exit 0]

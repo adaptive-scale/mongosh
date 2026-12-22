@@ -1,3 +1,0 @@
-[stderr]
-MongoServerError: Namespace parity_match_indexes_1.v is a view, not a collection
-[exit 1]

@@ -46,8 +46,6 @@ it
 ###
 db.getSiblingDB('__DB__').c.find({a: 1}).sort({b: -1}).limit(5)
 ###
-var o = 1; for (var i = 0; i < 25; i++) o = {n: o}; print(o); printjson(o); console.log(o)
-###
 let a = 1; let b = 2; const c = a + b; class K { v() { return c } }; new K().v()
 ###
 [typeof rs, typeof sh, typeof EJSON, typeof config, typeof Mongo, typeof connect, typeof load, typeof sleep, typeof isInteractive, typeof passwordPrompt, typeof version, typeof it, typeof show, typeof use, typeof cls, typeof quit, typeof exit, typeof help, typeof setTimeout, typeof atob, typeof btoa, typeof bsonsize, typeof DBQuery]

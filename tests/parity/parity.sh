@@ -51,7 +51,7 @@ LANE="${PARITY_LANE:-default}"
 
 case_topology() {
     case "$1" in
-        strict_syntax|trial_declarations|wave4_files|wave4_locale) echo offline ;;
+        strict_syntax|declarations|script_files|locale) echo offline ;;
         failpoint/*) echo failpoint ;;
         mongos_*) echo sharded ;;
         secondary_*) echo secondary ;;
@@ -79,7 +79,7 @@ done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
     case "$LANE" in
-        offline) cases=(strict_syntax trial_declarations wave4_files wave4_locale) ;;
+        offline) cases=(strict_syntax declarations script_files locale) ;;
         default|replica|failpoint|sharded|secondary|standalone)
             for f in "${DIR}"/cases/*.{js,repl,cli} "${DIR}"/cases/failpoint/*.js; do
                 [ -f "$f" ] || continue

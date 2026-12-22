@@ -1,6 +1,0 @@
-rs0 [direct: primary] test> switched to db parity_match_repl_20
-rs0 [direct: primary] parity_match_repl_20> zz
-rs0 [direct: primary] zz> zz
-rs0 [direct: primary] zz> Uncaught <CR>MongoshInvalidInputError: [COMMON-10002] Cannot reassign 'db' to non-Database type
-rs0 [direct: primary] zz> zz
-rs0 [direct: primary] zz> [exit 0]

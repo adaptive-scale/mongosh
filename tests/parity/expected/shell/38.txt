@@ -1,9 +1,9 @@
 {
-  a: 5,
+  a: Long('5'),
   b: ObjectId('<oid>'),
-  c: ISODate('2020-01-01T00:00:00.000Z'),
-  d: Decimal128('1.5'),
-  e: 5,
-  f: 7
+  c: ISODate('1970-01-01T00:00:00.000Z'),
+  e: Int32(5),
+  f: Double(1.5),
+  g: Double(2)
 }
 [exit 0]

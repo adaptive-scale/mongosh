@@ -1,0 +1,100 @@
+sort [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Invalid sort format: 0 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: -1 Sort must be a valid object',
+  'MongoInvalidArgumentError Invalid sort format: 1.5 Sort must be a valid object',
+  'MongoServerError FieldPath cannot be constructed with empty string',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Invalid sort format: true Sort must be a valid object',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Invalid sort direction: 0'
+]
+skip [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":2,"a":2}',
+  "MongoServerError BSON field 'skip' value must be >= 0, actual value '-1'",
+  'Object{"_id":2,"a":2}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+hint [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'MongoServerError Hint must be a string or an object',
+  'Object{"_id":1,"a":1}',
+  'MongoServerError error processing query: ns=parity_crud_options_8.c limit=1Tree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'MongoServerError Hint must be a string or an object',
+  'Object{"_id":1,"a":1}',
+  'MongoServerError error processing query: ns=parity_crud_options_8.c limit=1Tree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index',
+  'Object{"_id":1,"a":1}',
+  'MongoServerError error processing query: ns=parity_crud_options_8.c limit=1Tree: $and\n' +
+    'Sort: {}\n' +
+    'Proj: {}\n' +
+    ' planner returned error :: caused by :: hint provided does not correspond to an existing index'
+]
+collation [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  "MongoServerError BSON field 'collation.a' is an unknown field.",
+  'MongoServerError Expected field collationto be of type object',
+  'MongoServerError Expected field collationto be of type object'
+]
+comment [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+projection [
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}'
+]
+[exit 0]

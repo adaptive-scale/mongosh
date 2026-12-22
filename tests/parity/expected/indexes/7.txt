@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: reIndex is only allowed on a standalone mongod instance. Cannot reIndex 'parity_indexes_7.c' while replication is active
+[exit 1]

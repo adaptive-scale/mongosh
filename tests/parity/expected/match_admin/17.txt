@@ -1,3 +1,0 @@
-[stderr]
-MongoServerError: Collection 'parity_match_admin_17.c' does not exist to validate.
-[exit 1]

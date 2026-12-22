@@ -1,0 +1,4 @@
+rs0 [direct: primary] test> switched to db parity_repl_use_quoted_name
+rs0 [direct: primary] parity_repl_use_quoted_name> Uncaught <CR>MongoshInvalidInputError: [COMMON-10001] Invalid database name: "foo"
+rs0 [direct: primary] parity_repl_use_quoted_name> parity_repl_use_quoted_name
+rs0 [direct: primary] parity_repl_use_quoted_name> [exit 0]
