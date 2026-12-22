@@ -14,7 +14,7 @@ use crate::{
 pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
     if json {
         let text = format::json(ctx.clone(), thrown).catch(ctx).unwrap_or_default();
-        println!("{text}");
+        let _ = writeln!(std::io::stdout().lock(), "{text}");
     } else {
         eprintln!("{}", format::describe(ctx, thrown));
     }
@@ -29,8 +29,9 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool,
     drop(evaluating);
     if native::interrupt_requested() {
         native::clear_interrupt();
-        print!("Stopping execution...");
-        let _ = std::io::stdout().flush();
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(b"Stopping execution...");
+        let _ = out.flush();
         if running_file || connected {
             let thrown = errors::interrupted(ctx.clone())
                 .map(|error| error.into_value())

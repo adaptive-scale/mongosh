@@ -167,7 +167,7 @@ fn run(cli: cli::Cli) -> i32 {
     if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
         engine.context().with(|ctx| {
             if let Ok(banner) = shell::interactive::banner(&ctx) {
-                println!("{banner}");
+                native::write_stdout(format_args!("{banner}\n"));
             }
         });
     }
@@ -208,15 +208,15 @@ fn main() {
         }
     }
     if cli.help {
-        print!("{}", cli::USAGE);
+        native::write_stdout(format_args!("{}", cli::USAGE));
         return;
     }
     if cli.version {
-        println!("{}", env!("CARGO_PKG_VERSION"));
+        native::write_stdout(format_args!("{}\n", env!("CARGO_PKG_VERSION")));
         return;
     }
     if cli.build_info {
-        println!("{}", build_info());
+        native::write_stdout(format_args!("{}\n", build_info()));
         return;
     }
 

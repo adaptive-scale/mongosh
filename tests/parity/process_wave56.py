@@ -111,14 +111,14 @@ def timer_rc(binary, home):
     return run(binary, home, stdin=b"void setTimeout(() => print('LATE INPUT'), 500); print('INPUT')\n")
 
 
-def disconnected_pipe_repl(binary, home):
+def disconnected_stdout(binary, home, args, stdin=None):
     with subprocess.Popen(
-        [binary, "--nodb", "--quiet"], cwd=home, env=environment(home),
+        [binary, *args], cwd=home, env=environment(home),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as process:
         process.stdout.close()
         process.stdout = None
-        _, stderr = process.communicate(b"// no result to print\n", timeout=10)
+        _, stderr = process.communicate(stdin, timeout=10)
     return subprocess.CompletedProcess(process.args, process.returncode, b"", stderr)
 
 
@@ -269,8 +269,19 @@ print('DONE');
          (-signal.SIGTERM, b"READY\n", ()), None),
         ("closed stdout pipe", lambda home: broken_pipe(binary, home),
          ("timeout", b"READY\n", ()), success(b"READY\n")),
-        ("closed stdout in piped REPL", lambda home: disconnected_pipe_repl(binary, home),
+        ("closed stdout in piped REPL", lambda home: disconnected_stdout(binary, home,
+         ["--nodb", "--quiet"], b"// no result to print\n"),
          success(b""), None),
+        ("closed stdout for --help", lambda home: disconnected_stdout(binary, home, ["--help"]),
+         success(b""), None),
+        ("closed stdout for --version", lambda home: disconnected_stdout(binary, home, ["--version"]),
+         success(b""), None),
+        ("closed stdout during banner", lambda home: disconnected_stdout(binary, home,
+         ["--nodb", "--quiet=false", "--eval", "1 + 1"]),
+         success(b""), None),
+        ("closed stdout during JSON error", lambda home: disconnected_stdout(binary, home,
+         ["--nodb", "--quiet", "--json=canonical", "--eval", "throw new Error('marker')"]),
+         (1, b"", ()), None),
         ("ordinary JavaScript recursion", lambda home: eval_code(binary, home, recursion.replace("50000", "100")),
          success(b"DONE 100\n"), None),
         ("uncaught JavaScript recursion depth", lambda home: eval_code(binary, home,
