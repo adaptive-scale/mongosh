@@ -5,7 +5,7 @@ set -euo pipefail
 directory=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 shell=${MONGOSH:-"$directory/../../target/debug/mongo-sh"}
 client_image=${MONGO_COMPAT_CLIENT_IMAGE:-}
-bind=${MONGO_COMPAT_BIND:-10.77.0.1}
+bind=${MONGO_COMPAT_BIND:-127.0.0.1}
 port=${MONGO_COMPAT_PORT:-3466}
 containers=()
 cleanup() {
