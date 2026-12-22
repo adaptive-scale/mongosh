@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: mongodb+srv URI cannot have multiple service names
+[exit 1]

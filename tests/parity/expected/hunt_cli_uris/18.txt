@@ -1,0 +1,3 @@
+[stderr]
+MongoServerSelectionError: Client network socket disconnected before secure TLS connection was established
+[exit 1]

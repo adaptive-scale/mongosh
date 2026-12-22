@@ -1,0 +1,35 @@
+--nodb --quiet --json=foo --eval 1
+###
+--nodb --quiet --json 1
+###
+--quiet --no-nodb --port 1 --eval 1
+###
+--nodb --quiet --ipv6 --eval 1
+###
+--nodb --quiet --skipStartupWarnings --eval 1
+###
+--nodb --quiet --exposeAsyncRewriter --eval 1
+###
+--nodb --quiet --jsContext repl --eval 'typeof print'
+###
+--nodb --quiet --jsContext foo --eval 1
+###
+--nodb --quiet --no-deepInspect --eval '({a:{b:{c:{d:{e:{f:{g:{h:1}}}}}}}})'
+###
+--nodb --quiet --deepInspect=false --eval '({a:{b:{c:{d:{e:{f:{g:{h:1}}}}}}}})'
+###
+--nodb --quiet --gssapiHostName x --eval 1
+###
+--nodb --quiet --retryWrites=foo --eval 1
+###
+--nodb --quiet -p b --eval 1
+###
+--quiet --json --eval 1 'mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100'
+###
+--quiet --host '' --port 1 --eval 1
+###
+--quiet --host '127.0.0.1?x' --port 1 --eval 1
+###
+--quiet --host 127.0.0.1:1 --port 2 --eval 1
+###
+--quiet --port 0 --eval 1

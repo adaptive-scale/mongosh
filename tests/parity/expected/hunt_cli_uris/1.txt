@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: Protocol and host list are required in the uri
+[exit 1]

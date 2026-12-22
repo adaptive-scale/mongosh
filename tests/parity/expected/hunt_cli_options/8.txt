@@ -1,0 +1,3 @@
+[stderr]
+MongoshUnimplementedError: [COMMON-10001] --jsContext can only have the values repl, plain-vm, auto
+[exit 1]

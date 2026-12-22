@@ -1,0 +1,3 @@
+[stderr]
+MongoshUnimplementedError: [COMMON-10001] Argument --gssapiHostName is not supported in mongosh
+[exit 1]
