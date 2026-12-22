@@ -88,6 +88,21 @@ mod tests {
     }
 
     #[test]
+    fn circular_paths_preserve_full_property_keys() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let error = eval_user(
+                &ctx,
+                r#"const cycle = {}; cycle["before\0after"] = cycle; EJSON.stringify(cycle)"#,
+                "<test>",
+            )
+            .unwrap_err();
+            let message: String = error.as_object().unwrap().get("message").unwrap();
+            assert!(message.contains("(root) -> before\0after\n"));
+        });
+    }
+
+    #[test]
     fn ejson_rejects_cycles_and_preserves_a_proto_key() {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {

@@ -132,10 +132,10 @@ fn update_repl_slot<'js>(ctx: &Ctx<'js>, name: &str, value: Value<'js>) -> rquic
 
 /// Evaluate one complete input and print its result or error. Returns false
 /// when nothing was printed.
-fn eval_and_print(engine: &Engine, input: &str) -> bool {
+fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bool {
     let evaluating = native::Evaluating::start();
     let printed = engine.context().with(|ctx| {
-        let outcome = engine::evaluate(&ctx, engine::Input::Repl(input)).and_then(|value| {
+        let outcome = engine::evaluate(&ctx, engine::Input::Repl(input, scan)).and_then(|value| {
             let _ = update_repl_slot(&ctx, "replResult", value.clone()).catch(&ctx);
             let printed = shell::output::print_result(&ctx, value)?;
             crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| engine::thrown_value(&ctx, error))?;
@@ -276,12 +276,13 @@ fn run_terminal(engine: &Engine) -> i32 {
         };
         interrupted_once = false;
         if input.trim().is_empty() {
-            eval_and_print(engine, &input);
+            eval_and_print(engine, &input, None);
             continue;
         }
 
         // Keep reading while brackets, templates or comments are open.
-        while !shell::is_direct_command(&input) && lexer::is_incomplete(&input) {
+        let mut scan = (!shell::is_direct_command(&input)).then(|| lexer::scan(&input));
+        while scan.as_ref().is_some_and(|scan| scan.incomplete) {
             let eof = KeyEvent::ctrl('D');
             editor.bind_sequence(eof, EventHandler::Conditional(Box::new(ContinuationEof)));
             let continuation = editor.readline(CONTINUATION_PROMPT);
@@ -290,6 +291,7 @@ fn run_terminal(engine: &Engine) -> i32 {
                 Ok(more) => {
                     input.push('\n');
                     input.push_str(&more);
+                    scan = scan.map(|scan| scan.extend(&input, &more));
                 }
                 Err(ReadlineError::Interrupted) => continue 'repl,
                 Err(ReadlineError::Eof) => break 'repl,
@@ -316,7 +318,7 @@ fn run_terminal(engine: &Engine) -> i32 {
             break;
         }
         snapshot_history(engine, editor.history());
-        eval_and_print(engine, &input);
+        eval_and_print(engine, &input, scan);
     }
     0
 }
@@ -332,6 +334,7 @@ fn run_piped(engine: &Engine) -> i32 {
     let mut line = Vec::new();
     let mut skip_lf = false;
     let mut last_terminated = None;
+    let mut scan: Option<lexer::Scan> = None;
     let mut out = std::io::stdout();
     while let Ok(Some(line_terminated)) = read_pipe_line(&mut stdin, &mut line, &mut skip_lf) {
         last_terminated = Some(line_terminated);
@@ -339,13 +342,19 @@ fn run_piped(engine: &Engine) -> i32 {
             pending.push('\n');
             continuation_lines += 1;
         }
-        pending.push_str(&String::from_utf8_lossy(&line));
-        if !shell::is_direct_command(&pending) && lexer::is_incomplete(&pending) {
+        let line = String::from_utf8_lossy(&line);
+        pending.push_str(&line);
+        scan = match scan {
+            Some(scan) => Some(scan.extend(&pending, &line)),
+            None if !shell::is_direct_command(&pending) => Some(lexer::scan(&pending)),
+            None => None,
+        };
+        if scan.as_ref().is_some_and(|scan| scan.incomplete) {
             continue;
         }
         print!("{}{}", prompt(engine), CONTINUATION_PROMPT.repeat(continuation_lines));
         let _ = out.flush();
-        if !eval_and_print(engine, &pending) {
+        if !eval_and_print(engine, &pending, scan.take()) {
             println!();
         }
         pending.clear();

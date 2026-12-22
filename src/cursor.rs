@@ -477,7 +477,7 @@ fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
     } else {
         let batch: Object = call(&cursor, "_cursor", ())?;
         loop {
-            let doc: Value = call(&batch, "next", ())?;
+            let doc = batch::next(This(batch.clone()))?;
             if doc.is_null() {
                 break;
             }

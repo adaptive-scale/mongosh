@@ -485,11 +485,16 @@ pub fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Result<()
     Ok(())
 }
 pub(crate) fn from_bson<'js>(ctx: &Ctx<'js>, value: &Binary) -> Result<Value<'js>> {
-    let bytes = TypedArray::<u8>::new_copy(ctx.clone(), &value.bytes)?;
-    if value.subtype == BinarySubtype::Uuid && value.bytes.len() == 16 {
+    from_bytes(ctx, value.subtype, &value.bytes)
+}
+
+pub(crate) fn from_bytes<'js>(ctx: &Ctx<'js>, subtype: BinarySubtype, bytes: &[u8]) -> Result<Value<'js>> {
+    let length = bytes.len();
+    let bytes = TypedArray::<u8>::new_copy(ctx.clone(), bytes)?;
+    if subtype == BinarySubtype::Uuid && length == 16 {
         constructor(ctx, "UUID")?.construct((bytes,))
     } else {
-        constructor(ctx, "Binary")?.construct((bytes, u8::from(value.subtype)))
+        constructor(ctx, "Binary")?.construct((bytes, u8::from(subtype)))
     }
 }
 
@@ -504,8 +509,17 @@ pub(crate) fn to_bson(value: &Object<'_>) -> Result<Binary> {
     Ok(Binary { subtype: BinarySubtype::from(subtype as u8), bytes })
 }
 
-/// Copy before any JS can detach or resize the underlying buffer.
-pub(crate) fn uint8_bytes(value: &Object<'_>) -> Option<Vec<u8>> {
+fn read_uint8_bytes<T>(value: &Object<'_>, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
     let array = value.as_typed_array::<u8>()?;
-    Some(unsafe { array.as_bytes() }.map(<[u8]>::to_vec).unwrap_or_default())
+    // The view stays alive, and the length/copy operation cannot run JavaScript
+    // while the buffer is borrowed.
+    Some(read(unsafe { array.as_bytes() }.unwrap_or_default()))
+}
+
+pub(crate) fn uint8_len(value: &Object<'_>) -> Option<usize> {
+    read_uint8_bytes(value, <[u8]>::len)
+}
+
+pub(crate) fn uint8_bytes(value: &Object<'_>) -> Option<Vec<u8>> {
+    read_uint8_bytes(value, <[u8]>::to_vec)
 }

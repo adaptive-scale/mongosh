@@ -65,9 +65,25 @@ struct Edit {
     text: String,
 }
 
-struct Scan {
+pub(crate) struct Scan {
     edits: Vec<Edit>,
-    incomplete: bool,
+    pub(crate) incomplete: bool,
+    open_delimiters: usize,
+}
+
+impl Scan {
+    /// Every added closing delimiter can pop at most one open delimiter.
+    /// Until the new lines could close the old ones, the input stays incomplete.
+    /// Scan the full source again before returning edits for an evaluation.
+    pub(crate) fn extend(self, source: &str, line: &str) -> Self {
+        let closes = line.bytes().filter(|byte| matches!(byte, b')' | b']' | b'}')).count();
+        let open_delimiters = self.open_delimiters.saturating_sub(closes);
+        if open_delimiters > 0 {
+            Self { open_delimiters, ..self }
+        } else {
+            scan(source)
+        }
+    }
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -117,24 +133,21 @@ fn skip_trivia(at: impl Fn(usize) -> char, end: usize, i: &mut usize) -> Trivia 
     trivia
 }
 
-fn scan(src: &str) -> Scan {
+pub(crate) fn scan(src: &str) -> Scan {
+    if src.is_ascii() {
+        let bytes = src.as_bytes();
+        return scan_with(src, bytes.len(), |i| char::from(bytes.get(i).copied().unwrap_or(0)), |i| i.min(bytes.len()));
+    }
     let chars: Vec<(usize, char)> = src.char_indices().collect();
-    let n = chars.len();
-    let at = |i: usize| -> char {
-        if i < n {
-            chars[i].1
-        } else {
-            '\0'
-        }
-    };
-    let pos = |i: usize| -> usize {
-        if i < n {
-            chars[i].0
-        } else {
-            src.len()
-        }
-    };
+    scan_with(
+        src,
+        chars.len(),
+        |i| chars.get(i).map_or('\0', |entry| entry.1),
+        |i| chars.get(i).map_or(src.len(), |entry| entry.0),
+    )
+}
 
+fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl Fn(usize) -> usize) -> Scan {
     let mut edits = Vec::new();
     let mut stack: Vec<Open> = Vec::new();
     let mut prev = Prev::None;
@@ -357,7 +370,11 @@ fn scan(src: &str) -> Scan {
             last_punctuation,
             Some('.' | ',' | '=' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?' | ':' | '!' | '~')
         );
-    Scan { edits, incomplete: unterminated || incomplete_header || !stack.is_empty() || dangling_operator }
+    Scan {
+        edits,
+        incomplete: unterminated || incomplete_header || !stack.is_empty() || dangling_operator,
+        open_delimiters: stack.len(),
+    }
 }
 
 /// Scan the body of a template literal starting just after its opening
@@ -385,8 +402,8 @@ fn scan_template(
     i
 }
 
-/// Does this input need more lines before it can be evaluated?
-pub fn is_incomplete(src: &str) -> bool {
+#[cfg(test)]
+pub(super) fn is_incomplete(src: &str) -> bool {
     scan(src).incomplete
 }
 
@@ -431,8 +448,8 @@ pub(crate) struct PreparedSource<'a> {
 
 /// Rewrite top-level lexical declarations to var bindings and keep the edits
 /// used for the rewrite alongside the emitted source.
-pub(super) fn rewrite(src: &str) -> PreparedSource<'_> {
-    let edits = scan(src).edits;
+pub(super) fn rewrite(src: &str, scanned: Option<Scan>) -> PreparedSource<'_> {
+    let edits = scanned.unwrap_or_else(|| scan(src)).edits;
     if edits.is_empty() {
         return PreparedSource { code: std::borrow::Cow::Borrowed(src), map: SourceMap::default() };
     }

@@ -1,7 +1,7 @@
 //! Timers for QuickJS scripts waiting on the shell's job queue.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     time::{Duration, Instant},
 };
 
@@ -14,8 +14,10 @@ use rquickjs::{
 
 #[derive(Clone)]
 struct Timer<'js> {
-    deadline: Instant,
+    revision: u64,
+    immediate: bool,
     interval: Option<Duration>,
+    referenced: bool,
     callback: Function<'js>,
     arguments: Array<'js>,
     receiver: Object<'js>,
@@ -24,7 +26,54 @@ struct Timer<'js> {
 #[derive(Default)]
 struct Timers<'js> {
     next_id: u64,
-    pending: BTreeMap<u64, Timer<'js>>,
+    revision: u64,
+    // Use the deadline index to find due work and the ID index for handle operations.
+    pending: BTreeMap<(Instant, u64), Timer<'js>>,
+    by_id: HashMap<u64, Instant>,
+    referenced: usize,
+}
+
+impl<'js> Timers<'js> {
+    fn insert(&mut self, id: u64, deadline: Instant, mut timer: Timer<'js>) {
+        if let Some(previous) = self.by_id.insert(id, deadline) {
+            let replaced = self.pending.remove(&(previous, id)).expect("scheduled timer is indexed");
+            self.referenced -= usize::from(replaced.referenced);
+        }
+        self.revision += 1;
+        timer.revision = self.revision;
+        self.referenced += usize::from(timer.referenced);
+        self.pending.insert((deadline, id), timer);
+    }
+
+    fn remove(&mut self, key: (Instant, u64)) -> Option<Timer<'js>> {
+        let timer = self.pending.remove(&key)?;
+        self.by_id.remove(&key.1);
+        self.referenced -= usize::from(timer.referenced);
+        Some(timer)
+    }
+
+    fn set_referenced(&mut self, id: u64, handle: &Object<'js>, referenced: bool) {
+        let Some(deadline) = self.by_id.get(&id) else { return };
+        if let Some(timer) = self.pending.get_mut(&(*deadline, id)).filter(|timer| &timer.receiver == handle) {
+            self.referenced -= usize::from(timer.referenced);
+            self.referenced += usize::from(referenced);
+            timer.referenced = referenced;
+        }
+    }
+
+    /// Return whether the ID is in the queue. A handle of the other kind is ignored.
+    fn cancel_pending(&mut self, id: u64, immediate: bool) -> Result<bool> {
+        let Some(&deadline) = self.by_id.get(&id) else { return Ok(false) };
+        let key = (deadline, id);
+        let timer = self.pending.get(&key).expect("scheduled timer is indexed");
+        if timer.immediate == immediate {
+            // A frozen handle may reject the update. Keep its scheduled work
+            // and reference count intact when cancelling fails.
+            timer.receiver.set("_timerCancelled", true)?;
+            self.remove(key);
+        }
+        Ok(true)
+    }
 }
 
 // Each JS reference is traced, and the queue stays within the owning context.
@@ -59,12 +108,7 @@ pub(crate) fn has_referenced(ctx: &Ctx<'_>) -> Result<bool> {
     if crate::runtime_globals::has_next_ticks(ctx)? {
         return Ok(true);
     }
-    for timer in queue(ctx)?.try_borrow()?.pending.values() {
-        if timer.receiver.get::<_, bool>("_timerReferenced")? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(queue(ctx)?.try_borrow()?.referenced != 0)
 }
 
 fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat: bool) -> Result<Object<'js>> {
@@ -103,10 +147,11 @@ fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat:
     receiver.prop("_timerCallback", Property::from(callback.clone()))?;
     receiver.prop("_timerReferenced", Property::from(true).writable())?;
     receiver.prop("_timerCancelled", Property::from(false).writable())?;
-    queue
-        .try_borrow_mut()?
-        .pending
-        .insert(id, Timer { deadline, interval, callback, arguments, receiver: receiver.clone() });
+    queue.try_borrow_mut()?.insert(
+        id,
+        deadline,
+        Timer { revision: 0, immediate, interval, referenced: true, callback, arguments, receiver: receiver.clone() },
+    );
     Ok(receiver)
 }
 
@@ -142,16 +187,12 @@ fn cancel<'js>(ctx: Ctx<'js>, id: Opt<Value<'js>>, immediate: bool) -> Result<()
         let id = number as u64;
         if id as f64 == number {
             let queue = queue(&ctx)?;
-            let mut queue = queue.try_borrow_mut()?;
-            if let Some(timer) = queue.pending.get(&id) {
-                if timer.receiver.get::<_, bool>("_timerImmediate")? != immediate {
-                    return Ok(());
+            let known = queue.try_borrow_mut()?.cancel_pending(id, immediate)?;
+            if !known {
+                if let Some(handle) = value.as_object() {
+                    handle.set("_timerCancelled", true)?;
                 }
-                timer.receiver.set("_timerCancelled", true)?;
-            } else if let Some(handle) = value.as_object() {
-                handle.set("_timerCancelled", true)?;
             }
-            queue.pending.remove(&id);
         }
     }
     Ok(())
@@ -163,15 +204,18 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
     }
     let delay = timer_delay(receiver.get("_timerDelay")?);
     let every: f64 = receiver.get("_timerEvery")?;
+    let deadline = Instant::now() + delay;
     let timer = Timer {
-        deadline: Instant::now() + delay,
+        revision: 0,
+        immediate: receiver.get("_timerImmediate")?,
         interval: (every > 0.0).then(|| timer_delay(every)),
+        referenced: receiver.get("_timerReferenced")?,
         callback: receiver.get("_timerCallback")?,
         arguments: receiver.get("_timerArgs")?,
         receiver: receiver.clone(),
     };
     let id = receiver.get::<_, f64>("_timerId")? as u64;
-    queue(receiver.ctx())?.try_borrow_mut()?.pending.insert(id, timer);
+    queue(receiver.ctx())?.try_borrow_mut()?.insert(id, deadline, timer);
     Ok(receiver)
 }
 
@@ -188,23 +232,21 @@ pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Optio
     let queue = queue(ctx)?;
     let now = Instant::now();
     let due_by = cutoff.map_or(now, |cutoff| now.min(cutoff));
-    let mut due: Vec<_> = queue
-        .try_borrow()?
-        .pending
-        .iter()
-        .filter_map(|(&id, timer)| (timer.deadline <= due_by).then_some((timer.deadline, id)))
-        .collect();
-    due.sort_unstable();
+    let due: Vec<_> =
+        queue.try_borrow()?.pending.range(..=(due_by, u64::MAX)).map(|(&key, timer)| (key, timer.revision)).collect();
     let ran = !due.is_empty();
-    for (_, id) in due {
+    for (key, revision) in due {
         let timer = {
             let mut queue = queue.try_borrow_mut()?;
-            let Some(mut timer) = queue.pending.remove(&id) else { continue };
+            // A callback can cancel or refresh another timer from this tick.
+            if queue.pending.get(&key).is_none_or(|timer| timer.revision != revision) {
+                continue;
+            }
+            let timer = queue.remove(key).expect("timer is still scheduled");
             if let Some(interval) = timer.interval {
                 // Publish the next occurrence before invoking the callback so
                 // clearInterval can cancel it, including from the callback.
-                timer.deadline = now + interval;
-                queue.pending.insert(id, timer.clone());
+                queue.insert(key.1, now + interval, timer.clone());
             }
             timer
         };
@@ -221,10 +263,9 @@ pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Optio
     let deadline = queue
         .try_borrow()?
         .pending
-        .values()
-        .map(|timer| timer.deadline)
-        .filter(|deadline| cutoff.is_none_or(|cutoff| *deadline <= cutoff))
-        .min();
+        .first_key_value()
+        .map(|(&(deadline, _), _)| deadline)
+        .filter(|deadline| cutoff.is_none_or(|cutoff| *deadline <= cutoff));
     Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
 }
 
@@ -241,6 +282,9 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         for (method, referenced) in [("ref", true), ("unref", false)] {
             crate::js::method(&proto, method, 0, move |This(handle): This<Object<'js>>| {
                 handle.set("_timerReferenced", referenced)?;
+                if let Some(id) = handle.get::<_, Value>("_timerId")?.as_number() {
+                    queue(handle.ctx())?.try_borrow_mut()?.set_referenced(id as u64, &handle, referenced);
+                }
                 Ok::<_, rquickjs::Error>(handle)
             })?;
         }
@@ -276,6 +320,56 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::engine::{eval_user, Engine};
+
+    #[test]
+    fn refresh_moves_a_ready_callback_out_of_the_current_tick() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"
+                const order = [];
+                setTimeout(() => { order.push('refresh'); later.refresh(); }, 0);
+                const later = setTimeout(() => order.push('later'), 5);
+                const start = Date.now();
+                while (Date.now() - start < 10) {}
+                sleep(0);
+                const before = order.join(',');
+                sleep(20);
+                before + '/' + order.join(',');
+                "#,
+                "<timer refresh test>",
+            )
+            .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), "refresh/refresh,later");
+        });
+    }
+
+    #[test]
+    fn timer_references_follow_refresh_and_cancellation() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            for (source, expected) in [
+                ("var timer = setTimeout(() => {}, 60000); timer.unref()", false),
+                ("timer.refresh()", false),
+                ("timer.ref()", true),
+                ("clearImmediate(timer)", true),
+                ("clearTimeout(+timer)", false),
+                ("timer.refresh()", false),
+            ] {
+                ctx.eval::<rquickjs::Value, _>(source).unwrap();
+                assert_eq!(super::has_referenced(&ctx).unwrap(), expected, "{source}");
+            }
+            let rejected: bool = ctx
+                .eval(
+                    "const frozen = Object.freeze(setTimeout(() => {}, 60000)); \
+                 try { clearTimeout(frozen); false; } catch { true; }",
+                )
+                .unwrap();
+            assert!(rejected);
+            assert!(super::has_referenced(&ctx).unwrap());
+        });
+    }
 
     #[test]
     fn oversized_timer_delays_can_settle_and_oversized_sleep_is_a_range_error() {

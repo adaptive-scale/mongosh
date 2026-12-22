@@ -2,7 +2,7 @@
 
 use rquickjs::{function::Rest, object::Property, Coerced, Constructor, Ctx, Function, Object, Result, Value};
 
-use super::{argument, call, inspect, print_options, print_values, simple};
+use super::{argument, call, inspect, print_values, simple};
 use crate::{engine::msh, native};
 
 fn node_inspect_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -129,7 +129,7 @@ fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<
         let label: Coerced<String> = label.get()?;
         let message = rquickjs::String::from_str(ctx.clone(), &format!("{}: {}ms", label.0, now(&ctx)? - at))?;
         let values = std::iter::once(message.into_value()).chain(args.into_iter().skip(1)).collect();
-        print_values(&ctx, values, print_options(&ctx, false)?)?;
+        print_values(&ctx, values, false)?;
     }
     Ok(())
 }
@@ -163,12 +163,8 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
     internals.prop("consoleTimers", Property::from(map.construct::<_, Object>(())?))?;
     internals.prop("consoleCounts", Property::from(map.construct::<_, Object>(())?))?;
     for name in ["log", "info", "warn", "error", "trace"] {
-        console.set(
-            name,
-            Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| {
-                print_values(&ctx, values, print_options(&ctx, false)?)
-            })?,
-        )?;
+        console
+            .set(name, Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, false))?)?;
     }
     macro_rules! def {
         ($($name:literal($length:literal) => $method:expr;)+) => {
@@ -192,7 +188,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
                 let mut values = args.into_iter().skip(1).collect::<Vec<_>>();
                 let prefix = if values.first().is_some_and(Value::is_string) { "Assertion failed:" } else { "Assertion failed" };
                 values.insert(0, rquickjs::String::from_str(ctx.clone(), prefix)?.into_value());
-                print_values(&ctx, values, print_options(&ctx, false)?)?;
+                print_values(&ctx, values, false)?;
             }
             Ok::<_, rquickjs::Error>(())
         };
@@ -204,7 +200,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<(
         "countReset"(0) => console_count_reset;
         "group"(0) => |ctx: Ctx<'js>, Rest(values): Rest<Value<'js>>| {
             if !values.is_empty() {
-                print_values(&ctx, values, print_options(&ctx, false)?)?;
+                print_values(&ctx, values, false)?;
             }
             Ok::<_, rquickjs::Error>(())
         };

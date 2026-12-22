@@ -119,27 +119,28 @@ fn eval_script<'js>(ctx: &Ctx<'js>, code: &str, filename: &str) -> rquickjs::Res
 
 pub(crate) enum Input<'a> {
     Eval(&'a str),
-    Repl(&'a str),
+    Repl(&'a str, Option<lexer::Scan>),
     File { source: &'a str, filename: &'a str },
 }
 
 pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'js>, Value<'js>> {
-    let (source, filename, direct_commands, repl) = match input {
-        Input::Eval(source) => (source, "@(shell eval)", true, false),
-        Input::Repl(source) => (source, "REPL", true, true),
-        Input::File { source, filename } => (source, filename, false, false),
+    let file = matches!(input, Input::File { .. });
+    let (source, filename, direct_commands, repl, scan) = match input {
+        Input::Eval(source) => (source, "@(shell eval)", true, false, None),
+        Input::Repl(source, scan) => (source, "REPL", true, true, scan),
+        Input::File { source, filename } => (source, filename, false, false, None),
     };
     let internals = msh(ctx);
     let frame =
         Class::instance(ctx.clone(), SourceFrame::new(filename, source)).map_err(|error| thrown_value(ctx, error))?;
     internals.set("lastSource", frame.clone()).map_err(|error| thrown_value(ctx, error))?;
-    if matches!(input, Input::File { .. }) {
+    if file {
         internals
             .get::<_, rquickjs::Function>("rememberFileSource")
             .and_then(|remember| remember.call::<_, ()>((filename, frame.clone())))
             .map_err(|error| thrown_value(ctx, error))?;
     }
-    let result = evaluate_source(ctx, source, filename, direct_commands, repl, &frame);
+    let result = evaluate_source(ctx, source, filename, direct_commands, repl, scan, &frame);
     if let Err(thrown) = &result {
         if let Some(error) = thrown.as_object() {
             if let Err(rquickjs::Error::Exception) = msh(ctx)
@@ -159,6 +160,7 @@ fn evaluate_source<'js>(
     filename: &str,
     direct_commands: bool,
     repl: bool,
+    scan: Option<lexer::Scan>,
     frame: &Class<'js, SourceFrame>,
 ) -> Result<Value<'js>, Value<'js>> {
     if direct_commands {
@@ -167,7 +169,7 @@ fn evaluate_source<'js>(
         }
     }
 
-    let prepared = lexer::prepare(source, repl).map_err(|message| {
+    let prepared = lexer::prepare(source, repl, scan).map_err(|message| {
         Exception::throw_syntax(ctx, "");
         let error = ctx.catch();
         if let Some(object) = error.as_object() {
@@ -209,7 +211,7 @@ mod tests {
                 caught && (function () { return this; })() === undefined
             "#;
             assert_eq!(evaluate(&ctx, Input::Eval(source)).unwrap().as_bool(), Some(true));
-            assert_eq!(evaluate(&ctx, Input::Repl(source)).unwrap().as_bool(), Some(true));
+            assert_eq!(evaluate(&ctx, Input::Repl(source, None)).unwrap().as_bool(), Some(true));
             assert_eq!(eval_user(&ctx, source, "strict.js").unwrap().as_bool(), Some(true));
         });
     }

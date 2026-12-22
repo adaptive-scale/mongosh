@@ -16,16 +16,26 @@ use super::{
     handles::{self, Slot},
     runtime, selection_criteria, with_session, CursorId, SessionId, STATE,
 };
-use crate::{command::Request, convert::Conv};
+use crate::{
+    command::{Operation, Request},
+    convert::Conv,
+};
 
 enum DriverCursor {
     Implicit(RawBatchCursor),
     WithSession { cursor: SessionRawBatchCursor, session: SessionId },
 }
 
+#[derive(Clone, Copy)]
+enum ReplyKind {
+    Cursor,
+    ClientBulkWrite,
+    ChangeStream,
+}
+
 pub(super) struct CursorEntry {
     driver: DriverCursor,
-    promote_longs: bool,
+    reply_kind: ReplyKind,
 }
 
 pub(crate) struct OpenedCursor<'js> {
@@ -33,10 +43,15 @@ pub(crate) struct OpenedCursor<'js> {
     pub first_batch: Option<Value<'js>>,
 }
 
-fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch, promote_longs: bool) -> JsResult<Value<'js>> {
+fn batch_to_js<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, batch: &RawBatch, kind: ReplyKind) -> JsResult<Value<'js>> {
+    if matches!(kind, ReplyKind::Cursor) {
+        return conv.decode_cursor_batch(batch.as_raw_document());
+    }
+    // Client bulkWrite reads summary counts and errors from the full command
+    // reply. Change streams apply their own promotion policy to the batch.
     let mut doc = Document::try_from(batch.as_raw_document())
         .map_err(|error| Exception::throw_message(ctx, &format!("invalid server reply: {error}")))?;
-    if promote_longs {
+    if matches!(kind, ReplyKind::ChangeStream) {
         if let Ok(cursor) = doc.get_document_mut("cursor") {
             for field in ["firstBatch", "nextBatch"] {
                 if let Ok(events) = cursor.get_array_mut(field) {
@@ -143,11 +158,15 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         }
     };
 
-    let promote_longs = matches!(operation, crate::command::Operation::ChangeStream);
-    let entry = CursorEntry { driver, promote_longs };
+    let reply_kind = match operation {
+        Operation::ClientBulkWrite => ReplyKind::ClientBulkWrite,
+        Operation::ChangeStream => ReplyKind::ChangeStream,
+        _ => ReplyKind::Cursor,
+    };
+    let entry = CursorEntry { driver, reply_kind };
     // Keep driver resources in the Tokio context if decoding the first
     // batch fails and the cursor must be dropped here.
-    let first_batch = match first.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, promote_longs)).transpose() {
+    let first_batch = match first.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, reply_kind)).transpose() {
         Ok(first_batch) => first_batch,
         Err(error) => {
             drop_cursor(entry);
@@ -179,7 +198,7 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
         }),
     };
     let reply = result
-        .and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, entry.promote_longs)).transpose());
+        .and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, entry.reply_kind)).transpose());
     let keep = matches!(reply, Ok(Some(_)));
     if let Some(entry) = STATE.with(|state| handles::complete(&mut state.borrow_mut().cursors, &handle, entry, keep)) {
         drop_cursor(entry);

@@ -224,13 +224,13 @@ pub(super) enum Availability {
 }
 
 pub(super) fn read_step(batch: &Object<'_>) -> Result<Availability> {
-    if call::<usize>(batch, "buffered", ())? != 0 {
+    if buffered(This(batch.clone()))? != 0 {
         return Ok(Availability::Buffered);
     }
-    if !call::<bool>(batch, "fetch", ())? {
+    if !fetch(This(batch.clone()))? {
         return Ok(Availability::End);
     }
-    if call::<usize>(batch, "buffered", ())? != 0 {
+    if buffered(This(batch.clone()))? != 0 {
         Ok(Availability::Buffered)
     } else {
         Ok(Availability::EmptyBatch)
@@ -238,7 +238,7 @@ pub(super) fn read_step(batch: &Object<'_>) -> Result<Availability> {
 }
 
 fn wait_for_item(batch: &Object<'_>) -> Result<bool> {
-    call::<()>(&batch, "start", ())?;
+    start(This(batch.clone()))?;
     loop {
         match read_step(batch)? {
             Availability::Buffered => return Ok(true),
@@ -248,18 +248,18 @@ fn wait_for_item(batch: &Object<'_>) -> Result<bool> {
     }
 }
 
-fn next(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
+pub(super) fn next(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
     if wait_for_item(&batch)? {
-        call(&batch, "take", ())
+        take(This(batch))
     } else {
         Ok(Value::new_null(batch.ctx().clone()))
     }
 }
 
 fn try_next(This(batch): This<Object<'_>>) -> Result<Value<'_>> {
-    call::<()>(&batch, "start", ())?;
+    start(This(batch.clone()))?;
     if read_step(&batch)? == Availability::Buffered {
-        call(&batch, "take", ())
+        take(This(batch))
     } else {
         Ok(Value::new_null(batch.ctx().clone()))
     }

@@ -16,24 +16,35 @@ fn js_string<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> Result<JsString<
     string.call((value.unwrap_or_else(|| Value::new_undefined(ctx.clone())),))
 }
 
-pub(crate) fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
-    if let Ok(text) = value.to_string() {
-        return Ok(text.encode_utf16().collect());
+pub(crate) fn with_code_units<T>(value: &JsString<'_>, read: impl FnOnce(&[u16]) -> T) -> Result<T> {
+    use rquickjs::qjs;
+    use std::{ptr::NonNull, slice};
+
+    struct Buffer<'a, 'js> {
+        ctx: &'a Ctx<'js>,
+        data: NonNull<u16>,
     }
-    // Rust strings cannot contain a lone surrogate. For binary operations,
-    // get the exact UTF-16 code units when that prevents direct conversion.
-    let ctx = value.ctx();
-    let string: Object = ctx.globals().get("String")?;
-    let prototype: Object = string.get("prototype")?;
-    let char_code: Function = prototype.get("charCodeAt")?;
-    let mut units = Vec::new();
-    loop {
-        let unit: f64 = char_code.call((This(value.clone()), units.len()))?;
-        if unit.is_nan() {
-            return Ok(units);
+
+    impl Drop for Buffer<'_, '_> {
+        fn drop(&mut self) {
+            // This buffer holds the reference acquired by QuickJS below.
+            unsafe { qjs::JS_FreeCStringUTF16(self.ctx.as_raw().as_ptr(), self.data.as_ptr()) };
         }
-        units.push(unit as u16);
     }
+
+    let ctx = value.ctx();
+    let mut len = 0;
+    // The string and its context are alive. QuickJS returns immutable UTF-16
+    // storage and retains it until JS_FreeCStringUTF16, including lone surrogates.
+    let data = unsafe { qjs::JS_ToCStringLenUTF16(ctx.as_raw().as_ptr(), &mut len, value.as_raw()) };
+    let data = NonNull::new(data.cast_mut()).ok_or(Error::Exception)?;
+    let buffer = Buffer { ctx, data };
+    let units = unsafe { slice::from_raw_parts(buffer.data.as_ptr(), len as usize) };
+    Ok(read(units))
+}
+
+pub(crate) fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
+    with_code_units(&value, <[u16]>::to_vec)
 }
 
 fn to_base64(bytes: TypedArray<'_, u8>) -> String {

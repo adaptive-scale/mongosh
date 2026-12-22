@@ -122,12 +122,13 @@ fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(format!("{amount} {unit}"))
 }
 
+fn display_string(string: &rquickjs::String<'_>) -> Result<String> {
+    string.to_string().or_else(|_| crate::shell_core::with_code_units(string, String::from_utf16_lossy))
+}
+
 fn simple<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<String> {
     if let Some(string) = value.as_string() {
-        return match string.to_string() {
-            Ok(text) => Ok(text),
-            Err(_) => Ok(String::from_utf16_lossy(&crate::shell_core::code_units(string.clone())?)),
-        };
+        return display_string(string);
     }
     if value.is_undefined() {
         return Ok(String::new());
@@ -317,6 +318,14 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
         let ejson: Object = internals.get("EJSON")?;
         call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))
     } else {
+        if let Some(string) = value.as_string() {
+            return display_string(string).map(Some);
+        }
+        if !value.is_object() {
+            if let Some(text) = crate::inspect::format_scalar(&value, color(ctx)?)? {
+                return Ok(Some(text));
+            }
+        }
         format_value(ctx, value, &options(ctx, true)?, true).map(Some)
     }
 }
@@ -332,10 +341,26 @@ pub(crate) fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> std::resul
     }
 }
 
-fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, opts: Object<'js>) -> Result<()> {
-    let lines = values.into_iter().map(|value| format_value(ctx, value, &opts, false)).collect::<Result<Vec<_>>>()?;
-    native::write_text(&format!("{}\n", lines.join(" ")), false);
+fn write_values<'js>(values: Vec<Value<'js>>, mut render: impl FnMut(Value<'js>) -> Result<String>) -> Result<()> {
+    let mut values = values.into_iter();
+    let mut line = values.next().map(&mut render).transpose()?.unwrap_or_default();
+    for value in values {
+        line.push(' ');
+        line.push_str(&render(value)?);
+    }
+    native::write_stdout(format_args!("{line}\n"));
     Ok(())
+}
+
+fn print_formatted<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, opts: Object<'js>) -> Result<()> {
+    write_values(values, |value| format_value(ctx, value, &opts, false))
+}
+
+fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, json: bool) -> Result<()> {
+    if values.iter().all(|value| value.is_string() || value.is_undefined()) {
+        return write_values(values, |value| value.as_string().map_or_else(|| Ok(String::new()), display_string));
+    }
+    print_formatted(ctx, values, print_options(ctx, json)?)
 }
 
 fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {
@@ -353,17 +378,13 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
     internals.set("inspectForDisplay", Function::new(ctx.clone(), inspect_for_display)?)?;
     let commands: Object = internals.get("shellFunctions")?;
-    let print = Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| {
-        print_values(&ctx, values, print_options(&ctx, false)?)
-    })?
-    .with_name("print")?;
+    let print = Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, false))?
+        .with_name("print")?;
     commands.set("print", print.clone())?;
     commands.set(
         "printjson",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| {
-            print_values(&ctx, values, print_options(&ctx, true)?)
-        })?
-        .with_name("printjson")?,
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, true))?
+            .with_name("printjson")?,
     )?;
     commands.set(
         "tojson",

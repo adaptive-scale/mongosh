@@ -3,7 +3,7 @@ use std::{char::decode_utf16, sync::LazyLock};
 use regex::Regex;
 use rquickjs::{Result, String as JsString};
 
-use crate::shell_core::code_units;
+use crate::shell_core::with_code_units;
 
 pub(super) fn paint(text: &str, style: &str) -> String {
     let (begin, end) = match style {
@@ -49,7 +49,7 @@ pub(super) fn width(text: &str, colors: bool) -> usize {
 }
 
 pub(super) fn quote(text: JsString<'_>) -> Result<String> {
-    Ok(quote_units(&code_units(text)?))
+    with_code_units(&text, quote_units)
 }
 
 pub(super) fn quote_units(units: &[u16]) -> String {

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use mongodb::bson::{
-    raw::{RawArrayBuf, RawBson, RawDocumentBuf},
+    raw::{RawBson, RawDocumentBuf},
     spec::BinarySubtype,
     Binary, DateTime, RawJavaScriptCodeWithScope, Regex,
 };
@@ -12,7 +12,10 @@ use rquickjs::{
     Value,
 };
 
-use super::Conv;
+use super::{
+    output::{self, Field},
+    Conv,
+};
 use crate::{
     bson_bindings::{
         binary,
@@ -48,11 +51,12 @@ pub(crate) fn prepare_query(value: &Value<'_>) -> JsResult<()> {
 pub(super) struct Encoder<'a, 'js> {
     conv: &'a Conv<'js>,
     ancestors: HashSet<Object<'js>>,
+    measure: bool,
 }
 
 impl<'a, 'js> Encoder<'a, 'js> {
     pub(super) fn new(conv: &'a Conv<'js>) -> Self {
-        Self { conv, ancestors: HashSet::new() }
+        Self { conv, ancestors: HashSet::new(), measure: false }
     }
 
     fn type_error<T>(&self, msg: &str) -> JsResult<T> {
@@ -69,13 +73,24 @@ impl<'a, 'js> Encoder<'a, 'js> {
     // ----------------------------------------------------------------
 
     pub(super) fn document(&mut self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
-        match self.value(value)? {
+        match self.value(value)?.map(Field::into_raw) {
             Some(RawBson::Document(document)) => Ok(document),
             _ => self.type_error("expected a document (plain object)"),
         }
     }
 
-    pub(super) fn value(&mut self, value: &Value<'js>) -> JsResult<Option<RawBson>> {
+    pub(super) fn measure_document(mut self, value: &Value<'js>) -> JsResult<usize> {
+        self.measure = true;
+        self.value(value)?
+            .and_then(Field::document_len)
+            .ok_or_else(|| Exception::throw_type(&self.conv.ctx, "expected a document (plain object)"))
+    }
+
+    pub(super) fn raw_value(&mut self, value: &Value<'js>) -> JsResult<Option<RawBson>> {
+        self.value(value).map(|value| value.map(Field::into_raw))
+    }
+
+    fn value(&mut self, value: &Value<'js>) -> JsResult<Option<Field>> {
         StackBudget::check(&self.conv.ctx)?;
         let Some(object) = value.as_object() else { return self.encode_value(value) };
         if !self.ancestors.insert(object.clone()) {
@@ -87,13 +102,21 @@ impl<'a, 'js> Encoder<'a, 'js> {
     }
 
     /// Returns `None` for values that are left out of documents (symbols).
-    fn encode_value(&mut self, value: &Value<'js>) -> JsResult<Option<RawBson>> {
-        Ok(Some(match value.type_of() {
+    fn encode_value(&mut self, value: &Value<'js>) -> JsResult<Option<Field>> {
+        let raw = match value.type_of() {
             Type::Uninitialized | Type::Undefined | Type::Null => RawBson::Null,
             Type::Bool => RawBson::Boolean(value.as_bool().unwrap_or(false)),
             Type::Int => RawBson::Int32(value.as_int().unwrap_or(0)),
             Type::Float => number_to_bson(value.as_float().unwrap_or(f64::NAN)),
-            Type::String => RawBson::String(bson_string(value.as_string().expect("type checked"))?),
+            Type::String => {
+                let value = value.as_string().expect("type checked");
+                if self.measure {
+                    // A surrogate replacement is three UTF-8 bytes, the same
+                    // width as the source surrogate in QuickJS's C string.
+                    return Ok(Some(Field::ValueLength(value.clone().to_cstring()?.len() + 5)));
+                }
+                RawBson::String(bson_string(value)?)
+            }
             Type::BigInt => {
                 let big = value.as_big_int().cloned().expect("type checked");
                 match big.to_i64() {
@@ -105,12 +128,12 @@ impl<'a, 'js> Encoder<'a, 'js> {
             Type::Array => {
                 let arr = value.as_array().expect("type checked");
                 let len = arr.len();
-                let mut out = RawArrayBuf::new();
+                let mut out = output::Array::new(self.measure);
                 for i in 0..len {
                     let item: Value = arr.get(i)?;
-                    out.push(self.value(&item)?.unwrap_or(RawBson::Null));
+                    out.push(i, self.value(&item)?.unwrap_or_else(|| RawBson::Null.into()));
                 }
-                RawBson::Array(out)
+                return Ok(Some(out.finish()));
             }
             Type::Function | Type::Constructor => {
                 // `{ a: MinKey }` passes the constructor itself; it knows how
@@ -131,10 +154,11 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 Some(obj) => return self.object_to_bson(obj).map(Some),
                 None => RawBson::Null,
             },
-        }))
+        };
+        Ok(Some(raw.into()))
     }
 
-    fn object_to_bson(&mut self, obj: &Object<'js>) -> JsResult<RawBson> {
+    fn object_to_bson(&mut self, obj: &Object<'js>) -> JsResult<Field> {
         let tag: Value = obj.get("_bsontype")?;
         if let Some(tag) = tag.as_string() {
             let tag = tag.to_string()?;
@@ -148,7 +172,7 @@ impl<'a, 'js> Encoder<'a, 'js> {
             let ms: f64 = get_time.call((This(obj.clone()),))?;
             // An invalid Date is stored as the epoch, as the Node driver does.
             let ms = if ms.is_nan() { 0.0 } else { ms };
-            return Ok(RawBson::DateTime(DateTime::from_millis(ms as i64)));
+            return Ok(RawBson::DateTime(DateTime::from_millis(ms as i64)).into());
         }
         if instance_of(obj, self.conv.regexp_ctor.as_inner())?
             || instance_of(obj, self.conv.server_regexp_ctor.as_inner())?
@@ -166,18 +190,22 @@ impl<'a, 'js> Encoder<'a, 'js> {
             if flags.contains('g') {
                 options.push('s');
             }
-            return Ok(self.regex(pattern, options)?);
+            return self.regex(pattern, options).map(Field::from);
         }
-        if let Some(bytes) = uint8_bytes(obj) {
-            return Ok(RawBson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }));
+        if self.measure {
+            if let Some(length) = binary::uint8_len(obj) {
+                return Ok(Field::ValueLength(length + 5));
+            }
+        } else if let Some(bytes) = uint8_bytes(obj) {
+            return Ok(RawBson::Binary(Binary { subtype: BinarySubtype::Generic, bytes }).into());
         }
         let to_bson: Value = obj.get("toBSON")?;
         if let Some(f) = to_bson.as_function() {
             let replaced: Value = f.call((This(obj.clone()),))?;
-            return Ok(self.value(&replaced)?.unwrap_or(RawBson::Null));
+            return Ok(self.value(&replaced)?.unwrap_or_else(|| RawBson::Null.into()));
         }
 
-        let mut doc = RawDocumentBuf::new();
+        let mut doc = output::Document::new(self.measure);
         if instance_of(obj, &self.conv.map_ctor)? {
             let entries: Array = self.conv.map_entries.call((obj.clone(),))?;
             for i in 0..entries.len() {
@@ -196,22 +224,34 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 }
                 let value: Value = pair.get(1)?;
                 if let Some(bson) = self.value(&value)? {
-                    doc.append(key, bson);
+                    doc.append(&key, bson);
                 }
             }
-            return Ok(RawBson::Document(doc));
+            return Ok(doc.finish());
         }
         for key in obj.keys::<Atom>() {
             let key = key?;
             // Read the original property before normalizing its name for BSON.
             let value: Value = obj.get(key.clone())?;
             if let Some(bson) = self.value(&value)? {
-                let key = bson_string(&key.to_js_string()?)?;
-                self.check_key(&key)?;
-                doc.append(key, bson);
+                let key = key.to_js_string()?;
+                if self.measure {
+                    let bytes = key.clone().to_cstring()?;
+                    // The CString owns the bytes. A lone surrogate occupies
+                    // three bytes here and also after normalization to U+FFFD.
+                    let raw = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), bytes.len()) };
+                    if raw.contains(&0) {
+                        self.check_key(&bson_string(&key)?)?;
+                    }
+                    doc.append_length(bytes.len(), bson);
+                } else {
+                    let key = bson_string(&key)?;
+                    self.check_key(&key)?;
+                    doc.append(&key, bson);
+                }
             }
         }
-        Ok(RawBson::Document(doc))
+        Ok(doc.finish())
     }
 
     fn regex(&self, pattern: String, options: String) -> JsResult<RawBson> {
@@ -230,9 +270,9 @@ impl<'a, 'js> Encoder<'a, 'js> {
         Ok(())
     }
 
-    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str) -> JsResult<Option<RawBson>> {
+    fn wrapper_to_bson(&mut self, obj: &Object<'js>, tag: &str) -> JsResult<Option<Field>> {
         let Some(kind) = Kind::from_tag(tag) else { return Ok(None) };
-        Ok(Some(match kind {
+        let raw = match kind {
             Kind::ObjectId => RawBson::ObjectId(object_id::to_bson(obj)?),
             Kind::Long => RawBson::Int64(long::to_bson(obj)?),
             Kind::Timestamp => RawBson::Timestamp(timestamp::to_bson(obj)?),
@@ -252,6 +292,11 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 let code: rquickjs::Coerced<String> = obj.get("code")?;
                 let scope: Value = obj.get("scope")?;
                 if scope.is_object() {
+                    if self.measure {
+                        let scope = self.value(&scope)?.and_then(Field::document_len);
+                        let Some(scope) = scope else { return self.type_error("expected a document (plain object)") };
+                        return Ok(Some(Field::ValueLength(4 + code.0.len() + 5 + scope)));
+                    }
                     RawBson::JavaScriptCodeWithScope(RawJavaScriptCodeWithScope {
                         code: code.0,
                         scope: self.document(&scope)?,
@@ -261,26 +306,30 @@ impl<'a, 'js> Encoder<'a, 'js> {
                 }
             }
             Kind::DBRef => {
-                let mut doc = RawDocumentBuf::new();
+                let mut doc = output::Document::new(self.measure);
                 let collection: String = obj.get("collection")?;
-                doc.append("$ref", collection);
+                doc.append("$ref", RawBson::String(collection));
                 let oid: Value = obj.get("oid")?;
-                doc.append("$id", self.value(&oid)?.unwrap_or(RawBson::Null));
+                doc.append("$id", self.value(&oid)?.unwrap_or_else(|| RawBson::Null.into()));
                 let db: Value = obj.get("db")?;
                 if let Some(db) = db.as_string() {
-                    doc.append("$db", db.to_string()?);
+                    doc.append("$db", RawBson::String(db.to_string()?));
                 }
                 let fields: Value = obj.get("fields")?;
                 if fields.is_object() {
-                    for field in &self.document(&fields)? {
-                        let (key, value) =
-                            field.map_err(|error| Exception::throw_message(&self.conv.ctx, &error.to_string()))?;
-                        doc.append_ref(key, value);
+                    let Some(fields) = self.value(&fields)? else {
+                        return self.type_error("expected a document (plain object)");
+                    };
+                    if !matches!(&fields, Field::Raw(RawBson::Document(_)) | Field::DocumentLength(_)) {
+                        return self.type_error("expected a document (plain object)");
                     }
+                    doc.append_fields(fields)
+                        .map_err(|error| Exception::throw_message(&self.conv.ctx, &error.to_string()))?;
                 }
-                RawBson::Document(doc)
+                return Ok(Some(doc.finish()));
             }
-        }))
+        };
+        Ok(Some(raw.into()))
     }
 }
 

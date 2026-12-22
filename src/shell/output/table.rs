@@ -8,7 +8,7 @@ use std::{
 use rquickjs::{function::Rest, Array, Coerced, Constructor, Ctx, Function, Object, Result, Value};
 use unicode_width::UnicodeWidthStr;
 
-use super::{argument, call, inspect, print_options, print_values};
+use super::{argument, call, inspect, print_formatted, print_options};
 use crate::{
     engine::msh,
     js::{instance_of, typeof_name, Intrinsics},
@@ -29,7 +29,7 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         return Err(invalid_properties(&ctx, properties, &opts)?);
     };
     let Some(object) = data.as_object().filter(|_| !data.is_function()) else {
-        return print_values(&ctx, vec![data], opts);
+        return print_formatted(&ctx, vec![data], opts);
     };
 
     let (index, columns, rows) = if let Some((columns, rows)) = collection_rows(&ctx, object)? {

@@ -1,15 +1,53 @@
 //! Render array items, own properties, and values held by built-in objects.
 
 use rquickjs::{
-    function::This, promise::PromiseState, Atom, Coerced, Constructor, Error, Exception, Function, IntoJs, Object,
+    function::This, promise::PromiseState, qjs, Atom, Coerced, Constructor, Error, Exception, Function, IntoJs, Object,
     Result, Symbol, TypedArray, Value,
 };
 
-use super::{array_index, descriptor, equals_string, method_on, Contents, Shape};
+use super::{array_index, equals_string, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
-    shell_core::code_units,
+    shell_core::with_code_units,
 };
+
+struct OwnProperty<'js> {
+    value: Value<'js>,
+    getter: Option<Function<'js>>,
+    setter: bool,
+    enumerable: bool,
+}
+
+fn own_property<'js>(object: &Object<'js>, key: &Value<'js>) -> Result<Option<OwnProperty<'js>>> {
+    let ctx = object.ctx();
+    let mut buffer = std::mem::MaybeUninit::uninit();
+    let raw = ctx.as_raw().as_ptr();
+    // Read the descriptor directly so formatting data properties does not
+    // allocate a JavaScript descriptor object or invoke an accessor.
+    unsafe {
+        let atom = qjs::JS_ValueToAtom(raw, key.as_raw());
+        if atom == qjs::JS_ATOM_NULL {
+            return Err(Error::Exception);
+        }
+        let status = qjs::JS_GetOwnProperty(raw, buffer.as_mut_ptr(), object.as_raw(), atom);
+        qjs::JS_FreeAtom(raw, atom);
+        if status < 0 {
+            return Err(Error::Exception);
+        }
+        if status == 0 {
+            return Ok(None);
+        }
+        // A successful lookup initializes the descriptor and gives us ownership
+        // of its three values. Wrap each in a Value so all refs are released.
+        let info = buffer.assume_init();
+        Ok(Some(OwnProperty {
+            value: Value::from_raw(ctx.clone(), info.value),
+            getter: Value::from_raw(ctx.clone(), info.getter).into_function(),
+            setter: !Value::from_raw(ctx.clone(), info.setter).is_undefined(),
+            enumerable: info.flags & qjs::JS_PROP_ENUMERABLE as i32 != 0,
+        }))
+    }
+}
 
 impl<'js> Inspector<'js> {
     pub(super) fn entries(&mut self, value: &Object<'js>, shape: &Shape<'js>, depth: usize) -> Result<Vec<String>> {
@@ -40,16 +78,14 @@ impl<'js> Inspector<'js> {
         index: bool,
         object_type: bool,
     ) -> Result<String> {
-        let desc = descriptor(object, key.clone())?;
-        let (value, getter, setter, enumerable) = if let Some(desc) = desc {
-            (
-                desc.get::<_, Value>("value")?,
-                desc.get::<_, Value>("get")?.into_function(),
-                !desc.get::<_, Value>("set")?.is_undefined(),
-                desc.get::<_, bool>("enumerable")?,
-            )
-        } else {
-            (object.get(Atom::from_value(self.ctx.clone(), &key)?)?, None, false, true)
+        let OwnProperty { value, getter, setter, enumerable } = match own_property(object, &key)? {
+            Some(property) => property,
+            None => OwnProperty {
+                value: object.get(Atom::from_value(self.ctx.clone(), &key)?)?,
+                getter: None,
+                setter: false,
+                enumerable: true,
+            },
         };
         let mut extra = " ".to_owned();
         let formatted = if !value.is_undefined() {
@@ -94,16 +130,16 @@ impl<'js> Inspector<'js> {
             let string: Function = self.ctx.globals().get("String")?;
             self.stylize(&string.call::<_, String>((key.clone(),))?, "symbol")?
         } else {
-            let key: rquickjs::String = self.ctx.globals().get::<_, Function>("String")?.call((key,))?;
-            let units = code_units(key.clone())?;
-            if units.iter().copied().eq("__proto__".encode_utf16()) {
-                "['__proto__']".into()
-            } else if !enumerable {
-                format!("[{}]", String::from_utf16_lossy(&units))
-            } else if identifier(&units) {
-                self.stylize(&key.to_string()?, "name")?
-            } else {
-                self.stylize(&text::quote_units(&units), "string")?
+            let key = match key.as_string() {
+                Some(key) => key.clone(),
+                None => self.ctx.globals().get::<_, Function>("String")?.call((key,))?,
+            };
+            match key.to_string() {
+                Ok(name) if name == "__proto__" => "['__proto__']".into(),
+                Ok(name) if !enumerable => format!("[{name}]"),
+                Ok(name) if identifier(&name) => self.stylize(&name, "name")?,
+                _ if !enumerable => format!("[{}]", with_code_units(&key, String::from_utf16_lossy)?),
+                _ => self.stylize(&text::quote(key)?, "string")?,
             }
         };
         Ok(format!("{name}:{extra}{formatted}"))
@@ -280,10 +316,10 @@ impl<'js> Inspector<'js> {
     }
 }
 
-fn identifier(units: &[u16]) -> bool {
-    let Some((&first, rest)) = units.split_first() else { return false };
-    let letter = |unit| matches!(unit, 65..=90 | 95 | 97..=122);
-    letter(first) && rest.iter().all(|&unit| letter(unit) || (48..=57).contains(&unit))
+fn identifier(name: &str) -> bool {
+    let Some((&first, rest)) = name.as_bytes().split_first() else { return false };
+    let letter = |byte: u8| byte.is_ascii_alphabetic() || byte == b'_';
+    letter(first) && rest.iter().all(|&byte| letter(byte) || byte.is_ascii_digit())
 }
 
 fn limit(limit: f64, length: f64) -> f64 {

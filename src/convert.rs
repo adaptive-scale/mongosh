@@ -23,6 +23,8 @@ use crate::{
 };
 
 mod encode;
+mod output;
+mod raw_decode;
 pub(crate) use encode::prepare_query;
 
 /// Handles to the intrinsics captured at startup, so user code that
@@ -63,14 +65,16 @@ impl<'js> Conv<'js> {
     }
 
     pub(crate) fn measure_bulk_document(&self, value: &Value<'js>) -> JsResult<usize> {
-        Ok(self.to_raw_document(value)?.as_bytes().len())
+        let marker = 0;
+        let _budget = StackBudget::enter(&marker);
+        encode::Encoder::new(self).measure_document(value)
     }
 
     pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         encode::Encoder::new(self)
-            .value(value)?
+            .raw_value(value)?
             .unwrap_or(RawBson::Null)
             .try_into()
             .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))
@@ -88,15 +92,20 @@ impl<'js> Conv<'js> {
             obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
         }
         if is_db_ref(doc) {
-            let collection: Value = obj.get("$ref")?;
-            let id: Value = obj.get("$id")?;
-            let database: Value = obj.get("$db")?;
-            for name in ["$ref", "$id", "$db"] {
-                obj.remove(name)?;
-            }
-            return constructor(&self.ctx, "DBRef")?.construct((collection, id, database, obj));
+            self.decode_db_ref(obj)
+        } else {
+            Ok(obj.into_value())
         }
-        Ok(obj.into_value())
+    }
+
+    fn decode_db_ref(&self, obj: Object<'js>) -> JsResult<Value<'js>> {
+        let collection: Value = obj.get("$ref")?;
+        let id: Value = obj.get("$id")?;
+        let database: Value = obj.get("$db")?;
+        for name in ["$ref", "$id", "$db"] {
+            obj.remove(name)?;
+        }
+        constructor(&self.ctx, "DBRef")?.construct((collection, id, database, obj))
     }
 
     pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
@@ -228,6 +237,40 @@ mod tests {
             use mongodb::bson::RawBsonRef;
             assert_eq!(values, [("�x", RawBsonRef::Int32(7)), ("�x", RawBsonRef::Int32(8))]);
             assert_eq!(encoded_size(&value).unwrap(), raw.as_bytes().len());
+        });
+    }
+
+    #[test]
+    fn sizing_matches_wire_encoding_and_visits_each_hook_once() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let value: Value = ctx
+                .eval(
+                    r#"
+                globalThis.visits = [];
+                ({
+                    get array() {
+                        visits.push('array');
+                        return [undefined, -0, NumberLong('5'), Symbol('skip'), /abc/im, MaxKey(), MinKey()];
+                    },
+                    unicode: 'a\0🦊\ud800',
+                    ['\ud800key']: 1,
+                    ['\ufffdkey']: 2,
+                    view: new Uint8Array(20).subarray(3, 5),
+                    binary: BinData(2, 'YWJjZA=='),
+                    code: Code('x', {x: 17}),
+                    ref: DBRef('things', 5, 'db', {extra: 9}),
+                    map: new Map([['data', Decimal128('42')]]),
+                    object: {toBSON() { visits.push('hook'); return {a: [1, 2, 3]}; }}
+                })
+            "#,
+                )
+                .unwrap();
+            let conv = Conv::new(&ctx).unwrap();
+            let measured = conv.measure_bulk_document(&value).unwrap();
+            assert_eq!(ctx.eval::<String, _>("visits.join(',')").unwrap(), "array,hook");
+            assert_eq!(measured, conv.to_raw_document(&value).unwrap().as_bytes().len());
+            assert_eq!(ctx.eval::<String, _>("visits.join(',')").unwrap(), "array,hook,array,hook");
         });
     }
 

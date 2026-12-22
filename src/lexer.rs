@@ -7,15 +7,17 @@ use oxc_span::SourceType;
 
 mod scan;
 
-pub(crate) use scan::is_incomplete;
+#[cfg(test)]
+use scan::is_incomplete;
 use scan::{is_ident_part, rewrite};
+pub(crate) use scan::{scan, Scan};
 pub(crate) use scan::{PreparedSource, SourceMap};
 
-pub(crate) fn prepare(src: &str, repl: bool) -> Result<PreparedSource<'_>, String> {
+pub(crate) fn prepare(src: &str, repl: bool, scan: Option<Scan>) -> Result<PreparedSource<'_>, String> {
     if let Some(message) = lexical_diagnostic(src, repl).or_else(|| shell_command_syntax_diagnostic(src)) {
         return Err(message);
     }
-    Ok(rewrite(src))
+    Ok(rewrite(src, scan))
 }
 
 fn lexical_diagnostic(src: &str, repl: bool) -> Option<String> {
@@ -149,13 +151,13 @@ mod tests {
     use super::*;
 
     fn rewrite_toplevel(source: &str) -> std::borrow::Cow<'_, str> {
-        rewrite(source).code
+        rewrite(source, None).code
     }
 
     #[test]
     fn maps_generated_columns_after_a_rewrite() {
         let source = "const emoji = '🦊'; value.missing()";
-        let prepared = rewrite(source);
+        let prepared = rewrite(source, None);
         let column = prepared.code[..prepared.code.find("missing").unwrap()].encode_utf16().count();
         let original = source[..source.find("missing").unwrap()].encode_utf16().count();
         assert_eq!(prepared.map.original_column(source, 0..source.len(), column), original);
@@ -236,6 +238,25 @@ mod tests {
     #[test]
     fn template_interpolation_keeps_depth() {
         assert_eq!(rewrite_toplevel("`${ {a: 1}.a }`; let b = 1"), "`${ {a: 1}.a }`; var b = 1");
+    }
+
+    #[test]
+    fn cached_scan_keeps_the_final_rewrite_and_detects_a_closing_line() {
+        let mut source = "let values = [".to_owned();
+        let mut scanned = scan(&source);
+        for line in ["42,", "/* \u{1f98a} */ 7,", "'not a delimiter: ]',"] {
+            source.push('\n');
+            source.push_str(line);
+            scanned = scanned.extend(&source, line);
+            assert!(scanned.incomplete);
+        }
+        let line = "]; values.length";
+        source.push('\n');
+        source.push_str(line);
+        scanned = scanned.extend(&source, line);
+        assert!(!scanned.incomplete);
+        let prepared = prepare(&source, true, Some(scanned)).unwrap();
+        assert_eq!(prepared.code, source.replacen("let", "var", 1));
     }
 
     #[test]

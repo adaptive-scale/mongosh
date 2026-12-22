@@ -8,7 +8,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
-use crate::{engine::msh, js::call, shell_core::code_units};
+use crate::{engine::msh, js::call, shell_core::with_code_units};
 
 mod layout;
 mod structure;
@@ -270,40 +270,36 @@ impl<'js> Inspector<'js> {
             }
         };
         if let Some(string) = value.as_string() {
-            let mut units = code_units(string.clone())?;
-            let mut trailer = String::new();
-            if units.len() as f64 > self.settings.max_string_length {
-                trailer = text::remaining(units.len() as f64 - self.settings.max_string_length, "character");
-                let end = if self.settings.max_string_length < 0.0 {
-                    (units.len() as f64 + self.settings.max_string_length.trunc()).max(0.0)
+            return with_code_units(string, |mut units| {
+                let mut trailer = String::new();
+                if units.len() as f64 > self.settings.max_string_length {
+                    trailer = text::remaining(units.len() as f64 - self.settings.max_string_length, "character");
+                    let end = if self.settings.max_string_length < 0.0 {
+                        (units.len() as f64 + self.settings.max_string_length.trunc()).max(0.0)
+                    } else {
+                        self.settings.max_string_length
+                    };
+                    units = &units[..units.len().min(end as usize)];
+                }
+                let formatted = if self.settings.compact != Compact::True
+                    && units.len() > 16
+                    && units.len() as f64 > self.settings.break_length - self.indentation as f64 - 4.0
+                {
+                    let lines = units.split_inclusive(|unit| *unit == u16::from(b'\n'));
+                    let lines =
+                        lines.map(|line| style(&text::quote_units(line), "string")).collect::<Result<Vec<_>>>()?;
+                    lines.join(&format!(" +\n{}", " ".repeat(self.indentation + 2)))
                 } else {
-                    self.settings.max_string_length
+                    style(&text::quote_units(units), "string")?
                 };
-                units.truncate(end as usize);
-            }
-            let formatted = if self.settings.compact != Compact::True
-                && units.len() > 16
-                && units.len() as f64 > self.settings.break_length - self.indentation as f64 - 4.0
-                && !units.is_empty()
-            {
-                let lines = units.split_inclusive(|unit| *unit == u16::from(b'\n'));
-                let lines = lines.map(|line| style(&text::quote_units(line), "string")).collect::<Result<Vec<_>>>()?;
-                lines.join(&format!(" +\n{}", " ".repeat(self.indentation + 2)))
-            } else {
-                style(&text::quote_units(&units), "string")?
-            };
-            return Ok(formatted + &trailer);
+                Ok(formatted + &trailer)
+            })?;
         }
-        if let Some(value_number) = value.as_number() {
-            let formatted =
-                if value_number == 0.0 && value_number.is_sign_negative() { "-0".into() } else { js_text(value)? };
-            return style(&formatted, "number");
+        if let Some((text, kind)) = scalar_text(&value)? {
+            return style(&text, kind);
         }
         if value.is_big_int() {
             return style(&format!("{}n", js_text(value)?), "bigint");
-        }
-        if value.is_bool() {
-            return style(&js_text(value)?, "boolean");
         }
         if value.is_undefined() {
             return style("undefined", "undefined");
@@ -318,6 +314,23 @@ impl<'js> Inspector<'js> {
         let object = Object::from_value(value)?;
         style(&call::<String>(&object, "toString", ())?, "symbol")
     }
+}
+
+fn scalar_text(value: &Value<'_>) -> Result<Option<(String, &'static str)>> {
+    if let Some(number) = value.as_number() {
+        let text = if number == 0.0 && number.is_sign_negative() { "-0".into() } else { js_text(value.clone())? };
+        Ok(Some((text, "number")))
+    } else if let Some(boolean) = value.as_bool() {
+        Ok(Some((boolean.to_string(), "boolean")))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Format a scalar shell result using the same styles as the full inspector.
+pub(crate) fn format_scalar(value: &Value<'_>, colors: bool) -> Result<Option<String>> {
+    let scalar = if value.is_null() { Some(("null".into(), "null")) } else { scalar_text(value)? };
+    Ok(scalar.map(|(value, style)| if colors { text::paint(&value, style) } else { value }))
 }
 
 fn flag(object: &Object<'_>, key: &str) -> Result<bool> {
