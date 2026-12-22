@@ -1,10 +1,11 @@
 //! Translation from driver failures to mongosh's public error shapes.
 
-use std::error::Error as _;
+use std::{error::Error as _, io};
 
 use mongodb::{
     bson::{doc, Bson, Document},
     error::{Error as MongoError, ErrorKind, WriteConcernError, WriteFailure},
+    options::ServerAddress,
 };
 use rquickjs::{function::This, object::Property, Constructor, Ctx, Object, Result};
 
@@ -61,12 +62,13 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
                 authentication_error(ctx, authentication_message(&kind.to_string()))?
             }
         }
-        ErrorKind::ServerSelection { .. } => selection_error(ctx, error)?,
+        ErrorKind::ServerSelection { .. } => selection_error(ctx, conv, error)?,
         ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
             construct(ctx, ErrorClass::MongoNetworkTimeoutError, (error.to_string(),))?
         }
-        ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => {
-            construct(ctx, ErrorClass::MongoNetworkError, (clean_driver_text(&kind.to_string()),))?
+        ErrorKind::Io(error) => construct(ctx, ErrorClass::MongoNetworkError, (error.to_string(),))?,
+        ErrorKind::ConnectionPoolCleared { message, .. } => {
+            construct(ctx, ErrorClass::MongoNetworkError, (message.as_str(),))?
         }
         ErrorKind::DnsResolve { .. } => construct(ctx, ErrorClass::MongoNetworkError, (kind.to_string(),))?,
         ErrorKind::InvalidArgument { message, .. } => {
@@ -109,41 +111,138 @@ fn timeout_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, timeout: &TimeoutError) 
     }
 }
 
-fn selection_error<'js>(ctx: &Ctx<'js>, error: &MongoError) -> Result<Object<'js>> {
-    let source = error.source().and_then(|source| {
-        source.downcast_ref::<MongoError>().or_else(|| source.downcast_ref::<Box<MongoError>>().map(Box::as_ref))
-    });
-    if let Some(ErrorKind::Command(command)) = source.map(|source| source.kind.as_ref()) {
+fn selection_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
+    let ErrorKind::ServerSelection { message, failure, .. } = error.kind.as_ref() else {
+        unreachable!("only called for server selection errors")
+    };
+    let Some(failure) = failure else {
+        let message = message.replacen("Server selection timeout: ", "Server selection timed out: ", 1);
+        return construct(ctx, ErrorClass::MongoServerSelectionError, (message,));
+    };
+    let cause = &failure.error;
+    if let ErrorKind::Authentication { .. } = cause.kind.as_ref() {
+        return translate(ctx, conv, cause);
+    }
+    if let ErrorKind::Command(command) = cause.kind.as_ref() {
         let translated = construct(ctx, ErrorClass::MongoServerSelectionError, (command.message.as_str(),))?;
         translated.set("code", command.code)?;
         return Ok(translated);
     }
-    match describe_selection_failure(&error.kind.to_string()) {
-        SelectionFailure::Authentication(reason) => authentication_error(ctx, reason),
-        SelectionFailure::Network(reason) => {
-            let error = construct(ctx, ErrorClass::MongoNetworkError, (reason.as_str(),))?;
-            let constructor: Constructor = Builtin::Error.get(ctx)?;
-            let cause: Object = constructor.construct((reason.as_str(),))?;
-            if let Some((syscall, endpoint)) = reason.split_once(' ') {
-                if let Some((code, address)) = endpoint.split_once(' ').filter(|(code, _)| code.starts_with('E')) {
-                    cause.set("code", code)?;
-                    cause.set("syscall", syscall)?;
-                    if let Some((host, port)) = address
-                        .rsplit_once(':')
-                        .and_then(|(host, port)| port.parse::<u16>().ok().map(|port| (host, port)))
-                    {
-                        cause.set("address", host.trim_matches(['[', ']']))?;
-                        cause.set("port", port)?;
-                    } else if syscall == "getaddrinfo" {
-                        cause.set("hostname", address)?;
-                    }
+    match ConnectFailure::from_kind(&cause.kind) {
+        Some(reason) => reason.to_js(ctx, &failure.address),
+        None => {
+            let message = format!("connection to {} failed: {}", failure.address, cause.kind);
+            construct(ctx, ErrorClass::MongoServerSelectionError, (message,))
+        }
+    }
+}
+
+const DEFAULT_PORT: u16 = 27017;
+
+/// Why a server could not be reached, in the terms of Node's network errors.
+#[derive(Debug, PartialEq)]
+enum ConnectFailure {
+    Refused,
+    TimedOut,
+    UnknownHost,
+    Tls(String),
+}
+
+impl ConnectFailure {
+    fn from_kind(kind: &ErrorKind) -> Option<Self> {
+        match kind {
+            ErrorKind::Io(error) => Self::from_io(error),
+            ErrorKind::DnsResolve { .. } => Some(Self::UnknownHost),
+            ErrorKind::InvalidTlsConfig { message, .. } => Some(Self::Tls(message.clone())),
+            _ => None,
+        }
+    }
+
+    fn from_io(error: &io::Error) -> Option<Self> {
+        if let Some(tls) = error.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
+            return Some(Self::Tls(tls_message(tls)));
+        }
+        match error.kind() {
+            io::ErrorKind::ConnectionRefused => Some(Self::Refused),
+            io::ErrorKind::TimedOut => Some(Self::TimedOut),
+            // The standard library and rustls have no type for these failures.
+            _ => match error.to_string().as_str() {
+                text if text.starts_with("failed to lookup address information") => Some(Self::UnknownHost),
+                text if text == "tls handshake eof" || text.contains("without sending TLS close_notify") => {
+                    Some(Self::Tls("the server closed the connection during the TLS handshake".to_owned()))
+                }
+                _ => None,
+            },
+        }
+    }
+
+    fn to_js<'js>(&self, ctx: &Ctx<'js>, server: &ServerAddress) -> Result<Object<'js>> {
+        let (host, port) = match server {
+            ServerAddress::Tcp { host, port } => (host.clone(), Some(port.unwrap_or(DEFAULT_PORT))),
+            other => (other.to_string(), None),
+        };
+        let (syscall, code, message) = match self {
+            Self::Refused => ("connect", "ECONNREFUSED", format!("connect ECONNREFUSED {server}")),
+            Self::TimedOut => ("connect", "ETIMEDOUT", format!("connect ETIMEDOUT {server}")),
+            Self::UnknownHost => ("getaddrinfo", "ENOTFOUND", format!("getaddrinfo ENOTFOUND {host}")),
+            Self::Tls(message) => ("", "", message.clone()),
+        };
+        let cause: Object = Builtin::Error.get::<Constructor>(ctx)?.construct((message.as_str(),))?;
+        if !code.is_empty() {
+            cause.set("code", code)?;
+            cause.set("syscall", syscall)?;
+        }
+        match self {
+            Self::Refused | Self::TimedOut => {
+                if let Some(port) = port {
+                    cause.set("address", host.trim_matches(['[', ']']))?;
+                    cause.set("port", port)?;
                 }
             }
-            error.prop("cause", Property::from(cause).writable().configurable())?;
-            error.set("beforeHandshake", false)?;
-            Ok(error)
+            Self::UnknownHost => cause.set("hostname", host.as_str())?,
+            Self::Tls(_) => {}
         }
-        SelectionFailure::Other(reason) => construct(ctx, ErrorClass::MongoServerSelectionError, (reason,)),
+        let error = construct(ctx, ErrorClass::MongoNetworkError, (message,))?;
+        error.prop("cause", Property::from(cause).writable().configurable())?;
+        error.set("beforeHandshake", false)?;
+        Ok(error)
+    }
+}
+
+/// Describe a TLS failure as OpenSSL does in Node.
+fn tls_message(error: &rustls::Error) -> String {
+    use rustls::CertificateError as Certificate;
+    let rustls::Error::InvalidCertificate(reason) = error else { return error.to_string() };
+    let known = match reason {
+        Certificate::UnknownIssuer => "unable to get local issuer certificate",
+        Certificate::Revoked => "certificate revoked",
+        Certificate::Expired | Certificate::ExpiredContext { .. } => "certificate has expired",
+        Certificate::NotValidYet | Certificate::NotValidYetContext { .. } => "certificate is not yet valid",
+        Certificate::ExpiredRevocationList | Certificate::ExpiredRevocationListContext { .. } => "CRL has expired",
+        Certificate::UnknownRevocationStatus => "unable to get certificate CRL",
+        Certificate::BadSignature => "certificate signature failure",
+        Certificate::NotValidForNameContext { expected, presented } => {
+            let names: Vec<_> = presented.iter().map(|name| alternative_name(name)).collect();
+            return format!(
+                "Hostname/IP does not match certificate's altnames: Host: {}. is not in the cert's altnames: {}",
+                expected.to_str(),
+                names.join(", "),
+            );
+        }
+        _ => return error.to_string(),
+    };
+    known.to_owned()
+}
+
+/// rustls lists the names of a certificate in the debug format of their types.
+fn alternative_name(name: &str) -> String {
+    let inside = |prefix: &str, suffix: &str| name.strip_prefix(prefix)?.strip_suffix(suffix);
+    if let Some(dns) = inside("DnsName(\"", "\")") {
+        format!("DNS:{dns}")
+    } else if let Some(address) = inside("IpAddress(", ")") {
+        format!("IP Address:{address}")
+    } else {
+        name.to_owned()
     }
 }
 
@@ -190,92 +289,14 @@ pub(crate) fn tls_setup_error(ctx: &Ctx<'_>, message: &str) -> rquickjs::Error {
     }
 }
 
-fn clean_driver_text(text: &str) -> String {
-    let text = regex!(r",?\s*labels: \{[^}]*\}").replace_all(text, "");
-    let text = text.strip_prefix("Kind: ").unwrap_or(&text);
-    let text = text.strip_prefix("I/O error: ").unwrap_or(text);
-    regex!(r",\s*(source|server response|wire_version): None").replace_all(text, "").trim().to_owned()
-}
-
-fn tls_reason(reason: &str) -> String {
-    let text = regex!(r": https://docs\.rs/\S*").replace(reason, "");
-    if let Some(name) =
-        regex!(r#"certificate not valid for name "([^"]*)"; certificate is only valid for (.*)$"#).captures(&text)
-    {
-        let altnames = regex!(r#"DnsName\("([^"]*)"\)"#).replace_all(&name[2], "DNS:$1");
-        let altnames = regex!(r"IpAddress\(([^)]*)\)").replace_all(&altnames, "IP Address:$1").replace(" or ", ", ");
-        return format!(
-            "Hostname/IP does not match certificate's altnames: Host: {}. is not in the cert's altnames: {altnames}",
-            &name[1],
-        );
-    }
-    let known = [
-        (regex!(r"invalid peer certificate: UnknownIssuer"), "unable to get local issuer certificate"),
-        (regex!(r"invalid peer certificate: Revoked"), "certificate revoked"),
-        (regex!(r"invalid peer certificate: (Expired|certificate expired)"), "certificate has expired"),
-        (regex!(r"invalid peer certificate: (NotValidYet|certificate not valid yet)"), "certificate is not yet valid"),
-        (regex!(r"certificate revocation list expired|ExpiredRevocationList"), "CRL has expired"),
-        (regex!(r"UnknownRevocationStatus"), "unable to get certificate CRL"),
-        (regex!(r"invalid peer certificate: BadSignature"), "certificate signature failure"),
-        (
-            regex!(r"tls handshake eof|peer closed connection without sending TLS close_notify"),
-            "the server closed the connection during the TLS handshake",
-        ),
-    ];
-    known
-        .into_iter()
-        .find(|(pattern, _)| pattern.is_match(&text))
-        .map_or_else(|| text.into_owned(), |(_, message)| message.to_owned())
-}
-
-fn authentication_message(text: &str) -> String {
-    let cleaned = clean_driver_text(text);
-    let cleaned = regex!(r"^[A-Z0-9-]+ failure: ").replace(&cleaned, "");
-    if let Some(command) = regex!(r"Command failed: Error code [0-9]+ \([^)]*\): (.*?)(, labels|$)").captures(&cleaned)
-    {
-        return command[1].trim().to_owned();
-    }
-    if regex!(r"(?i)^(Authentication failed|Could not find user|.*not authorized)").is_match(&cleaned) {
-        cleaned.into_owned()
-    } else {
-        "Authentication failed.".to_owned()
-    }
-}
-
-enum SelectionFailure {
-    Network(String),
-    Authentication(String),
-    Other(String),
-}
-
-fn describe_selection_failure(message: &str) -> SelectionFailure {
-    let address = regex!(r"Address: ([^,\s]+), Type: Unknown, Error: (.*?)(?:\s*\}\s*(?:,\s*\{|\]))")
-        .captures(message)
-        .or_else(|| regex!(r"Address: ([^,\s]+), Type: Unknown, Error: ([^}]*)").captures(message));
-    let Some(address) = address else {
-        let message =
-            clean_driver_text(message).replacen("Server selection timeout: ", "Server selection timed out: ", 1);
-        return SelectionFailure::Other(message);
-    };
-    let host_port = &address[1];
-    let reason = clean_driver_text(&address[2]);
-    if regex!(r"(?i)refused").is_match(&reason) {
-        SelectionFailure::Network(format!("connect ECONNREFUSED {host_port}"))
-    } else if regex!(r"(?i)Authentication failed|[A-Z0-9-]+ failure:|AuthenticationFailed|Could not find user")
-        .is_match(&reason)
-    {
-        SelectionFailure::Authentication(authentication_message(&reason))
-    } else if regex!(r"(?i)timed out|timeout").is_match(&reason) {
-        SelectionFailure::Network(format!("connect ETIMEDOUT {host_port}"))
-    } else if regex!(r"(?i)No such host|failed to lookup|nodename nor servname|Name or service not known|resolve")
-        .is_match(&reason)
-    {
-        SelectionFailure::Network(format!("getaddrinfo ENOTFOUND {}", regex!(r":[0-9]+$").replace(host_port, "")))
-    } else if regex!(r"(?i)tls|ssl|certificate|handshake|close_notify").is_match(&reason) {
-        SelectionFailure::Network(tls_reason(&reason))
-    } else {
-        SelectionFailure::Other(format!("connection to {host_port} failed: {reason}"))
-    }
+/// Reduce a failure of the driver's own authentication steps to what the server would report.
+fn authentication_message(message: &str) -> String {
+    let reason = message.split_once(" failure: ").map_or(message, |(_mechanism, reason)| reason);
+    let lower = reason.to_lowercase();
+    let from_server = lower.starts_with("authentication failed")
+        || lower.starts_with("could not find user")
+        || lower.contains("not authorized");
+    if from_server { reason } else { "Authentication failed." }.to_owned()
 }
 
 fn authentication_error<'js>(ctx: &Ctx<'js>, message: String) -> Result<Object<'js>> {
@@ -285,4 +306,49 @@ fn authentication_error<'js>(ctx: &Ctx<'js>, message: String) -> Result<Object<'
     response.set("code", 18)?;
     response.set("codeName", "AuthenticationFailed")?;
     construct(ctx, ErrorClass::MongoServerError, (message, response))
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::{pki_types::ServerName, CertificateError};
+
+    use super::*;
+
+    #[test]
+    fn network_failures_are_recognized_by_type() {
+        let failure = |error: io::Error| ConnectFailure::from_kind(&ErrorKind::Io(error.into()));
+        assert_eq!(failure(io::ErrorKind::ConnectionRefused.into()), Some(ConnectFailure::Refused));
+        assert_eq!(failure(io::ErrorKind::TimedOut.into()), Some(ConnectFailure::TimedOut));
+        assert_eq!(failure(io::ErrorKind::ConnectionReset.into()), None);
+        let lookup = "failed to lookup address information: Name or service not known";
+        assert_eq!(failure(io::Error::other(lookup)), Some(ConnectFailure::UnknownHost));
+    }
+
+    #[test]
+    fn certificate_failures_use_the_words_of_openssl() {
+        let message = |error| match ConnectFailure::from_io(&io::Error::new(
+            io::ErrorKind::InvalidData,
+            rustls::Error::InvalidCertificate(error),
+        )) {
+            Some(ConnectFailure::Tls(message)) => message,
+            other => panic!("not a TLS failure: {other:?}"),
+        };
+        assert_eq!(message(CertificateError::UnknownIssuer), "unable to get local issuer certificate");
+        assert_eq!(message(CertificateError::Revoked), "certificate revoked");
+        assert_eq!(
+            message(CertificateError::NotValidForNameContext {
+                expected: ServerName::try_from("localhost").unwrap(),
+                presented: vec!["DnsName(\"a.example\")".to_owned(), "IpAddress(10.0.0.1)".to_owned()],
+            }),
+            "Hostname/IP does not match certificate's altnames: Host: localhost. is not in the cert's altnames: \
+             DNS:a.example, IP Address:10.0.0.1"
+        );
+    }
+
+    #[test]
+    fn authentication_failures_hide_the_steps_of_the_driver() {
+        assert_eq!(authentication_message("SCRAM failure: Authentication failed."), "Authentication failed.");
+        assert_eq!(authentication_message("SCRAM failure: mismatched nonce"), "Authentication failed.");
+        assert_eq!(authentication_message("PLAIN failure: Could not find user x"), "Could not find user x");
+    }
 }

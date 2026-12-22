@@ -136,8 +136,9 @@ impl Error {
     pub(crate) fn pool_cleared_error(address: &ServerAddress, cause: &Error) -> Self {
         ErrorKind::ConnectionPoolCleared {
             message: format!(
-                "Connection pool for {} cleared because another operation failed with: {cause}",
-                Redact(address)
+                "Connection pool for {} cleared because another operation failed with: {}",
+                Redact(address),
+                cause.kind
             ),
         }
         .into()
@@ -639,6 +640,16 @@ impl From<std::convert::Infallible> for ErrorKind {
     }
 }
 
+/// A server whose last check failed.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ServerFailure {
+    /// The address of the server.
+    pub address: ServerAddress,
+    /// What went wrong while checking it.
+    pub error: Error,
+}
+
 /// The types of errors that can occur.
 #[allow(missing_docs)]
 #[derive(Clone, Debug, Error)]
@@ -715,7 +726,11 @@ pub enum ErrorKind {
     /// The Client was not able to select a server for the operation.
     #[error("{message}")]
     #[non_exhaustive]
-    ServerSelection { message: String },
+    ServerSelection {
+        message: String,
+        /// The server whose last check failed, when that explains the timeout.
+        failure: Option<Box<ServerFailure>>,
+    },
 
     /// The Client does not support sessions.
     #[error("Attempted to start a session on a deployment that does not support sessions")]

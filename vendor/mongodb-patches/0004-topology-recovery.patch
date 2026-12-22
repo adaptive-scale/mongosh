@@ -85,7 +85,7 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cbe9566b97b0dfc3c849ce60dba82b45
                  session.advance_cluster_time(cluster_time)
              }
 diff --git a/src/client.rs b/src/client.rs
-index a944332b06f1766008eaffe06676f040bc37bfa8..6a787cb8f6b073b0e496dbd8b792cdc85be04d8c 100644
+index a944332b06f1766008eaffe06676f040bc37bfa8..7766d00b11605804efe4a68d46701a1df930a7a5 100644
 --- a/src/client.rs
 +++ b/src/client.rs
 @@ -523,7 +523,7 @@ impl Client {
@@ -97,7 +97,11 @@ index a944332b06f1766008eaffe06676f040bc37bfa8..6a787cb8f6b073b0e496dbd8b792cdc8
                  deprioritized,
              );
              match result {
-@@ -563,6 +563,12 @@ impl Client {
+@@ -560,9 +560,16 @@ impl Client {
+                                 message: state
+                                     .description
+                                     .server_selection_timeout_error_message(criteria),
++                                failure: state.description.selection_failure().map(Box::new),
                              }
                              .into();
  
@@ -110,7 +114,7 @@ index a944332b06f1766008eaffe06676f040bc37bfa8..6a787cb8f6b073b0e496dbd8b792cdc8
                              #[cfg(feature = "tracing-unstable")]
                              event_emitter.emit_failed_event(&state.description, &error);
  
-@@ -663,7 +669,7 @@ impl Client {
+@@ -663,7 +670,7 @@ impl Client {
              let Ok(Some(_)) = attempt_to_select_server(
                  &selection_criteria,
                  &state.description,
@@ -119,6 +123,52 @@ index a944332b06f1766008eaffe06676f040bc37bfa8..6a787cb8f6b073b0e496dbd8b792cdc8
                  None,
              ) else {
                  // If a suitable server is not available, do not proceed with the operation to avoid
+diff --git a/src/error.rs b/src/error.rs
+index e5e20aef9f64358e75ecf3c53d196b3ce9d28501..4708d894f6f485a619509dea143adb6b2fd98fd4 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -136,8 +136,9 @@ impl Error {
+     pub(crate) fn pool_cleared_error(address: &ServerAddress, cause: &Error) -> Self {
+         ErrorKind::ConnectionPoolCleared {
+             message: format!(
+-                "Connection pool for {} cleared because another operation failed with: {cause}",
+-                Redact(address)
++                "Connection pool for {} cleared because another operation failed with: {}",
++                Redact(address),
++                cause.kind
+             ),
+         }
+         .into()
+@@ -639,6 +640,16 @@ impl From<std::convert::Infallible> for ErrorKind {
+     }
+ }
+ 
++/// A server whose last check failed.
++#[derive(Clone, Debug)]
++#[non_exhaustive]
++pub struct ServerFailure {
++    /// The address of the server.
++    pub address: ServerAddress,
++    /// What went wrong while checking it.
++    pub error: Error,
++}
++
+ /// The types of errors that can occur.
+ #[allow(missing_docs)]
+ #[derive(Clone, Debug, Error)]
+@@ -715,7 +726,11 @@ pub enum ErrorKind {
+     /// The Client was not able to select a server for the operation.
+     #[error("{message}")]
+     #[non_exhaustive]
+-    ServerSelection { message: String },
++    ServerSelection {
++        message: String,
++        /// The server whose last check failed, when that explains the timeout.
++        failure: Option<Box<ServerFailure>>,
++    },
+ 
+     /// The Client does not support sessions.
+     #[error("Attempted to start a session on a deployment that does not support sessions")]
 diff --git a/src/sdam/description/topology/server_selection/test/in_window.rs b/src/sdam/description/topology/server_selection/test/in_window.rs
 index 5780209ea9f2cca1c9097aa4525362b86e77feb4..deb69276547310f61e7c619a3f3383d2d6d79ba0 100644
 --- a/src/sdam/description/topology/server_selection/test/in_window.rs
@@ -133,7 +183,7 @@ index 5780209ea9f2cca1c9097aa4525362b86e77feb4..deb69276547310f61e7c619a3f3383d2
          )
          .expect("selection should not fail")
 diff --git a/src/sdam/description/topology/server_selection.rs b/src/sdam/description/topology/server_selection.rs
-index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee7d79bbf9 100644
+index ecf9d7ea057983d1194289ed48648b33cf03105b..1bacbad3635fd410209e4e3c3996de9d37b14e85 100644
 --- a/src/sdam/description/topology/server_selection.rs
 +++ b/src/sdam/description/topology/server_selection.rs
 @@ -2,7 +2,7 @@
@@ -145,7 +195,7 @@ index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee
      fmt,
      ops::Deref,
      sync::Arc,
-@@ -59,7 +59,7 @@ impl Drop for SelectedServer {
+@@ -59,12 +59,13 @@ impl Drop for SelectedServer {
  pub(crate) fn attempt_to_select_server<'a>(
      criteria: &'a SelectionCriteria,
      topology_description: &'a TopologyDescription,
@@ -154,7 +204,13 @@ index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee
      deprioritized: Option<&HashSet<ServerAddress>>,
  ) -> Result<Option<SelectedServer>> {
      if let Some(message) = topology_description.compatibility_error() {
-@@ -80,7 +80,7 @@ pub(crate) fn attempt_to_select_server<'a>(
+         return Err(ErrorKind::ServerSelection {
+             message: message.to_string(),
++            failure: None,
+         }
+         .into());
+     }
+@@ -80,7 +81,7 @@ pub(crate) fn attempt_to_select_server<'a>(
      topology_description.retain_servers_within_latency_window(&mut servers_matching_criteria);
      let in_window_servers = servers_matching_criteria
          .into_iter()
@@ -163,7 +219,7 @@ index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee
          .collect::<Vec<_>>();
  
      let selected_server = if in_window_servers.len() < 2 {
-@@ -89,7 +89,7 @@ pub(crate) fn attempt_to_select_server<'a>(
+@@ -89,7 +90,7 @@ pub(crate) fn attempt_to_select_server<'a>(
          super::choose_n(&in_window_servers, 2).min_by_key(|s| s.operation_count())
      }
      .cloned();
@@ -172,7 +228,7 @@ index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee
  }
  
  impl TopologyDescription {
-@@ -107,6 +107,16 @@ impl TopologyDescription {
+@@ -107,6 +108,28 @@ impl TopologyDescription {
          }
      }
  
@@ -184,6 +240,18 @@ index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee
 +        }
 +        let error = server.reply.as_ref().err()?;
 +        error.is_shutting_down().then(|| error.clone())
++    }
++
++    /// The first server, by address, whose last check failed.
++    pub(crate) fn selection_failure(&self) -> Option<crate::error::ServerFailure> {
++        self.servers
++            .values()
++            .filter_map(|server| Some((&server.address, server.reply.as_ref().err()?)))
++            .min_by_key(|(address, _)| address.to_string())
++            .map(|(address, error)| crate::error::ServerFailure {
++                address: address.clone(),
++                error: error.clone(),
++            })
 +    }
 +
      pub(crate) fn has_available_servers(&self) -> bool {

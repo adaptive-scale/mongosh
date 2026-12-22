@@ -560,6 +560,7 @@ impl Client {
                                 message: state
                                     .description
                                     .server_selection_timeout_error_message(criteria),
+                                failure: state.description.selection_failure().map(Box::new),
                             }
                             .into();
 

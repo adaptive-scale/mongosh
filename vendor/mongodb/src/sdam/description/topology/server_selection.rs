@@ -65,6 +65,7 @@ pub(crate) fn attempt_to_select_server<'a>(
     if let Some(message) = topology_description.compatibility_error() {
         return Err(ErrorKind::ServerSelection {
             message: message.to_string(),
+            failure: None,
         }
         .into());
     }
@@ -115,6 +116,18 @@ impl TopologyDescription {
         }
         let error = server.reply.as_ref().err()?;
         error.is_shutting_down().then(|| error.clone())
+    }
+
+    /// The first server, by address, whose last check failed.
+    pub(crate) fn selection_failure(&self) -> Option<crate::error::ServerFailure> {
+        self.servers
+            .values()
+            .filter_map(|server| Some((&server.address, server.reply.as_ref().err()?)))
+            .min_by_key(|(address, _)| address.to_string())
+            .map(|(address, error)| crate::error::ServerFailure {
+                address: address.clone(),
+                error: error.clone(),
+            })
     }
 
     pub(crate) fn has_available_servers(&self) -> bool {
