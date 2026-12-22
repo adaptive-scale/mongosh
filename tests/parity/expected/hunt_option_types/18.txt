@@ -1,0 +1,6 @@
+undefined
+MongoshInvalidInputError [COMMON-10001] verbosity must be a string
+undefined
+UpdateResult DeleteResult
+object
+[exit 0]

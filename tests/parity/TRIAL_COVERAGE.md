@@ -46,7 +46,7 @@ marks a bug that is still open; accepted differences are listed with a reason in
 | Scripts that replace builtins before using the shell API | `hunt_hostile_globals` |
 | Source lines that no recorded case executed | `hunt_api_arguments`, `hunt_bson`, `hunt_server_results`, `hunt_config` |
 | Flipped source conditions that no recorded case noticed | `hunt_server_arguments`, `hunt_bson_encoding`, `hunt_instanceof` |
-| Every method and option called with odd argument types | `hunt_method_arguments`, `hunt_bson_arguments`, `hunt_console_table`, `hunt_crud_options`, `hunt_ejson` |
+| Every method and option called with odd argument types | `hunt_method_arguments`, `hunt_option_types`, `hunt_bson_arguments`, `hunt_console_table`, `hunt_crud_options`, `hunt_ejson` |
 | Long piped sessions that mix commands, cursors and errors | `hunt_repl_*` |
 | Command-line options and connection strings | `hunt_cli_options`, `hunt_cli_uris` |
 | Replica set, sharded, secondary and standalone servers | `hunt_replication`, `mongos_hunt`, `secondary_hunt`, `standalone_hunt` |

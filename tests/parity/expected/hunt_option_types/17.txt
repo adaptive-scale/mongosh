@@ -1,0 +1,12 @@
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+DeprecationWarning: Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+MongoInvalidArgumentError Option "explain" is not supported on this command
+[exit 0]

@@ -1,0 +1,7 @@
+MongoServerError BSON field 'insert.collation' is an unknown field.
+true
+MongoServerError BSON field 'update.ordered' is the wrong type 'string', expected type 'bool'
+MongoInvalidArgumentError Cursor options must be an object
+MongoServerError BSON field 'aggregate.let' is the wrong type 'int', expected type 'object'
+MongoServerError BSON field 'cursor.batchSize' is the wrong type 'string', expected types '[int, decimal, long, double']
+[exit 0]

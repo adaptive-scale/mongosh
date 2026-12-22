@@ -1,0 +1,3 @@
+MongoServerError Error in specification { hidden: "x", name: "a_1", key: { a: 1 } } :: caused by :: The field 'name' must be a bool, but got string
+MongoServerError . Index spec: { expireAfterSeconds: "x", name: "a_1", key: { a: 1 } } :: caused by :: TTL index 'expireAfterSeconds' option must be numeric, but received a type of 'string
+[exit 0]

@@ -1,0 +1,13 @@
+1
+1
+1
+1
+MongoInvalidArgumentError Invalid sort format: 0 Sort must be a valid object
+MongoInvalidArgumentError Invalid sort format: 0 Sort must be a valid object
+MongoInvalidArgumentError Invalid sort format: true Sort must be a valid object
+MongoInvalidArgumentError Invalid sort format: true Sort must be a valid object
+MongoServerError FieldPath cannot be constructed with empty string
+MongoBulkWriteError FieldPath cannot be constructed with empty string
+MongoInvalidArgumentError Invalid sort format: undefined Sort must be a valid object
+MongoInvalidArgumentError Invalid sort format: undefined Sort must be a valid object
+[exit 0]

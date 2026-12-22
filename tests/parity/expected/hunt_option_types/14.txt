@@ -1,0 +1,4 @@
+1
+MongoServerError The limit field in delete objects must be 0 or 1. Got -1
+MongoServerError The limit field in delete objects must be 0 or 1. Got 1.5
+[exit 0]

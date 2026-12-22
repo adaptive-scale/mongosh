@@ -1,0 +1,4 @@
+MongoTailableCursorError Tailable cursor does not support limit
+MongoTailableCursorError Tailable cursor does not support limit
+MongoTailableCursorError Tailable cursor does not support limit
+[exit 0]
