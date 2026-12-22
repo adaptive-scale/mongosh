@@ -147,5 +147,43 @@ assert_equals "$output" "callback failed" "forEach propagates callback rejection
 
 teardown_test_db
 
+print_header "Closing and failing cursors"
+
+output=$(run_eval "
+    const items = db.getSiblingDB('${TEST_DB}').closing;
+    items.insertMany(Array.from({length: 300}, (_, i) => ({_id: i})));
+    const cursor = items.find();
+    let count = 0;
+    cursor.forEach(() => { if (++count === 3) cursor.close(); });
+    const mapped = items.find().map(doc => { if (doc._id === 2) mapped.close(); return doc; });
+    let failure;
+    try { mapped.toArray(); } catch (error) { failure = error.name; }
+    count + ':' + failure;
+")
+assert_equals "$output" "3:MongoCursorExhaustedError" "closing a cursor in a callback ends or fails the read"
+
+output=$(run_eval "
+    const cursor = db.getSiblingDB('${TEST_DB}').closing.find({\$unknown: 1});
+    try { cursor.next(); } catch (error) {}
+    cursor.isClosed() + ':' + cursor.isExhausted();
+")
+assert_equals "$output" "true:true" "a cursor that failed to open is exhausted"
+
+if supports_failpoints; then
+    output=$(run_failpoint_eval "
+        const items = db.getSiblingDB('${TEST_DB}').closing;
+        const reads = {
+            distinct: () => items.distinct('_id', {_id: 1})[0],
+            count: () => items.estimatedDocumentCount(),
+            listIndexes: () => items.getIndexes().length,
+            listCollections: () => db.getSiblingDB('${TEST_DB}').getCollectionInfos({name: 'closing'}).length,
+        };
+        Object.entries(reads).map(([command, read]) => {
+            failNext([command], {closeConnection: true});
+            return read();
+        }).join(',');
+    ")
+    assert_equals "$output" "1,300,1,1" "reads outside a cursor are retried after a network error"
+fi
+
 print_summary
-exit $?

@@ -20,6 +20,7 @@ use crate::{
     mongo::preferences::driver::{parse_read_preference, selection_criteria},
 };
 
+mod change_stream;
 mod connection;
 mod cursors;
 mod handles;
@@ -223,6 +224,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
     let ctx = document.ctx();
     let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
     let retryable = operation.retries_write(&command);
+    let retryable_read = operation.retries_read(&command);
     // Node's BSON serializer uses a 17 MiB command buffer.
     const INSERT_BUFFER_SIZE: usize = 17 * 1024 * 1024;
     if insert && command.as_bytes().len() > INSERT_BUFFER_SIZE {
@@ -235,7 +237,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         error.set("code", "ERR_OUT_OF_RANGE")?;
         return Err(ctx.throw(error.into_value()));
     }
-    let mut action = db.run_raw_command(command).shell_retryable_write(retryable);
+    let mut action = db.run_raw_command(command).shell_retryable_write(retryable).shell_retryable_read(retryable_read);
     if let Some(criteria) = selection_criteria(ctx, &conv, selection)? {
         action = action.selection_criteria(criteria);
     }

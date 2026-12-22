@@ -43,6 +43,22 @@ run_eval() {
     "${MONGOSH}" "${CONN_ARGS[@]}" --quiet --eval "$expr" 2>&1
 }
 
+supports_failpoints() {
+    [ "$(run_eval 'try { db.adminCommand({getParameter: 1, enableTestCommands: 1}).enableTestCommands } catch { false }')" = "true" ]
+}
+
+# Like run_eval, with failNext(commands, data) to make this connection's next
+# matching command fail. Needs a server with test commands enabled.
+run_failpoint_eval() {
+    local separator='?' name="failpoint-test-$$"
+    [[ "$MONGO_URI" == *\?* ]] && separator='&'
+    "${MONGOSH}" "${MONGO_URI}${separator}appName=${name}" "${CONN_ARGS[@]:1}" --quiet --eval "
+        const failNext = (failCommands, data) => db.adminCommand({
+            configureFailPoint: 'failCommand', mode: {times: 1}, data: {failCommands, appName: '${name}', ...data}
+        });
+        $1" 2>&1
+}
+
 # Assert that output contains expected string
 # Usage: assert_contains "$output" "expected" "test description"
 assert_contains() {

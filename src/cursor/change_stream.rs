@@ -184,6 +184,10 @@ fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
 
 fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     maybe_warn(&cursor, "next")?;
+    wait_for_event(This(cursor))
+}
+
+fn wait_for_event(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let batch: Object = call(&cursor, "_cursor", ())?;
     if super::Lifecycle::get(&batch)?.killed() {
         return Err(thrown(cursor.ctx(), "MongoAPIError", "ChangeStream is closed"));
@@ -237,6 +241,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_open"(0) => open;
         "_tailable"(0) => || true;
         "_it"(0) => page;
+        "_iterate"(1) => wait_for_event;
         "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
             Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor"))
         };

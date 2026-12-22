@@ -16,10 +16,10 @@ fn result<'js>(ctx: &Ctx<'js>, value: Value<'js>, done: bool) -> Result<Object<'
     Ok(result)
 }
 
-fn next(This(iterator): This<Object<'_>>) -> Result<Object<'_>> {
-    let ctx = iterator.ctx();
+/// Return the next document, or None once the iterator has finished.
+pub(super) fn advance<'js>(iterator: &Object<'js>) -> Result<Option<Value<'js>>> {
     if iterator.get::<_, Coerced<bool>>("finished")?.0 {
-        return result(ctx, Value::new_undefined(ctx.clone()), true);
+        return Ok(None);
     }
     let cursor: Object = iterator.get("cursor")?;
     let delegated = match iterator.get::<_, Option<bool>>("delegated")? {
@@ -30,45 +30,43 @@ fn next(This(iterator): This<Object<'_>>) -> Result<Object<'_>> {
             delegated
         }
     };
-    if delegated && call::<bool>(&cursor, "_killed", ())? {
-        iterator.set("finished", true)?;
-        return result(ctx, Value::new_undefined(ctx.clone()), true);
-    }
-    let next = (|| loop {
-        let doc: Value = call(&cursor, "tryNext", ())?;
-        if !doc.is_null() {
-            return result(ctx, doc, false);
-        }
-        if call::<bool>(&cursor, "isExhausted", ())? || !call::<bool>(&cursor, "_tailable", ())? {
-            iterator.set("finished", true)?;
-            return result(ctx, Value::new_undefined(ctx.clone()), true);
-        }
-    })();
-    if next.is_err() {
+    let next = call::<Value>(&cursor, "_iterate", (delegated,)).map(|doc| (!doc.is_null()).then_some(doc));
+    if !matches!(next, Ok(Some(_))) {
         iterator.set("finished", true)?;
     }
     next
 }
 
-fn return_<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let ctx = iterator.ctx();
-    if !iterator.get::<_, Coerced<bool>>("finished")?.0 {
-        if let Some(delegated) = iterator.get::<_, Option<bool>>("delegated")? {
-            // mongosh's synchronous for-of adapter advances the underlying
-            // iterator after the loop body, even when the body breaks.
-            if iterator.get::<_, bool>("prefetchOnReturn")? {
-                next(This(iterator.clone()))?;
-            }
-            if delegated {
-                let cursor: Object = iterator.get("cursor")?;
-                let batch: Object = call(&cursor, "_cursor", ())?;
-                if !super::Lifecycle::get(&batch)?.closed() {
-                    call::<()>(&batch, "close", ())?;
-                }
-            }
+/// Finish early. Without a transform, mongosh iterates the driver cursor
+/// itself, which closes when its iterator stops.
+pub(super) fn stop(iterator: &Object<'_>) -> Result<()> {
+    let delegated = iterator.get::<_, Option<bool>>("delegated")? == Some(true);
+    if delegated && !iterator.get::<_, Coerced<bool>>("finished")?.0 {
+        let cursor: Object = iterator.get("cursor")?;
+        let batch: Object = call(&cursor, "_cursor", ())?;
+        if !super::Lifecycle::get(&batch)?.closed() {
+            call::<()>(&batch, "close", ())?;
         }
     }
-    iterator.set("finished", true)?;
+    iterator.set("finished", true)
+}
+
+fn next(This(iterator): This<Object<'_>>) -> Result<Object<'_>> {
+    let ctx = iterator.ctx();
+    match advance(&iterator)? {
+        Some(doc) => result(ctx, doc, false),
+        None => result(ctx, Value::new_undefined(ctx.clone()), true),
+    }
+}
+
+fn return_<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let ctx = iterator.ctx();
+    // mongosh's synchronous for-of adapter advances the underlying iterator
+    // after the loop body, even when the body breaks.
+    if iterator.get::<_, Option<bool>>("delegated")?.is_some() && iterator.get::<_, bool>("prefetchOnReturn")? {
+        advance(&iterator)?;
+    }
+    stop(&iterator)?;
     result(ctx, argument(ctx, &args, 0), true)
 }
 
@@ -105,7 +103,7 @@ fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'
     call(&resolved, "then", (async_completion(ctx, done)?,))
 }
 
-fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool) -> Result<Object<'js>> {
+pub(super) fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool) -> Result<Object<'js>> {
     let iterator = Object::new(ctx.clone())?;
     iterator.prop("cursor", Property::from(cursor))?;
     iterator.prop("finished", Property::from(false).writable())?;

@@ -25,7 +25,7 @@ impl Lifecycle {
     }
 
     pub(super) fn closed(self) -> bool {
-        matches!(self, Self::Exhausted | Self::Killed)
+        matches!(self, Self::Failed | Self::Exhausted | Self::Killed)
     }
 
     pub(super) fn killed(self) -> bool {

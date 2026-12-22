@@ -232,9 +232,14 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
     }
     let reply = match result {
         Ok(Some(reply)) => reply,
-        result => {
+        Ok(None) => {
             finish(This(batch))?;
-            return result.map(|_| false);
+            return Ok(false);
+        }
+        Err(error) => {
+            Lifecycle::Killed.set(&batch)?;
+            native::cursor_close(handle);
+            return Err(error);
         }
     };
     accept(This(batch), reply)?;

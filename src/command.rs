@@ -18,6 +18,7 @@ pub(crate) enum Operation {
     CursorRead,
     WriteAggregation,
     ChangeStream,
+    CommandCursor,
     ClientBulkWrite,
 }
 
@@ -30,8 +31,12 @@ impl Operation {
         matches!(self, Self::Read | Self::CursorRead | Self::WriteAggregation)
     }
 
-    pub(crate) fn retries_cursor_read(self) -> bool {
-        matches!(self, Self::CursorRead)
+    pub(crate) fn retries_read(self, command: &RawDocument) -> bool {
+        match self {
+            Self::Read | Self::ListDatabases | Self::CursorRead | Self::ChangeStream => true,
+            Self::CommandCursor => matches!(command_name(command), Some("listCollections" | "listIndexes")),
+            Self::Raw | Self::CollectionWrite | Self::WriteAggregation | Self::ClientBulkWrite => false,
+        }
     }
 
     pub(crate) fn retries_write(self, command: &RawDocument) -> bool {
@@ -43,8 +48,7 @@ impl Operation {
         {
             return false;
         }
-        let name = command.iter().next().and_then(|entry| entry.ok()).map(|(name, _)| name);
-        match name {
+        match command_name(command) {
             Some("insert" | "findAndModify") => true,
             Some("update") => command.get_array("updates").is_ok_and(|updates| {
                 updates.into_iter().all(|update| {
@@ -65,6 +69,10 @@ impl Operation {
             _ => false,
         }
     }
+}
+
+fn command_name(command: &RawDocument) -> Option<&str> {
+    command.iter().next().and_then(|entry| entry.ok()).map(|(name, _)| name)
 }
 
 #[derive(Clone, Copy, Default)]

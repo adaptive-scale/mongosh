@@ -89,7 +89,7 @@ impl<'js> CursorCommand<'js> {
                 let operation = if write_stage { Operation::WriteAggregation } else { Operation::CursorRead };
                 (operation, call(&self.owner, "_command", ())?, read_preference)
             }
-            Source::Command(document) => (Operation::Raw, document, None),
+            Source::Command(document) => (Operation::CommandCursor, document, None),
             Source::ChangeStream(document) => (Operation::ChangeStream, document, None),
         };
         command::prepare(mongo, name, document, command::Options { operation, session, read_preference })

@@ -1,24 +1,26 @@
 diff --git a/src/action/run_command.rs b/src/action/run_command.rs
-index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a08c350eb8 100644
+index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..aff2f0d4607c57e30e67b29c5a31161dd5e79336 100644
 --- a/src/action/run_command.rs
 +++ b/src/action/run_command.rs
-@@ -44,6 +44,7 @@ impl Database {
+@@ -44,6 +44,8 @@ impl Database {
              command: RawDocumentBuf::try_from(&command),
              options: None,
              session: None,
 +            shell_retryable_write: false,
++            shell_retryable_read: false,
          }
      }
  
-@@ -64,6 +65,7 @@ impl Database {
+@@ -64,6 +66,8 @@ impl Database {
              command: Ok(command),
              options: None,
              session: None,
 +            shell_retryable_write: false,
++            shell_retryable_read: false,
          }
      }
  
-@@ -79,6 +81,7 @@ impl Database {
+@@ -79,6 +83,7 @@ impl Database {
              command: RawDocumentBuf::try_from(&command),
              options: None,
              session: ImplicitSession,
@@ -26,7 +28,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
          }
      }
  
-@@ -94,6 +97,7 @@ impl Database {
+@@ -94,6 +99,7 @@ impl Database {
              command: Ok(command),
              options: None,
              session: ImplicitSession,
@@ -34,7 +36,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
          }
      }
  }
-@@ -151,6 +155,17 @@ impl crate::sync::Database {
+@@ -151,6 +157,17 @@ impl crate::sync::Database {
      }
  }
  
@@ -52,11 +54,12 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
  /// Run a database-level command.  Create with [`Database::run_command`].
  #[must_use]
  pub struct RunCommand<'a> {
-@@ -158,11 +173,20 @@ pub struct RunCommand<'a> {
+@@ -158,11 +175,29 @@ pub struct RunCommand<'a> {
      command: RawResult<RawDocumentBuf>,
      options: Option<RunCommandOptions>,
      session: Option<&'a mut ClientSession>,
 +    shell_retryable_write: bool,
++    shell_retryable_read: bool,
  }
  
  #[option_setters(crate::db::options::RunCommandOptions)]
@@ -70,10 +73,18 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
 +        self
 +    }
 +
++    /// Opt a shell-generated read command into the driver's retryable read machinery.
++    /// mongo-sh patch.
++    #[doc(hidden)]
++    pub fn shell_retryable_read(mut self, enabled: bool) -> Self {
++        self.shell_retryable_read = enabled;
++        self
++    }
++
      /// Run the command using the provided [`ClientSession`].
      pub fn session(mut self, value: impl Into<&'a mut ClientSession>) -> Self {
          self.session = Some(value.into());
-@@ -186,23 +210,20 @@ impl<'a> Action for RunCommand<'a> {
+@@ -186,23 +221,21 @@ impl<'a> Action for RunCommand<'a> {
                          }
                          .into());
                      }
@@ -102,11 +113,12 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
 +            && client.options().retry_writes != Some(false)
 +            && !self.session.as_ref().is_some_and(|session| session.in_transaction());
 +        let operation = run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None)
-+            .with_retryable_write(retryable_write);
++            .with_retryable_write(retryable_write)
++            .with_retryable_read(self.shell_retryable_read);
          self.db
              .client()
              .execute_operation(operation, self.session)
-@@ -218,11 +239,20 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
+@@ -218,11 +251,20 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
      command: RawResult<RawDocumentBuf>,
      options: Option<RunCursorCommandOptions>,
      session: Session,
@@ -128,7 +140,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
  
  impl<'a> RunCursorCommand<'a, ImplicitSession> {
      /// Run the command using the provided [`ClientSession`].
-@@ -235,6 +265,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+@@ -235,6 +277,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
              command: self.command,
              options: self.options,
              session: ExplicitSession(value.into()),
@@ -136,7 +148,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
          }
      }
  }
-@@ -254,8 +285,8 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
+@@ -254,8 +297,8 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
              .options
              .as_ref()
              .and_then(|options| options.selection_criteria.clone());
@@ -147,7 +159,7 @@ index 66606191c75c2a34098f9dd96fc2f70fb860bfd4..a1cab5b276f008468964b59b148bb2a0
          let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
          let client = self.db.client();
          client.execute_cursor_operation(&mut rc_command, None).await
-@@ -282,8 +313,9 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
+@@ -282,8 +325,9 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
              .options
              .as_ref()
              .and_then(|options| options.selection_criteria.clone());

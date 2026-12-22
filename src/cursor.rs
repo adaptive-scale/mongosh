@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{FuncArg, IntoJsFunc, Rest, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
+    Array, Atom, CatchResultExt, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::js::{argument, call, callback_value, object, set_defined, truthy};
@@ -339,25 +339,45 @@ fn close(This(cursor): This<Object<'_>>) -> Result<()> {
 fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
     let callback = argument(ctx, &args, 0).into_function();
-    loop {
-        let doc: Value = call(&cursor, "tryNext", ())?;
-        if doc.is_null() {
-            if call::<bool>(&cursor, "isExhausted", ())? || !call::<bool>(&cursor, "_tailable", ())? {
-                break;
-            }
-            continue;
-        }
+    let documents = iterator::make(ctx, cursor.clone(), true)?;
+    let visit = |doc: Value<'js>| -> Result<bool> {
         let callback = callback.as_ref().ok_or_else(|| rquickjs::Exception::throw_type(ctx, "e is not a function"))?;
         let result = callback_value(callback.call((doc,))?)?;
         let result = match result.as_promise() {
             Some(promise) => crate::scheduler::settle::<Value>(ctx, promise).map_err(|error| ctx.throw(error))?,
             None => result,
         };
-        if result.as_bool() == Some(false) {
-            break;
+        Ok(result.as_bool() != Some(false))
+    };
+    while let Some(doc) = iterator::advance(&documents)? {
+        match visit(doc) {
+            Ok(true) => {}
+            Ok(false) => {
+                iterator::stop(&documents)?;
+                break;
+            }
+            Err(error) => {
+                // Closing must not replace the exception of the callback.
+                let thrown = crate::engine::thrown_value(ctx, error);
+                let _ = iterator::stop(&documents).catch(ctx);
+                return Err(ctx.throw(thrown));
+            }
         }
     }
     Ok(Value::new_undefined(ctx.clone()))
+}
+
+/// Return the next document for an iterator, or null at the end.
+fn iterate(This(cursor): This<Object<'_>>, delegated: bool) -> Result<Value<'_>> {
+    if delegated && call::<bool>(&cursor, "_killed", ())? {
+        return Ok(Value::new_null(cursor.ctx().clone()));
+    }
+    loop {
+        let doc: Value = call(&cursor, "tryNext", ())?;
+        if !doc.is_null() || call::<bool>(&cursor, "isExhausted", ())? || !call::<bool>(&cursor, "_tailable", ())? {
+            return Ok(doc);
+        }
+    }
 }
 
 fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
@@ -382,7 +402,8 @@ fn is_exhausted(This(cursor): This<Object<'_>>) -> Result<bool> {
 
 fn itcount(This(cursor): This<Object<'_>>) -> Result<usize> {
     let mut count = 0;
-    while !call::<Value>(&cursor, "tryNext", ())?.is_null() {
+    // The reference stops at the first falsy value a map callback returns.
+    while truthy(&call::<Value>(&cursor, "tryNext", ())?)? {
         count += 1;
     }
     Ok(count)
@@ -482,6 +503,9 @@ fn to_array(This(cursor): This<Object<'_>>) -> Result<Array<'_>> {
         loop {
             let doc = batch::next(This(batch.clone()))?;
             if doc.is_null() {
+                if !cursor.get::<_, Value>("_transform")?.is_null() {
+                    call::<()>(&cursor, "_assertNotKilled", ())?;
+                }
                 break;
             }
             out.set(out.len(), call::<Value>(&cursor, "_apply", (doc,))?)?;
@@ -524,6 +548,7 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_assertNotKilled"(0) => assert_not_killed;
         "_warnIfBlocking"(0) => warn_if_blocking;
         "_apply"(1) => apply;
+        "_iterate"(1) => iterate;
         "_it"(0) => page;
         "batchSize"(1) => batch_size;
         "close"(0) => close;

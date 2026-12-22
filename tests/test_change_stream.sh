@@ -56,4 +56,41 @@ output=$(run_eval "
 ")
 assert_equals "$output" "true,1,2,3" "resuming after event 1 delivers events 2 and 3 in order"
 
+print_header "Interrupted and closed streams"
+
+if supports_failpoints; then
+    output=$(run_failpoint_eval "
+        const events = db.getSiblingDB('${TEST_DB}').resumed;
+        const readEvent = stream => {
+            let event;
+            while (!(event = stream.tryNext())) {}
+            return event.documentKey._id;
+        };
+        const outcome = [];
+        for (const [id, failure] of Object.entries({
+            network: {closeConnection: true}, cursor: {errorCode: 43}, other: {errorCode: 96},
+        })) {
+            const stream = events.watch([], {maxAwaitTimeMS: 100});
+            events.insertOne({_id: id + 1});
+            readEvent(stream);
+            events.insertOne({_id: id + 2});
+            failNext(['getMore'], failure);
+            try { outcome.push(readEvent(stream)); } catch (error) { outcome.push(error.code); }
+            stream.close();
+        }
+        outcome.join(',');
+    ")
+    assert_equals "$output" "network2,cursor2,96" "streams resume after lost connections and cursors"
+fi
+
+(sleep 2; run_eval "db.getSiblingDB('${TEST_DB}').idle.insertOne({_id: 'late'})" >/dev/null) &
+output=$(timeout 30 "${MONGOSH}" "${CONN_ARGS[@]}" --quiet --eval "
+    const stream = db.getSiblingDB('${TEST_DB}').idle.watch([], {maxAwaitTimeMS: 50});
+    const seen = [];
+    stream.forEach(event => { seen.push(event.documentKey._id); return false; });
+    seen.join(',') + ':' + stream.isClosed();
+" 2>&1)
+wait
+assert_equals "$output" "late:true" "forEach waits on an idle stream"
+
 print_summary

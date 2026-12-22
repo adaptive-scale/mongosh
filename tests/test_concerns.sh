@@ -108,16 +108,13 @@ if [ "$is_single_replica" = "true" ]; then
     assert_equals "$output" "all failed;1" "Schema helpers inherit the URI concern and raw commands do not"
 fi
 
-has_failpoints=$(run_eval 'try { db.adminCommand({getParameter: 1, enableTestCommands: 1}).enableTestCommands } catch { false }')
-if [ "$is_single_replica" = "true" ] && [ "$has_failpoints" = "true" ]; then
+if [ "$is_single_replica" = "true" ] && supports_failpoints; then
     print_group "Retries and partial bulk results"
-    output=$("${MONGOSH}" "${MONGO_URI}${separator}appName=concern-test" "${CONN_ARGS[@]:1}" --quiet --eval "
+    output=$(run_failpoint_eval "
         const coll = $db_expr.retries;
-        const fail = (failCommands, data) => db.adminCommand({configureFailPoint: 'failCommand', mode: {times: 1},
-            data: {failCommands, appName: 'concern-test', ...data}});
-        fail(['insert'], {writeConcernError: {code: 189, errmsg: 'stepdown'}, errorLabels: ['RetryableWriteError']});
+        failNext(['insert'], {writeConcernError: {code: 189, errmsg: 'stepdown'}, errorLabels: ['RetryableWriteError']});
         const retried = coll.insertOne({_id: 1}).acknowledged;
-        fail(['update'], {closeConnection: true});
+        failNext(['update'], {closeConnection: true});
         let partial;
         try {
             coll.bulkWrite([{insertOne: {document: {_id: 2}}}, {updateMany: {filter: {}, update: {\$set: {a: 1}}}}]);
