@@ -138,6 +138,11 @@ macro_rules! object {
 }
 pub(crate) use object;
 
+/// `JSON.stringify` as it was before any script ran, with `undefined` as text.
+pub(crate) fn json_string<'js>(ctx: &Ctx<'js>, value: impl IntoJs<'js>) -> Result<String> {
+    Ok(call::<Coerced<String>>(&Builtin::JSON.get(ctx)?, "stringify", (value,))?.0)
+}
+
 /// Register a JavaScript prototype method with class-method descriptors.
 pub(crate) fn method<'js, A, F>(
     prototype: &Object<'js>,

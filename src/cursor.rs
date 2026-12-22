@@ -11,7 +11,7 @@ use rquickjs::{
 use crate::{
     classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass},
-    js::{argument, call, callback_value, object, set_defined, truthy, Builtin, ShellSymbol},
+    js::{argument, call, callback_value, json_string, object, set_defined, truthy, Builtin, ShellSymbol},
 };
 
 mod aggregation;
@@ -60,10 +60,6 @@ pub(crate) use change_stream::{WatchArguments, WatchTarget};
 
 fn cursor_class<'js>(ctx: &Ctx<'js>, class: ShellClass, title: &'static str) -> Result<ClassBuilder<'js>> {
     Ok(ClassBuilder::extending(ctx, class, ShellClass::AbstractCursor, title)?.manual("js-cursor"))
-}
-
-fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    Ok(call::<Coerced<String>>(&Builtin::JSON.get(ctx)?, "stringify", (value,))?.0)
 }
 
 fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {

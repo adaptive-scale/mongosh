@@ -223,6 +223,17 @@ fn update_method<'js>(
     self::update(&collection, filter, update, options, method == "updateMany", resolved.execution)
 }
 
+pub(super) fn check_legacy_update<'js>(ctx: &Ctx<'js>, filter: &Value<'js>, update: &Value<'js>) -> Result<()> {
+    crate::warnings::deprecated(ctx, "Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.");
+    required(ctx, "update", &[filter.clone(), update.clone()], 2)
+}
+
+pub(super) fn check_legacy_remove<'js>(ctx: &Ctx<'js>, query: &Value<'js>) -> Result<()> {
+    let message = "Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.";
+    crate::warnings::deprecated(ctx, message);
+    required(ctx, "remove", std::slice::from_ref(query), 1)
+}
+
 fn legacy_update<'js>(
     This(collection): This<Object<'js>>,
     filter: Value<'js>,
@@ -230,8 +241,7 @@ fn legacy_update<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    crate::warnings::deprecated(ctx, "Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.");
-    required(ctx, "update", &[filter.clone(), update.clone()], 2)?;
+    check_legacy_update(ctx, &filter, &update)?;
     let options = or_object(ctx, options)?;
     let method = if truthy(&get(&options, "multi")?)? { "updateMany" } else { "updateOne" };
     call(&collection, method, (filter, update, options))
@@ -323,11 +333,7 @@ pub(super) fn remove_options<'js>(options: Value<'js>) -> Result<Value<'js>> {
 
 fn remove<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    crate::warnings::deprecated(
-        ctx,
-        "Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",
-    );
-    required(ctx, "remove", std::slice::from_ref(&query), 1)?;
+    check_legacy_remove(ctx, &query)?;
     let options = remove_options(options)?;
     let method = if truthy(&get(&options, "justOne")?)? { "deleteOne" } else { "deleteMany" };
     call(&collection, method, (query, options))

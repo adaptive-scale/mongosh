@@ -79,11 +79,7 @@ fn modify_options<'js>(explain: &Object<'js>, options: Value<'js>) -> Result<Obj
 
 fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = explain.ctx();
-    crate::warnings::deprecated(
-        ctx,
-        "Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",
-    );
-    required(ctx, "remove", std::slice::from_ref(&query), 1)?;
+    writes::check_legacy_remove(ctx, &query)?;
     let options = writes::remove_options(options)?;
     let single = truthy(&get(&options, "justOne")?)?;
     let command = writes::delete_command(&owner(&explain)?, query, &options, single)?;
@@ -97,8 +93,7 @@ fn update<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = explain.ctx();
-    crate::warnings::deprecated(ctx, "Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.");
-    required(ctx, "update", &[filter.clone(), update.clone()], 2)?;
+    writes::check_legacy_update(ctx, &filter, &update)?;
     require_document(&filter, "Selector must be a valid JavaScript object")?;
     require_document(&update, "Document must be a valid JavaScript object")?;
     writes::check_update(&update, false)?;
@@ -129,15 +124,11 @@ fn explained<'js>(This(cursor): This<Object<'js>>) -> Result<Value<'js>> {
     Ok(result)
 }
 
-fn as_printable<'js>(ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
-    Ok(ShellSymbol::Printable.get(ctx))
-}
-
 fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let class = ClassBuilder::extending(ctx, ShellClass::ExplainableCursor, ShellClass::Cursor, "Explainable Cursor")?;
     class.printable(explained)?;
     method(&class.proto, "finish", 0, |This(cursor): This<Object<'js>>| {
-        let key = as_printable(cursor.ctx())?;
+        let key = ShellSymbol::Printable.get(cursor.ctx());
         cursor.get::<_, Function>(key)?.call::<_, Value>((This(cursor),))
     })?;
     class

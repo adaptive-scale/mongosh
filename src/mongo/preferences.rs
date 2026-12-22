@@ -2,14 +2,14 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Constructor, Ctx, Function, Object, Result, Value,
 };
 
 use super::lifecycle::end_sessions;
 use crate::{
     classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass},
-    js::{argument, call, object, truthy, Builtin},
+    js::{argument, call, json_string, object, truthy, Builtin},
     native,
 };
 
@@ -77,10 +77,6 @@ pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()
         _ => mongo.set("_readConcern", object!(ctx; "level" => levels))?,
     }
     Ok(())
-}
-
-fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
-    Ok(call::<Coerced<String>>(&Builtin::JSON.get(ctx)?, "stringify", (value,))?.0)
 }
 
 pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

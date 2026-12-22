@@ -8,18 +8,11 @@ use rquickjs::{
 
 use crate::{
     classes::{ClassBuilder, ShellClass},
+    database::{mongo, of_helper as database},
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
-    js::{argument, call, strict_equal, Builtin},
+    js::{argument, call, json_string, strict_equal, Builtin},
     native,
 };
-
-fn database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
-    receiver.get("_database")
-}
-
-fn mongo<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
-    database(receiver)?.get("_mongo")
-}
 
 fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Object<'js>> {
     let command = Object::new(ctx.clone())?;
@@ -34,11 +27,6 @@ fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result
     Ok(())
 }
 
-fn json_stringify<'js>(ctx: &Ctx<'js>, value: impl rquickjs::IntoJs<'js>) -> Result<String> {
-    let json: Object = Builtin::JSON.get(ctx)?;
-    Ok(call::<Coerced<String>>(&json, "stringify", (value,))?.0)
-}
-
 fn new_replica_set<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'js>> {
     let object = Object::new(ctx)?;
     object.prop("_database", Property::from(database).writable().configurable())?;
@@ -46,13 +34,13 @@ fn new_replica_set<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'
 }
 
 fn printable(This(receiver): This<Object<'_>>) -> Result<String> {
-    let uri: Coerced<String> = mongo(&receiver)?.get("_redactedUri")?;
+    let uri: Coerced<String> = mongo(&database(&receiver)?)?.get("_redactedUri")?;
     let name: Coerced<String> = database(&receiver)?.get("_name")?;
     Ok(format!("ReplicaSet class connected to {} via db {}", uri.0, name.0))
 }
 
 fn admin<'js>(This(receiver): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&mongo(&receiver)?, "admin", cmd, Default::default())
+    crate::command::run_named(&mongo(&database(&receiver)?)?, "admin", cmd, Default::default())
 }
 
 fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
@@ -255,7 +243,7 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         member
     } else {
         if arbiter.as_bool() == Some(true) {
-            let json = json_stringify(ctx, input)?;
+            let json = json_string(ctx, input)?;
             return Err(errors::invalid(
                 ctx,
                 format!("Expected first parameter to be a host-and-port string of arbiter, but got {json}"),
@@ -290,7 +278,7 @@ fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
         }
     }
     let hostname = hostname.get::<String>()?;
-    let json = json_stringify(ctx, members)?;
+    let json = json_string(ctx, members)?;
     Err(errors::invalid(ctx, format!("Couldn't find {hostname} in {json}. Is {hostname} a member of this replset?")))
 }
 
@@ -327,7 +315,7 @@ fn sync_from<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>
 }
 
 fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
-    call(&mongo(&receiver)?, "setSecondaryOk", ())
+    call(&mongo(&database(&receiver)?)?, "setSecondaryOk", ())
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {

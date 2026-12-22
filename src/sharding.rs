@@ -8,6 +8,7 @@ use rquickjs::{
 
 use crate::{
     classes::{ClassBuilder, ShellClass},
+    database::{mongo, of_helper as database},
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
     js::{argument, call, object, truthy, Builtin},
 };
@@ -27,14 +28,6 @@ pub(crate) fn chunk_filter<'js>(
     }
 }
 
-fn database<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
-    shard.get("_database")
-}
-
-fn mongo<'js>(shard: &Object<'js>) -> Result<Object<'js>> {
-    database(shard)?.get("_mongo")
-}
-
 const NAMESPACE: &Signature = &[&[Arg::String]];
 const NAMESPACE_AND_NAME: &Signature = &[&[Arg::String], &[Arg::String]];
 const NAMESPACE_AND_QUERY: &Signature = &[&[Arg::String], &[Arg::Object]];
@@ -52,13 +45,13 @@ fn new_shard<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'js>> {
 }
 
 fn printable(This(shard): This<Object<'_>>) -> Result<String> {
-    let uri: Coerced<String> = mongo(&shard)?.get("_redactedUri")?;
+    let uri: Coerced<String> = mongo(&database(&shard)?)?.get("_redactedUri")?;
     let name: Coerced<String> = database(&shard)?.get("_name")?;
     Ok(format!("Shard class connected to {} via db {}", uri.0, name.0))
 }
 
 fn admin<'js>(This(shard): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&mongo(&shard)?, "admin", cmd, Default::default())
+    crate::command::run_named(&mongo(&database(&shard)?)?, "admin", cmd, Default::default())
 }
 
 pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
@@ -78,7 +71,7 @@ pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
 }
 
 fn config<'js>(This(shard): This<Object<'js>>) -> Result<Object<'js>> {
-    warn_if_not_mongos(mongo(&shard)?)?;
+    warn_if_not_mongos(mongo(&database(&shard)?)?)?;
     call(&database(&shard)?, "getSiblingDB", ("config",))
 }
 

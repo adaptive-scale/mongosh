@@ -26,7 +26,12 @@ fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize
     crate::errors::require_arguments(ctx, args, "Database", method, count)
 }
 
-fn mongo<'js>(db: &Object<'js>) -> Result<Object<'js>> {
+/// The database that a cluster helper such as `rs` or `sh` works on.
+pub(crate) fn of_helper<'js>(helper: &Object<'js>) -> Result<Object<'js>> {
+    helper.get("_database")
+}
+
+pub(crate) fn mongo<'js>(db: &Object<'js>) -> Result<Object<'js>> {
     db.get("_mongo")
 }
 
