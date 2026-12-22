@@ -9,7 +9,10 @@ use rquickjs::{
 };
 
 use crate::{
-    engine::{msh, SourceFrame},
+    engine::{
+        msh,
+        source::{self, SourceFrame},
+    },
     js::stack::StackBudget,
 };
 
@@ -48,8 +51,7 @@ fn error_name(error: &Object<'_>) -> Result<String> {
 }
 
 fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, SourceFrame>>, String)> {
-    let internals = msh(error.ctx());
-    let provenance: Option<Class<SourceFrame>> = internals.get::<_, Function>("errorSource")?.call((error.clone(),))?;
+    let provenance = source::of_error(error)?;
     let stack: Value = error.get("stack")?;
     let stack = if stack.get::<Coerced<bool>>()?.0 { stack.get::<Coerced<String>>()?.0 } else { String::new() };
     let frame = stack.lines().next().unwrap_or_default();
@@ -62,8 +64,7 @@ fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, Sourc
             None => false,
         };
         if !matches_provenance {
-            let file =
-                internals.get::<_, Function>("fileSource")?.call::<_, Option<Class<SourceFrame>>>((location,))?;
+            let file = source::for_file(error.ctx(), location)?;
             if file.is_some() {
                 return Ok((file, stack));
             }
@@ -71,7 +72,7 @@ fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, Sourc
     }
     let source = match provenance {
         Some(frame) => Some(frame),
-        None => internals.get("lastSource")?,
+        None => source::current(error.ctx())?,
     };
     Ok((source, stack))
 }

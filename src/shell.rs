@@ -123,22 +123,8 @@ pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Va
 /// Evaluate files from both the CLI and the `load()` helper.
 pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
     let source = native::read_text_file(ctx, filename)?;
-    let global = ctx.globals();
-    let previous_filename: Value = global.get("__filename")?;
-    let previous_dirname: Value = global.get("__dirname")?;
-    let dirname = match filename.rfind(['/', '\\']) {
-        None => ".",
-        Some(0) => "/",
-        Some(slash) => &filename[..slash],
-    };
-    global.set("__filename", filename)?;
-    global.set("__dirname", dirname)?;
-    let previous_source: Value = msh(ctx).get("lastSource")?;
-    let result = engine::evaluate(ctx, engine::Input::File { source: &source, filename });
-    msh(ctx).set("lastSource", previous_source)?;
-    global.set("__filename", previous_filename)?;
-    global.set("__dirname", previous_dirname)?;
-    result.map(|_| true).map_err(|thrown| ctx.throw(thrown))
+    engine::source::evaluate_file(ctx, &source, filename)?;
+    Ok(true)
 }
 
 fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
@@ -368,25 +354,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     internals.set("mongo", Value::new_null(ctx.clone()))?;
     internals.set("currentDb", Value::new_null(ctx.clone()))?;
     internals.set("currentCursor", Value::new_null(ctx.clone()))?;
-    internals.set("lastSource", Value::new_null(ctx.clone()))?;
-    ctx.eval::<(), _>(
-        r#"
-        (() => {
-            const errors = new WeakMap();
-            const getError = errors.get.bind(errors);
-            const setError = errors.set.bind(errors);
-            const files = new Map();
-            Object.defineProperties(__msh, {
-                fileSource: { value: files.get.bind(files) },
-                rememberFileSource: { value: files.set.bind(files) },
-                errorSource: { value: getError },
-                rememberErrorSource: { value(error, frame) {
-                    if (getError(error) === undefined) setError(error, frame);
-                } }
-            });
-        })();
-    "#,
-    )?;
+    engine::source::register(ctx)?;
     internals.set("setCurrentDb", Function::new(ctx.clone(), set_current_db)?)?;
     internals.set("requireMongo", Function::new(ctx.clone(), require_mongo)?)?;
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
@@ -437,11 +405,9 @@ mod tests {
             "#
             );
             let error = crate::engine::evaluate(&ctx, crate::engine::Input::Eval(&parent)).unwrap_err();
-            let internals = crate::engine::msh(&ctx);
-            let last: rquickjs::Class<crate::engine::SourceFrame> = internals.get("lastSource").unwrap();
+            let last = crate::engine::source::current(&ctx).unwrap().unwrap();
             assert_eq!(last.borrow().source, parent);
-            let frame: rquickjs::Class<crate::engine::SourceFrame> =
-                internals.get::<_, rquickjs::Function>("errorSource").unwrap().call((error,)).unwrap();
+            let frame = crate::engine::source::of_error(error.as_object().unwrap()).unwrap().unwrap();
             let frame = frame.borrow();
             assert_eq!(frame.filename, filename);
             assert!(frame.source.contains("throw new Error('script failure')"));

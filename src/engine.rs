@@ -9,8 +9,8 @@ use crate::{
     sharding, shell, shell_core, timers,
 };
 
-mod source;
-pub(crate) use source::SourceFrame;
+pub(crate) mod source;
+use source::SourceFrame;
 
 // Leave space for the interpreter to unwind and for Rust bindings that
 // re-enter JavaScript on the same thread.
@@ -123,32 +123,27 @@ pub(crate) enum Input<'a> {
     File { source: &'a str, filename: &'a str },
 }
 
-pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'js>, Value<'js>> {
-    let file = matches!(input, Input::File { .. });
-    let (source, filename, direct_commands, repl, scan) = match input {
-        Input::Eval(source) => (source, "@(shell eval)", true, false, None),
-        Input::Repl(source, scan) => (source, "REPL", true, true, scan),
-        Input::File { source, filename } => (source, filename, false, false, None),
-    };
-    let internals = msh(ctx);
-    let frame =
-        Class::instance(ctx.clone(), SourceFrame::new(filename, source)).map_err(|error| thrown_value(ctx, error))?;
-    internals.set("lastSource", frame.clone()).map_err(|error| thrown_value(ctx, error))?;
-    if file {
-        internals
-            .get::<_, rquickjs::Function>("rememberFileSource")
-            .and_then(|remember| remember.call::<_, ()>((filename, frame.clone())))
-            .map_err(|error| thrown_value(ctx, error))?;
+impl<'a> Input<'a> {
+    fn text_and_name(&self) -> (&'a str, &'a str) {
+        match self {
+            Self::Eval(source) => (source, "@(shell eval)"),
+            Self::Repl(source, _) => (source, "REPL"),
+            Self::File { source, filename } => (source, filename),
+        }
     }
-    let result = evaluate_source(ctx, source, filename, direct_commands, repl, scan, &frame);
+
+    fn is_file(&self) -> bool {
+        matches!(self, Self::File { .. })
+    }
+}
+
+pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'js>, Value<'js>> {
+    let (text, filename) = input.text_and_name();
+    let frame = SourceFrame::install(ctx, filename, text, input.is_file()).map_err(|error| thrown_value(ctx, error))?;
+    let result = evaluate_source(ctx, input, &frame);
     if let Err(thrown) = &result {
         if let Some(error) = thrown.as_object() {
-            if let Err(rquickjs::Error::Exception) = msh(ctx)
-                .get::<_, rquickjs::Function>("rememberErrorSource")
-                .and_then(|remember| remember.call::<_, ()>((error.clone(), frame)))
-            {
-                let _ = ctx.catch();
-            }
+            source::record_error(ctx, error, frame);
         }
     }
     result
@@ -156,19 +151,21 @@ pub(crate) fn evaluate<'js>(ctx: &Ctx<'js>, input: Input<'_>) -> Result<Value<'j
 
 fn evaluate_source<'js>(
     ctx: &Ctx<'js>,
-    source: &str,
-    filename: &str,
-    direct_commands: bool,
-    repl: bool,
-    scan: Option<lexer::Scan>,
+    input: Input<'_>,
     frame: &Class<'js, SourceFrame>,
 ) -> Result<Value<'js>, Value<'js>> {
-    if direct_commands {
+    let (source, filename) = input.text_and_name();
+    if !input.is_file() {
         if let Some(value) = shell::run_direct_command(ctx, source).map_err(|error| thrown_value(ctx, error))? {
             return Ok(value);
         }
     }
 
+    let repl = matches!(input, Input::Repl(..));
+    let scan = match input {
+        Input::Repl(_, scan) => scan,
+        _ => None,
+    };
     let prepared = lexer::prepare(source, repl, scan).map_err(|message| {
         Exception::throw_syntax(ctx, "");
         let error = ctx.catch();
