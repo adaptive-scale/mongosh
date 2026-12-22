@@ -1,0 +1,424 @@
+diff --git a/src/edit.rs b/src/edit.rs
+index be90db7a2223c74c0c0c69aafa2900b2927af673..78326fd3263611da9a06489cdbed538785b2d182 100644
+--- a/src/edit.rs
++++ b/src/edit.rs
+@@ -102,17 +102,11 @@ impl<'out, 'prompt, H: Helper, P: Prompt + ?Sized> State<'out, 'prompt, H, P> {
+                     }
+                     Signal::Resize => {
+                         debug!(target: "rustyline", "SIGWINCH");
+-                        let old_cols = self.out.get_columns();
+                         self.out.update_size();
+-                        let new_cols = self.out.get_columns();
+-                        if new_cols != old_cols
+-                            && (self.layout.end.row > 0 || self.layout.end.col >= new_cols)
+-                        {
+-                            self.prompt_size = self
+-                                .out
+-                                .calculate_position(self.prompt.raw(), Position::default());
+-                            self.refresh_line()?;
+-                        }
++                        self.prompt_size = self
++                            .out
++                            .calculate_position(self.prompt.raw(), Position::default());
++                        self.refresh_line()?;
+                         continue;
+                     }
+                 }
+@@ -347,6 +341,19 @@ impl<H: Helper, P: Prompt + ?Sized> Refresher for State<'_, '_, H, P> {
+         self.repaint(RefreshKind::Min)?;
+         self.out.end_synchronized_update()
+     }
++
++    fn idle_timeout(&self) -> Option<std::time::Duration> {
++        self.helper.and_then(Helper::idle_timeout)
++    }
++
++    fn on_idle(&mut self) -> Result<()> {
++        if let Some(helper) = self.helper {
++            self.out.clear_rows(&self.layout)?;
++            helper.on_idle();
++            self.repaint(RefreshKind::Min)?;
++        }
++        Ok(())
++    }
+ }
+ 
+ impl<H: Helper, P: Prompt + ?Sized> fmt::Debug for State<'_, '_, H, P> {
+diff --git a/src/keymap.rs b/src/keymap.rs
+index da100182c69326174f63bc353df59a1d6657494f..0243744c821e4be756f75bea40ec43e40a09a4c4 100644
+--- a/src/keymap.rs
++++ b/src/keymap.rs
+@@ -401,6 +401,12 @@ pub trait Refresher {
+     fn pos(&self) -> usize;
+     /// Display `msg` above currently edited line.
+     fn external_print(&mut self, msg: String) -> Result<()>;
++    fn idle_timeout(&self) -> Option<std::time::Duration> {
++        None
++    }
++    fn on_idle(&mut self) -> Result<()> {
++        Ok(())
++    }
+ }
+ 
+ impl<'b> InputState<'b> {
+@@ -439,7 +445,7 @@ impl<'b> InputState<'b> {
+             key = rdr.next_key(single_esc_abort)?;
+         } else {
+             loop {
+-                let event = rdr.wait_for_input(single_esc_abort)?;
++                let event = rdr.wait_for_input(single_esc_abort, wrt.idle_timeout())?;
+                 match event {
+                     tty::Event::KeyPress(k) => {
+                         key = k;
+@@ -448,6 +454,7 @@ impl<'b> InputState<'b> {
+                     tty::Event::ExternalPrint(msg) => {
+                         wrt.external_print(msg)?;
+                     }
++                    tty::Event::Idle => wrt.on_idle()?,
+                     #[cfg(target_os = "macos")]
+                     _ => {}
+                 }
+diff --git a/src/lib.rs b/src/lib.rs
+index db80d0bad360a67848c088eaa7b53f584b8cd241..bb924c92e2b7fdcdc4d85b7e11574848f38bb8a7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -189,6 +189,10 @@ fn complete_line<H: Helper, P: Prompt + ?Sized>(
+                 && cmd != Cmd::Kill(Movement::BackwardChar(1))
+             {
+                 cmd = s.next_cmd(input_state, rdr, false, true)?;
++                if cancels_input(&cmd) {
++                    s.out.write_and_flush("\n")?;
++                    return Ok(Some(cmd));
++                }
+             }
+             matches!(cmd, Cmd::SelfInsert(1, 'y' | 'Y'))
+         } else {
+@@ -288,6 +292,11 @@ fn complete_hint_line<H: Helper, P: Prompt + ?Sized>(s: &mut State<'_, '_, H, P>
+     s.refresh_line()
+ }
+ 
++/// The application can bind Ctrl-C to clear the line instead of interrupting.
++fn cancels_input(cmd: &Cmd) -> bool {
++    matches!(cmd, Cmd::Interrupt | Cmd::Kill(Movement::WholeLine))
++}
++
+ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
+     rdr: &mut <Terminal as Term>::Reader,
+     s: &mut State<'_, '_, H, P>,
+@@ -305,12 +314,12 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
+             .map(|c| s.layout.width(c.display()))
+             .max()
+             .unwrap()
+-            + min_col_pad,
++            .saturating_add(min_col_pad),
+     );
+-    let num_cols = cols / max_width;
+-    let nbc = u16::try_from(candidates.len()).unwrap();
++    let num_cols = usize::from(cols / max_width);
++    let nbc = candidates.len();
+ 
+-    let mut pause_row = s.out.get_rows() - 1;
++    let mut pause_row = usize::from(s.out.get_rows() - 1);
+     let num_rows = nbc.div_ceil(num_cols);
+     let mut ab = String::new();
+     for row in 0..num_rows {
+@@ -325,18 +334,27 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
+                 && cmd != Cmd::SelfInsert(1, 'Q')
+                 && cmd != Cmd::SelfInsert(1, ' ')
+                 && cmd != Cmd::Kill(Movement::BackwardChar(1))
++                && cmd != Cmd::Abort
+                 && cmd != Cmd::AcceptLine
+                 && cmd != Cmd::Newline
+                 && !matches!(cmd, Cmd::AcceptOrInsertLine { .. })
+             {
+-                cmd = s.next_cmd(input_state, rdr, false, true)?;
++                cmd = s.next_cmd(input_state, rdr, true, true)?;
++                if cancels_input(&cmd) {
++                    s.out.write_and_flush("\n")?;
++                    return Ok(Some(cmd));
++                }
+             }
+             match cmd {
+                 Cmd::SelfInsert(1, 'y' | 'Y' | ' ') => {
+-                    pause_row += s.out.get_rows() - 1;
++                    pause_row += usize::from(s.out.get_rows() - 1);
+                 }
+                 Cmd::AcceptLine | Cmd::Newline | Cmd::AcceptOrInsertLine { .. } => {
+-                    pause_row += 1;
++                    // Finish displaying completions and submit the input through
++                    // the main edit loop with its normal validation.
++                    s.out.write_and_flush("\n")?;
++                    s.repaint(RefreshKind::Min)?;
++                    return Ok(Some(cmd));
+                 }
+                 _ => break,
+             }
+@@ -346,7 +364,7 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
+         for col in 0..num_cols {
+             let i = (col * num_rows) + row;
+             if i < nbc {
+-                let candidate = &candidates[i as usize].display();
++                let candidate = &candidates[i].display();
+                 let width = s.layout.width(candidate);
+                 if let Some(highlighter) = s.highlighter() {
+                     ab.push_str(&highlighter.highlight_candidate(candidate, CompletionType::List));
+@@ -555,6 +573,13 @@ pub trait Helper
+ where
+     Self: Completer + Hinter + Highlighter + Validator,
+ {
++    /// Time until the application needs to run work while waiting for input.
++    fn idle_timeout(&self) -> Option<std::time::Duration> {
++        None
++    }
++
++    /// Run application work with the input line cleared before it is redrawn.
++    fn on_idle(&self) {}
+ }
+ 
+ impl Helper for () {}
+diff --git a/src/tty/mod.rs b/src/tty/mod.rs
+index 2659f02bf7d2df61c5933e1b25d864620c4257cf..f9bfde5d4cd9aa70b8b514f534871f1acdc596d5 100644
+--- a/src/tty/mod.rs
++++ b/src/tty/mod.rs
+@@ -20,6 +20,7 @@ pub trait RawMode: Sized {
+ pub enum Event {
+     KeyPress(KeyEvent),
+     ExternalPrint(String),
++    Idle,
+     #[cfg(target_os = "macos")]
+     Timeout(bool),
+ }
+@@ -28,7 +29,7 @@ pub enum Event {
+ pub trait RawReader {
+     type Buffer;
+     /// Blocking wait for either a key press or an external print
+-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event>; // TODO replace calls to `next_key` by `wait_for_input` where relevant
++    fn wait_for_input(&mut self, single_esc_abort: bool, idle: Option<std::time::Duration>) -> Result<Event>;
+     /// Blocking read of key pressed.
+     fn next_key(&mut self, single_esc_abort: bool) -> Result<KeyEvent>;
+     /// For CTRL-V support
+diff --git a/src/tty/test.rs b/src/tty/test.rs
+index 389a88339ac5dd64bfd79eed6eb8e21ea9336296..e38df2b17b113c555e406b4e532372c31642e1d1 100644
+--- a/src/tty/test.rs
++++ b/src/tty/test.rs
+@@ -24,7 +24,7 @@ impl RawMode for Mode {
+ impl RawReader for Iter<'_, KeyEvent> {
+     type Buffer = Buffer;
+ 
+-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
++    fn wait_for_input(&mut self, single_esc_abort: bool, _: Option<std::time::Duration>) -> Result<Event> {
+         self.next_key(single_esc_abort).map(Event::KeyPress)
+     }
+ 
+@@ -56,7 +56,7 @@ impl RawReader for Iter<'_, KeyEvent> {
+ impl RawReader for IntoIter<KeyEvent> {
+     type Buffer = Buffer;
+ 
+-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
++    fn wait_for_input(&mut self, single_esc_abort: bool, _: Option<std::time::Duration>) -> Result<Event> {
+         self.next_key(single_esc_abort).map(Event::KeyPress)
+     }
+ 
+diff --git a/src/tty/unix.rs b/src/tty/unix.rs
+index 9c58090f2b3f15951cafeb14040a4aa3e59f9887..172d4cb5a614b20b2234f81d7a5ec94d66bc3879 100644
+--- a/src/tty/unix.rs
++++ b/src/tty/unix.rs
+@@ -721,7 +721,7 @@ impl PosixRawReader {
+         #[cfg(target_os = "macos")]
+         if self.is_dev_tty {
+             // poll doesn't work for /dev/tty on MacOS but select does
+-            return Ok(match self.select(Some(timeout), false /* ignored */)? {
++            return Ok(match self.select(Some(timeout), false /* ignored */, true)? {
+                 Event::Timeout(true) => false,
+                 _ => true,
+             });
+@@ -743,11 +743,10 @@ impl PosixRawReader {
+         }
+     }
+ 
+-    // timeout is used only with /dev/tty on MacOs
+-    fn select(&mut self, timeout: Option<PollTimeout>, single_esc_abort: bool) -> Result<Event> {
++    fn select(&mut self, timeout: Option<PollTimeout>, single_esc_abort: bool, probe: bool) -> Result<Event> {
+         let tty_in = self.as_fd();
+         let sig_pipe = self.tty_in.get_ref().sig_fd();
+-        let pipe_reader = if timeout.is_some() {
++        let pipe_reader = if probe {
+             None
+         } else {
+             self.pipe_reader
+@@ -788,17 +787,22 @@ impl PosixRawReader {
+                 }
+             } else if readfds.contains(tty_in) {
+                 #[cfg(target_os = "macos")]
+-                if timeout.is_some() {
++                if probe {
+                     return Ok(Event::Timeout(false));
+                 }
+                 // prefer user input over external print
+                 return self.next_key(single_esc_abort).map(Event::KeyPress);
+             } else if timeout.is_some() {
+                 #[cfg(target_os = "macos")]
+-                return Ok(Event::Timeout(true));
+-                #[cfg(not(target_os = "macos"))]
+-                unreachable!()
+-            } else if let Some(ref pipe_reader) = self.pipe_reader {
++                if probe {
++                    return Ok(Event::Timeout(true));
++                }
++                if !pipe_reader.is_some_and(|fd| readfds.contains(fd)) {
++                    return Ok(Event::Idle);
++                }
++            }
++            if pipe_reader.is_some_and(|fd| readfds.contains(fd)) {
++                let pipe_reader = self.pipe_reader.as_ref().unwrap();
+                 let mut guard = pipe_reader.lock().unwrap();
+                 let mut buf = [0; 1];
+                 guard.0.read_exact(&mut buf)?;
+@@ -813,19 +817,22 @@ impl PosixRawReader {
+ impl RawReader for PosixRawReader {
+     type Buffer = PosixBuffer;
+ 
+-    #[cfg(not(feature = "signal-hook"))]
+-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
+-        match self.pipe_reader {
+-            Some(_) => self.select(None, single_esc_abort),
+-            None => self.next_key(single_esc_abort).map(Event::KeyPress),
++    fn wait_for_input(&mut self, single_esc_abort: bool, idle: Option<std::time::Duration>) -> Result<Event> {
++        if self.tty_in.buffer().is_empty()
++            && (idle.is_some() || self.pipe_reader.is_some() || self.tty_in.get_ref().sig_fd().is_some())
++        {
++            // A signal can wake another thread instead of interrupting the
++            // tty read. Watch the signal pipe along with the terminal.
++            let timeout = idle.map(|delay| {
++                let ms = delay.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
++                PollTimeout::try_from(ms).expect("bounded poll timeout")
++            });
++            self.select(timeout, single_esc_abort, false)
++        } else {
++            self.next_key(single_esc_abort).map(Event::KeyPress)
+         }
+     }
+ 
+-    #[cfg(feature = "signal-hook")]
+-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
+-        self.select(None, single_esc_abort)
+-    }
+-
+     fn next_key(&mut self, single_esc_abort: bool) -> Result<KeyEvent> {
+         let c = self.next_char()?;
+ 
+@@ -846,6 +853,12 @@ impl RawReader for PosixRawReader {
+                 Ok(_) => {
+                     // escape sequence
+                     key = self.escape_sequence()?;
++                    // A standalone Escape followed quickly by the terminal's
++                    // interrupt key must still interrupt the current input.
++                    let without_alt = E(key.0, key.1 & !M::ALT);
++                    if self.key_map.get(&without_alt) == Some(&Cmd::Interrupt) {
++                        key = without_alt;
++                    }
+                 }
+                 // Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
+                 Err(e) => return Err(e),
+@@ -869,7 +882,8 @@ impl RawReader for PosixRawReader {
+             let b = buf[0];
+             self.parser.advance(&mut receiver, b);
+             if !receiver.valid {
+-                return Err(ReadlineError::from(ErrorKind::InvalidData));
++                // mongo-sh: keep the session alive after a stray byte.
++                return Ok(char::REPLACEMENT_CHARACTER);
+             } else if let Some(c) = receiver.c.take() {
+                 return Ok(c);
+             }
+@@ -1082,17 +1096,15 @@ impl Renderer for PosixRenderer {
+         {
+             self.buffer.push('\n');
+         }
+-        // position the cursor
+-        let new_cursor_row_movement = end_pos.row - cursor.row;
+-        // move the cursor up as required
+-        if new_cursor_row_movement > 0 {
+-            write!(self.buffer, "\x1b[{new_cursor_row_movement}A")?;
+-        }
+-        // position the cursor within the line
+-        if cursor.col > 0 {
+-            write!(self.buffer, "\r\x1b[{}C", cursor.col)?;
+-        } else {
++        if cursor != end_pos {
++            let rows_up = end_pos.row - cursor.row;
++            if rows_up > 0 {
++                write!(self.buffer, "\x1b[{rows_up}A")?;
++            }
+             self.buffer.push('\r');
++            if cursor.col > 0 {
++                write!(self.buffer, "\x1b[{}C", cursor.col)?;
++            }
+         }
+ 
+         write_all(self.out, self.buffer.as_str())?;
+diff --git a/src/tty/windows.rs b/src/tty/windows.rs
+index e53e305338a16d152afdd7e5ddadac8b29111642..480acd91a8a100c397a9a3d586607abf1db520cd 100644
+--- a/src/tty/windows.rs
++++ b/src/tty/windows.rs
+@@ -113,15 +113,23 @@ impl ConsoleRawReader {
+         Self { conin, pipe_reader }
+     }
+ 
+-    fn select(&mut self) -> Result<Event> {
+-        use foundation::WAIT_OBJECT_0;
++    fn select(&mut self, idle: Option<std::time::Duration>) -> Result<Event> {
++        use foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+         use threading::{WaitForMultipleObjects, INFINITE};
+ 
+-        let pipe_reader = self.pipe_reader.as_ref().unwrap();
+-        let handles = [self.conin, pipe_reader.event.0];
+-        let n = handles.len().try_into().unwrap();
++        let mut handles = [self.conin, self.conin];
++        let n = if let Some(pipe_reader) = &self.pipe_reader {
++            handles[1] = pipe_reader.event.0;
++            2
++        } else {
++            1
++        };
++        let start = std::time::Instant::now();
+         loop {
+-            let rc = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), FALSE, INFINITE) };
++            let timeout = idle.map_or(INFINITE, |delay| {
++                delay.saturating_sub(start.elapsed()).as_nanos().div_ceil(1_000_000).min((INFINITE - 1) as u128) as u32
++            });
++            let rc = unsafe { WaitForMultipleObjects(n, handles.as_ptr(), FALSE, timeout) };
+             if rc == WAIT_OBJECT_0 {
+                 let mut count = 0;
+                 check(unsafe { console::GetNumberOfConsoleInputEvents(self.conin, &mut count) })?;
+@@ -130,12 +138,15 @@ impl ConsoleRawReader {
+                     key => return Ok(Event::KeyPress(key)),
+                 };
+             } else if rc == WAIT_OBJECT_0 + 1 {
++                let pipe_reader = self.pipe_reader.as_ref().unwrap();
+                 debug!(target: "rustyline", "ExternalPrinter::receive");
+                 check(unsafe { threading::ResetEvent(pipe_reader.event.0) })?;
+                 match pipe_reader.receiver.recv() {
+                     Ok(msg) => return Ok(Event::ExternalPrint(msg)),
+                     Err(e) => Err(io::Error::new(io::ErrorKind::InvalidInput, e))?,
+                 }
++            } else if rc == WAIT_TIMEOUT {
++                return Ok(Event::Idle);
+             } else {
+                 Err(io::Error::last_os_error())?;
+             }
+@@ -146,10 +157,11 @@ impl ConsoleRawReader {
+ impl RawReader for ConsoleRawReader {
+     type Buffer = ConsoleBuffer;
+ 
+-    fn wait_for_input(&mut self, single_esc_abort: bool) -> Result<Event> {
+-        match self.pipe_reader {
+-            Some(_) => self.select(),
+-            None => self.next_key(single_esc_abort).map(Event::KeyPress),
++    fn wait_for_input(&mut self, single_esc_abort: bool, idle: Option<std::time::Duration>) -> Result<Event> {
++        if self.pipe_reader.is_some() || idle.is_some() {
++            self.select(idle)
++        } else {
++            self.next_key(single_esc_abort).map(Event::KeyPress)
+         }
+     }
+ 

@@ -33,10 +33,10 @@ respectively. Both optimizations are retained for now.
 
 1. Unpack the pristine published `.crate` archive. The current version can
    also come from Cargo's registry source cache.
-2. Run `python3 scripts/mongodb-patches.py /path/to/pristine/mongodb-VERSION`
+2. Run `python3 scripts/vendor-patches.py mongodb`
    to verify that the current patch series reconstructs the vendored sources.
 3. Try the series on the new version with
-   `python3 scripts/mongodb-patches.py /path/to/pristine/mongodb-NEW --apply /tmp/mongodb-NEW-patched`.
+   `python3 scripts/vendor-patches.py mongodb --upstream /path/to/pristine/mongodb-NEW --apply /tmp/mongodb-NEW-patched`.
    Inspect conflicts against the contracts above and omit changes the new
    release already provides.
 4. Update the vendored source, manifest, and lockfile. Rebuild and run the

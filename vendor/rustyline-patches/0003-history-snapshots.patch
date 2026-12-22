@@ -1,0 +1,61 @@
+diff --git a/src/history.rs b/src/history.rs
+index 6b2479411209e3689cc5f0d659854db95173795a..06e1aeb9c148677005917fb169c9f9c4154c831b 100644
+--- a/src/history.rs
++++ b/src/history.rs
+@@ -488,13 +488,23 @@ impl FileHistory {
+ 
+         fix_perm(file);
+         let mut wtr = BufWriter::new(file);
+-        let first_new_entry = if append {
+-            self.mem.len().saturating_sub(self.new_entries)
++        if append {
++            self.write_entries(&mut wtr, self.mem.len().saturating_sub(self.new_entries))?;
+         } else {
+-            wtr.write_all(Self::FILE_VERSION_V2.as_bytes())?;
+-            wtr.write_all(b"\n")?;
+-            0
+-        };
++            self.write_snapshot(&mut wtr)?;
++        }
++        wtr.flush()?;
++        Ok(())
++    }
++
++    /// Write all entries in the native history format, even after a load or trim.
++    pub fn write_snapshot(&self, mut writer: impl std::io::Write) -> Result<()> {
++        writer.write_all(Self::FILE_VERSION_V2.as_bytes())?;
++        writer.write_all(b"\n")?;
++        self.write_entries(&mut writer, 0)
++    }
++
++    fn write_entries(&self, mut wtr: impl std::io::Write, first_new_entry: usize) -> Result<()> {
+         for entry in self.mem.entries.iter().skip(first_new_entry) {
+             let mut bytes = entry.as_bytes();
+             while let Some(i) = memchr::memchr2(b'\\', b'\n', bytes) {
+@@ -515,16 +525,21 @@ impl FileHistory {
+             wtr.write_all(bytes)?; // remaining bytes with no \n or \
+             wtr.write_all(b"\n")?;
+         }
+-        // https://github.com/rust-lang/rust/issues/32677#issuecomment-204833485
+-        wtr.flush()?;
+         Ok(())
+     }
+ 
+     fn load_from(&mut self, file: &File) -> Result<bool> {
+-        use std::io::{BufRead as _, BufReader};
++        self.read_entries(std::io::BufReader::new(file))
++    }
++
++    /// Load entries from the native history format without tracking a file.
++    pub fn read_snapshot(&mut self, reader: impl std::io::BufRead) -> Result<()> {
++        self.path_info = None;
++        self.read_entries(reader).map(|_| ())
++    }
+ 
+-        let rdr = BufReader::new(file);
+-        let mut lines = rdr.lines();
++    fn read_entries(&mut self, reader: impl std::io::BufRead) -> Result<bool> {
++        let mut lines = reader.lines();
+         let mut v2 = false;
+         if let Some(first) = lines.next() {
+             let line = first?;

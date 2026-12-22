@@ -1,4 +1,7 @@
-Rustyline 18.0.1 from crates.io. The completion confirmation prompt and pager
+Rustyline 18.0.1 from crates.io. The reproducible patch series is in
+[rustyline-patches](../rustyline-patches/series); `make vendor-check` verifies it.
+
+The completion confirmation prompt and pager
 pass Ctrl+C back to the main editing loop so it clears the interrupted input.
 The pager also resumes editing on Escape and sends Enter through normal input
 validation. Space still advances the completion list. The Unix reader preserves
@@ -25,7 +28,7 @@ and rewrite the file atomically, including after trimming all entries.
 | Pipe history retains the native format after normalization | `src/history.rs` | Run the history probes in `tests/parity/process_wave56.py` |
 | Unread terminal input survives a readline boundary | Cargo's `buffer-redux` feature and terminal input creation | Run the paste, bracketed paste and line-by-line probes in `tests/parity/terminal.py` |
 
-When upgrading, compare the vendored code with the published 18.0.1 crate.
-Carry forward the local changes against the new published sources while the
-corresponding PTY checks still depend on them. Check the resulting delta and
+When upgrading, apply the series to the new published crate with
+`scripts/vendor-patches.py`, resolve what no longer applies, and update the
+version and checksum in the series file. Run it again with `--refresh`, then
 run the terminal probes against the new build.

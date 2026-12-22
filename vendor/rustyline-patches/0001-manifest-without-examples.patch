@@ -1,0 +1,69 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index b9c4ad0388cff965c0bf97210ac42afdc9c52736..d5d763321777eb13666bf0ac9f227250234f5a4c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -69,64 +69,6 @@ with-sqlite-history = ["rusqlite"]
+ name = "rustyline"
+ path = "src/lib.rs"
+ 
+-[[example]]
+-name = "custom_key_bindings"
+-path = "examples/custom_key_bindings.rs"
+-required-features = [
+-    "custom-bindings",
+-    "derive",
+-]
+-
+-[[example]]
+-name = "diy_hints"
+-path = "examples/diy_hints.rs"
+-required-features = ["derive"]
+-
+-[[example]]
+-name = "example"
+-path = "examples/example.rs"
+-required-features = [
+-    "custom-bindings",
+-    "derive",
+-    "with-file-history",
+-]
+-
+-[[example]]
+-name = "external_print"
+-path = "examples/external_print.rs"
+-
+-[[example]]
+-name = "input_multiline"
+-path = "examples/input_multiline.rs"
+-required-features = [
+-    "custom-bindings",
+-    "derive",
+-]
+-
+-[[example]]
+-name = "input_validation"
+-path = "examples/input_validation.rs"
+-required-features = ["derive"]
+-
+-[[example]]
+-name = "minimal"
+-path = "examples/minimal.rs"
+-
+-[[example]]
+-name = "numeric_input"
+-path = "examples/numeric_input.rs"
+-required-features = ["custom-bindings"]
+-
+-[[example]]
+-name = "read_password"
+-path = "examples/read_password.rs"
+-required-features = ["derive"]
+-
+-[[example]]
+-name = "sqlite_history"
+-path = "examples/sqlite_history.rs"
+-required-features = ["with-sqlite-history"]
+-
+ [dependencies.bitflags]
+ version = "2.11"
+ 

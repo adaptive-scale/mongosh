@@ -24,7 +24,7 @@ PARITY_CONTAINER ?= mongo-sh-parity
 PARITY_PORT      ?= 27717
 PARITY_IMAGE     ?= mongo:8.0
 
-.PHONY: help build install test e2e parity parity-record parity-server parity-server-stop \
+.PHONY: help build install test lint vendor-check e2e parity parity-record parity-server parity-server-stop \
         build-image release release-dry gh-release image image-push image-alpine image-alpine-push clean
 
 ## help: Show this help message
@@ -35,6 +35,8 @@ help:
 	@echo "  build               Build $(BINARY) for the current platform (target/release/$(BINARY))"
 	@echo "  install             Install $(BINARY) into ~/.cargo/bin"
 	@echo "  test                Run the Rust unit tests"
+	@echo "  lint                Check formatting and run Clippy"
+	@echo "  vendor-check        Check that the patch series reproduce the vendored crates"
 	@echo "  e2e                 Run the end-to-end shell tests (needs MongoDB, see tests/.env.example)"
 	@echo "  parity              Compare $(BINARY) with the recorded output of the real mongosh"
 	@echo "  parity-record       Re-record that output from the real mongosh (Docker)"
@@ -60,6 +62,13 @@ install:
 
 test:
 	cargo test
+
+lint:
+	cargo fmt --check
+	cargo clippy --locked --all-targets -- -D warnings
+
+vendor-check:
+	python3 scripts/vendor-patches.py
 
 # End-to-end shell tests against a live MongoDB instance
 e2e: build

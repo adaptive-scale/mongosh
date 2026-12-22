@@ -247,12 +247,16 @@ sh.status()
 ```bash
 make build                          # release build for this machine
 make test                           # Rust unit tests
+make lint                           # formatting and Clippy
+make vendor-check                   # vendored crates match their patch series
 make e2e                            # end-to-end tests (needs MongoDB: copy tests/.env.example to tests/.env)
 make parity                         # compare with recorded mongosh output (see below)
 bash tests/tls/run.sh               # every TLS option against TLS servers in Docker
 bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS server
 bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
+
+`rust-toolchain.toml` pins the compiler that development builds use.
 
 `MONGOSH=mongosh bash tests/run_all.sh` runs the end-to-end tests against the real mongosh. Set `MONGO_COMPAT_CLIENT_IMAGE` to run the compatibility check with a built image, and pass server images as arguments to choose the versions.
 
