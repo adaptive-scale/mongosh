@@ -211,13 +211,18 @@ impl<'js> Conv<'js> {
 }
 
 /// Measure the document or array produced by BSON serialization.
-pub(crate) fn encoded_size(value: &Value<'_>) -> JsResult<usize> {
+pub(crate) fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usize> {
     use output::MeasuredValue;
     let ctx = value.ctx();
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
     let conv = Conv::new(ctx)?;
-    match encode::Encoder::<output::Measure>::new(&conv).value(value)? {
+    let mut encoder = if size_helper {
+        encode::Encoder::<output::Measure>::for_size_helper(&conv)
+    } else {
+        encode::Encoder::<output::Measure>::new(&conv)
+    };
+    match encoder.value(value)? {
         Some(MeasuredValue::Document(size) | MeasuredValue::Array(size)) => Ok(size.0),
         _ => Err(Exception::throw_type(ctx, "expected a document (plain object)")),
     }
@@ -282,7 +287,7 @@ mod tests {
             let values: Vec<_> = raw.iter().map(|field| field.unwrap()).collect();
             use mongodb::bson::RawBsonRef;
             assert_eq!(values, [("�x", RawBsonRef::Int32(7)), ("�x", RawBsonRef::Int32(8))]);
-            assert_eq!(encoded_size(&value).unwrap(), raw.as_bytes().len());
+            assert_eq!(encoded_size(&value, false).unwrap(), raw.as_bytes().len());
         });
     }
 

@@ -44,11 +44,7 @@ fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> 
         }
     }
     let date: Constructor = ctx.globals().get("Date")?;
-    let date: Object = date.construct((value.clone(),))?;
-    if validate && call::<f64>(&date, "getTime", ())?.is_nan() {
-        return Err(bson_error(ctx, format!("Unable to parse `{}` as a Date", value.get::<String>()?)));
-    }
-    Ok(date.into_value())
+    date.construct((value,))
 }
 
 fn codec<'js>(
@@ -63,12 +59,13 @@ fn codec<'js>(
     let value = match key {
         "$oid" => construct(ctx, "ObjectId", (value,))?,
         "$binary" => {
-            let (data, subtype) = if value.is_string() {
+            let (data, subtype) = if legacy && value.is_string() {
                 (value, doc.get::<_, Value>("$type")?)
             } else if let Some(binary) = value.as_object() {
                 (binary.get("base64")?, binary.get("subType")?)
             } else {
-                (Value::new_undefined(ctx.clone()), Value::new_undefined(ctx.clone()))
+                let text = ctx.json_stringify(doc.clone())?.expect("parsed object is JSON").to_string()?;
+                return Err(bson_error(ctx, format!("Unexpected Binary Extended JSON format {text}")));
             };
             let subtype = if truthy(&subtype)? {
                 ctx.globals().get::<_, Function>("parseInt")?.call((subtype, 16))?
@@ -83,7 +80,16 @@ fn codec<'js>(
                 value.into_value()
             }
         }
-        "$uuid" => construct(ctx, "UUID", (value,))?,
+        "$uuid" => {
+            let valid = match value.as_string() {
+                Some(text) => bson_bindings::binary::valid_uuid(&text.to_string()?),
+                None => false,
+            };
+            if !valid {
+                return Err(bson_error(ctx, "UUID string representation must be 32 hex digits or canonical hyphenated representation"));
+            }
+            construct(ctx, "UUID", (value,))?
+        }
         "$numberDecimal" => call(&bson(ctx, "Decimal128")?, "fromString", (value,))?,
         "$numberDouble" => {
             let parsed: Value = ctx.globals().get::<_, Function>("parseFloat")?.call((value,))?;
@@ -96,6 +102,15 @@ fn codec<'js>(
         "$numberInt" if relaxed || legacy => ctx.globals().get::<_, Function>("parseInt")?.call((value, 10))?,
         "$numberInt" => construct(ctx, "Int32", (value,))?,
         "$numberLong" => {
+            if value.is_string() || value.is_bool() {
+                let text = value.get::<Coerced<String>>()?.0;
+                let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
+                let valid = (digits == "0" && !text.starts_with('-'))
+                    || (!digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit()));
+                if !valid {
+                    return Err(bson_error(ctx, format!("$numberLong string \"{text}\" is in an invalid format")));
+                }
+            }
             let long: Object = call(&bson(ctx, "Long")?, "fromString", (value,))?;
             if opts.get::<_, Coerced<bool>>("useBigInt64")?.0 {
                 call(&long, "toBigInt", ())?

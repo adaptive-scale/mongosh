@@ -42,12 +42,17 @@ pub(crate) fn prepare_query(value: &Value<'_>) -> JsResult<()> {
 pub(super) struct Encoder<'a, 'js, O> {
     conv: &'a Conv<'js>,
     ancestors: HashSet<Object<'js>>,
+    size_helper: bool,
     output: PhantomData<O>,
 }
 
 impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
     pub(super) fn new(conv: &'a Conv<'js>) -> Self {
-        Self { conv, ancestors: HashSet::new(), output: PhantomData }
+        Self { conv, ancestors: HashSet::new(), size_helper: false, output: PhantomData }
+    }
+
+    pub(super) fn for_size_helper(conv: &'a Conv<'js>) -> Self {
+        Self { size_helper: true, ..Self::new(conv) }
     }
 
     fn type_error<T>(&self, msg: &str) -> JsResult<T> {
@@ -76,9 +81,10 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         encoded
     }
 
-    /// Returns `None` for values that are left out of documents (symbols).
+    /// Returns `None` for values that are left out of documents.
     fn encode_value(&mut self, value: &Value<'js>) -> JsResult<Option<O::Value>> {
         let raw = match value.type_of() {
+            Type::Uninitialized | Type::Undefined if self.size_helper => return Ok(None),
             Type::Uninitialized | Type::Undefined | Type::Null => RawBson::Null,
             Type::Bool => RawBson::Boolean(value.as_bool().unwrap_or(false)),
             Type::Int => RawBson::Int32(value.as_int().unwrap_or(0)),
@@ -103,6 +109,9 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                 return Ok(Some(O::array(out)));
             }
             Type::Function | Type::Constructor => {
+                if self.size_helper {
+                    return Ok(None);
+                }
                 // `{ a: MinKey }` passes the constructor itself; it knows how
                 // to turn into a value.
                 if let Some(obj) = value.as_object() {

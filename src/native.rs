@@ -210,5 +210,5 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
 
 /// Size in bytes of a document's BSON encoding.
 pub(crate) fn bson_size<'js>(_ctx: &Ctx<'js>, document: &Value<'js>) -> JsResult<f64> {
-    crate::convert::encoded_size(document).map(|size| size as f64)
+    crate::convert::encoded_size(document, true).map(|size| size as f64)
 }

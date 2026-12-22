@@ -53,7 +53,7 @@ fn serialize_date<'js>(date: &Object<'js>, opts: &Object<'js>) -> Result<Value<'
     let ctx = date.ctx();
     let time: Value = call(date, "getTime", ())?;
     let ms = time.get::<Coerced<f64>>()?.0;
-    let relaxed = opts.get::<_, Coerced<bool>>("relaxed")?.0 && ms > -1.0 && ms < 253_402_318_800_000.0;
+    let relaxed = opts.get::<_, Coerced<bool>>("relaxed")?.0 && (0.0..253_402_300_800_000.0).contains(&ms);
     let legacy = opts.get::<_, Coerced<bool>>("legacy")?.0;
     if !relaxed && !legacy {
         let Coerced(text): Coerced<String> = time.get()?;
@@ -256,7 +256,6 @@ pub(super) fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
     if replacer.is_object() && !replacer.is_array() && !replacer.is_function() {
         options = replacer;
         replacer = Value::new_undefined(ctx.clone());
-        space = Value::new_int(ctx.clone(), 0);
     }
     let opts = super::options(&ctx, options, OptionMode::Stringify)?;
     let value = serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))?;

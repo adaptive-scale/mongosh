@@ -346,7 +346,7 @@ fn dashed(hex: &str) -> String {
     format!("{}-{}-{}-{}-{}", part(0, 8), part(8, 12), part(12, 16), part(16, 20), part(20, 32))
 }
 
-fn valid_uuid(text: &str) -> bool {
+pub(crate) fn valid_uuid(text: &str) -> bool {
     if text.len() == 32 {
         return text.bytes().all(|byte| byte.is_ascii_hexdigit());
     }
