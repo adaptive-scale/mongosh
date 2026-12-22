@@ -52,11 +52,13 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 - **No Node.js APIs.** `require()`, npm packages, `process`, `Buffer`, `fs` and friends are not available, so neither are mongosh snippets. `load()` works for local scripts.
 - **JavaScript error wording.** Syntax errors are reported by QuickJS rather than Babel, so their text and position differ. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
-- **Not included:** client-side field level encryption, OIDC, AWS IAM and Kerberos authentication, the `edit` command, telemetry and the `log` global. SCRAM and X.509 authentication and every mongosh TLS option are supported (see [TLS](#tls)).
+- **Not included:** client-side field level encryption, OIDC and Kerberos authentication, the `edit` command, telemetry and the `log` global. SCRAM, X.509 and AWS IAM authentication are supported, along with mongosh TLS options (see [TLS](#tls)).
 - **Writes are not retried automatically.** Operations are sent as plain server commands, which the driver does not retry after a network error.
 - **Help text** has the same layout as mongosh's, with descriptions written for this project.
 - **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it; mongo-sh turns the listed TLS versions off and rejects values it does not know.
 - **Small extras:** top-level `await` works in `--eval` and scripts, and `tojson()` / `tojsononeline()` from the legacy `mongo` shell are kept.
+
+AWS IAM uses the MongoDB driver and AWS SDK credential chain. Specify `authMechanism=MONGODB-AWS&authSource=%24external` in the MongoDB URI and supply credentials through the workload environment or a shared AWS credentials profile. For explicit temporary credentials, use the access key and secret in URI userinfo and set `AWS_SESSION_TOKEN` through `authMechanismProperties` or `--awsIamSessionToken`. Builds using Cargo’s `--no-default-features` omit IAM support.
 
 ## Installation
 

@@ -35,7 +35,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # wrappers and `openssl` in the pod. `mongosh` links to mongo-sh, so commands
 # written for mongosh run unchanged. Same nonroot user (65532) as below.
 FROM alpine:3.25 AS alpine
-RUN apk add --no-cache openssl \
+RUN apk add --no-cache ca-certificates openssl \
     && addgroup -g 65532 nonroot \
     && adduser -D -u 65532 -G nonroot -h /home/nonroot nonroot
 COPY --from=build /mongo-sh /usr/local/bin/mongo-sh

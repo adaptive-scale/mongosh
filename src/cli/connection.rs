@@ -1,7 +1,7 @@
 //! Normalize positional addresses and apply command-line connection options.
 
 use super::Cli;
-use crate::connection_string::{encode_param, percent_encode, AddressError, ConnString};
+use crate::connection_string::{encode_param, percent_decode, percent_encode, AddressError, ConnString};
 
 pub fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
     let mut conn =
@@ -18,15 +18,11 @@ pub fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
     if let Some(mechanism) = &cli.auth_mechanism {
         conn.set("authMechanism", &encode_param(mechanism));
     }
-    let mut mechanism_properties: Vec<String> = Vec::new();
     if let Some(token) = &cli.aws_session_token {
-        mechanism_properties.push(format!("AWS_SESSION_TOKEN:{}", encode_param(token)));
+        set_mechanism_property(&mut conn, "AWS_SESSION_TOKEN", token)?;
     }
     if let Some(service) = &cli.gssapi_service_name {
-        mechanism_properties.push(format!("SERVICE_NAME:{}", encode_param(service)));
-    }
-    if !mechanism_properties.is_empty() {
-        conn.set("authMechanismProperties", &mechanism_properties.join(","));
+        set_mechanism_property(&mut conn, "SERVICE_NAME", service)?;
     }
     if cli.tls {
         conn.set("tls", "true");
@@ -56,4 +52,52 @@ pub fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
         conn.set("appName", crate::connection_string::DEFAULT_APP_NAME);
     }
     Ok(conn)
+}
+
+fn set_mechanism_property(conn: &mut ConnString, key: &str, value: &str) -> Result<(), AddressError> {
+    const OPTION: &str = "authMechanismProperties";
+    if value.contains(',') {
+        return Err(AddressError::InvalidInput(format!("{key} cannot contain a comma")));
+    }
+    let previous = conn.get(OPTION).map(percent_decode).unwrap_or_default();
+    let mut properties: Vec<&str> = previous
+        .split(',')
+        .filter(|property| !property.is_empty())
+        .filter(|property| property.split_once(':').is_none_or(|(name, _)| name != key))
+        .collect();
+    let replacement = format!("{key}:{value}");
+    properties.push(&replacement);
+    conn.set(OPTION, &percent_encode(&properties.join(",")));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_authentication_properties_preserve_other_uri_properties() {
+        let cli = Cli {
+            connection: Some(
+                "mongodb://example.com/?authMechanismProperties=AWS_SESSION_TOKEN%3Aold%2CSERVICE_REALM%3AEXAMPLE.COM"
+                    .into(),
+            ),
+            aws_session_token: Some("example+/=".into()),
+            gssapi_service_name: Some("mongodb".into()),
+            ..Cli::default()
+        };
+        let conn = build_conn_string(&cli).unwrap();
+        assert_eq!(
+            conn.get("authMechanismProperties").map(percent_decode).as_deref(),
+            Some("SERVICE_REALM:EXAMPLE.COM,AWS_SESSION_TOKEN:example+/=,SERVICE_NAME:mongodb"),
+        );
+        assert!(!conn.to_redacted().contains("example+/="));
+    }
+
+    #[test]
+    fn auth_property_value_cannot_inject_another_property() {
+        let cli = Cli { aws_session_token: Some("test-token,SERVICE_HOST:example.com".into()), ..Cli::default() };
+        let error = format!("{:?}", build_conn_string(&cli).err().unwrap());
+        assert!(!error.contains("test-token"));
+    }
 }

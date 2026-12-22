@@ -306,6 +306,8 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
         format!("Invalid read preference mode {:?}", option("readPreference").unwrap_or_default())
     } else if let Some(mechanism) = message.strip_prefix("invalid mechanism string: ") {
         format!("authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got {mechanism}")
+    } else if message.starts_with("each entry in authMechanismProperties") {
+        "Each entry in authMechanismProperties must be a colon-separated key-value pair".into()
     } else if message == "cannot specify replicaSet with loadBalanced=true" {
         "loadBalanced option not supported with a replicaSet option".into()
     } else {
