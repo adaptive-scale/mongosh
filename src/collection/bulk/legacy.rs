@@ -148,7 +148,11 @@ fn finder_update<'js>(finder: Object<'js>, update: Value<'js>, method: &str) -> 
     helper_required(ctx, &format!("BulkFindOp.{method}"), &update)?;
     let selector: Value = finder.get("_selector")?;
     require_document(&selector, "Selector must be a valid JavaScript object")?;
-    check_bulk_update(&update, method == "replaceOne")?;
+    if method == "update" {
+        require_document(&update, "Document must be a valid JavaScript object")?;
+    } else {
+        check_bulk_update(&update, method == "replaceOne")?;
+    }
     let payload = object!(ctx; "q" => selector, "u" => update);
     if method == "update" {
         payload.set("multi", true)?;
