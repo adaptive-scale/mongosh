@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Unexpected identifier '_ex'
+[exit 1]

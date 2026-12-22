@@ -1,0 +1,2 @@
+[ 'length', 'name', 'arguments', 'caller', 'prototype' ]
+[exit 0]

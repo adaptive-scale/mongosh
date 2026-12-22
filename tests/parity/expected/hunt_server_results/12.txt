@@ -1,0 +1,2 @@
+db.getSiblingD ... 12').c.bar is not a function
+[exit 0]

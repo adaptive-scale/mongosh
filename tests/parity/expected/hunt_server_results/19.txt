@@ -1,0 +1,3 @@
+[stderr]
+ReferenceError: _de is not defined
+[exit 1]
