@@ -60,6 +60,23 @@ needs a server that accepts writes:
 python3 tests/parity/hunt_terminal.py /path/to/shell --uri "mongodb://user:password@127.0.0.1:27017/?authSource=admin"
 ```
 
+### Regression guards
+
+The `match_*` cases record behavior that already matched mongosh 2.14.4 when it
+was recorded in December 2026. A case that fails marks a regression, or an
+intentional change that needs an entry in `known-differences.txt`. The snippets
+came from the same hunt. They were chosen because they catch flipped source
+conditions that no earlier case noticed, or because they show messages and APIs
+that no earlier transcript contained.
+
+| Behavior | Cases |
+| --- | --- |
+| BSON constructors, methods, limits and EJSON | `match_bson`, `match_bson_methods` |
+| Shell API methods and CRUD options, called with many argument types | `match_shell_methods`, `match_options` |
+| Results and errors of collection, cursor, index, session and admin calls | `match_crud`, `match_bulk`, `match_aggregation`, `match_cursors`, `match_indexes`, `match_collections`, `match_sessions`, `match_admin` |
+| JavaScript syntax, builtins, inspection, shell globals and config | `match_language`, `match_display`, `match_shell`, `match_config` |
+| Realistic scripts, piped sessions and startup options | `match_scripts`, `match_repl_*`, `match_cli` |
+
 ### Parity lanes and result files
 
 Set `PARITY_LANE=offline` to replay the explicit server-free CLI fixtures.
