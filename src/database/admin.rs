@@ -114,6 +114,9 @@ fn stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
     let ctx = db.ctx();
     let value = argument(ctx, &args, 0);
     crate::bson_bindings::assert_arg(ctx, &value, &["number", "object", "undefined"], 0, "Database.stats")?;
+    if value.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'scale')"));
+    }
     let options = if value.is_number() {
         object!(ctx; "scale" => value)
     } else {
@@ -159,10 +162,9 @@ fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
 
 fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, "setProfilingLevel", 1)?;
     let level = argument(ctx, &args, 0);
-    let number = level.get::<Coerced<f64>>()?.0;
-    if number < 0.0 || number > 2.0 {
+    crate::bson_bindings::assert_arg(ctx, &level, &["number"], 0, "Database.setProfilingLevel")?;
+    if level.as_number().is_some_and(|number| number < 0.0 || number > 2.0) {
         return Err(invalid(ctx, format!("Input level {} is out of range [0..2]", level.get::<Coerced<String>>()?.0)));
     }
     let options = argument(ctx, &args, 1);
