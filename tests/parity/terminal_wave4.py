@@ -222,6 +222,27 @@ def non_regular_state_paths(binary, home):
             and config.is_symlink() and json.loads(target.read_text(encoding="utf-8"))["inspectDepth"] == 2)
 
 
+def concurrent_history(binary, home):
+    history = Path(home) / ".mongodb" / "mongo-sh" / "repl_history"
+    commands = []
+    with startup_terminal(binary, home) as first, startup_terminal(binary, home) as second:
+        for offset in range(4):
+            entries = [(first, 4100 + offset), (second, 4200 + offset)]
+            for terminal, value in entries:
+                command = f"print({value})"
+                commands.append(command)
+                terminal.send(command.encode() + b"\r")
+            for terminal, value in entries:
+                terminal.expect(rb"[\r\n]" + str(value).encode() + rb"[\r\n]+[ ]*> ")
+    version, *entries = history.read_text(encoding="utf-8").splitlines()
+    if version != "#V2" or sorted(entries) != sorted(commands) or history.stat().st_mode & 0o077:
+        return False
+    with startup_terminal(binary, home) as relaunched:
+        relaunched.send(b"print(JSON.stringify(history()))\r")
+        # history() excludes the current input, which was recorded before evaluation.
+        return relaunched.read(re.escape(json.dumps(entries, separators=(",", ":")).encode()))[1]
+
+
 def config_unknown_key(binary, home):
     for path in CONFIG_PATHS:
         config = Path(home) / path
@@ -325,6 +346,7 @@ def wave4_terminal_outcomes(binary, uri=None):
         ("unwritable HOME", readonly_home),
         ("history directory diagnostic", history_directory),
         ("named pipes in state paths", non_regular_state_paths),
+        ("concurrent terminal history", concurrent_history),
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),

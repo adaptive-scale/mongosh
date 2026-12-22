@@ -55,6 +55,19 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
+pub(crate) fn lock(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = open_regular(path, &mut options)?;
+    file.lock()?;
+    Ok(file)
+}
+
 // Replace a complete snapshot while retaining the existing last-writer-wins policy.
 pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};

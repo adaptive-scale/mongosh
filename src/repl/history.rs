@@ -6,10 +6,7 @@ use std::{
 };
 
 use rquickjs::{Array, CatchResultExt};
-use rustyline::{
-    error::ReadlineError,
-    history::{DefaultHistory, History},
-};
+use rustyline::history::{DefaultHistory, History};
 
 use crate::{
     engine::{self, Engine},
@@ -90,18 +87,12 @@ pub(super) struct TerminalHistory {
 
 impl TerminalHistory {
     pub(super) fn load(history: &mut DefaultHistory) -> Self {
-        let path = usable_history_path().and_then(|path| {
-            let result = match state_file::open_read(&path) {
-                Ok(file) => history.read_snapshot(BufReader::new(file)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => import_mongosh_history(history)
-                    .and_then(|()| if history.is_empty() { Ok(()) } else { write_history(&path, history) }),
-                Err(error) => Err(ReadlineError::Io(error)),
-            };
-            if result.is_err() {
-                warn_history();
-                None
+        let path = usable_history_path().filter(|path| {
+            if load_terminal_history(path, history).is_ok() {
+                true
             } else {
-                Some(path)
+                warn_history();
+                false
             }
         });
         Self { path }
@@ -113,15 +104,59 @@ impl TerminalHistory {
         }
         // A lower limit applies as new entries are added without clearing
         // commands that are already available for recall in this session.
-        let _ = history.set_max_len(limit.max(history.len()));
+        let limit = limit.max(history.len());
+        let _ = history.set_max_len(limit);
         if !history.add(input).unwrap_or_default() {
             return;
         }
-        if self.path.as_ref().is_some_and(|path| write_history(path, history).is_err()) {
+        if self.path.as_ref().is_some_and(|path| persist_entry(path, history, input, limit).is_err()) {
             warn_history();
             self.path = None;
         }
     }
+}
+
+fn load_terminal_history(path: &Path, history: &mut DefaultHistory) -> rustyline::Result<()> {
+    match state_file::open_read(path) {
+        Ok(file) => return history.read_snapshot(BufReader::new(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    import_mongosh_history(history)?;
+    if history.is_empty() {
+        return Ok(());
+    }
+    let _lock = lock_history(path)?;
+    // Another shell may have imported or recorded commands while we loaded the source.
+    match state_file::open_read(path) {
+        Ok(file) => {
+            history.clear()?;
+            history.read_snapshot(BufReader::new(file))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => write_history(path, history),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn lock_history(path: &Path) -> io::Result<std::fs::File> {
+    // Lock a stable file because committing a snapshot replaces the history inode.
+    state_file::lock(&path.with_extension("lock"))
+}
+
+fn persist_entry(path: &Path, history: &DefaultHistory, input: &str, limit: usize) -> rustyline::Result<()> {
+    let _lock = lock_history(path)?;
+    let file = match state_file::open_read(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return write_history(path, history),
+        Err(error) => return Err(error.into()),
+    };
+    let mut persisted = DefaultHistory::new();
+    persisted.set_max_len(limit)?;
+    persisted.read_snapshot(BufReader::new(file))?;
+    if persisted.add(input)? {
+        write_history(path, &persisted)?;
+    }
+    Ok(())
 }
 
 fn write_history(path: &Path, history: &DefaultHistory) -> rustyline::Result<()> {
@@ -140,6 +175,22 @@ pub(super) fn prepare_piped_history(engine: &Engine) {
 }
 
 fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -> rustyline::Result<()> {
+    if normalize_piped_history(path, limit, history)?.is_none() {
+        return Ok(());
+    }
+    let _lock = lock_history(path)?;
+    history.clear()?;
+    if let Some(normalized) = normalize_piped_history(path, limit, history)? {
+        state_file::replace(path, &normalized, Permissions::Private)?;
+    }
+    Ok(())
+}
+
+fn normalize_piped_history(
+    path: &Path,
+    limit: usize,
+    history: &mut DefaultHistory,
+) -> rustyline::Result<Option<Vec<u8>>> {
     let contents = match state_file::open_read(path) {
         Ok(mut file) => {
             let mut contents = Vec::new();
@@ -168,10 +219,7 @@ fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -
     if !history.is_empty() {
         history.write_snapshot(&mut normalized)?;
     }
-    if contents.as_deref() != Some(normalized.as_slice()) {
-        state_file::replace(path, &normalized, Permissions::Private)?;
-    }
-    Ok(())
+    Ok((contents.as_deref() != Some(normalized.as_slice())).then_some(normalized))
 }
 
 pub(super) fn configured_history_length(engine: &Engine) -> usize {
