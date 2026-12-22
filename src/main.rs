@@ -141,6 +141,7 @@ fn run(cli: cli::Cli) -> i32 {
         tty: stdout_tty,
         json: cli.json,
         deep_inspect: cli.deep_inspect,
+        skip_startup_warnings: cli.skip_startup_warnings,
         server_api: cli.api_version.as_deref().map(|version| shell::config::ServerApi {
             version,
             strict: cli.api_strict.unwrap_or(false),
@@ -153,7 +154,7 @@ fn run(cli: cli::Cli) -> i32 {
         }
         if let Some(conn) = &conn {
             if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
-                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), json));
+                return Err(shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false));
             }
         }
         Ok(())
@@ -187,9 +188,13 @@ fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     let cli = match cli::parse(&args) {
         Ok(cli) => cli,
-        Err(message) => {
+        Err(cli::ParseError::Usage(message)) => {
             // Same shape as mongosh: the problem, then the usage text.
             eprint!("MongoshUnimplementedError: [COMMON-10001]   {message}\n        {}", cli::USAGE);
+            std::process::exit(1);
+        }
+        Err(cli::ParseError::Invalid(message)) => {
+            eprintln!("MongoshUnimplementedError: [COMMON-10001] {message}");
             std::process::exit(1);
         }
     };

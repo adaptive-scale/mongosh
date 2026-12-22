@@ -37,6 +37,7 @@ fn base_address(
     supplied_host: Option<&str>,
     supplied_port: Option<&str>,
 ) -> Result<ConnString, AddressError> {
+    let supplied_host = supplied_host.filter(|host| !host.is_empty());
     let parse = |uri: &str| ConnString::parse(uri).map_err(AddressError::Parse);
     let check_conflict = || {
         if supplied_host.is_some() || supplied_port.is_some() {
@@ -62,6 +63,11 @@ fn base_address(
 
     // --host replSet/host1:port,host2:port
     if let Some(host) = supplied_host {
+        if let Some(invalid) = host.chars().find(|c| matches!(c, '?' | '#' | '@')) {
+            return Err(AddressError::InvalidInput(format!(
+                "The --host argument contains an invalid character: {invalid}"
+            )));
+        }
         if let Some((set_name, hosts)) = host.split_once('/') {
             if !set_name.is_empty() && is_plain_host_list(hosts) {
                 let mut conn = parse(&format!("mongodb://{hosts}/{}", percent_encode(address)))?;
@@ -72,6 +78,14 @@ fn base_address(
         // --host host1:port,host2:port
         if host.contains(',') && is_plain_host_list(host) {
             return parse(&format!("mongodb://{host}/{}", percent_encode(address)));
+        }
+        let host_port = host.split_once(']').map_or(host, |(_, suffix)| suffix);
+        if supplied_port.is_some()
+            && host_port
+                .rsplit_once(':')
+                .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            check_conflict()?;
         }
     }
 

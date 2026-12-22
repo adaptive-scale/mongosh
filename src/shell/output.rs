@@ -48,7 +48,10 @@ fn options<'js>(ctx: &Ctx<'js>, display: bool) -> Result<Object<'js>> {
     let opts = Object::new(ctx.clone())?;
     opts.set("colors", config.get::<_, Value>("colors")?)?;
     opts.set("breakLength", 80)?;
-    if display && !config.get::<_, Coerced<bool>>("interactive")?.0 {
+    if display
+        && !config.get::<_, Coerced<bool>>("interactive")?.0
+        && config.get::<_, Option<bool>>("inspectBatchFully")?.unwrap_or(true)
+    {
         unlimited_options(&opts)?;
     } else {
         opts.set("depth", user.get::<_, Value>("inspectDepth")?)?;

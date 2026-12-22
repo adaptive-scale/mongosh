@@ -155,11 +155,14 @@ pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
         dim("to list databases,"),
         dim("to quit.")
     ));
-    if let Some(warnings) =
-        mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, mongo))).filter(|warnings| !warnings.is_empty())
-    {
-        lines.push(String::new());
-        lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
+    let skip_warnings = super::config::config(ctx)?.get::<_, Option<bool>>("skipStartupWarnings")?.unwrap_or(false);
+    if !skip_warnings {
+        if let Some(warnings) =
+            mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, mongo))).filter(|warnings| !warnings.is_empty())
+        {
+            lines.push(String::new());
+            lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
+        }
     }
     lines.push(String::new());
     Ok(lines.join("\n"))

@@ -19,6 +19,8 @@ pub const USAGE: &str = r#"
         --shell                                Run the shell after executing files
         --nodb                                 Don't connect to mongod on startup - no 'db address' [arg] expected
         --norc                                 Will not run the '.mongoshrc.js' file on start up
+        --skipStartupWarnings                  Skip warnings from the server at startup
+        --ipv6                                 Accept the legacy IPv6 switch. IPv6 is available by default.
         --eval [arg]                           Evaluate javascript
         --json[=canonical|relaxed]             Print result of --eval as Extended JSON, including errors
         --retryWrites[=true|false]             Automatically retry write operations upon transient network errors (Default: true)
@@ -82,6 +84,7 @@ pub struct Cli {
     pub shell: bool,
     pub nodb: bool,
     pub norc: bool,
+    pub skip_startup_warnings: bool,
     pub evals: Vec<String>,
     pub files: Vec<String>,
     pub host: Option<String>,
@@ -146,7 +149,19 @@ fn parse_bool(name: &str, value: &str) -> Result<bool, String> {
     }
 }
 
-pub fn parse(args: &[String]) -> Result<Cli, String> {
+#[derive(Debug)]
+pub(crate) enum ParseError {
+    Usage(String),
+    Invalid(&'static str),
+}
+
+impl From<String> for ParseError {
+    fn from(message: String) -> Self {
+        Self::Usage(message)
+    }
+}
+
+pub fn parse(args: &[String]) -> Result<Cli, ParseError> {
     let mut cli = Cli::default();
     let mut positionals = Vec::new();
     let mut arguments = args.iter().map(String::as_str).peekable();
@@ -170,6 +185,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
 
         let value = match (token.inline, token.spec.kind) {
             (Some(value), _) => Some(value),
+            (None, _) if matches!(token.spec.id, OptionId::Json) => arguments.next_if(|next| !next.starts_with('-')),
             (None, Kind::Flag | Kind::OptionalValue) => None,
             (None, Kind::Value) => {
                 // A required value missing at EOF leaves the option unapplied.
@@ -182,7 +198,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
     }
 
     if positionals.contains(&"-") {
-        return Err("Error parsing command line: unrecognized option: -".into());
+        return Err(ParseError::Usage("Error parsing command line: unrecognized option: -".into()));
     }
 
     // The first positional is the db address unless it names a script.
@@ -201,7 +217,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
 }
 
 impl Cli {
-    fn apply_option(&mut self, id: OptionId, name: &str, text: Option<String>) -> Result<(), String> {
+    fn apply_option(&mut self, id: OptionId, name: &str, text: Option<String>) -> Result<(), ParseError> {
         let flag = |value: &Option<String>| parse_bool(name, value.as_deref().unwrap_or(""));
         match id {
             OptionId::Help => self.help = flag(&text)?,
@@ -215,6 +231,18 @@ impl Cli {
             OptionId::Browser => self.browser_missing = text.as_deref().is_none_or(str::is_empty),
             // mongosh accepts --locale without changing the JS runtime locale.
             OptionId::Locale => (),
+            OptionId::Ipv6 => {
+                flag(&text)?;
+            }
+            OptionId::JsContext => {
+                if !matches!(text.as_deref(), Some("repl" | "plain-vm" | "auto")) {
+                    return Err(ParseError::Invalid("--jsContext can only have the values repl, plain-vm, auto"));
+                }
+            }
+            OptionId::GssapiHostName => {
+                return Err(ParseError::Invalid("Argument --gssapiHostName is not supported in mongosh"))
+            }
+            OptionId::SkipStartupWarnings => self.skip_startup_warnings = flag(&text)?,
             OptionId::Shell => self.shell = flag(&text)?,
             OptionId::Nodb => self.nodb = flag(&text)?,
             OptionId::Norc => self.norc = flag(&text)?,
@@ -249,14 +277,10 @@ impl Cli {
                     "false" => None,
                     "" | "true" | "canonical" => Some(JsonMode::Canonical),
                     "relaxed" => Some(JsonMode::Relaxed),
-                    other => {
-                        return Err(format!(
-                            "Error parsing command line: --json must be 'canonical' or 'relaxed', got '{other}'"
-                        ))
-                    }
+                    _ => return Err(ParseError::Invalid("--json can only have the values relaxed, canonical")),
                 };
             }
-            OptionId::RetryWrites => self.retry_writes = Some(flag(&text)?),
+            OptionId::RetryWrites => self.retry_writes = Some(text.as_deref().is_none_or(|value| value == "true")),
             OptionId::DeepInspect => self.deep_inspect = Some(flag(&text)?),
         }
         Ok(())
@@ -315,7 +339,7 @@ impl Cli {
                 .into_iter()
                 .any(|value| value.as_ref().is_some_and(|text| !text.is_empty())))
         {
-            return Err("MongoParseError: Invalid connection string \"\"".into());
+            return Err("MongoParseError: Invalid connection string".into());
         }
         match self.api_version.as_deref() {
             Some("1") => {}

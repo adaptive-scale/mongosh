@@ -86,22 +86,35 @@ fn encode(input: &str, query: bool) -> String {
 }
 
 pub(crate) fn percent_decode(input: &str) -> String {
+    String::from_utf8_lossy(&percent_bytes(input, false).expect("lenient decoding cannot fail")).into_owned()
+}
+
+fn percent_bytes(input: &str, strict: bool) -> Result<Vec<u8>, &'static str> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+        if bytes[i] == b'%' {
+            if let (Some(hi), Some(lo)) =
+                (bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex))
+            {
                 out.push(hi * 16 + lo);
                 i += 3;
                 continue;
+            }
+            if strict {
+                return Err("URI malformed");
             }
         }
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    Ok(out)
+}
+
+fn decode_credentials(input: &str) -> Result<String, &'static str> {
+    String::from_utf8(percent_bytes(input, true)?).map_err(|_| "URI malformed")
 }
 
 impl ConnString {
@@ -126,10 +139,17 @@ impl ConnString {
             return Err(format!("Protocol and host list are required in {:?}", redact_input(uri)));
         }
         let (username, password) = match userinfo {
-            Some(info) => match info.split_once(':') {
-                Some((u, p)) => (Some(percent_decode(u)), Some(percent_decode(p))),
-                None => (Some(percent_decode(info)), None),
-            },
+            Some(info) => {
+                let (user, password) = info.split_once(':').map_or((info, None), |(user, pass)| (user, Some(pass)));
+                const RESERVED: [char; 7] = [':', '/', '?', '#', '[', ']', '@'];
+                if user.contains(RESERVED) {
+                    return Err("Username contains unescaped characters".into());
+                }
+                if password.is_some_and(|pass| pass.contains(RESERVED)) {
+                    return Err("Password contains unescaped characters".into());
+                }
+                (Some(decode_credentials(user)?), password.map(decode_credentials).transpose()?)
+            }
             None => (None, None),
         };
         let params = parameters(query.unwrap_or(""))
@@ -222,6 +242,14 @@ impl ConnString {
 
     pub fn is_srv(&self) -> bool {
         self.srv
+    }
+
+    pub(crate) fn database(&self) -> String {
+        percent_decode(&self.database)
+    }
+
+    pub(crate) fn clear_database(&mut self) {
+        self.database.clear();
     }
 
     pub fn hosts(&self) -> impl Iterator<Item = &str> {

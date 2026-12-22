@@ -108,7 +108,7 @@ fn setting(name: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.name == name)
 }
 
-fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+pub(super) fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")
 }
 
@@ -276,6 +276,7 @@ pub(crate) struct StartupOptions<'a> {
     pub tty: bool,
     pub json: Option<crate::cli::JsonMode>,
     pub deep_inspect: Option<bool>,
+    pub skip_startup_warnings: bool,
     pub server_api: Option<ServerApi<'a>>,
 }
 
@@ -295,6 +296,8 @@ pub(crate) fn setup(ctx: &Ctx<'_>, options: StartupOptions<'_>) -> Result<()> {
         configuration.set("json", json.as_str())?;
     }
     configuration.set("deepInspect", options.deep_inspect.unwrap_or(options.interactive))?;
+    configuration.set("inspectBatchFully", options.deep_inspect.unwrap_or(true))?;
+    configuration.set("skipStartupWarnings", options.skip_startup_warnings)?;
     if let Some(api) = options.server_api {
         let api = crate::js::object!(ctx;
             "version" => api.version, "strict" => api.strict, "deprecationErrors" => api.deprecation_errors);

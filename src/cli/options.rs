@@ -66,7 +66,15 @@ impl<'a> OptionToken<'a> {
                 _ => return Ok(None),
             },
         };
-        let (spelling, inline) = body.split_once('=').map_or((body, None), |(name, value)| (name, Some(value)));
+        let (mut spelling, mut inline) = body.split_once('=').map_or((body, None), |(name, value)| (name, Some(value)));
+        if !single_dash && inline.is_none() {
+            if let Some(name) = spelling.strip_prefix("no-") {
+                if lookup(name, false).is_some_and(|spec| matches!(spec.kind, Kind::Flag | Kind::OptionalValue)) {
+                    spelling = name;
+                    inline = Some("false");
+                }
+            }
+        }
         let spec = lookup(spelling, single_dash)
             .ok_or_else(|| format!("Error parsing command line: unrecognized option: {argument}"))?;
         Ok(Some(Self { spec, spelling, inline }))
@@ -81,6 +89,10 @@ options! {
     Verbose: "verbose", Flag, None, None, None;
     Browser: "browser", OptionalNext, None, None, None;
     Locale: "locale", Value, None, None, None;
+    Ipv6: "ipv6", Flag, None, None, None;
+    JsContext: "jsContext", Value, None, None, None;
+    GssapiHostName: "gssapiHostName", Value, None, None, None;
+    SkipStartupWarnings: "skipStartupWarnings", Flag, None, None, None;
     Shell: "shell", Flag, None, None, None;
     Nodb: "nodb", Flag, None, None, None;
     Norc: "norc", Flag, None, None, None;
@@ -139,7 +151,14 @@ mod tests {
         }
         for option in OPTIONS {
             let help = published.remove(option.name);
-            if matches!(option.id, OptionId::Verbose | OptionId::Browser | OptionId::Locale) {
+            if matches!(
+                option.id,
+                OptionId::Verbose
+                    | OptionId::Browser
+                    | OptionId::Locale
+                    | OptionId::JsContext
+                    | OptionId::GssapiHostName
+            ) {
                 assert!(help.is_none(), "hidden option --{}", option.name);
                 continue;
             }

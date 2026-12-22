@@ -41,8 +41,13 @@ impl Mode {
 pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
     let ctx = mongo.ctx();
     let options = crate::connection_string::ReadOptions::from_uri(uri);
-    if let Some(mode) = options.preference.first().filter(|mode| options.preference.len() == 1 && *mode != "primary") {
-        let preference = object!(ctx; "mode" => mode.as_str());
+    let mode = match options.preference.as_slice() {
+        [] if !options.tags.is_empty() => Some("primary"),
+        [mode] if mode != "primary" => Some(mode.as_str()),
+        _ => None,
+    };
+    if let Some(mode) = mode {
+        let preference = object!(ctx; "mode" => mode);
         if !options.tags.is_empty() {
             let sets = Array::new(ctx.clone())?;
             for (index, tag) in options.tags.iter().enumerate() {

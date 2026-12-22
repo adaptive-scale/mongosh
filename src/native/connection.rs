@@ -31,9 +31,16 @@ pub(crate) struct ConnectionInfo<'js> {
     pub write_concern: Option<Value<'js>>,
 }
 
+struct DriverUri {
+    uri: String,
+    tls: crate::tls::UriOptions,
+    database: Option<String>,
+    negative_write_count: Option<i32>,
+}
+
 pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsResult<ConnectionInfo<'js>> {
     let conv = Conv::new(ctx)?;
-    let (uri, tls_options) = prepare_uri(ctx, uri)?;
+    let DriverUri { uri, tls, database, negative_write_count } = prepare_uri(ctx, uri)?;
     let mut options = match block_on(async { ClientOptions::parse(&uri).await }).map_err(|_| throw_interrupted(ctx))? {
         Ok(options) => options,
         Err(error) => return Err(uri_parse_error(ctx, &conv, &uri, error)),
@@ -51,8 +58,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             }
         }
     }));
-    crate::tls::apply(&mut options, &tls_options)
-        .map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
+    crate::tls::apply(&mut options, &tls).map_err(|message| crate::errors::driver::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         let version: String = api.get("version")?;
         if version != "1" {
@@ -69,7 +75,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         options.server_api = Some(server_api);
     }
     let hosts = options.hosts.iter().map(ToString::to_string).collect();
-    let default_database = options.default_database.clone();
+    let default_database = database.or_else(|| options.default_database.clone());
     let write_concern = options
         .write_concern
         .as_ref()
@@ -79,6 +85,16 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             conv.document_to_js(&document)
         })
         .transpose()?;
+    let write_concern = if let Some(w) = negative_write_count {
+        let concern = match write_concern {
+            Some(concern) => concern.get::<Object>()?,
+            None => Object::new(ctx.clone())?,
+        };
+        concern.set("w", w)?;
+        Some(concern.into_value())
+    } else {
+        write_concern
+    };
     let client = {
         let _guard = runtime().enter();
         Client::with_options(options)
@@ -104,7 +120,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
 }
 
-fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriOptions)> {
+fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
     let uri = input;
     if let Ok(conn) = crate::connection_string::ConnString::parse(uri) {
         let mut tls = None;
@@ -144,8 +160,10 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriO
     // rustls; they are handled with the rest of TLS in crate::tls.
     let (mut uri, tls_options) = crate::tls::take_uri_options(uri)
         .map_err(|message| crate::errors::raise(ctx, "MongoInvalidArgumentError", (message,)))?;
+    let mut database = None;
+    let mut negative_write_count = None;
     if let Ok(mut conn) = crate::connection_string::ConnString::parse(&uri) {
-        for key in ["appName", "writeConcern", "compressors"] {
+        for key in ["appName", "writeConcern", "compressors", "replicaSet"] {
             if conn.get(key) == Some("") {
                 let message = format!("URI option \"{key}\" cannot be specified with no value");
                 return Err(crate::errors::raise(ctx, "MongoAPIError", (message,)));
@@ -172,8 +190,30 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<(String, crate::tls::UriO
             conn.remove("authMechanism");
             uri = conn.to_uri();
         }
+        // The driver validates the URI database before connecting. Keep the
+        // original name for the shell's validation after the connection.
+        let database_name = conn.database();
+        if database_name.contains(['/', '\\', ' ', '"', '$', '\0']) {
+            if conn.username.is_some() && !conn.has("authSource") {
+                conn.set("authSource", &crate::connection_string::percent_encode(&database_name));
+            }
+            conn.clear_database();
+            database = Some(database_name);
+            uri = conn.to_uri();
+        }
+        // The driver cannot represent these options. Keep them on the shell
+        // connection so it can expose the tags and send the write concern.
+        if conn.has("readPreferenceTags") && !conn.has("readPreference") {
+            conn.remove("readPreferenceTags");
+            uri = conn.to_uri();
+        }
+        negative_write_count = conn.get("w").and_then(|value| value.parse::<i32>().ok()).filter(|w| *w < 0);
+        if negative_write_count.is_some() {
+            conn.remove("w");
+            uri = conn.to_uri();
+        }
     }
-    Ok((uri, tls_options))
+    Ok(DriverUri { uri, tls: tls_options, database, negative_write_count })
 }
 
 fn normalize_compressors(ctx: &Ctx<'_>, conn: &mut crate::connection_string::ConnString) -> JsResult<bool> {
@@ -219,7 +259,11 @@ fn uri_parse_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, uri: &str, error: Mong
     let conn = crate::connection_string::ConnString::parse(uri).ok();
     let option = |name| conn.as_ref().and_then(|conn| conn.get(name)).map(crate::connection_string::percent_decode);
     let mut class = "MongoParseError";
-    let text = if let Some(address) =
+    let text = if message.starts_with("invalid server address ")
+        && message.rsplit_once(", got ").is_some_and(|(_, port)| port.parse::<u16>() == Ok(0))
+    {
+        "Invalid port (zero) with hostname".into()
+    } else if let Some(address) =
         message.strip_prefix("invalid server address ").and_then(|message| message.split_once(": the port"))
     {
         class = "MongoRuntimeError";
