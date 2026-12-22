@@ -73,11 +73,18 @@ fn run_sources<'js>(
 ) -> Result<(), Failure<'js>> {
     let input_error = |error| Failure::Input(thrown_value(ctx, error));
     let tasks = ScriptTasks::begin(ctx).map_err(input_error)?;
-    evaluate(ctx, evals).map_err(Failure::Input)?;
-    for file in files {
-        *running_file = true;
-        super::load_file(ctx, file).map_err(input_error)?;
+    let result = (|| {
+        evaluate(ctx, evals).map_err(Failure::Input)?;
+        for file in files {
+            *running_file = true;
+            super::load_file(ctx, file).map_err(input_error)?;
+        }
+        Ok(())
+    })();
+    if let Some(failure) = tasks.timer_failure().map_err(input_error)? {
+        return Err(Failure::Task(failure));
     }
+    result?;
     tasks.finish().map_err(Failure::Task)
 }
 

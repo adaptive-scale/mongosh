@@ -199,6 +199,8 @@ def outcome(result):
         ("stack overflow", b"stack overflow"),
         ("UTF-8 argv panic", b"panicked"),
         ("invalid UTF-8 file", b"EILSEQ"),
+        ("timer rejection in sleep", b"Error: timer rejection in sleep"),
+        ("timer exception in sleep", b"Error: timer exception in sleep"),
     ] if fragment in result.stderr)
     return result.returncode, result.stdout, diagnostics or (() if not result.stderr else (result.stderr,))
 
@@ -231,6 +233,12 @@ print('DONE');
 """
     stopped = b"READY\nStopping execution..."
     interrupted = (1, stopped, ("interrupted",))
+    sleeping_script = """
+void setTimeout(() => { CALLBACK }, 1);
+void setTimeout(() => print('later timer'), 5);
+try { sleep(50); } catch { print('caught in sleep'); }
+print('after sleep');
+"""
     cases = [
         ("invalid eval bytes", lambda home: eval_code(binary, home, b"print('caf\xe9')"),
          success(b"caf\xef\xbf\xbd\n"), None),
@@ -282,6 +290,15 @@ print('DONE');
         ("closed stdout during JSON error", lambda home: disconnected_stdout(binary, home,
          ["--nodb", "--quiet", "--json=canonical", "--eval", "throw new Error('marker')"]),
          (1, b"", ()), None),
+        ("unhandled timer rejection during sleep", lambda home: eval_code(binary, home,
+         sleeping_script.replace("CALLBACK", "void Promise.reject(new Error('timer rejection in sleep'));")),
+         (1, b"", ("timer rejection in sleep",)), None),
+        ("uncaught timer callback during sleep", lambda home: eval_code(binary, home,
+         sleeping_script.replace("CALLBACK", "throw new Error('timer exception in sleep');")),
+         (1, b"", ("timer exception in sleep",)), None),
+        ("timer rejection handled in a microtask during sleep", lambda home: eval_code(binary, home,
+         sleeping_script.replace("CALLBACK", "let p = Promise.reject(42); queueMicrotask(() => p.catch(() => print('handled')));")),
+         success(b"handled\nlater timer\nafter sleep\n"), None),
         ("ordinary JavaScript recursion", lambda home: eval_code(binary, home, recursion.replace("50000", "100")),
          success(b"DONE 100\n"), None),
         ("uncaught JavaScript recursion depth", lambda home: eval_code(binary, home,

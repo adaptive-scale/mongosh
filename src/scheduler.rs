@@ -7,7 +7,7 @@ use std::{
 
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
-    CatchResultExt, Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
+    qjs, CatchResultExt, Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
 };
 
 use crate::{
@@ -110,24 +110,30 @@ pub(crate) fn finish_pipe(ctx: &Ctx<'_>) -> JsResult<()> {
 }
 
 #[derive(Default)]
-struct PendingRejections<'js>(Vec<(Value<'js>, Value<'js>)>);
-
-// Each promise and its reason belong to the owning JS context and are traced.
-unsafe impl<'js> JsLifetime<'js> for PendingRejections<'js> {
-    type Changed<'to> = PendingRejections<'to>;
+struct ScriptState<'js> {
+    pending: Vec<(Value<'js>, Value<'js>)>,
+    timer_failure: Option<ScriptTaskError<'js>>,
 }
 
-impl<'js> Trace<'js> for PendingRejections<'js> {
+// Each promise and its reason belong to the owning JS context and are traced.
+unsafe impl<'js> JsLifetime<'js> for ScriptState<'js> {
+    type Changed<'to> = ScriptState<'to>;
+}
+
+impl<'js> Trace<'js> for ScriptState<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
-        for (promise, reason) in &self.0 {
+        for (promise, reason) in &self.pending {
             promise.trace(tracer);
             reason.trace(tracer);
+        }
+        if let Some(ScriptTaskError::Rejection(value) | ScriptTaskError::Callback(value)) = &self.timer_failure {
+            value.trace(tracer);
         }
     }
 }
 
-impl<'js> JsClass<'js> for PendingRejections<'js> {
-    const NAME: &'static str = "PendingRejections";
+impl<'js> JsClass<'js> for ScriptState<'js> {
+    const NAME: &'static str = "ScriptTasks";
     type Mutable = Writable;
 
     fn constructor(_: &Ctx<'js>) -> rquickjs::Result<Option<Constructor<'js>>> {
@@ -135,22 +141,23 @@ impl<'js> JsClass<'js> for PendingRejections<'js> {
     }
 }
 
+fn active_script<'js>(ctx: &Ctx<'js>) -> JsResult<Option<Class<'js, ScriptState<'js>>>> {
+    ctx.globals().get::<_, Object>("__msh").and_then(|internals| internals.get("scriptTasks"))
+}
+
 pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: Value<'js>, handled: bool) {
-    let state = ctx
-        .globals()
-        .get::<_, Object>("__msh")
-        .and_then(|internals| internals.get::<_, Option<Class<'js, PendingRejections<'js>>>>("scriptRejections"));
-    if let Ok(Some(state)) = state {
+    if let Ok(Some(state)) = active_script(&ctx) {
         if let Ok(mut state) = state.try_borrow_mut() {
             if handled {
-                state.0.retain(|(pending, _)| pending != &promise);
+                state.pending.retain(|(pending, _)| pending != &promise);
             } else {
-                state.0.push((promise, reason));
+                state.pending.push((promise, reason));
             }
         }
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum ScriptTaskError<'js> {
     Rejection(Value<'js>),
     Callback(Value<'js>),
@@ -160,20 +167,28 @@ pub(crate) enum ScriptTaskError<'js> {
 /// The host callback can see it only while this scope is alive.
 pub(crate) struct ScriptTasks<'js> {
     internals: Object<'js>,
-    state: Class<'js, PendingRejections<'js>>,
+    state: Class<'js, ScriptState<'js>>,
 }
 
 impl<'js> ScriptTasks<'js> {
     pub(crate) fn begin(ctx: &Ctx<'js>) -> JsResult<Self> {
         let internals = msh(ctx);
-        let state = Class::instance(ctx.clone(), PendingRejections::default())?;
-        internals.set("scriptRejections", state.clone())?;
+        let state = Class::instance(ctx.clone(), ScriptState::default())?;
+        internals.set("scriptTasks", state.clone())?;
         Ok(Self { internals, state })
+    }
+
+    pub(crate) fn timer_failure(&self) -> JsResult<Option<ScriptTaskError<'js>>> {
+        Ok(self.state.try_borrow()?.timer_failure.clone())
     }
 
     pub(crate) fn finish(self) -> Result<(), ScriptTaskError<'js>> {
         let ctx = self.internals.ctx();
-        match self.run_until_idle(ctx) {
+        let result = self.run_until_idle(ctx);
+        if let Ok(Some(failure)) = self.timer_failure() {
+            return Err(failure);
+        }
+        match result {
             Ok(None) => Ok(()),
             Ok(Some(reason)) => Err(ScriptTaskError::Rejection(reason)),
             Err(error) => Err(ScriptTaskError::Callback(thrown_value(ctx, error))),
@@ -183,7 +198,7 @@ impl<'js> ScriptTasks<'js> {
     fn run_until_idle(&self, ctx: &Ctx<'js>) -> JsResult<Option<Value<'js>>> {
         loop {
             drain_repl_jobs(ctx)?;
-            if let Some((_, reason)) = self.state.try_borrow()?.0.first() {
+            if let Some((_, reason)) = self.state.try_borrow()?.pending.first() {
                 return Ok(Some(reason.clone()));
             }
             if !timers::has_referenced(ctx)? {
@@ -191,7 +206,7 @@ impl<'js> ScriptTasks<'js> {
             }
             if let Some(delay) = timers::tick_until(ctx, None, || {
                 timer_checkpoint(ctx)?;
-                Ok(self.state.try_borrow()?.0.is_empty())
+                Ok(self.state.try_borrow()?.pending.is_empty())
             })? {
                 wait(ctx, delay)?;
             }
@@ -201,7 +216,7 @@ impl<'js> ScriptTasks<'js> {
 
 impl Drop for ScriptTasks<'_> {
     fn drop(&mut self) {
-        let _ = self.internals.remove("scriptRejections").catch(self.internals.ctx());
+        let _ = self.internals.remove("scriptTasks").catch(self.internals.ctx());
     }
 }
 
@@ -239,9 +254,13 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
     let delay = Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0)
         .map_err(|_| Exception::throw_range(ctx, "Sleep duration is out of range"))?;
     let start = Instant::now();
+    let active = active_script(ctx)?;
     loop {
         drain_jobs(ctx);
-        let next_timer = tick_timers(ctx, None)?;
+        let next_timer = match &active {
+            Some(state) => tick_in_script_sleep(ctx, state)?,
+            None => tick_timers(ctx, None)?,
+        };
         let remaining = delay.saturating_sub(start.elapsed());
         if remaining.is_zero() {
             drain_jobs(ctx);
@@ -250,6 +269,27 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
         let next_wake = next_timer.map_or(remaining, |next| next.min(remaining));
         native::sleep_for(ctx, next_wake)?;
     }
+}
+
+fn tick_in_script_sleep<'js>(ctx: &Ctx<'js>, state: &Class<'js, ScriptState<'js>>) -> JsResult<Option<Duration>> {
+    let result = timers::tick_until(ctx, None, || {
+        timer_checkpoint(ctx)?;
+        Ok(state.try_borrow()?.pending.is_empty())
+    });
+    let failure = match result {
+        Ok(delay) => match state.try_borrow()?.pending.first() {
+            Some((_, reason)) => ScriptTaskError::Rejection(reason.clone()),
+            None => return Ok(delay),
+        },
+        Err(error) => ScriptTaskError::Callback(thrown_value(ctx, error)),
+    };
+    state.try_borrow_mut()?.timer_failure.get_or_insert(failure);
+    // Stop synchronous script execution at this timer checkpoint. The CLI
+    // still has the original rejection or callback exception for diagnostics.
+    let stop = Exception::from_message(ctx.clone(), "Script stopped by a timer error")?.into_object().into_value();
+    // The value is a fresh QuickJS Error owned by this context.
+    unsafe { qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), stop.as_raw()) };
+    Err(ctx.throw(stop))
 }
 
 #[cfg(test)]
@@ -263,9 +303,9 @@ mod tests {
         engine.context().with(|ctx| {
             let tasks = ScriptTasks::begin(&ctx).unwrap();
             ctx.eval::<(), _>("Promise.reject(11);").unwrap();
-            assert!(msh(&ctx).contains_key("scriptRejections").unwrap());
+            assert!(msh(&ctx).contains_key("scriptTasks").unwrap());
             drop(tasks);
-            assert!(!msh(&ctx).contains_key("scriptRejections").unwrap());
+            assert!(!msh(&ctx).contains_key("scriptTasks").unwrap());
 
             let tasks = ScriptTasks::begin(&ctx).unwrap();
             ctx.eval::<(), _>("Promise.reject(22);").unwrap();
@@ -273,7 +313,7 @@ mod tests {
                 panic!("expected an unhandled rejection");
             };
             assert_eq!(thrown.as_int(), Some(22));
-            assert!(!msh(&ctx).contains_key("scriptRejections").unwrap());
+            assert!(!msh(&ctx).contains_key("scriptTasks").unwrap());
         });
     }
 
