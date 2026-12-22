@@ -206,18 +206,10 @@ impl<'js> Inspector<'js> {
         self.format_value(value, depth)
     }
 
-    fn format_value(&mut self, mut value: Value<'js>, depth: usize) -> Result<String> {
-        while value.is_proxy() {
-            // QuickJS duplicates the target for the caller without invoking the handler.
-            value = unsafe {
-                let raw = rquickjs::qjs::JS_GetProxyTarget(self.ctx.as_raw().as_ptr(), value.as_raw());
-                Value::from_raw(self.ctx.clone(), raw)
-            };
-            if value.is_exception() {
-                self.ctx.catch();
-                return self.stylize("<Revoked Proxy>", "special");
-            }
-        }
+    fn format_value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
+        let Some(value) = crate::js::properties::proxy_target(value) else {
+            return self.stylize("<Revoked Proxy>", "special");
+        };
         if value.is_null() {
             return self.stylize("null", "null");
         }

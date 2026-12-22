@@ -189,7 +189,8 @@ fn complete_line<H: Helper, P: Prompt + ?Sized>(
                 && cmd != Cmd::Kill(Movement::BackwardChar(1))
             {
                 cmd = s.next_cmd(input_state, rdr, false, true)?;
-                if cmd == Cmd::Interrupt {
+                if cancels_input(&cmd) {
+                    s.out.write_and_flush("\n")?;
                     return Ok(Some(cmd));
                 }
             }
@@ -291,6 +292,11 @@ fn complete_hint_line<H: Helper, P: Prompt + ?Sized>(s: &mut State<'_, '_, H, P>
     s.refresh_line()
 }
 
+/// The application can bind Ctrl-C to clear the line instead of interrupting.
+fn cancels_input(cmd: &Cmd) -> bool {
+    matches!(cmd, Cmd::Interrupt | Cmd::Kill(Movement::WholeLine))
+}
+
 fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
     rdr: &mut <Terminal as Term>::Reader,
     s: &mut State<'_, '_, H, P>,
@@ -308,12 +314,12 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
             .map(|c| s.layout.width(c.display()))
             .max()
             .unwrap()
-            + min_col_pad,
+            .saturating_add(min_col_pad),
     );
-    let num_cols = cols / max_width;
-    let nbc = u16::try_from(candidates.len()).unwrap();
+    let num_cols = usize::from(cols / max_width);
+    let nbc = candidates.len();
 
-    let mut pause_row = s.out.get_rows() - 1;
+    let mut pause_row = usize::from(s.out.get_rows() - 1);
     let num_rows = nbc.div_ceil(num_cols);
     let mut ab = String::new();
     for row in 0..num_rows {
@@ -334,13 +340,14 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
                 && !matches!(cmd, Cmd::AcceptOrInsertLine { .. })
             {
                 cmd = s.next_cmd(input_state, rdr, true, true)?;
-                if cmd == Cmd::Interrupt {
+                if cancels_input(&cmd) {
+                    s.out.write_and_flush("\n")?;
                     return Ok(Some(cmd));
                 }
             }
             match cmd {
                 Cmd::SelfInsert(1, 'y' | 'Y' | ' ') => {
-                    pause_row += s.out.get_rows() - 1;
+                    pause_row += usize::from(s.out.get_rows() - 1);
                 }
                 Cmd::AcceptLine | Cmd::Newline | Cmd::AcceptOrInsertLine { .. } => {
                     // Finish displaying completions and submit the input through
@@ -357,7 +364,7 @@ fn page_completions<C: Candidate, H: Helper, P: Prompt + ?Sized>(
         for col in 0..num_cols {
             let i = (col * num_rows) + row;
             if i < nbc {
-                let candidate = &candidates[i as usize].display();
+                let candidate = &candidates[i].display();
                 let width = s.layout.width(candidate);
                 if let Some(highlighter) = s.highlighter() {
                     ab.push_str(&highlighter.highlight_candidate(candidate, CompletionType::List));

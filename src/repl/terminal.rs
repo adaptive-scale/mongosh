@@ -96,6 +96,8 @@ impl ConditionalEventHandler for CancelInput {
 pub(super) fn run(engine: &Engine) -> i32 {
     // Install the handler before the editor saves and replaces it.
     native::install_interrupt_handler();
+    #[cfg(unix)]
+    native::restore_terminal_on_termination();
 
     let colors = engine.context().with(|ctx| {
         engine::msh(&ctx).get::<_, Object>("config").and_then(|config| config.get::<_, bool>("colors")).unwrap_or(false)
@@ -134,7 +136,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
                     break;
                 }
                 interrupted_once = true;
-                println!("(To exit, press Ctrl+C again or Ctrl+D or type .exit)");
+                native::print_line!("(To exit, press Ctrl+C again or Ctrl+D or type .exit)");
                 continue;
             }
             Err(ReadlineError::Eof) => break,
@@ -145,7 +147,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
         };
         interrupted_once = false;
         if line.trim() == ".editor" {
-            println!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
+            native::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
             let mut source = String::new();
             loop {
                 match editor.readline("") {

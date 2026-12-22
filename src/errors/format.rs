@@ -14,6 +14,7 @@ use crate::{
         source::{self, SourceFrame},
     },
     js::stack::StackBudget,
+    shell_core::display_text,
 };
 
 pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Object<'js>> {
@@ -36,10 +37,15 @@ pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Objec
     msh(ctx).get::<_, Constructor>("errorConstructor")?.construct((text,))
 }
 
+fn coerced_text(value: &Value<'_>) -> Result<String> {
+    let Coerced(text): Coerced<rquickjs::String> = value.get()?;
+    display_text(&text)
+}
+
 fn error_name(error: &Object<'_>) -> Result<String> {
     let name: Value = error.get("name")?;
     if name.get::<Coerced<bool>>()?.0 {
-        Ok(name.get::<Coerced<String>>()?.0)
+        coerced_text(&name)
     } else {
         Ok("Error".to_owned())
     }
@@ -48,7 +54,7 @@ fn error_name(error: &Object<'_>) -> Result<String> {
 fn source_and_stack<'js>(error: &Object<'js>) -> Result<(Option<Class<'js, SourceFrame>>, String)> {
     let provenance = source::of_error(error)?;
     let stack = raw_stack(error)?;
-    let stack = if stack.get::<Coerced<bool>>()?.0 { stack.get::<Coerced<String>>()?.0 } else { String::new() };
+    let stack = if stack.get::<Coerced<bool>>()?.0 { coerced_text(&stack)? } else { String::new() };
     let frame = stack.lines().next().unwrap_or_default();
     if let Some(position) = regex!(r"(?:\(|\bat )(.+):[0-9]+:[0-9]+\)?\s*$").captures(frame) {
         let location = &position[1];
@@ -309,7 +315,7 @@ fn callee_at(error: &Object<'_>) -> Result<Option<(String, bool)>> {
 }
 
 fn display_message(error: &Object<'_>, name: &str) -> Result<String> {
-    let Coerced(message): Coerced<String> = error.get("message")?;
+    let message = coerced_text(&error.get("message")?)?;
     if name == "AggregateError" && message.is_empty() && error.get::<_, Value>("errors")?.is_array() {
         // QuickJS leaves the message empty when Promise.any rejects all inputs.
         // Explicitly constructed AggregateErrors also have an errors field.
@@ -339,6 +345,13 @@ pub(crate) fn describe<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
     uncaught(ctx.clone(), thrown).catch(ctx).unwrap_or_else(|_| "Error: failed to format an error".to_string())
 }
 
+/// How a script reports an uncaught error with --json.
+pub(crate) fn describe_json<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
+    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| crate::engine::thrown_value(ctx, error));
+    // An error can hold values that EJSON rejects. Like mongosh, report why instead.
+    serialize(thrown.clone()).or_else(serialize).unwrap_or_else(|_| describe(ctx, thrown))
+}
+
 /// How the interactive shell reports an error thrown by a line.
 pub(crate) fn describe_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
     interactive(ctx.clone(), thrown)
@@ -358,15 +371,16 @@ pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
 
 pub fn script_task_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, rejection: bool) -> Result<String> {
     if rejection && !thrown.is_error() {
-        let reason: Coerced<String> = thrown.get()?;
+        let reason = coerced_text(&thrown)?;
         return Ok(format!(
             "UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"{}\".\n  code: 'ERR_UNHANDLED_REJECTION'",
-            reason.0,
+            reason,
         ));
     }
     let error = normalize(ctx, thrown)?;
     let mut diagnostic = uncaught(ctx.clone(), error.clone().into_value())?;
-    if let Some(stack) = error.get::<_, Option<String>>("stack")? {
+    if let Some(stack) = error.get::<_, Value>("stack")?.as_string() {
+        let stack = display_text(stack)?;
         for frame in stack.lines().filter(|line| line.trim_start().starts_with("at ")) {
             diagnostic.push('\n');
             diagnostic.push_str(frame);
@@ -409,7 +423,7 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
     let mut result =
         if colored { format!("\r\x1b[1m\x1b[31m{shown_name}\x1b[39m\x1b[22m") } else { format!("\r{shown_name}") };
     if let Some(code) = error.get::<_, Value>("codeName")?.as_string() {
-        result.push_str(&format!("[{}]", headline(&code.to_string()?, escape)));
+        result.push_str(&format!("[{}]", headline(&display_text(code)?, escape)));
     }
     result.push_str(": ");
     result.push_str(&headline(&display_message(&error, &name)?, escape));
@@ -463,11 +477,11 @@ pub fn interactive<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
 pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let error = normalize(&ctx, thrown)?;
     let stack: Value = error.get("stack")?;
-    let stack = stack.as_string().map(|stack| stack.to_string()).transpose()?.unwrap_or_default();
+    let stack = stack.as_string().map(display_text).transpose()?.unwrap_or_default();
     let stack = stack.trim_end_matches(space);
     let name: Value = error.get("name")?;
     let message: Value = error.get("message")?;
-    let head = format!("{}: {}", name.get::<Coerced<String>>()?.0, message.get::<Coerced<String>>()?.0);
+    let head = format!("{}: {}", coerced_text(&name)?, coerced_text(&message)?);
     let doc = Object::new(ctx.clone())?;
     for entry in error.own_props::<Atom, Value>(Filter::new().string().symbol().enum_only()) {
         let (key, value) = entry?;
@@ -527,7 +541,7 @@ fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
     };
     let ctor: Object = msh(ctx).get("errorConstructor")?;
     let limit = ctor.get::<_, Value>("stackTraceLimit")?.as_number().unwrap_or_default().max(0.0) as usize;
-    for frame in raw.to_string()?.lines().take(limit) {
+    for frame in display_text(raw)?.lines().take(limit) {
         formatted.push('\n');
         formatted.push_str(frame);
     }

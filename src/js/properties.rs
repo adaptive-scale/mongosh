@@ -47,18 +47,48 @@ pub(crate) fn own_named_property<'js>(object: &Object<'js>, name: &str) -> Resul
     own_property(object, key.as_value())
 }
 
+/// The object behind any proxies, found without running a trap. None for a revoked proxy.
+pub(crate) fn proxy_target<'js>(mut value: Value<'js>) -> Option<Value<'js>> {
+    while value.is_proxy() {
+        let ctx = value.ctx().clone();
+        // QuickJS duplicates the target for the caller without invoking the handler.
+        value = unsafe { Value::from_raw(ctx.clone(), qjs::JS_GetProxyTarget(ctx.as_raw().as_ptr(), value.as_raw())) };
+        if value.is_exception() {
+            ctx.catch();
+            return None;
+        }
+    }
+    Some(value)
+}
+
+/// Find a property without running a getter or a proxy trap.
+pub(crate) fn passive_property<'js>(object: Object<'js>, name: &str) -> Result<Option<OwnProperty<'js>>> {
+    for current in PrototypeChain::passive(object)? {
+        if let Some(property) = own_named_property(&current?, name)? {
+            return Ok(Some(property));
+        }
+    }
+    Ok(None)
+}
+
 /// Read a prototype only when the caller asks for it. In particular, a Proxy
 /// can trap a prototype lookup even when the caller already found its property.
 pub(crate) struct PrototypeChain<'js> {
     current: Option<Object<'js>>,
     seen: HashSet<Object<'js>>,
     get_prototype_of: Function<'js>,
+    passive: bool,
 }
 
 impl<'js> PrototypeChain<'js> {
     pub(crate) fn new(object: Object<'js>) -> Result<Self> {
         let get_prototype_of = Intrinsics::get(object.ctx())?.prototype_getter()?;
-        Ok(Self { current: Some(object), seen: HashSet::new(), get_prototype_of })
+        Ok(Self { current: Some(object), seen: HashSet::new(), get_prototype_of, passive: false })
+    }
+
+    /// Visit the target of each proxy, so that reading the chain runs no user code.
+    pub(crate) fn passive(object: Object<'js>) -> Result<Self> {
+        Ok(Self { passive: true, ..Self::new(object)? })
     }
 }
 
@@ -76,6 +106,8 @@ impl<'js> Iterator for PrototypeChain<'js> {
                 Err(error) => return Some(Err(error)),
             }
         };
+        let current =
+            if self.passive { proxy_target(current.into_value()).and_then(Value::into_object)? } else { current };
         if !self.seen.insert(current.clone()) {
             return None;
         }

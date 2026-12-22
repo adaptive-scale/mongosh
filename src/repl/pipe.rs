@@ -1,10 +1,10 @@
 //! Prompt transcripts and line framing when the REPL reads from a pipe.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead};
 
 use crate::{
     engine::{self, Engine},
-    scheduler, shell,
+    native, scheduler, shell,
 };
 
 use super::{input::PendingInput, prompt, CONTINUATION_PROMPT};
@@ -13,7 +13,6 @@ pub(super) fn run(engine: &Engine) -> i32 {
     let mut pipe = Lines::new(io::stdin().lock());
     let mut pending = PendingInput::default();
     let mut last_ending = None;
-    let mut out = io::stdout();
     while let Ok(Some(ending)) = pipe.read_line() {
         last_ending = Some(ending);
         pending.push_line(&String::from_utf8_lossy(&pipe.line));
@@ -21,14 +20,12 @@ pub(super) fn run(engine: &Engine) -> i32 {
             continue;
         }
         let continuation = CONTINUATION_PROMPT.repeat(pending.continuations());
-        if write!(out, "{}{continuation}", prompt(engine)).and_then(|()| out.flush()).is_err() {
-            return 0;
-        }
+        native::write_stdout(format_args!("{}{continuation}", prompt(engine)));
         if pending.is_exit_command() {
             return 0;
         }
-        if !pending.evaluate(engine) && writeln!(out).is_err() {
-            return 0;
+        if !pending.evaluate(engine) {
+            native::write_stdout(format_args!("\n"));
         }
         pending.clear();
     }
@@ -36,12 +33,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
     if last_ending != Some(Ending::Eof) || pending.incomplete() {
         let continuation =
             if pending.incomplete() { CONTINUATION_PROMPT.repeat(pending.continuations() + 1) } else { String::new() };
-        if write!(out, "{}{continuation}", prompt(engine)).is_err() {
-            return 0;
-        }
-    }
-    if out.flush().is_err() {
-        return 0;
+        native::write_stdout(format_args!("{}{continuation}", prompt(engine)));
     }
     if last_ending.is_some() {
         let (code, reported) = engine.context().with(|ctx| match scheduler::finish_pipe(&ctx) {
@@ -49,7 +41,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
             Err(error) => (shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false), false),
         });
         if reported {
-            let _ = write!(out, "{}", prompt(engine)).and_then(|()| out.flush());
+            native::write_stdout(format_args!("{}", prompt(engine)));
         }
         return code;
     }

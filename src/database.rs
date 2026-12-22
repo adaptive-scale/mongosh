@@ -14,7 +14,7 @@ use crate::{bson_bindings, engine::msh, errors, help};
 mod admin;
 mod namespace;
 
-pub(crate) use namespace::{cached, valid_database_name, Owner};
+pub(crate) use namespace::{cached, child_collection, valid_database_name, Owner};
 use namespace::{collection, new_database, sibling, valid_collection_name};
 mod replication;
 mod users_roles;

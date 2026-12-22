@@ -80,6 +80,35 @@ pub(crate) fn install_interrupt_handler() {
     });
 }
 
+/// Put the terminal back before SIGTERM ends the shell. Raw mode would
+/// otherwise outlive it and leave the user's prompt without echo.
+#[cfg(unix)]
+pub(crate) fn restore_terminal_on_termination() {
+    use tokio::signal::unix::{signal, SignalKind};
+
+    let mut saved = std::mem::MaybeUninit::uninit();
+    // tcgetattr fills the buffer when it returns 0.
+    if unsafe { libc::tcgetattr(libc::STDIN_FILENO, saved.as_mut_ptr()) } != 0 {
+        return;
+    }
+    let saved = unsafe { saved.assume_init() };
+    let _guard = runtime().enter();
+    let Ok(mut listener) = signal(SignalKind::terminate()) else { return };
+    runtime().spawn(async move {
+        if listener.recv().await.is_none() {
+            return;
+        }
+        // The shell thread may hold the stdout lock, so write to the terminal directly.
+        const BRACKETED_PASTE_OFF: &[u8] = b"\x1b[?2004l\r\n";
+        unsafe {
+            libc::write(libc::STDIN_FILENO, BRACKETED_PASTE_OFF.as_ptr().cast(), BRACKETED_PASTE_OFF.len());
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &saved);
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            libc::raise(libc::SIGTERM);
+        }
+    });
+}
+
 pub(crate) struct WasInterrupted;
 
 /// Block the JS thread on a driver future, giving up early on Ctrl-C.

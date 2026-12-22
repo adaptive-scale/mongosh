@@ -4,10 +4,7 @@ use rquickjs::{function::This, Function, Object, Result};
 
 use crate::{
     engine::msh,
-    js::{
-        call,
-        properties::{own_named_property, PrototypeChain},
-    },
+    js::{call, properties::passive_property},
 };
 
 #[derive(Clone, Copy)]
@@ -71,24 +68,20 @@ pub(super) fn record(receiver: &str, name: &str, function: &Function<'_>) -> Res
 
 pub(crate) fn completion_result<'js>(receiver: &Object<'js>, name: &str) -> Result<Option<Object<'js>>> {
     let ctx = receiver.ctx();
-    for current in PrototypeChain::new(receiver.clone())? {
-        if let Some(descriptor) = own_named_property(&current?, name)? {
-            let Some(function) = descriptor.value.into_function() else { return Ok(None) };
-            let internals = msh(ctx);
-            let map: Object = internals.get("methodResults")?;
-            let get: Function = map.get("get")?;
-            let class: Option<String> = get.call((This(map), function))?;
-            let class = match class.as_deref() {
-                Some("$receiver") => super::shell_type(receiver.as_value())?.get::<Option<String>>()?,
-                _ => class,
-            };
-            return match class {
-                Some(class) => internals.get::<_, Object>(class)?.get("prototype"),
-                None => Ok(None),
-            };
-        }
+    let method = passive_property(receiver.clone(), name)?.and_then(|property| property.value.into_function());
+    let Some(method) = method else { return Ok(None) };
+    let internals = msh(ctx);
+    let map: Object = internals.get("methodResults")?;
+    let get: Function = map.get("get")?;
+    let class: Option<String> = get.call((This(map), method))?;
+    let class = match class.as_deref() {
+        Some("$receiver") => super::shell_type(receiver.as_value())?.get::<Option<String>>()?,
+        _ => class,
+    };
+    match class {
+        Some(class) => internals.get::<_, Object>(class)?.get("prototype"),
+        None => Ok(None),
     }
-    Ok(None)
 }
 
 const CURSOR_CHAIN: &[&str] = &[

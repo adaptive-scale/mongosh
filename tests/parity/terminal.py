@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import tempfile
 import termios
@@ -155,6 +156,62 @@ def redacted_history(terminal):
     content = b"\n".join(path.read_bytes() for path in histories if path.is_file())
     return recalled and b"<ip address>" in content and not any(
         private in content for private in (b"jane", b"10.20.30.40", b"fixture-history-secret"))
+
+
+def alive(terminal):
+    terminal.send(b"print(40 + 3)\n")
+    return terminal.read(rb"[\r\n]43[\r\n]")[1]
+
+
+def passive_completion(terminal):
+    terminal.send(
+        b"var ran = 0, plain = {nested: {found: 1}, get trap() { ran++; for (;;); }}, "
+        b"proxy = new Proxy(plain, {get() { ran++; for (;;); }, ownKeys() { ran++; for (;;); }})\n"
+    )
+    terminal.expect(PROMPT)
+    for source, pattern in [(b"plain.nested.fou\t", rb"nested\.found"), (b"plain.trap.\t", rb"trap\."),
+                            (b"proxy.nested.fou\t", rb"nested\.found")]:
+        terminal.send(source)
+        terminal.expect(pattern)
+        terminal.send(b"\x03")
+        terminal.expect(PROMPT)
+    terminal.send(b"print('ran', ran)\n")
+    return terminal.read(rb"[\r\n]ran 0[\r\n]")[1]
+
+
+def endless_prompt(terminal):
+    terminal.send(b"let calls = 0; prompt = () => { if (calls++ === 0) { print('waiting'); for (;;); } return '> '; }; 0\n")
+    terminal.expect(rb"[\r\n]waiting[\r\n]")
+    terminal.send(b"\x03")
+    terminal.expect(PROMPT)
+    return alive(terminal)
+
+
+def invalid_input(terminal):
+    terminal.send(b"print('a\xffb'.length)\n")
+    terminal.expect(rb"[\r\n]3[\r\n]+[ ]*> ")
+    return alive(terminal)
+
+
+def many_completions(terminal):
+    terminal.send(b"var big = {}; for (let i = 0; i < 70000; i++) big['k' + i] = 1; 1\n")
+    terminal.expect(rb"[\r\n]1[\r\n]+[ ]*> ", seconds=20)
+    terminal.send(b"big.\t\t")
+    terminal.expect(rb"700\d\d possibilities", seconds=20)
+    terminal.send(b"y")
+    terminal.expect(rb"--More--", seconds=20)
+    terminal.send(b"\x03")
+    terminal.expect(PROMPT)
+    return alive(terminal)
+
+
+def terminated(terminal):
+    raw = termios.tcgetattr(terminal.fd)[3]
+    os.kill(terminal.pid, signal.SIGTERM)
+    status = terminal.wait(seconds=5)
+    restored = termios.tcgetattr(terminal.fd)[3]
+    flags = termios.ECHO | termios.ICANON
+    return raw & flags == 0 and restored & flags == flags and status == -signal.SIGTERM
 
 
 def completion_pager(terminal):
@@ -325,7 +382,6 @@ def main():
     with tempfile.TemporaryDirectory() as home:
         outcomes.append(("rc loading and config persistence", repl_state(binary, home), None))
     outcomes.append(terminal_outcome(binary, "history recall and redaction", history_recall))
-    outcomes.append(terminal_outcome(binary, "private values redacted from history", redacted_history))
     with tempfile.TemporaryDirectory() as home:
         outcomes.append(("error headline escaping", error_headline(binary, home), None))
     with tempfile.TemporaryDirectory() as home:
@@ -338,6 +394,15 @@ def main():
     if args.uri:
         outcomes.append(terminal_outcome(binary, "completion after navigation", completion_after_navigation, args.uri))
         outcomes.append(terminal_outcome(binary, "completion Escape preserves input", completion_escape, args.uri))
+    for label, probe in [
+        ("private values redacted from history", redacted_history),
+        ("completion runs no user code", passive_completion),
+        ("interrupting an endless prompt()", endless_prompt),
+        ("invalid UTF-8 input keeps the session", invalid_input),
+        ("70,000 completions", many_completions),
+        ("terminal restored on SIGTERM", terminated),
+    ]:
+        outcomes.append(terminal_outcome(binary, label, probe))
 
     failures = 0
     for index, (label, matched, error) in enumerate(outcomes, 1):

@@ -12,6 +12,7 @@ use rustyline::history::{DefaultHistory, History};
 use super::redaction::{is_sensitive, Redaction};
 use crate::{
     engine::{self, Engine},
+    native,
     shell::config::{history_length, HISTORY_DEFAULT},
     state_file::{self, Permissions},
 };
@@ -21,7 +22,7 @@ fn history_path() -> Option<PathBuf> {
 }
 
 fn warn_history() {
-    println!("\nError: Could not open history file.\nREPL session history will not be persisted.");
+    native::print_line!("\nError: Could not open history file.\nREPL session history will not be persisted.");
 }
 
 fn usable_history_path() -> Option<PathBuf> {

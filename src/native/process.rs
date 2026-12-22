@@ -19,10 +19,23 @@ pub fn write_text(text: &str, to_stderr: bool) {
 
 pub(crate) fn write_stdout(text: fmt::Arguments<'_>) {
     let mut out = std::io::stdout().lock();
-    if out.write_fmt(text).is_err() || out.flush().is_err() {
-        std::process::exit(0);
+    let Err(error) = out.write_fmt(text).and_then(|()| out.flush()) else { return };
+    // A closed pipe means the reader has seen enough. Any other failure loses
+    // output the user asked for, and a script must not look successful then.
+    if error.kind() == std::io::ErrorKind::BrokenPipe {
+        exit_process(0);
     }
+    write_text(&format!("mongo-sh: cannot write output: {error}\n"), true);
+    exit_process(1);
 }
+
+/// Like println!, but a failed write ends the shell instead of panicking.
+macro_rules! print_line {
+    ($($text:tt)*) => {
+        $crate::native::write_stdout(format_args!("{}\n", format_args!($($text)*)))
+    };
+}
+pub(crate) use print_line;
 
 pub(crate) fn sleep_for(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
     block_on(async { tokio::time::sleep(delay).await }).map_err(|WasInterrupted| throw_interrupted(ctx))

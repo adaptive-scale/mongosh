@@ -43,6 +43,11 @@ pub(crate) fn with_code_units<T>(value: &JsString<'_>, read: impl FnOnce(&[u16])
     Ok(read(units))
 }
 
+/// Read a string for display, replacing each lone surrogate.
+pub(crate) fn display_text(value: &JsString<'_>) -> Result<String> {
+    value.to_string().or_else(|_| with_code_units(value, String::from_utf16_lossy))
+}
+
 pub(crate) fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
     with_code_units(&value, <[u16]>::to_vec)
 }

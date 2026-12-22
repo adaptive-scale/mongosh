@@ -9,9 +9,10 @@ use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, Object, Result, Va
 
 use super::{call, output, require_mongo, show, DIRECT_COMMANDS};
 use crate::{
+    database::child_collection,
     engine::msh,
     js::{
-        properties::{own_named_property, PrototypeChain},
+        properties::{own_named_property, passive_property, proxy_target, PrototypeChain},
         Intrinsics,
     },
     mongo::topology::{direct_display, Topology},
@@ -253,7 +254,7 @@ fn collection_names(db: &Object<'_>) -> Result<Vec<String>> {
 fn property_names(object: Object<'_>) -> Result<BTreeSet<String>> {
     let object_proto = Intrinsics::get(object.ctx())?.object_prototype()?;
     let mut names = BTreeSet::new();
-    for current in PrototypeChain::new(object)? {
+    for current in PrototypeChain::passive(object)? {
         let current = current?;
         for key in current.own_keys::<String>(Filter::new().string()) {
             let key = key?;
@@ -311,19 +312,38 @@ fn after_call<'js>(ctx: &Ctx<'js>, prefix: &str) -> Result<Option<Object<'js>>> 
     Ok(None)
 }
 
+/// The object whose properties a value offers, looking through proxies.
+fn boxed(value: Value<'_>) -> Result<Option<Object<'_>>> {
+    let Some(value) = proxy_target(value).filter(|value| !value.is_null() && !value.is_undefined()) else {
+        return Ok(None);
+    };
+    let object: Function = value.ctx().globals().get("Object")?;
+    object.call((value,)).map(Some)
+}
+
+/// Evaluate a chain of names. Pressing Tab must not run user code, so a
+/// getter or a proxy trap ends the lookup.
 fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>> {
     let mut pieces = chain.split('.');
     let root = pieces.next().unwrap_or_default();
-    let mut target: Value = if root == "db" { msh(ctx).get("currentDb")? } else { ctx.globals().get(root)? };
-    let object: Function = ctx.globals().get("Object")?;
+    let mut target: Value = match (root, passive_property(ctx.globals(), root)?) {
+        ("db", _) => msh(ctx).get("currentDb")?,
+        // The shell defines these two as accessors until a script assigns them.
+        ("rs" | "sh", Some(property)) if property.getter.is_some() => msh(ctx).get(root)?,
+        (_, Some(property)) => property.value,
+        (_, None) => return Ok(None),
+    };
     for piece in pieces {
-        if target.is_null() || target.is_undefined() {
-            return Ok(None);
-        }
-        let boxed: Object = object.call((target,))?;
-        target = boxed.get(piece)?;
+        let Some(object) = boxed(target)? else { return Ok(None) };
+        target = match passive_property(object.clone(), piece)? {
+            Some(property) => property.value,
+            None => match child_collection(&object, piece)? {
+                Some(collection) => collection.into_value(),
+                None => return Ok(None),
+            },
+        };
     }
-    Ok((!target.is_null() && !target.is_undefined()).then_some(target))
+    Ok(boxed(target)?.map(Object::into_value))
 }
 
 pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
@@ -346,12 +366,7 @@ pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
         let target = if let Some(paren) = entry.get(2) {
             ignored(ctx, after_call(ctx, &line[..paren.end()])).flatten()
         } else if let Some(chain) = entry.get(1) {
-            if let Some(target) = ignored(ctx, member_target(ctx, chain.as_str())).flatten() {
-                let object: Function = ctx.globals().get("Object")?;
-                Some(object.call((target,))?)
-            } else {
-                None
-            }
+            ignored(ctx, member_target(ctx, chain.as_str())).flatten().and_then(Value::into_object)
         } else {
             None
         };

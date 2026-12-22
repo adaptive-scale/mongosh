@@ -33,6 +33,8 @@ pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, curso
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 use handles::{Completion, Registry};
 pub(crate) use process::*;
+#[cfg(unix)]
+pub(crate) use runtime::restore_terminal_on_termination;
 pub(crate) use runtime::{block_on, WasInterrupted};
 pub(crate) use runtime::{
     clear_interrupt, evaluation_in_progress, install_interrupt_handler, interrupt_requested, runtime, Evaluating,

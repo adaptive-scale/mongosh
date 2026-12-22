@@ -13,10 +13,10 @@ use crate::{
 
 pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
     if json {
-        let text = format::json(ctx.clone(), thrown).catch(ctx).unwrap_or_default();
-        let _ = writeln!(std::io::stdout().lock(), "{text}");
+        // The script failed already, so a failed write does not change the exit code.
+        let _ = writeln!(std::io::stdout().lock(), "{}", format::describe_json(ctx, thrown));
     } else {
-        eprintln!("{}", format::describe(ctx, thrown));
+        native::write_text(&format!("{}\n", format::describe(ctx, thrown)), true);
     }
     1
 }

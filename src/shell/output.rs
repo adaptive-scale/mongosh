@@ -6,7 +6,7 @@ use rquickjs::{
 };
 
 use super::{argument, call, js_whitespace};
-use crate::{engine::msh, help, native};
+use crate::{engine::msh, help, native, shell_core::display_text};
 
 mod console;
 mod table;
@@ -125,13 +125,9 @@ fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Ok(format!("{amount} {unit}"))
 }
 
-fn display_string(string: &rquickjs::String<'_>) -> Result<String> {
-    string.to_string().or_else(|_| crate::shell_core::with_code_units(string, String::from_utf16_lossy))
-}
-
 fn simple<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<String> {
     if let Some(string) = value.as_string() {
-        return display_string(string);
+        return display_text(string);
     }
     if value.is_undefined() {
         return Ok(String::new());
@@ -334,7 +330,7 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
             if string.to_string().is_ok_and(|text| crate::errors::format::escape_controls(&text)) {
                 return inspect(ctx, value, options(ctx, true)?).map(Some);
             }
-            return display_string(string).map(Some);
+            return display_text(string).map(Some);
         }
         if !value.is_object() {
             if let Some(text) = crate::inspect::format_scalar(&value, color(ctx)?)? {
@@ -373,7 +369,7 @@ fn print_formatted<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, opts: Object<'j
 
 fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, json: bool) -> Result<()> {
     if values.iter().all(|value| value.is_string() || value.is_undefined()) {
-        return write_values(values, |value| value.as_string().map_or_else(|| Ok(String::new()), display_string));
+        return write_values(values, |value| value.as_string().map_or_else(|| Ok(String::new()), display_text));
     }
     print_formatted(ctx, values, print_options(ctx, json)?)
 }

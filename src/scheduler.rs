@@ -62,7 +62,7 @@ fn timer_turn<'js>(
 pub(crate) fn run_idle_tasks(ctx: &Ctx<'_>) -> JsResult<()> {
     if let Err(error) = tick_timers(ctx, None) {
         let thrown = thrown_value(ctx, error);
-        println!("{}", errors::format::describe_interactive(ctx, thrown));
+        native::print_line!("{}", errors::format::describe_interactive(ctx, thrown));
     }
     report_repl_rejections(ctx).map(|_| ())
 }
@@ -214,7 +214,7 @@ pub(crate) fn report_repl_rejections(ctx: &Ctx<'_>) -> JsResult<bool> {
     let uncaught = uncaught.map(|(ScriptTaskError::Rejection(thrown) | ScriptTaskError::Callback(thrown))| thrown);
     let reported = uncaught.is_some() || !pending.is_empty();
     for reason in uncaught.into_iter().chain(pending.into_iter().map(|(_, reason)| reason)) {
-        println!("{}", errors::format::describe_interactive(ctx, reason));
+        native::print_line!("{}", errors::format::describe_interactive(ctx, reason));
     }
     Ok(reported)
 }

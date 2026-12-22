@@ -62,6 +62,32 @@ enum Namespace {
     Collection,
 }
 
+impl Namespace {
+    /// The collection a name selects when it is not a property of the target.
+    fn child<'js>(self, target: &Object<'js>, name: &str) -> Result<Option<Object<'js>>> {
+        if name.starts_with('_') || !valid_collection_name(name) || target.contains_key(name)? {
+            return Ok(None);
+        }
+        match self {
+            Self::Database => collection_named(target, name),
+            Self::Collection => {
+                let prefix: String = target.get("_name")?;
+                collection_named(&target.get("_database")?, &format!("{prefix}.{name}"))
+            }
+        }
+        .map(Some)
+    }
+}
+
+/// Follow `db.name` or `collection.name` for completion, given the target of a shell proxy.
+pub(crate) fn child_collection<'js>(target: &Object<'js>, name: &str) -> Result<Option<Object<'js>>> {
+    match crate::help::shell_type(target.as_value())?.get::<Option<String>>()?.as_deref() {
+        Some("Database") => Namespace::Database.child(target, name),
+        Some("Collection") => Namespace::Collection.child(target, name),
+        _ => Ok(None),
+    }
+}
+
 fn lookup_proxy<'js>(
     target: Object<'js>,
     prop: Value<'js>,
@@ -74,15 +100,8 @@ fn lookup_proxy<'js>(
         if matches!(namespace, Namespace::Database) && name == "splice" {
             return Ok(Value::new_undefined(ctx.clone()));
         }
-        if !name.starts_with('_') && valid_collection_name(&name) && !target.contains_key(name.as_str())? {
-            return match namespace {
-                Namespace::Database => collection_named(&target, &name).map(Object::into_value),
-                Namespace::Collection => {
-                    let prefix: String = target.get("_name")?;
-                    let database: Object = target.get("_database")?;
-                    collection_named(&database, &format!("{prefix}.{name}")).map(Object::into_value)
-                }
-            };
+        if let Some(collection) = namespace.child(&target, &name)? {
+            return Ok(collection.into_value());
         }
     }
     call(&ctx.globals().get("Reflect")?, "get", (target.clone(), prop, receiver))

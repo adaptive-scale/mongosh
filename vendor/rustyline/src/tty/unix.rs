@@ -882,7 +882,8 @@ impl RawReader for PosixRawReader {
             let b = buf[0];
             self.parser.advance(&mut receiver, b);
             if !receiver.valid {
-                return Err(ReadlineError::from(ErrorKind::InvalidData));
+                // mongo-sh: keep the session alive after a stray byte.
+                return Ok(char::REPLACEMENT_CHARACTER);
             } else if let Some(c) = receiver.c.take() {
                 return Ok(c);
             }

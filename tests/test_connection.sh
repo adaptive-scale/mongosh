@@ -123,5 +123,28 @@ output=$(run_eval "
 ")
 assert_equals "$output" "MongoServerError,true,majority,1" "failed login keeps authentication and connection settings"
 
+# ──────────────────────────────────────────────
+print_group "Output failures and error text"
+# ──────────────────────────────────────────────
+status=0
+output=$("$MONGOSH" --nodb --quiet --eval 'print(1); print(2)' 2>&1 >/dev/full) || status=$?
+assert_equals "$status" "1" "a failed write ends the script with an error"
+assert_contains "$output" "cannot write output" "a failed write is reported"
+
+output=$("$MONGOSH" --nodb --quiet --eval 'for (let i = 0; i < 30000; i++) print(i)' 2>&1 | head -1; echo "${PIPESTATUS[0]}")
+assert_equals "$output" $'0\n0' "a reader may close the pipe early"
+
+output=$( (sleep 0.3; printf '.help\n.help\nthrow 1\n') | "$MONGOSH" --nodb --quiet 2>&1 >&- || true)
+assert_not_contains "$output" "panicked" "the REPL survives a closed output"
+
+output=$("$MONGOSH" --nodb --quiet --json --eval 'const e = new Error("loop"); e.self = e; throw e' 2>&1 || true)
+assert_contains "$output" "Converting circular structure to EJSON" "--json explains an error it cannot serialize"
+
+output=$("$MONGOSH" --nodb --quiet --eval 'throw new Error("\ud800 broken")' 2>&1 || true)
+assert_equals "$output" $'Error: \ufffd broken' "a lone surrogate in an error message is replaced"
+
+output=$("$MONGOSH" --nodb --quiet --json --eval 'throw new Error("\ud800 broken")' 2>&1 || true)
+assert_contains "$output" '"message": ".ud800 broken"' "--json keeps a lone surrogate escaped"
+
 print_summary
 exit $?
