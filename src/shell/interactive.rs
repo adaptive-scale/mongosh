@@ -21,6 +21,8 @@ macro_rules! regex {
     }};
 }
 
+mod completion;
+
 fn ignored<'js, T>(ctx: &Ctx<'js>, result: Result<T>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
@@ -217,16 +219,20 @@ fn identifier(text: &str) -> bool {
     regex!(r"^[A-Za-z_$][A-Za-z0-9_$]*$").is_match(text)
 }
 
+fn now_seconds() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
+}
+
 fn collection_names(db: &Object<'_>) -> Result<Vec<String>> {
     let ctx = db.ctx();
     let internals = msh(ctx);
     let mongo: Object = db.get("_mongo")?;
     let client: Value = mongo.get("_clientId")?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+    let now = now_seconds();
     if let Some(cache) = internals.get::<_, Option<Object>>("collectionNameCache")? {
         if cache.get::<_, Object>("db")? == *db
             && crate::js::strict_equal(&client, &cache.get("client")?)
-            && now - cache.get::<_, f64>("at")? <= 5000.0
+            && now - cache.get::<_, f64>("at")? <= 5.0
         {
             return cache.get("names");
         }
@@ -291,7 +297,14 @@ fn after_call<'js>(ctx: &Ctx<'js>, prefix: &str) -> Result<Option<Object<'js>>> 
                         None
                     };
                     if let Some(object) = object {
-                        return crate::help::completion_result(&object, member.as_str());
+                        let prototype = crate::help::completion_result(&object, member.as_str())?;
+                        if prototype.is_some() {
+                            let args = &prefix[index + 1..prefix.len() - 1];
+                            if let Some(database) = completion::sibling_database(&object, member.as_str(), args)? {
+                                return Ok(Some(database));
+                            }
+                        }
+                        return Ok(prototype);
                     }
                     return Ok(None);
                 }
@@ -334,17 +347,10 @@ pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
     if let Some(entry) =
         regex!(r"(?:([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)|(\)))?\.([A-Za-z0-9_$]*)$").captures(line)
     {
-        let mut extra = Vec::new();
         let target = if let Some(paren) = entry.get(2) {
             ignored(ctx, after_call(ctx, &line[..paren.end()])).flatten()
         } else if let Some(chain) = entry.get(1) {
             if let Some(target) = ignored(ctx, member_target(ctx, chain.as_str())).flatten() {
-                let kind: Option<String> = crate::help::shell_type(&target)?.get()?;
-                if kind.as_deref() == Some("Database") {
-                    if let Some(database) = target.as_object() {
-                        extra = collection_names(database)?.into_iter().filter(|name| identifier(name)).collect();
-                    }
-                }
                 let object: Function = ctx.globals().get("Object")?;
                 Some(object.call((target,))?)
             } else {
@@ -354,14 +360,20 @@ pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
             None
         };
         if let Some(target) = target {
-            let mut names = property_names(target)?;
-            names.extend(extra);
+            let mut names = property_names(target.clone())?;
+            let kind: Option<String> = crate::help::shell_type(target.as_value())?.get()?;
+            if kind.as_deref() == Some("Database") && target.contains_key("_mongo")? {
+                names.extend(collection_names(&target)?.into_iter().filter(|name| identifier(name)));
+            }
             let names = names.into_iter().filter(|name| name.starts_with(&entry[3])).collect();
             return Ok((line.len() - entry[3].len(), names));
         }
         return Ok((line.len(), Vec::new()));
     }
     if let Some(partial) = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(line) {
+        if let Some(names) = completion::arguments(ctx, line, partial.start())? {
+            return Ok((partial.start(), names));
+        }
         let globals = ctx.globals();
         let mut names = globals.own_keys::<String>(Filter::new().string()).collect::<Result<BTreeSet<_>>>()?;
         names.extend(KEYWORDS.iter().map(|word| (*word).to_owned()));
