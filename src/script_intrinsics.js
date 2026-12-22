@@ -60,6 +60,16 @@
         });
     }
 
+    // QuickJS rejects a missing attribute value where the specification stringifies it.
+    for (const name of ["anchor", "fontcolor", "fontsize", "link"]) {
+        const createHtml = String.prototype[name];
+        replaceMethod(String.prototype, name, {
+            [name](value) {
+                return apply(createHtml, this, [`${value}`]);
+            },
+        }[name]);
+    }
+
     const parse = JSON.parse;
     replaceMethod(JSON, "parse", {
         parse(text, reviver) {
