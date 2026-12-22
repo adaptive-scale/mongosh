@@ -40,23 +40,23 @@ Each figure is the median of 15 runs. The two shells were measured a day apart o
 
 The [parity suite](tests/parity) replays snippets, command lines and interactive sessions, and compares stdout, stderr and exit codes with output recorded from the real mongosh (2.12.0 and 2.14.4). Values that change between runs, such as generated IDs, are normalized first.
 
-Results at commit `40db534` against MongoDB 8.0.32, for the default suite plus the sharded cluster cases:
+Results of the default suite at commit `935ea6b`, against MongoDB 8.0.32:
 
 | Result | Snippets |
 |---|---|
-| Identical output | 1,183 of 1,390 |
+| Identical output | 1,699 of 1,875 |
 | Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 176 |
-| Open mismatches | 31 |
+| Open mismatches | 0 |
 
-Most of the open mismatches concern invalid or unusual option values passed to CRUD and index methods. The others are argument checks in the sharding helpers and two legacy JavaScript built-ins.
+A further 36 snippets need a sharded cluster, a secondary, a standalone server or failpoints. They all match too.
 
-The [compatibility check](tests/compatibility/legacy.sh) covers authenticated replica sets on MongoDB 3.6, 4.0, 4.2, 4.4 and 8.0. Qualification with the Alpine image also covered 5.0, 6.0, 7.0 and 8.2. Set `MONGO_COMPAT_CLIENT_IMAGE` to test a built image and pass any fixture versions as arguments.
+mongo-sh works with MongoDB 3.6 and later. The [compatibility check](tests/compatibility/legacy.sh) runs against authenticated replica sets on 3.6, 4.0, 4.2, 4.4 and 8.0, and the Alpine image was also tested with 5.0, 6.0, 7.0 and 8.2.
 
 ### What is covered
 
-- **Output formatting** — the `util.inspect` layout rules mongosh inherits from Node.js (line breaking, array column grouping, quoting, colours), BSON type rendering, cursors with `Type "it" for more`, full-depth display of server results in the interactive shell.
-- **Collections** — `find`, `findOne`, `insertOne`/`insertMany`, `updateOne`/`updateMany`/`replaceOne`, `deleteOne`/`deleteMany`, `findOneAnd*`, `findAndModify`, `bulkWrite`, `aggregate`, `countDocuments`, `estimatedDocumentCount`, `distinct`, index management, `stats`, `validate`, `renameCollection`, `explain()`, `watch()`, the legacy `Bulk` API, plan cache, map-reduce, Atlas Search index helpers.
-- **Cursors** — every chaining method (`sort`, `limit`, `skip`, `projection`, `hint`, `collation`, `batchSize`, `maxTimeMS`, `readPref`, `tailable`, …), `map`/`forEach`/`toArray`/`next`/`tryNext`/`hasNext`, `explain`, `objsLeftInBatch`, `isClosed`/`isExhausted`.
+- **Output formatting** — line breaking, array columns, quoting and colours as in mongosh, BSON type rendering, and cursors with `Type "it" for more`.
+- **Collections** — reads, writes, `bulkWrite` and the legacy `Bulk` API, `aggregate`, `explain()`, `watch()`, index management, Atlas Search indexes, plan cache, map-reduce, `stats` and `validate`. Options such as `readConcern`, `timeoutMS` and `promoteValues` are read the way the Node driver reads them.
+- **Cursors** — every chaining method (`sort`, `limit`, `hint`, `collation`, `readPref`, `tailable`, …), `map`, `forEach`, `toArray`, `next`, `tryNext`, `hasNext` and `explain`.
 - **Databases** — `runCommand`/`adminCommand`, `aggregate`, user and role management, `auth`/`logout`, `createCollection`/`createView`, `currentOp`/`killOp`, profiling, log levels, `stats`, `serverStatus`, `watch`.
 - **Connections and sessions** — `Mongo`, `connect()`, read preference / read concern / write concern, `startSession()`, multi-document transactions, `withTransaction`.
 - **Replica sets and sharding** — the `rs` and `sh` helpers.
@@ -69,7 +69,7 @@ The [compatibility check](tests/compatibility/legacy.sh) covers authenticated re
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
 - **Limited Node.js APIs.** Use `load()` for local scripts, and `fs.readFileSync(path, "utf8")` or the legacy `cat(path)` for text files. npm packages, other Node built-in modules, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available.
-- **Not included:** client-side field level encryption, OIDC authentication, the `edit` command, telemetry and the `log` global.
+- **Not included:** client-side field level encryption, OIDC authentication, the `edit` command and the `log` global. No telemetry is collected.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
 - **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it.
@@ -191,7 +191,7 @@ mongosh's TLS options work on the command line and, where mongosh allows it, in 
 | `--tlsCertificateSelector` | `subject=<name>` or `thumbprint=<hex>`. macOS: an identity from the keychain search list, subject matched exactly against the certificate's summary, thumbprint as SHA-1 or SHA-256. Windows: the "My" store of the local machine, then of the current user (subject as a substring, as Windows matches it). The private key stays in the keychain or key provider and is used to sign in place, so non-exportable keys work. Not available on Linux, as in mongosh. |
 | `--tlsFIPSMode` | Needs a build with the `fips` feature (below); other builds stop at startup, as mongosh does when its TLS library has no FIPS support. |
 
-The deprecated `--ssl`, `--sslPEMKeyFile`, `--sslPEMKeyPassword`, `--sslCAFile`, `--sslCRLFile`, `--sslAllowInvalidHostnames`, `--sslAllowInvalidCertificates`, `--sslCertificateSelector`, `--sslDisabledProtocols` and `--sslFIPSMode` spellings are accepted with mongosh's deprecation warning.
+The deprecated `--ssl*` spellings of these options are accepted with mongosh's deprecation warning.
 
 **FIPS builds.** `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
 
@@ -250,10 +250,11 @@ make test                           # Rust unit tests
 make e2e                            # end-to-end tests (needs MongoDB: copy tests/.env.example to tests/.env)
 make parity                         # compare with recorded mongosh output (see below)
 bash tests/tls/run.sh               # every TLS option against TLS servers in Docker
+bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS server
 bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
-`MONGOSH=mongosh bash tests/run_all.sh` runs the end-to-end tests against the real mongosh.
+`MONGOSH=mongosh bash tests/run_all.sh` runs the end-to-end tests against the real mongosh. Set `MONGO_COMPAT_CLIENT_IMAGE` to run the compatibility check with a built image, and pass server images as arguments to choose the versions.
 
 ### Parity suite
 
@@ -267,7 +268,7 @@ bash tests/parity/parity.sh --record my_case      # record a new case from the c
 make parity-server-stop
 ```
 
-Cases for sharded clusters, secondaries, standalone servers and failpoints need their own deployment: select them with `PARITY_LANE` and point `PARITY_URI` at the server. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`TRIAL_COVERAGE.md`](tests/parity/TRIAL_COVERAGE.md) describes the cases and the terminal tests.
+Cases for other deployments are grouped in lanes: set `PARITY_LANE` to `sharded`, `secondary`, `standalone` or `failpoint` and point `PARITY_URI` at such a server. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`TRIAL_COVERAGE.md`](tests/parity/TRIAL_COVERAGE.md) describes the cases and the terminal tests.
 
 ### Releases
 
@@ -286,7 +287,9 @@ src/
   lexer.rs              source preparation, multi-line input
   repl.rs               read-eval-print loop, input and history
   shell.rs              shell commands, script loading, tab completion
-  native.rs             driver commands, cursors and sessions
+  scheduler.rs          jobs, timers and promise rejections
+  native.rs             driver commands, cursors, sessions and timeouts
+  command.rs            command routing and operation options
   mongo.rs              connections
   database.rs           database methods
   collection.rs         collection methods, indexes and bulk writes
@@ -298,6 +301,8 @@ src/
   convert.rs            JavaScript and BSON conversion
   ejson.rs              Extended JSON
   inspect.rs            value formatting
+  locale.rs             locale-aware formatting (Intl)
+  help.rs               help texts
   errors.rs             error classes and driver error translation
   tls/                  TLS configuration, certificate stores
 vendor/                 patched MongoDB driver and rustyline
