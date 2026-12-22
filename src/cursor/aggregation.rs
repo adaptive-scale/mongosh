@@ -27,6 +27,9 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     cursor.set("_collectionName", argument(&ctx, &args, 2))?;
     cursor.set("_pipeline", call::<Value>(pipeline.as_object(), "slice", ())?)?;
     let options: Object = call(&ctx.globals().get("Object")?, "assign", (Object::new(ctx.clone())?, options))?;
+    if options.contains_key("background")? {
+        crate::native::write_text("Warning: the background option is not supported by the aggregate method and will be ignored, use runCommand to use { background: true } with Atlas Data Federation\n", false);
+    }
     cursor.set("_options", options)?;
     Ok(cursor)
 }
@@ -65,7 +68,7 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
             .ok_or_else(|| thrown(ctx, "MongoInvalidArgumentError", "Cursor options must be an object"))?
     };
     let size: Value = opts.get("batchSize")?;
-    if size.is_number() && !call::<bool>(&cursor, "_hasWriteStage", ())? {
+    if truthy(&size)? && !call::<bool>(&cursor, "_hasWriteStage", ())? {
         batch.set("batchSize", size)?;
     }
     let cmd = object!(ctx; "aggregate" => name, "pipeline" => cursor.get::<_, Value>("_pipeline")?, "cursor" => batch);
@@ -81,6 +84,11 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         "writeConcern",
     ] {
         let value: Value = opts.get(key)?;
+        match key {
+            "allowDiskUse" if !value.is_bool() => continue,
+            "bypassDocumentValidation" if value.as_bool() != Some(true) => continue,
+            _ => {}
+        }
         if super::read_command_option(key, &value) && (key != "hint" || truthy(&value)?) {
             set_defined(&cmd, key, value)?;
         }

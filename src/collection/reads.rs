@@ -87,9 +87,6 @@ fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'j
     let Some(options) = options.as_object() else {
         return Err(Exception::throw_type(ctx, "invalid 'in' operand"));
     };
-    if options.contains_key("background")? {
-        return Err(invalid(ctx, "the background option is not supported for aggregate"));
-    }
     reject_operation_session(options.as_value())?;
     let explain: Value = options.get("explain")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(options, &["explain"])?)?;

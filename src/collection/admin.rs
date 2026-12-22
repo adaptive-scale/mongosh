@@ -146,6 +146,10 @@ fn code<'js>(ctx: &Ctx<'js>, source: Value<'js>) -> Result<Object<'js>> {
     msh(ctx).get::<_, Object>("bson")?.get::<_, Constructor>("Code")?.construct((source,))
 }
 
+pub(super) fn warn_map_reduce(ctx: &Ctx<'_>) -> Result<()> {
+    internal(ctx, "deprecated", ("Collection.mapReduce() is deprecated. Use an aggregation instead.\nSee https://mongodb.com/docs/manual/core/map-reduce for details.",))
+}
+
 fn map_reduce_with_options<'js>(
     collection: &Object<'js>,
     map: Value<'js>,
@@ -169,8 +173,8 @@ fn map_reduce<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
+    warn_map_reduce(ctx)?;
     required(ctx, "mapReduce", &[map.clone(), reduce.clone(), options.clone()], 3)?;
-    internal::<()>(ctx, "deprecated", ("Collection.mapReduce() is deprecated. Use an aggregation instead.\nSee https://mongodb.com/docs/manual/core/map-reduce for details.",))?;
     let options = if options.is_string() {
         object!(ctx; "out" => options)
     } else {
@@ -224,8 +228,11 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
     )?;
     method(proto, "runCommand", 2, positional!(run_command; 0, 1))?;
     method(proto, "validate", 1, positional!(validate; 0))?;
-    method(proto, "compactStructuredEncryptionData", 0, |This(c): This<Object<'js>>| {
-        run::<Value>(&c, object!(c.ctx(); "compactStructuredEncryptionData" => name(&c)?), false)
+    method(proto, "compactStructuredEncryptionData", 0, |ctx: Ctx<'js>| -> Result<Value<'js>> {
+        Err(invalid(
+            &ctx,
+            "The \"compactStructuredEncryptionData\" command requires Mongo instance configured with auto encryption.",
+        ))
     })?;
     method(proto, "_aggregatedStats", 1, positional!(aggregated_stats; 0))?;
     method(proto, "stats", 1, positional!(stats::stats; 0))?;

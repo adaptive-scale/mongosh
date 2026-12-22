@@ -204,10 +204,9 @@ fn clear_plans<'js>(
     let ctx = collection.ctx();
     let command = object!(ctx; "planCacheClear" => name(&collection)?);
     if let Some(query) = query {
-        if query.is_undefined() {
-            return Err(invalid(ctx, "Missing required argument at position 0 (PlanCache.clearPlansByQuery)"));
+        if !query.is_undefined() {
+            command.set("query", query)?;
         }
-        command.set("query", query)?;
         if truthy(&projection)? {
             command.set("projection", projection)?;
         }
@@ -226,7 +225,10 @@ fn plan_list<'js>(This(plan): This<Object<'js>>, pipeline: Value<'js>) -> Result
         let symbol: Object = ctx.globals().get("Symbol")?;
         let iter: Symbol = symbol.get("iterator")?;
         let receiver: Object = ctx.globals().get::<_, Function>("Object")?.call((pipeline.clone(),))?;
-        let next: Function = receiver.get(iter)?;
+        let next = receiver
+            .get::<_, Value>(iter)?
+            .into_function()
+            .ok_or_else(|| Exception::throw_type(ctx, "t is not iterable"))?;
         let iterator: Object = next.call((This(pipeline),))?;
         loop {
             let item: Object = call(&iterator, "next", ())?;
@@ -279,7 +281,13 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
         hide(&plan, "_collection", collection)?;
         Ok(plan)
     })?;
-    describe(&ctor, "PlanCache Class", Some("js-plan-cache"), PLAN_METHODS, false)?;
+    describe(
+        &ctor,
+        "An interface to access the query plan cache object and associated PlanCache methods for a collection.",
+        Some("js-plan-cache/"),
+        PLAN_METHODS,
+        false,
+    )?;
     msh(ctx).set("PlanCache", ctor)?;
     method(collection, "getPlanCache", 0, |This(c): This<Object<'js>>| {
         construct::<Object>(c.ctx(), "PlanCache", (c.clone(),))
@@ -347,9 +355,9 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
 }
 
 const PLAN_METHODS: &[(&str, &str)] = &[
-    ("clear", "Removes every cached plan of the collection."),
-    ("clearPlansByQuery", "Removes the cached plans for one query shape."),
-    ("list", "Returns the plan cache entries, optionally filtered by a pipeline."),
-    ("listQueryShapes", "Removed. Use list() instead."),
-    ("getPlansByQuery", "Removed. Use list() instead."),
+    ("clear", "Removes cached query plan(s) for a collection."),
+    ("clearPlansByQuery", "Removes cached query plan(s) for a collection of the specified query shape."),
+    ("list", "Lists cached query plan(s) for a collection."),
+    ("listQueryShapes", "Deprecated. Please use PlanCache.list instead"),
+    ("getPlansByQuery", "Deprecated. Please use PlanCache.list instead"),
 ];

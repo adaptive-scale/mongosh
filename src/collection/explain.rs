@@ -124,6 +124,7 @@ fn map_reduce<'js>(
     reduce: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
+    admin::warn_map_reduce(explain.ctx())?;
     call(&explain, "_explain", (admin::map_reduce_command(&owner(&explain)?, map, reduce, options)?,))
 }
 

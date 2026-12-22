@@ -90,6 +90,18 @@ fn find_option<'js>(ctx: &Ctx<'js>, key: &str, value: Value<'js>) -> Result<Valu
         return Ok(Value::new_undefined(ctx.clone()));
     }
     match key {
+        "singleBatch"
+        | "returnKey"
+        | "showRecordId"
+        | "tailable"
+        | "awaitData"
+        | "noCursorTimeout"
+        | "allowPartialResults"
+        | "allowDiskUse"
+            if !value.is_bool() =>
+        {
+            Ok(Value::new_undefined(ctx.clone()))
+        }
         "hint" if !truthy(&value)? => Ok(Value::new_undefined(ctx.clone())),
         "hint" if value.is_object() && !value.is_function() => {
             Ok(assign(ctx, (Object::new(ctx.clone())?, value))?.into_value())
