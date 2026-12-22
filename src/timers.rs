@@ -23,12 +23,23 @@ struct Timer<'js> {
     receiver: Object<'js>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ScheduleKey {
+    deadline: Instant,
+    id: u64,
+}
+
+struct DueTimer {
+    key: ScheduleKey,
+    revision: u64,
+}
+
 #[derive(Default)]
 struct Timers<'js> {
     next_id: u64,
     revision: u64,
     // Use the deadline index to find due work and the ID index for handle operations.
-    pending: BTreeMap<(Instant, u64), Timer<'js>>,
+    pending: BTreeMap<ScheduleKey, Timer<'js>>,
     by_id: HashMap<u64, Instant>,
     referenced: usize,
 }
@@ -36,25 +47,26 @@ struct Timers<'js> {
 impl<'js> Timers<'js> {
     fn insert(&mut self, id: u64, deadline: Instant, mut timer: Timer<'js>) {
         if let Some(previous) = self.by_id.insert(id, deadline) {
-            let replaced = self.pending.remove(&(previous, id)).expect("scheduled timer is indexed");
+            let replaced =
+                self.pending.remove(&ScheduleKey { deadline: previous, id }).expect("scheduled timer is indexed");
             self.referenced -= usize::from(replaced.referenced);
         }
         self.revision += 1;
         timer.revision = self.revision;
         self.referenced += usize::from(timer.referenced);
-        self.pending.insert((deadline, id), timer);
+        self.pending.insert(ScheduleKey { deadline, id }, timer);
     }
 
-    fn remove(&mut self, key: (Instant, u64)) -> Option<Timer<'js>> {
+    fn remove(&mut self, key: ScheduleKey) -> Option<Timer<'js>> {
         let timer = self.pending.remove(&key)?;
-        self.by_id.remove(&key.1);
+        self.by_id.remove(&key.id);
         self.referenced -= usize::from(timer.referenced);
         Some(timer)
     }
 
     fn set_referenced(&mut self, id: u64, handle: &Object<'js>, referenced: bool) {
-        let Some(deadline) = self.by_id.get(&id) else { return };
-        if let Some(timer) = self.pending.get_mut(&(*deadline, id)).filter(|timer| &timer.receiver == handle) {
+        let Some(key) = self.key_for(id) else { return };
+        if let Some(timer) = self.pending.get_mut(&key).filter(|timer| &timer.receiver == handle) {
             self.referenced -= usize::from(timer.referenced);
             self.referenced += usize::from(referenced);
             timer.referenced = referenced;
@@ -63,8 +75,7 @@ impl<'js> Timers<'js> {
 
     /// Return whether the ID is in the queue. A handle of the other kind is ignored.
     fn cancel_pending(&mut self, id: u64, immediate: bool) -> Result<bool> {
-        let Some(&deadline) = self.by_id.get(&id) else { return Ok(false) };
-        let key = (deadline, id);
+        let Some(key) = self.key_for(id) else { return Ok(false) };
         let timer = self.pending.get(&key).expect("scheduled timer is indexed");
         if timer.immediate == immediate {
             // A frozen handle may reject the update. Keep its scheduled work
@@ -73,6 +84,40 @@ impl<'js> Timers<'js> {
             self.remove(key);
         }
         Ok(true)
+    }
+
+    fn key_for(&self, id: u64) -> Option<ScheduleKey> {
+        Some(ScheduleKey { deadline: *self.by_id.get(&id)?, id })
+    }
+
+    fn due_by(&self, deadline: Instant) -> Vec<DueTimer> {
+        self.pending
+            .range(..=ScheduleKey { deadline, id: u64::MAX })
+            .map(|(&key, timer)| DueTimer { key, revision: timer.revision })
+            .collect()
+    }
+
+    fn take_due(&mut self, due: DueTimer, now: Instant) -> Option<Timer<'js>> {
+        // A previous callback may have cancelled or refreshed a timer from
+        // this tick's snapshot.
+        let current = self.pending.get(&due.key)?;
+        if current.revision != due.revision {
+            return None;
+        }
+        let timer = self.remove(due.key)?;
+        if let Some(interval) = timer.interval {
+            // Publish the next occurrence before invoking the callback so
+            // clearInterval can cancel it, including from the callback.
+            self.insert(due.key.id, now + interval, timer.clone());
+        }
+        Some(timer)
+    }
+
+    fn next_deadline(&self, cutoff: Option<Instant>) -> Option<Instant> {
+        self.pending
+            .first_key_value()
+            .map(|(key, _)| key.deadline)
+            .filter(|deadline| cutoff.is_none_or(|cutoff| *deadline <= cutoff))
     }
 }
 
@@ -111,11 +156,19 @@ pub(crate) fn has_referenced(ctx: &Ctx<'_>) -> Result<bool> {
     Ok(queue(ctx)?.try_borrow()?.referenced != 0)
 }
 
-fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat: bool) -> Result<Object<'js>> {
+#[derive(Clone, Copy)]
+enum TimerKind {
+    Timeout,
+    Interval,
+    Immediate,
+}
+
+fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Result<Object<'js>> {
     let mut args = args.0.into_iter();
     let Some(callback) = args.next().and_then(Value::into_function) else {
         return Err(Exception::throw_type(&ctx, "The \"callback\" argument must be of type function"));
     };
+    let immediate = matches!(kind, TimerKind::Immediate);
     let milliseconds = if immediate {
         0.0
     } else if let Some(value) = args.next() {
@@ -124,7 +177,7 @@ fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, immediate: bool, repeat:
         0.0
     };
     let delay = timer_delay(milliseconds);
-    let interval = repeat.then(|| delay.max(Duration::from_millis(1)));
+    let interval = matches!(kind, TimerKind::Interval).then(|| delay.max(Duration::from_millis(1)));
     let deadline = Instant::now() + delay;
     let arguments = Array::new(ctx.clone())?;
     for (index, value) in args.enumerate() {
@@ -232,24 +285,11 @@ pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Optio
     let queue = queue(ctx)?;
     let now = Instant::now();
     let due_by = cutoff.map_or(now, |cutoff| now.min(cutoff));
-    let due: Vec<_> =
-        queue.try_borrow()?.pending.range(..=(due_by, u64::MAX)).map(|(&key, timer)| (key, timer.revision)).collect();
+    let due = queue.try_borrow()?.due_by(due_by);
     let ran = !due.is_empty();
-    for (key, revision) in due {
-        let timer = {
-            let mut queue = queue.try_borrow_mut()?;
-            // A callback can cancel or refresh another timer from this tick.
-            if queue.pending.get(&key).is_none_or(|timer| timer.revision != revision) {
-                continue;
-            }
-            let timer = queue.remove(key).expect("timer is still scheduled");
-            if let Some(interval) = timer.interval {
-                // Publish the next occurrence before invoking the callback so
-                // clearInterval can cancel it, including from the callback.
-                queue.insert(key.1, now + interval, timer.clone());
-            }
-            timer
-        };
+    for due in due {
+        let timer = queue.try_borrow_mut()?.take_due(due, now);
+        let Some(timer) = timer else { continue };
         let mut call = Args::new(ctx.clone(), timer.arguments.len());
         call.this(timer.receiver)?;
         for index in 0..timer.arguments.len() {
@@ -260,12 +300,7 @@ pub(crate) fn tick_until(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> Result<Optio
     if ran {
         return Ok(Some(Duration::ZERO));
     }
-    let deadline = queue
-        .try_borrow()?
-        .pending
-        .first_key_value()
-        .map(|(&(deadline, _), _)| deadline)
-        .filter(|deadline| cutoff.is_none_or(|cutoff| *deadline <= cutoff));
+    let deadline = queue.try_borrow()?.next_deadline(cutoff);
     Ok(deadline.map(|deadline| deadline.saturating_duration_since(Instant::now())))
 }
 
@@ -304,10 +339,12 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         }
         internals.set(internal, proto)?;
     }
-    for (name, length, immediate, repeat) in
-        [("setTimeout", 2, false, false), ("setInterval", 2, false, true), ("setImmediate", 1, true, false)]
-    {
-        let func = Function::new(ctx.clone(), move |ctx, args| schedule(ctx, args, immediate, repeat))?;
+    for (name, length, kind) in [
+        ("setTimeout", 2, TimerKind::Timeout),
+        ("setInterval", 2, TimerKind::Interval),
+        ("setImmediate", 1, TimerKind::Immediate),
+    ] {
+        let func = Function::new(ctx.clone(), move |ctx, args| schedule(ctx, args, kind))?;
         global.set(name, func.with_name(name)?.with_length(length)?)?;
     }
     for (name, immediate) in [("clearTimeout", false), ("clearInterval", false), ("clearImmediate", true)] {
