@@ -1,7 +1,13 @@
 (() => {
     const makeSignal = {};
     const scheduleTimeout = setTimeout;
+    const cancelTimeout = clearTimeout;
     const signalAbort = Symbol("abort");
+    const SignalRef = WeakRef;
+    const dereference = Function.call.bind(SignalRef.prototype.deref);
+    const cleanupRegistry = new FinalizationRegistry(cleanup => cleanup());
+    const registerCleanup = cleanupRegistry.register.bind(cleanupRegistry);
+    const unregisterCleanup = cleanupRegistry.unregister.bind(cleanupRegistry);
 
     function reasonError(name, message, code) {
         const error = new Error(message);
@@ -36,9 +42,15 @@
                 throw new RangeError('The value of "delay" is out of range');
             }
             const signal = new AbortSignal(makeSignal);
-            scheduleTimeout(() => {
-                signal[signalAbort](reasonError("TimeoutError", "The operation was aborted due to timeout", 23));
+            const reference = new SignalRef(signal);
+            const token = {};
+            const timer = scheduleTimeout(() => {
+                const target = dereference(reference);
+                if (target === undefined) return;
+                unregisterCleanup(token);
+                target[signalAbort](reasonError("TimeoutError", "The operation was aborted due to timeout", 23));
             }, delay).unref();
+            registerCleanup(signal, () => cancelTimeout(timer), token);
             return signal;
         }
 
@@ -46,7 +58,7 @@
             if (!Array.isArray(signals)) {
                 throw new TypeError('The "signals" argument must be an array of AbortSignal instances');
             }
-            const inputs = Array.from(signals);
+            const inputs = [...new Set(signals)];
             if (inputs.some(signal => !(signal instanceof AbortSignal))) {
                 throw new TypeError('The "signals" argument must be an array of AbortSignal instances');
             }
@@ -57,11 +69,25 @@
                     return combined;
                 }
             }
-            const abort = event => {
-                for (const signal of inputs) signal.removeEventListener("abort", abort);
-                combined[signalAbort](event.target.reason);
+            const reference = new SignalRef(combined);
+            const token = {};
+            const unlink = () => {
+                for (const input of inputs) {
+                    input.#listeners = input.#listeners.filter(entry => entry.listener !== abort);
+                }
             };
-            for (const signal of inputs) signal.addEventListener("abort", abort);
+            function abort() {
+                const target = dereference(reference);
+                unlink();
+                if (target === undefined) return;
+                unregisterCleanup(token);
+                target[signalAbort](this.#reason);
+            }
+            for (const input of inputs) {
+                input.#listeners.push({ listener: abort, capture: false, once: false });
+            }
+            // Hold the inputs while this signal is live without letting them retain it.
+            registerCleanup(combined, unlink, token);
             return combined;
         }
 

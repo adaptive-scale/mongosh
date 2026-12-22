@@ -70,6 +70,11 @@ impl Engine {
     pub fn context(&self) -> &Context {
         &self.context
     }
+
+    #[cfg(test)]
+    pub(crate) fn collect_garbage(&self) {
+        self._runtime.run_gc();
+    }
 }
 
 /// Take the pending exception off the context as a JS value.

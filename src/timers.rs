@@ -479,6 +479,32 @@ mod tests {
     }
 
     #[test]
+    fn unreachable_abort_signals_release_their_timers_and_listeners() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            ctx.eval::<(), _>(
+                r#"
+                const source = new AbortController();
+                let timeouts = Array.from({length: 24}, () => AbortSignal.timeout(60000));
+                let combined = Array.from({length: 24}, () => AbortSignal.any([source.signal]));
+                const observers = [...timeouts, ...combined].map(signal => new WeakRef(signal));
+                const live = AbortSignal.any([AbortSignal.timeout(50)]);
+                "#,
+            )
+            .unwrap();
+            assert_eq!(super::queue(&ctx).unwrap().try_borrow().unwrap().pending.len(), 25);
+            ctx.eval::<(), _>("timeouts = combined = null;").unwrap();
+        });
+        engine.collect_garbage();
+        engine.context().with(|ctx| {
+            crate::scheduler::drain_jobs(&ctx);
+            assert_eq!(super::queue(&ctx).unwrap().try_borrow().unwrap().pending.len(), 1);
+            assert!(ctx.eval::<bool, _>("observers.every(ref => ref.deref() === undefined)").unwrap());
+            assert!(ctx.eval::<bool, _>("sleep(70); live.aborted && live.reason.name === 'TimeoutError'").unwrap());
+        });
+    }
+
+    #[test]
     fn interval_can_cancel_itself() {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
