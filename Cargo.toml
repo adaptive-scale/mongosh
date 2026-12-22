@@ -17,9 +17,18 @@ path = "src/main.rs"
 base64 = "0.22"
 hex = "0.4"
 fixed_decimal = "0.7"
-icu_decimal = "2.4"
-icu_datetime = "2.4"
+icu_casemap = "2.4"
+icu_collator = "2.4"
+icu_decimal = { version = "2.4", features = ["unstable"] }
+icu_datetime = { version = "2.4", features = ["unstable", "unstable_jiff_0_2"] }
+icu_experimental = "0.7"
+icu_list = "2.4"
+icu_locale = "2.4"
 icu_locale_core = "2.4"
+icu_plurals = "2.4"
+icu_provider = { version = "2.4", features = ["logging"] }
+icu_segmenter = "2.4"
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 writeable = "0.6"
 unicode-width = "0.2"
 regex = "1"

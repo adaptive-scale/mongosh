@@ -127,6 +127,7 @@ fn prefix(constructor: Option<&str>, tag: &str, fallback: &str, size: &str) -> S
     match constructor {
         None if !tag.is_empty() && fallback != tag => format!("[{fallback}{size}: null prototype] [{tag}] "),
         None => format!("[{fallback}{size}: null prototype] "),
+        Some(name) if tag.strip_prefix("Intl.") == Some(name) => format!("{tag}{size} "),
         Some(name) if !tag.is_empty() && name != tag => format!("{name}{size} [{tag}] "),
         Some(name) => format!("{name}{size} "),
     }
