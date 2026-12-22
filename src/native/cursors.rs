@@ -11,7 +11,7 @@ use mongodb::{
 use rquickjs::{Ctx, Result as JsResult, Value};
 
 use super::{
-    client_for, drive,
+    client_for, command_document, drive,
     handles::{Completion, Pending},
     runtime, selection_criteria, with_session, ClientId, CursorId, SessionId, STATE,
 };
@@ -106,7 +106,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     let ctx = document.ctx();
     let conv = Conv::new(ctx)?;
     let db = client_for(ctx, client)?.database(&database);
-    let command = conv.to_raw_document(&document)?;
+    let command = command_document(&conv, &document)?;
     let criteria = selection_criteria(ctx, &conv, selection)?;
     let CursorOptions { cursor_type, batch_size, max_time, comment, signal } = options;
     let comment = comment.as_ref().map(|value| conv.to_bson_value(value)).transpose()?;
@@ -231,15 +231,21 @@ pub(crate) fn cursor_close(handle: CursorId) {
 
 /// Close an opened cursor before returning to the shell.
 pub(crate) fn cursor_kill(ctx: &Ctx<'_>, handle: CursorId) -> JsResult<()> {
-    let conv = Conv::new(ctx)?;
     let Some(_active) = CursorOperation::begin(handle.client) else { return Ok(()) };
     let Some(mut entry) = remove_cursor(handle) else { return Ok(()) };
-    let result = match &mut entry.driver {
-        DriverCursor::Implicit(cursor) => drive(ctx, &conv, cursor.shell_close()),
-        DriverCursor::WithSession { cursor, session } => {
-            with_session(ctx, *session, |session| drive(ctx, &conv, cursor.shell_close(session)))
+    let result = (|| {
+        let conv = Conv::new(ctx)?;
+        match &mut entry.driver {
+            DriverCursor::Implicit(cursor) => drive(ctx, &conv, cursor.shell_close()),
+            DriverCursor::WithSession { cursor, session }
+                if STATE.with(|state| state.borrow().sessions.get(*session).is_some()) =>
+            {
+                with_session(ctx, *session, |session| drive(ctx, &conv, cursor.shell_close(session)))
+            }
+            // A cursor can outlive its session. Its driver drop still releases the cursor.
+            DriverCursor::WithSession { .. } => Ok(()),
         }
-    };
+    })();
     drop_cursor(entry);
     result
 }

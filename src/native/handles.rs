@@ -110,6 +110,10 @@ impl<K: Copy + Eq + Hash, T> Registry<K, T> {
         }
     }
 
+    pub(super) fn is_active(&self, key: K) -> bool {
+        matches!(self.0.get(&key), Some(Slot::Available(_) | Slot::InFlight))
+    }
+
     pub(super) fn checkout(&mut self, key: K) -> Option<T> {
         let slot @ Slot::Available(_) = self.0.get_mut(&key)? else { return None };
         let Slot::Available(value) = std::mem::replace(slot, Slot::InFlight) else { unreachable!() };

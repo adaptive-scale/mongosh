@@ -62,9 +62,8 @@ def document(fields):
     return int32(len(body) + 5) + body + b"\0"
 
 
-def request_fields(data):
+def request_entries(data):
     """Read the command name and top-level field values used by the fixture."""
-    fields = {}
     end = struct.unpack_from("<i", data)[0] - 1
     offset = 4
     while offset < end:
@@ -80,7 +79,7 @@ def request_fields(data):
         elif kind in (3, 4):
             size = struct.unpack_from("<i", data, offset)[0]
             if kind == 4 and key == "cursors":
-                value = list(request_fields(data[offset:offset + size]).values())
+                value = [item for _, item in request_entries(data[offset:offset + size])]
         elif kind == 5:
             size = struct.unpack_from("<i", data, offset)[0] + 5
         elif kind == 18:
@@ -88,13 +87,13 @@ def request_fields(data):
             size = 8
         else:
             size = {1: 8, 7: 12, 8: 1, 9: 8, 10: 0, 16: 4, 17: 8}[kind]
-        fields[key] = value
+        yield key, value
         offset += size
-    return fields
 
 
 REJECTED_BATCHES = ("first-batch-rejected", "next-batch-rejected")
 CLIENT_CLOSE_CASES = ("client-close-with-live-cursor", "client-close-during-getmore", "client-close-after-final-batch")
+ENDED_SESSION_CASES = ("read-cursor-after-session-end", "close-cursor-after-session-end")
 
 CURSOR_BATCHES = {
     "empty-first": [(777, [], "test.c"), (0, [5], "test.c")],
@@ -108,6 +107,7 @@ CURSOR_BATCHES = {
     "client-close-after-final-batch": [(0, [1, 2], "test.c")],
     "unreachable-cursors": [(777, [1], "test.c"), (0, [2], "test.c")],
     "server-reply-decoration": [(777, [1], "test.c"), (0, [2], "test.c")],
+    **dict.fromkeys(ENDED_SESSION_CASES, [(777, [1, 2], "test.c"), (0, [3], "test.c")]),
 }
 
 
@@ -117,6 +117,7 @@ class MongoFixture(socketserver.ThreadingTCPServer):
     def __init__(self, variant):
         self.variant = variant
         self.requests = []
+        self.destinations = []
         self.errors = []
         super().__init__(("127.0.0.1", 0), Handler)
 
@@ -141,9 +142,12 @@ class Handler(socketserver.StreamRequestHandler):
                     data = payload[5:]
                 else:
                     raise ValueError(f"unexpected request opcode {opcode}")
-                fields = request_fields(data)
+                entries = list(request_entries(data))
+                fields = dict(entries)
                 command = next(iter(fields)).lower()
                 self.server.requests.append((command, fields))
+                if self.server.variant == "command-destination" and fields.get("comment") == "destination-check":
+                    self.server.destinations.append([command, [value for key, value in entries if key == "$db"]])
                 reply = self.reply(command, fields)
                 if reply is None:
                     return
@@ -193,6 +197,12 @@ class Handler(socketserver.StreamRequestHandler):
             return {"ok": 0, "code": 59, "codeName": "CommandNotFound", "errmsg": f"no such command: '{command}'"}
         if variant == "empty-command" and command == "insert":
             return {"ok": 0, "code": 15, "codeName": "Overflow", "errmsg": "fixture rejected nested BSON"}
+        if variant == "command-destination" and fields.get("comment") == "destination-check":
+            db = fields["$db"]
+            if command == "ping":
+                return {"ok": 1, "seen": db}
+            if command == "checkmetadataconsistency":
+                return {"ok": 1, "cursor": {"id": Int64(0), "ns": f"{db}.c", "firstBatch": [{"db": db}]}}
         if command == "ping":
             if variant == "unreachable-cursors" and fields.get("comment") == "count closed cursors":
                 return {"ok": 1, "killed": sum(cmd == "killcursors" for cmd, _ in self.server.requests)}
@@ -266,6 +276,12 @@ db.c.find({_id: 1}).toArray();
 db.c.updateOne({_id: 1}, {$set: {value: 2}});
 print("done");
 """,
+    "command-destination": """
+const target = db.getSiblingDB('actual');
+const options = {$db: 'caller', comment: 'destination-check'};
+print('ping', target.runCommand({ping: 1, ...options}).seen);
+print('metadata', JSON.stringify(target.checkMetadataConsistency(options).toArray()));
+""",
     "client-close": """
 (async () => {
     const child = new Mongo(db.getMongo().getURI());
@@ -288,6 +304,21 @@ try { print('post', cursor.next()._id); }
 catch (error) { print('error', error.name, error.message); }
 print('closed', cursor.isClosed(), cursor.isExhausted(), session.hasEnded());
 print('ping', db.runCommand({ping: 1}).ok);
+""",
+    "ended-session": """
+const session = db.getMongo().startSession();
+const cursor = session.getDatabase('test').c.find().batchSize(2);
+print('first', cursor.next()._id);
+session.endSession();
+print('ended', session.hasEnded());
+if (readAgain) {
+    print('buffered', cursor.next()._id);
+    try { cursor.next(); }
+    catch (error) { print('error', error.name, error.message); }
+    print('final next', cursor.next() === null);
+}
+cursor.close();
+print('close ok', db.runCommand({ping: 1}).ok);
 """,
     "unreachable-cursors": """
 const held = db.c.find().batchSize(1);
@@ -352,10 +383,12 @@ SCENARIOS = {
     "string-nmodified": "update",
     **dict.fromkeys(["standalone", "mongos", "secondary", "no-primary", "hello-without-primary"], "topology"),
     "capture": "capture",
+    "command-destination": "command-destination",
     **dict.fromkeys(CLIENT_CLOSE_CASES, "client-close"),
     "client-close-during-getmore": "client-close-during-getmore",
     "unreachable-cursors": "unreachable-cursors",
     "server-reply-decoration": "server-reply-decoration",
+    **dict.fromkeys(ENDED_SESSION_CASES, "ended-session"),
 }
 
 BATCH_REJECTION = """
@@ -390,6 +423,9 @@ def run(binary, variant):
             if variant in REJECTED_BATCHES:
                 first = variant == "next-batch-rejected"
                 probe = f"const readFirst = {json.dumps(first)};" + BATCH_REJECTION
+            if variant in ENDED_SESSION_CASES:
+                again = variant == "read-cursor-after-session-end"
+                probe = f"const readAgain = {json.dumps(again)};" + probe
             cmd = [binary, uri, "--quiet", "--eval", probe]
             try:
                 result = subprocess.run(cmd, env=environment(home), cwd=home, capture_output=True,
@@ -419,6 +455,8 @@ def run(binary, variant):
         if variant == "capture":
             outcome.append([[command, list(values)] for command, values in server.requests
                             if command in ("insert", "find", "update")])
+        if variant == "command-destination":
+            outcome.append(server.destinations)
         if variant == "empty-command":
             outcome.append([command for command, values in server.requests
                             if command in ("lsid", "$db", "insert") or values.get("aggregate") == "c"])

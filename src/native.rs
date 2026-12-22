@@ -105,9 +105,16 @@ fn with_session<T>(
     id: SessionId,
     operation: impl FnOnce(&mut ClientSession) -> JsResult<T>,
 ) -> JsResult<T> {
-    let mut session = STATE
-        .with(|state| state.borrow_mut().sessions.checkout(id))
-        .ok_or_else(|| Exception::throw_message(ctx, "Cannot use a session that has ended"))?;
+    let Some(mut session) = STATE.with(|state| state.borrow_mut().sessions.checkout(id)) else {
+        if STATE.with(|state| state.borrow().sessions.is_active(id)) {
+            return Err(Exception::throw_message(ctx, "Cannot use a session while another operation is in progress"));
+        }
+        return Err(crate::errors::raise(
+            ctx,
+            "MongoExpiredSessionError",
+            ("Use of expired sessions is not permitted",),
+        ));
+    };
     let result = operation(&mut session);
     let release = STATE.with(|state| state.borrow_mut().sessions.complete(id, session, Completion::Restore));
     if release.is_some() {
@@ -152,23 +159,28 @@ where
 // Connections and commands
 // --------------------------------------------------------------------
 
+fn command_document<'js>(conv: &Conv<'js>, document: &Value<'js>) -> JsResult<bson::RawDocumentBuf> {
+    let command = conv.to_raw_document(document)?;
+    // Both driver command paths append the database from the request.
+    if command.get("$db").ok().flatten().is_none() {
+        return Ok(command);
+    }
+    let mut without_db = bson::RawDocumentBuf::new();
+    for field in &command {
+        let (key, value) = field.map_err(|error| Exception::throw_message(document.ctx(), &error.to_string()))?;
+        if key != "$db" {
+            without_db.append_ref(key, value);
+        }
+    }
+    Ok(without_db)
+}
+
 pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
     let Request { client, database, document, operation, session, selection } = request;
     let ctx = document.ctx();
     let conv = Conv::new(ctx)?;
     let db = client_for(ctx, client)?.database(&database);
-    let mut command = conv.to_raw_document(&document)?;
-    // The driver adds the destination database to the wire command.
-    if command.get("$db").ok().flatten().is_some() {
-        let mut without_db = bson::RawDocumentBuf::new();
-        for field in &command {
-            let (key, value) = field.map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
-            if key != "$db" {
-                without_db.append_ref(key, value);
-            }
-        }
-        command = without_db;
-    }
+    let command = command_document(&conv, &document)?;
     let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
     let retryable = operation.retries_write(&command);
     // Node's BSON serializer uses a 17 MiB command buffer.
