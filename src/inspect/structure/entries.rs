@@ -174,7 +174,7 @@ impl<'js> Inspector<'js> {
 
     fn array_entries(&mut self, value: &Object<'js>, depth: usize) -> Result<Vec<String>> {
         let length: u32 = value.get("length")?;
-        let max = limit(self.settings.max_array_length, f64::from(length));
+        let max = limit(self.limits().array_length, f64::from(length));
         let mut output = Vec::new();
         let mut index = 0u32;
         for i in 0..max.ceil() as u32 {
@@ -224,7 +224,7 @@ impl<'js> Inspector<'js> {
 
     fn typed_array(&self, value: &Object<'js>) -> Result<Vec<String>> {
         let length = number(value.get("length")?)?;
-        let max = limit(self.settings.max_array_length, length);
+        let max = limit(self.limits().array_length, length);
         if !max.is_finite() || max.fract() != 0.0 {
             return Err(Exception::throw_range(&self.ctx, "invalid array length"));
         }
@@ -243,7 +243,7 @@ impl<'js> Inspector<'js> {
         let view: TypedArray<u8> = uint8.construct((value.clone(),))?;
         // No JavaScript runs while these bytes are borrowed.
         let bytes = unsafe { view.as_bytes() }.unwrap_or_default();
-        let max = limit(self.settings.max_array_length, bytes.len() as f64);
+        let max = limit(self.limits().array_length, bytes.len() as f64);
         let mut text = bytes.iter().take(max as usize).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
         if bytes.len() as f64 > max {
             text.push_str(&format!(" {}", text::remaining(bytes.len() as f64 - max, "byte")));
@@ -253,7 +253,7 @@ impl<'js> Inspector<'js> {
 
     fn collection_entries(&mut self, value: &Object<'js>, contents: Contents, depth: usize) -> Result<Vec<String>> {
         let size = number(value.get("size")?)?;
-        let max = limit(self.settings.max_array_length, size);
+        let max = limit(self.limits().array_length, size);
         let iterator_symbol: Symbol = self.ctx.globals().get::<_, Object>("Symbol")?.get("iterator")?;
         let iterator: Object = value.get::<_, Function>(iterator_symbol)?.call((This(value.clone()),))?;
         let next: Function = iterator.get("next")?;

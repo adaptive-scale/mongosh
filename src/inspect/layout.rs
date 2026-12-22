@@ -3,7 +3,7 @@ use rquickjs::{Exception, Object, Result, Value};
 use super::{text, Compact, Inspector};
 
 fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: f64) -> Result<Option<Vec<String>>> {
-    let trailing = usize::from(state.settings.max_array_length < output.len() as f64);
+    let trailing = usize::from(state.limits().array_length < output.len() as f64);
     let len = output.len() - trailing;
     if len == 0 {
         return Ok(None);

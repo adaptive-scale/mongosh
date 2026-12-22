@@ -34,16 +34,27 @@ enum Compact {
     False,
 }
 
-#[derive(Clone)]
+pub(crate) const UNLIMITED_OPTIONS: [&str; 3] = ["depth", "maxArrayLength", "maxStringLength"];
+
+#[derive(Clone, Copy)]
+struct Limits {
+    depth: Option<f64>,
+    array_length: f64,
+    string_length: f64,
+}
+
+impl Limits {
+    const UNLIMITED: Self =
+        Self { depth: Some(f64::INFINITY), array_length: f64::INFINITY, string_length: f64::INFINITY };
+}
+
 struct Settings<'js> {
     options: Object<'js>,
     custom_stylize: Option<Function<'js>>,
     colors: bool,
     show_hidden: bool,
     custom_inspect: bool,
-    depth: Option<f64>,
-    max_array_length: f64,
-    max_string_length: f64,
+    limits: Limits,
     break_length: f64,
     compact: Compact,
     sorted: Value<'js>,
@@ -103,9 +114,7 @@ impl<'js> Settings<'js> {
             colors,
             show_hidden,
             custom_inspect,
-            depth,
-            max_array_length,
-            max_string_length,
+            limits: Limits { depth, array_length: max_array_length, string_length: max_string_length },
             break_length,
             compact,
             sorted,
@@ -113,25 +122,12 @@ impl<'js> Settings<'js> {
             node_dates,
         })
     }
-
-    fn for_server_document(&self) -> Result<Self> {
-        let ctx = self.options.ctx();
-        let options = crate::js::assign(ctx, (Object::new(ctx.clone())?, self.options.clone()))?;
-        for key in ["depth", "maxArrayLength", "maxStringLength"] {
-            options.set(key, f64::INFINITY)?;
-        }
-        let mut settings = self.clone();
-        settings.options = options;
-        settings.depth = Some(f64::INFINITY);
-        settings.max_array_length = f64::INFINITY;
-        settings.max_string_length = f64::INFINITY;
-        Ok(settings)
-    }
 }
 
 struct Inspector<'js> {
     ctx: Ctx<'js>,
     settings: Settings<'js>,
+    full_depth: bool,
     indentation: usize,
     current_depth: usize,
     seen: Vec<Object<'js>>,
@@ -140,16 +136,23 @@ struct Inspector<'js> {
 
 impl<'js> Inspector<'js> {
     fn new(ctx: Ctx<'js>, settings: Settings<'js>) -> Self {
-        Self { ctx, settings, indentation: 0, current_depth: 0, seen: Vec::new(), circular: Vec::new() }
+        Self {
+            ctx,
+            settings,
+            full_depth: false,
+            indentation: 0,
+            current_depth: 0,
+            seen: Vec::new(),
+            circular: Vec::new(),
+        }
     }
 
     fn server_document(&mut self, object: &Object<'js>) -> Result<String> {
-        let settings = self.settings.for_server_document()?;
-        let previous = std::mem::replace(&mut self.settings, settings);
+        let previous = std::mem::replace(&mut self.full_depth, true);
         let indentation = std::mem::take(&mut self.indentation);
         let current_depth = std::mem::take(&mut self.current_depth);
         let result = self.raw(object, 0);
-        self.settings = previous;
+        self.full_depth = previous;
         self.indentation = indentation;
         self.current_depth = current_depth;
         result.map(|text| text::line_indent(&text, indentation))
@@ -177,13 +180,25 @@ impl<'js> Inspector<'js> {
         let options = Object::new(self.ctx.clone())?;
         options.set("stylize", self.styler()?)?;
         for key in OPTION_NAMES {
-            options.set(*key, self.settings.options.get::<_, Value>(*key)?)?;
+            if self.full_depth && UNLIMITED_OPTIONS.contains(key) {
+                options.set(*key, f64::INFINITY)?;
+            } else {
+                options.set(*key, self.settings.options.get::<_, Value>(*key)?)?;
+            }
         }
         Ok(options)
     }
 
+    fn limits(&self) -> Limits {
+        if self.full_depth {
+            Limits::UNLIMITED
+        } else {
+            self.settings.limits
+        }
+    }
+
     fn over_depth(&self, depth: usize) -> bool {
-        self.settings.depth.is_some_and(|max| depth as f64 > max)
+        self.limits().depth.is_some_and(|max| depth as f64 > max)
     }
 
     fn value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
@@ -221,7 +236,7 @@ impl<'js> Inspector<'js> {
                     .transpose()?
                     .unwrap_or(false);
                 if !is_prototype {
-                    let remaining = match self.settings.depth {
+                    let remaining = match self.limits().depth {
                         Some(max) => (max - depth as f64).into_js(&self.ctx)?,
                         None => Value::new_null(self.ctx.clone()),
                     };
@@ -272,13 +287,10 @@ impl<'js> Inspector<'js> {
         if let Some(string) = value.as_string() {
             return with_code_units(string, |mut units| {
                 let mut trailer = String::new();
-                if units.len() as f64 > self.settings.max_string_length {
-                    trailer = text::remaining(units.len() as f64 - self.settings.max_string_length, "character");
-                    let end = if self.settings.max_string_length < 0.0 {
-                        (units.len() as f64 + self.settings.max_string_length.trunc()).max(0.0)
-                    } else {
-                        self.settings.max_string_length
-                    };
+                let limit = self.limits().string_length;
+                if units.len() as f64 > limit {
+                    trailer = text::remaining(units.len() as f64 - limit, "character");
+                    let end = if limit < 0.0 { (units.len() as f64 + limit.trunc()).max(0.0) } else { limit };
                     units = &units[..units.len().min(end as usize)];
                 }
                 let formatted = if self.settings.compact != Compact::True
@@ -473,6 +485,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::mark_server;
     use crate::engine::{eval_user, Engine};
 
     #[test]
@@ -486,6 +499,37 @@ mod tests {
             )
             .unwrap();
             assert_eq!(result.get::<String>().unwrap(), "{ n: 2 }:0");
+        });
+    }
+
+    #[test]
+    fn server_document_limits_apply_to_its_children_only() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let server = ctx
+                .eval(
+                    r#"
+                __msh.config.deepInspect = true;
+                globalThis.makeHook = () => ({
+                    [__msh.inspect.custom](depth, {maxArrayLength, maxStringLength}) {
+                        return [depth, maxArrayLength, maxStringLength].join("/");
+                    }
+                });
+                ({hook: makeHook(), text: "unabridged"})
+            "#,
+                )
+                .unwrap();
+            ctx.globals().set("server", mark_server(server, true).unwrap()).unwrap();
+            let output: String = ctx
+                .eval(
+                    r#"
+                __msh.inspect({server, own: makeHook()}, {depth: 0, maxArrayLength: 1, maxStringLength: 2})
+            "#,
+                )
+                .unwrap();
+            assert!(output.contains("hook: Infinity/Infinity/Infinity"), "{output}");
+            assert!(output.contains("text: 'unabridged'"), "{output}");
+            assert!(output.contains("own: -1/1/2"), "{output}");
         });
     }
 

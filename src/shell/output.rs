@@ -36,7 +36,7 @@ pub fn tint(text: &str, code: u8, color: bool) -> String {
 }
 
 fn unlimited_options(opts: &Object<'_>) -> Result<()> {
-    for key in ["depth", "maxArrayLength", "maxStringLength"] {
+    for key in crate::inspect::UNLIMITED_OPTIONS {
         opts.set(key, f64::INFINITY)?;
     }
     Ok(())
