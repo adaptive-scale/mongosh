@@ -3,14 +3,13 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Error, Exception, Object, Result, Value,
 };
 
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
-    help,
-    js::{argument, call, strict_equal, Builtin, ShellSymbol},
+    js::{argument, call, strict_equal, Builtin},
     native,
 };
 
@@ -332,15 +331,9 @@ fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
-
-    crate::js::methods! { &proto, methods;
+    let mut class = ClassBuilder::new(ctx, ShellClass::ReplicaSet, "Replica Set Class")?.manual("js-replication");
+    class.printable(printable)?;
+    crate::js::methods! { in class;
         "_admin"(1) => admin;
         "_getConfig"(0) => get_config;
         "initiate"(1) => initiate, "Initiates a replica set, optionally with an explicit configuration.";
@@ -362,19 +355,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         "syncFrom"(1) => sync_from, "Changes the member this server replicates from.";
         "secondaryOk"(0) => secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
     }
-    let constructor = Constructor::new_prototype(ctx, proto, new_replica_set)?
-        .into_inner()
-        .with_name("ReplicaSet")?
-        .with_length(1)?;
-    let description = Object::new(ctx.clone())?;
-    description.set("type", "ReplicaSet")?;
-    description.set("help", "Replica Set Class")?;
-    description.set("prefix", "ReplicaSet")?;
-    let manual = crate::help::MANUAL;
-    description.set("docs", format!("{manual}/js-replication"))?;
-    description.set("methods", methods)?;
-    help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
-    ShellClass::ReplicaSet.define(ctx, constructor)
+    class.finish(1, new_replica_set).map(drop)
 }
 
 #[cfg(test)]

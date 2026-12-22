@@ -2,9 +2,8 @@
 
 use super::*;
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass, ErrorCode},
-    js::ShellSymbol,
 };
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {
@@ -209,9 +208,7 @@ fn write_error<'js>(ctx: &Ctx<'js>) -> Result<()> {
 }
 
 fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let ctor = class(
-        Object::new(ctx.clone())?,
-        "BulkWriteResult",
+    ClassBuilder::new(ctx, ShellClass::BulkWriteResult, "BulkWriteResult")?.plain().finish(
         2,
         |ctx: Ctx<'js>, acknowledged: Value<'js>, counts: Object<'js>| -> Result<Object<'js>> {
             let result = object!(&ctx; "acknowledged" => acknowledged);
@@ -229,8 +226,6 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
             Ok(result)
         },
     )?;
-    describe(&ctor, "BulkWriteResult", None, &[], true)?;
-    ShellClass::BulkWriteResult.define(ctx, ctor)?;
     let driver_proto = Object::new(ctx.clone())?;
     method(&driver_proto, "getRawResponse", 0, |This(result): This<Object<'js>>| result.get::<_, Object>("result"))?;
     method(&driver_proto, "getWriteErrors", 0, |This(result): This<Object<'js>>| {
@@ -270,13 +265,14 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ShellClass::DriverBulkWriteResult.define(ctx, ctor)
 }
 
-fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
-    let proto = Object::new(ctx.clone())?;
-    proto.prop(symbol, Property::from(Function::new(ctx.clone(), || "BulkFindOp")?).writable().configurable())?;
-    method(&proto, "_push", 2, positional!(finder_push; 0, 1))?;
+fn finder_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let mut class = ClassBuilder::new(ctx, ShellClass::BulkFindOp, "Bulk Find Operation")?.manual("js-bulk");
+    class.printable(|| "BulkFindOp")?;
+    let proto = &class.proto;
+    method(proto, "_push", 2, positional!(finder_push; 0, 1))?;
     for method_name in ["collation", "arrayFilters", "hint"] {
         method(
-            &proto,
+            proto,
             method_name,
             1,
             positional!(|This(finder): This<Object<'js>>, value: Value<'js>| {
@@ -288,12 +284,12 @@ fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
         }; 0),
         )?;
     }
-    method(&proto, "upsert", 0, |This(finder): This<Object<'js>>| {
+    method(proto, "upsert", 0, |This(finder): This<Object<'js>>| {
         finder.get::<_, Object>("_statement")?.set("upsert", true)?;
         Ok::<_, Error>(finder)
     })?;
     for (method_name, limit) in [("delete", 0), ("deleteOne", 1)] {
-        method(&proto, method_name, 0, move |This(finder): This<Object<'js>>| {
+        method(proto, method_name, 0, move |This(finder): This<Object<'js>>| {
             let selector: Value = finder.get("_selector")?;
             if selector.is_undefined() {
                 return Err(errors::argument(finder.ctx(), "Selector must be a valid JavaScript object"));
@@ -303,43 +299,36 @@ fn finder_class<'js>(ctx: &Ctx<'js>, symbol: Symbol<'js>) -> Result<()> {
         })?;
     }
     for (alias, target) in [("remove", "delete"), ("removeOne", "deleteOne")] {
-        method(&proto, alias, 0, move |This(finder): This<Object<'js>>| call::<Object>(&finder, target, ()))?;
+        method(proto, alias, 0, move |This(finder): This<Object<'js>>| call::<Object>(&finder, target, ()))?;
     }
     for method_name in ["replaceOne", "updateOne", "update"] {
         method(
-            &proto,
+            proto,
             method_name,
             1,
             positional!(|This(finder), update| finder_update(finder, update, method_name); 0),
         )?;
     }
-    let ctor = class(proto, "BulkFindOp", 2, finder)?;
-    describe(&ctor, "Bulk Find Operation", Some("js-bulk"), FIND_METHODS, false)?;
-    ShellClass::BulkFindOp.define(ctx, ctor)
+    class.describe_all(FIND_METHODS);
+    class.finish(2, finder).map(drop)
 }
 
 pub(in crate::collection) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     let ctx = collection.ctx();
     write_error(ctx)?;
     result(ctx)?;
-    let symbol = ShellSymbol::Printable.get(ctx);
-    finder_class(ctx, symbol.clone())?;
-    let proto = Object::new(ctx.clone())?;
-    proto.prop(
-        symbol,
-        Property::from(Function::new(ctx.clone(), |This(bulk): This<Object<'js>>| call::<Value>(&bulk, "toJSON", ()))?)
-            .writable()
-            .configurable(),
-    )?;
-    method(&proto, "toJSON", 0, to_json)?;
-    method(&proto, "toString", 0, |This(bulk): This<Object<'js>>| json_string(call(&bulk, "toJSON", ())?))?;
-    method(&proto, "insert", 1, positional!(bulk_insert; 0))?;
-    method(&proto, "find", 1, positional!(bulk_find; 0))?;
-    method(&proto, "execute", 1, positional!(execute; 0))?;
-    method(&proto, "getOperations", 0, operations)?;
-    let ctor = class(proto, "Bulk", 2, bulk_constructor)?;
-    describe(&ctor, "Bulk Operations Builder", Some("js-bulk"), BULK_METHODS, false)?;
-    ShellClass::Bulk.define(ctx, ctor)?;
+    finder_class(ctx)?;
+    let mut class = ClassBuilder::new(ctx, ShellClass::Bulk, "Bulk Operations Builder")?.manual("js-bulk");
+    class.printable(|This(bulk): This<Object<'js>>| call::<Value>(&bulk, "toJSON", ()))?;
+    let proto = &class.proto;
+    method(proto, "toJSON", 0, to_json)?;
+    method(proto, "toString", 0, |This(bulk): This<Object<'js>>| json_string(call(&bulk, "toJSON", ())?))?;
+    method(proto, "insert", 1, positional!(bulk_insert; 0))?;
+    method(proto, "find", 1, positional!(bulk_find; 0))?;
+    method(proto, "execute", 1, positional!(execute; 0))?;
+    method(proto, "getOperations", 0, operations)?;
+    class.describe_all(BULK_METHODS);
+    class.finish(2, bulk_constructor)?;
     method(collection, "insertMany", 2, positional!(|This(c), docs, opts| insert_many(c, docs, opts, false); 0, 1))?;
     method(collection, "insert", 2, positional!(|This(c), docs, opts| insert_many(c, docs, opts, true); 0, 1))?;
     method(collection, "bulkWrite", 2, positional!(bulk_write; 0, 1))?;

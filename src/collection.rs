@@ -7,13 +7,12 @@ use rquickjs::{
 };
 
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     command::{wire_fields, Accept, Execution, Fields, Operation, OperationOptions, Options as CommandOptions},
     errors::{self, invalid, raise as throw},
-    help,
     js::{
         argument, assign, call, constructor as class, hidden as hide, method, object, object_or_empty as or_object,
-        pick, property as get, truthy, without, ShellSymbol,
+        pick, property as get, truthy, without,
     },
 };
 
@@ -159,32 +158,6 @@ fn run_method<'js>(
     call(&database(&collection)?, "_run", (command, options))
 }
 
-fn describe<'js>(
-    constructor: &Function<'js>,
-    help_text: &str,
-    docs: Option<&str>,
-    methods: &[(&str, &str)],
-    plain: bool,
-) -> Result<()> {
-    let ctx = constructor.ctx();
-    let name: String = constructor.get("name")?;
-    let entries = Object::new(ctx.clone())?;
-    for (method, description) in methods {
-        entries.set(*method, *description)?;
-    }
-    let spec = object!(ctx; "type" => name.clone(), "help" => help_text, "methods" => entries);
-    if plain {
-        spec.set("plain", true)?;
-    } else {
-        spec.set("prefix", name)?;
-    }
-    if let Some(docs) = docs {
-        spec.set("docs", format!("https://mongodb.com/docs/manual/reference/method/{docs}"))?;
-    }
-    help::describe_class(ctx.clone(), constructor.clone().into_inner(), spec)?;
-    Ok(())
-}
-
 fn constructor<'js>(ctx: Ctx<'js>, mongo: Value<'js>, database: Value<'js>, name: Value<'js>) -> Result<Object<'js>> {
     let collection = Object::new(ctx)?;
     hide(&collection, "_mongo", mongo)?;
@@ -222,24 +195,18 @@ pub(crate) fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Valu
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), |This(collection): This<Object>| full_name(&collection))?)
-            .writable()
-            .configurable(),
-    )?;
-    method(&proto, "_run", 2, positional!(run_method; 0, 1))?;
-    reads::register(&proto)?;
-    writes::register(&proto)?;
-    indexes::register(&proto)?;
-    admin::register(&proto)?;
-    bulk::register(&proto)?;
-    explain::register(&proto)?;
-    let ctor = class(proto, "Collection", 3, constructor)?;
-    describe(&ctor, "Collection Class", Some("js-collection"), METHODS, false)?;
-    ShellClass::Collection.define(ctx, ctor)
+    let mut class = ClassBuilder::new(ctx, ShellClass::Collection, "Collection Class")?.manual("js-collection");
+    class.printable(|This(collection): This<Object>| full_name(&collection))?;
+    let proto = &class.proto;
+    method(proto, "_run", 2, positional!(run_method; 0, 1))?;
+    reads::register(proto)?;
+    writes::register(proto)?;
+    indexes::register(proto)?;
+    admin::register(proto)?;
+    bulk::register(proto)?;
+    explain::register(proto)?;
+    class.describe_all(METHODS);
+    class.finish(3, constructor).map(drop)
 }
 
 const METHODS: &[(&str, &str)] = &[

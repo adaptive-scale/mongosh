@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass, ErrorCode},
-    js::{Builtin, ShellSymbol},
+    js::Builtin,
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -288,32 +288,28 @@ fn plan_list<'js>(This(plan): This<Object<'js>>, pipeline: Value<'js>) -> Result
 }
 
 fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), |This(plan): This<Object<'js>>| {
-            Ok::<_, Error>(format!("PlanCache for collection {}.", text(name(&plan_collection(&plan)?)?)?))
-        })?)
-        .writable()
-        .configurable(),
-    )?;
-    method(&proto, "clear", 0, |This(plan): This<Object<'js>>| {
+    let title = "An interface to access the query plan cache object and associated PlanCache methods for a collection.";
+    let mut class = ClassBuilder::new(ctx, ShellClass::PlanCache, title)?.manual("js-plan-cache/");
+    class.printable(|This(plan): This<Object<'js>>| {
+        Ok::<_, Error>(format!("PlanCache for collection {}.", text(name(&plan_collection(&plan)?)?)?))
+    })?;
+    let proto = &class.proto;
+    method(proto, "clear", 0, |This(plan): This<Object<'js>>| {
         let empty = Value::new_undefined(plan.ctx().clone());
         clear_plans(&plan, None, empty.clone(), empty)
     })?;
     method(
-        &proto,
+        proto,
         "clearPlansByQuery",
         3,
         positional!(|This(plan): This<Object<'js>>, query, projection, sort| {
         clear_plans(&plan, Some(query), projection, sort)
     }; 0, 1, 2),
     )?;
-    method(&proto, "list", 1, positional!(plan_list; 0))?;
+    method(proto, "list", 1, positional!(plan_list; 0))?;
     for (method_name, removed) in [("planCacheQueryShapes", "listQueryShapes"), ("getPlansByQuery", "getPlansByQuery")]
     {
-        method(&proto, method_name, 0, move |ctx: Ctx<'js>| -> Result<Value<'js>> {
+        method(proto, method_name, 0, move |ctx: Ctx<'js>| -> Result<Value<'js>> {
             Err(errors::coded(
                 &ctx,
                 ErrorClass::MongoshDeprecatedError,
@@ -323,19 +319,12 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
         })?;
     }
     proto.set("listQueryShapes", proto.get::<_, Function>("planCacheQueryShapes")?)?;
-    let ctor = class(proto, "PlanCache", 1, |ctx: Ctx<'js>, collection: Value<'js>| -> Result<Object<'js>> {
+    class.describe_all(PLAN_METHODS);
+    class.finish(1, |ctx: Ctx<'js>, collection: Value<'js>| -> Result<Object<'js>> {
         let plan = Object::new(ctx)?;
         hide(&plan, "_collection", collection)?;
         Ok(plan)
     })?;
-    describe(
-        &ctor,
-        "An interface to access the query plan cache object and associated PlanCache methods for a collection.",
-        Some("js-plan-cache/"),
-        PLAN_METHODS,
-        false,
-    )?;
-    ShellClass::PlanCache.define(ctx, ctor)?;
     method(collection, "getPlanCache", 0, |This(c): This<Object<'js>>| {
         ShellClass::PlanCache.construct::<Object>(c.ctx(), (c.clone(),))
     })

@@ -8,7 +8,7 @@ use rquickjs::{
 
 use super::{argument, assign, call, command_result, mongo, pick, run_raw, truthy, without, CommandTarget};
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     js::object,
 };
@@ -281,8 +281,8 @@ fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) ->
     Ok(Value::new_null(ctx.clone()))
 }
 
-pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    crate::js::methods! { &proto, methods;
+pub fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
         "_currentOperations"(1) => current_operations;
         "currentOp"(1) => current_op, "Lists the operations currently running on the server.";
         "killOp"(1) => |This(db): This<Object<'js>>, Rest(args)| {

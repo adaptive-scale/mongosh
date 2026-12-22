@@ -3,14 +3,13 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Error, Object, Result, Value,
 };
 
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass},
-    help,
-    js::{argument, call, pick, ShellSymbol},
+    js::{argument, call, pick},
     native,
 };
 
@@ -142,17 +141,10 @@ fn advance_cluster_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), |This(session): This<Object<'js>>| session.get::<_, Value>("id"))?)
-            .writable()
-            .configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
-
-    crate::js::methods! { &proto, methods;
+    let mut class = ClassBuilder::new(ctx, ShellClass::Session, "The Session Class. Represents a server session")?
+        .manual("js-session");
+    class.printable(|This(session): This<Object<'js>>| session.get::<_, Value>("id"))?;
+    crate::js::methods! { in class;
         "_assertActive"(0) => assert_active;
         "getDatabase"(1) => get_database, "Returns a database whose operations run inside this session.";
         "bulkWrite"(1) => crate::mongo::bulk::session_bulk_write, "Runs write operations across several collections within this session (MongoDB 8.0+).";
@@ -168,14 +160,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "abortTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionEnd::Abort), "Rolls the open transaction back.";
         "withTransaction"(2) => transaction::with_transaction, "Runs a function in a transaction, retrying on transient errors.";
     }
-    let ctor =
-        Constructor::new_prototype(ctx, proto, new_session)?.into_inner().with_name("Session")?.with_length(2)?;
-    let spec = Object::new(ctx.clone())?;
-    spec.set("type", "Session")?;
-    spec.set("help", "The Session Class. Represents a server session")?;
-    spec.set("prefix", "Session")?;
-    spec.set("docs", format!("{}/js-session", crate::help::MANUAL))?;
-    spec.set("methods", methods)?;
-    help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    ShellClass::Session.define(ctx, ctor)
+    class.finish(2, new_session).map(drop)
 }

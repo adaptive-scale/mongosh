@@ -9,7 +9,7 @@ use std::{
 use rquickjs::{
     function::{FuncArg, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Function, IntoJs, Object, Result, Value,
 };
 
 use crate::{
@@ -223,65 +223,52 @@ fn inspect_printable<'js>(This(value): This<Object<'js>>) -> Result<Value<'js>> 
     method.call((This(value),))
 }
 
-fn spec_object<'js>(ctx: &Ctx<'js>, help: Value<'js>, docs: Value<'js>, attr: Array<'js>) -> Result<Object<'js>> {
-    let spec = Object::new(ctx.clone())?;
-    spec.set("help", help)?;
-    spec.set("docs", docs)?;
-    spec.set("attr", attr)?;
-    Ok(spec)
+/// What the shell explains about one of its classes.
+pub(crate) struct ClassHelp {
+    pub(crate) title: &'static str,
+    /// Precedes the name of a method, as in `Database.getName`.
+    pub(crate) prefix: &'static str,
+    pub(crate) docs: Option<String>,
+    pub(crate) methods: Vec<(&'static str, &'static str)>,
+    /// Whether `util.inspect` shows what the shell prints.
+    pub(crate) inspect_as_printable: bool,
 }
 
-pub(crate) fn describe_class<'js>(ctx: Ctx<'js>, class: Object<'js>, description: Object<'js>) -> Result<Object<'js>> {
-    let proto: Object = class.get("prototype")?;
-    let kind: Value = description.get("type")?;
-    let receiver = kind.as_string().map(|name| name.to_string()).transpose()?.unwrap_or_default();
-    let docs: Value = description.get("docs")?;
-    let prefix = if description.get::<_, Coerced<bool>>("prefix")?.0 {
-        description.get("prefix")?
-    } else {
-        kind.get::<Coerced<String>>()?
-    };
-    proto.prop(ShellSymbol::ApiType.get(&ctx), Property::from(kind).configurable())?;
+pub(crate) fn describe_class<'js>(proto: &Object<'js>, class: ShellClass, help: ClassHelp) -> Result<()> {
+    let ctx = proto.ctx();
+    let docs = help.docs.into_js(ctx)?;
+    let docs = if docs.is_null() { Value::new_undefined(ctx.clone()) } else { docs };
+    proto.prop(ShellSymbol::ApiType.get(ctx), Property::from(class.name()).configurable())?;
     let attr = Array::new(ctx.clone())?;
-    if let Some(methods) = description.get::<_, Option<Object>>("methods")? {
-        let object: Object = Builtin::Object.get(&ctx)?;
-        let has_own: Function = object.get("hasOwn")?;
-        for (index, entry) in methods.props::<String, Value>().enumerate() {
-            let (name, description) = entry?;
-            let item = Object::new(ctx.clone())?;
-            item.set("name", name.as_str())?;
-            item.set("description", description.clone())?;
-            attr.set(index, item)?;
-            let value: Value = proto.get(name.as_str())?;
-            if let Some(function) = value.into_function() {
-                methods::record(&receiver, &name, &function);
-                if !has_own.call::<_, bool>((function.clone(), "help"))? {
-                    let help = MethodHelp {
-                        title: format!("{}.{name}", prefix.0),
-                        docs: docs.clone(),
-                        description,
-                        resolved: OnceCell::new(),
-                    };
-                    let help = help_function(&ctx, Spec::Method(Rc::new(help)))?;
-                    function.prop("help", Property::from(help).configurable())?;
-                }
-            }
+    let has_own: Function = Builtin::Object.get::<Object>(ctx)?.get("hasOwn")?;
+    for (index, (name, description)) in help.methods.into_iter().enumerate() {
+        attr.set(index, crate::js::object!(ctx; "name" => name, "description" => description))?;
+        let function: Function = proto.get(name)?;
+        methods::record(class, name, &function);
+        if !has_own.call::<_, bool>((function.clone(), "help"))? {
+            let method = MethodHelp {
+                title: format!("{}.{name}", help.prefix),
+                docs: docs.clone(),
+                description: description.into_js(ctx)?,
+                resolved: OnceCell::new(),
+            };
+            let method = help_function(ctx, Spec::Method(Rc::new(method)))?;
+            function.prop("help", Property::from(method).configurable())?;
         }
     }
-    let help = spec_object(&ctx, description.get("help")?, docs, attr)?;
-    proto.prop("help", Property::from(help_function(&ctx, Spec::Ready(help))?).writable().configurable())?;
-    let as_printable = ShellSymbol::Printable.get(&ctx);
+    let spec = crate::js::object!(ctx; "help" => help.title, "docs" => docs, "attr" => attr);
+    proto.prop("help", Property::from(help_function(ctx, Spec::Ready(spec))?).writable().configurable())?;
+    let as_printable = ShellSymbol::Printable.get(ctx);
     if !proto.contains_key(as_printable.clone())? {
-        proto.prop(
-            as_printable,
-            Property::from(Function::new(ctx.clone(), default_printable)?).writable().configurable(),
-        )?;
+        let printable = Function::new(ctx.clone(), default_printable)?;
+        proto.prop(as_printable, Property::from(printable).writable().configurable())?;
     }
-    let inspect_custom = ShellSymbol::Inspect.get(&ctx);
-    if !description.get::<_, Coerced<bool>>("plain")?.0 && !proto.contains_key(inspect_custom.clone())? {
-        proto.prop(inspect_custom, Property::from(Function::new(ctx, inspect_printable)?).writable().configurable())?;
+    let inspect_custom = ShellSymbol::Inspect.get(ctx);
+    if help.inspect_as_printable && !proto.contains_key(inspect_custom.clone())? {
+        let inspect = Function::new(ctx.clone(), inspect_printable)?;
+        proto.prop(inspect_custom, Property::from(inspect).writable().configurable())?;
     }
-    Ok(class)
+    Ok(())
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

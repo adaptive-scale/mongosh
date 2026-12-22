@@ -1,5 +1,8 @@
 use super::*;
-use crate::{classes::ShellClass, js::ShellSymbol};
+use crate::{
+    classes::{ClassBuilder, ShellClass},
+    js::ShellSymbol,
+};
 
 fn owner<'js>(explain: &Object<'js>) -> Result<Object<'js>> {
     explain.get("_collection")
@@ -131,62 +134,58 @@ fn as_printable<'js>(ctx: &Ctx<'js>) -> Result<Symbol<'js>> {
 }
 
 fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let parent: Object = ShellClass::Cursor.constructor(ctx).into_inner().into_inner();
-    let parent_proto: Object = parent.get("prototype")?;
-    let proto = Object::new_proto(ctx.clone(), Some(&parent_proto))?;
-    proto.prop(as_printable(ctx)?, Property::from(Function::new(ctx.clone(), explained)?).writable().configurable())?;
-    method(&proto, "finish", 0, |This(cursor): This<Object<'js>>| {
+    let class = ClassBuilder::extending(ctx, ShellClass::ExplainableCursor, ShellClass::Cursor, "Explainable Cursor")?;
+    class.printable(explained)?;
+    method(&class.proto, "finish", 0, |This(cursor): This<Object<'js>>| {
         let key = as_printable(cursor.ctx())?;
         cursor.get::<_, Function>(key)?.call::<_, Value>((This(cursor),))
     })?;
-    let ctor = class(
-        proto,
-        "ExplainableCursor",
-        5,
-        |ctx: Ctx<'js>,
-         mongo: Value<'js>,
-         owner: Value<'js>,
-         filter: Value<'js>,
-         options: Value<'js>,
-         verbosity: Value<'js>|
-         -> Result<Object<'js>> {
-            let cursor: Object = ShellClass::Cursor.construct(&ctx, (mongo, owner, filter, options))?;
-            cursor.set("_verbosity", verbosity)?;
-            cursor.set("_explained", Value::new_null(ctx))?;
-            Ok(cursor)
-        },
-    )?;
-    ctor.set_prototype(Some(&parent))?;
-    describe(&ctor, "Explainable Cursor", None, &[], false)?;
-    ShellClass::ExplainableCursor.define(ctx, ctor)
+    class
+        .finish(
+            5,
+            |ctx: Ctx<'js>,
+             mongo: Value<'js>,
+             owner: Value<'js>,
+             filter: Value<'js>,
+             options: Value<'js>,
+             verbosity: Value<'js>|
+             -> Result<Object<'js>> {
+                let cursor: Object = ShellClass::Cursor.construct(&ctx, (mongo, owner, filter, options))?;
+                cursor.set("_verbosity", verbosity)?;
+                cursor.set("_explained", Value::new_null(ctx))?;
+                Ok(cursor)
+            },
+        )
+        .map(drop)
 }
 
 pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     let ctx = collection.ctx();
     cursor_class(ctx)?;
-    let proto = Object::new(ctx.clone())?;
-    let print = Function::new(ctx.clone(), |This(explain): This<Object<'js>>| {
+    let mut class =
+        ClassBuilder::new(ctx, ShellClass::Explainable, "Explainable Class")?.manual("db.collection.explain");
+    class.printable(|This(explain): This<Object<'js>>| {
         let name: String = call(&owner(&explain)?, "getFullName", ())?;
         Ok::<_, Error>(format!("Explainable({name})"))
     })?;
-    proto.prop(as_printable(ctx)?, Property::from(print).writable().configurable())?;
-    method(&proto, "_explain", 1, positional!(explain_command; 0))?;
-    method(&proto, "getCollection", 0, |This(explain): This<Object<'js>>| owner(&explain))?;
-    method(&proto, "getVerbosity", 0, |This(explain): This<Object<'js>>| verbosity(&explain))?;
+    let proto = &class.proto;
+    method(proto, "_explain", 1, positional!(explain_command; 0))?;
+    method(proto, "getCollection", 0, |This(explain): This<Object<'js>>| owner(&explain))?;
+    method(proto, "getVerbosity", 0, |This(explain): This<Object<'js>>| verbosity(&explain))?;
     method(
-        &proto,
+        proto,
         "setVerbosity",
         1,
         positional!(|This(explain): This<Object<'js>>, value| {
         explain.set("_verbosity", explain_verbosity_value(value)?)
     }; 0),
     )?;
-    method(&proto, "find", 3, positional!(find; 0, 1, 2))?;
-    method(&proto, "aggregate", 0, aggregate)?;
-    method(&proto, "count", 2, positional!(count; 0, 1))?;
-    method(&proto, "distinct", 3, positional!(distinct; 0, 1, 2))?;
+    method(proto, "find", 3, positional!(find; 0, 1, 2))?;
+    method(proto, "aggregate", 0, aggregate)?;
+    method(proto, "count", 2, positional!(count; 0, 1))?;
+    method(proto, "distinct", 3, positional!(distinct; 0, 1, 2))?;
     method(
-        &proto,
+        proto,
         "findAndModify",
         1,
         positional!(|This(e): This<Object<'js>>, opts| {
@@ -194,7 +193,7 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     }; 0),
     )?;
     method(
-        &proto,
+        proto,
         "findOneAndDelete",
         2,
         positional!(|This(e): This<Object<'js>>, filter: Value<'js>, opts| {
@@ -203,7 +202,7 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     )?;
     for key in ["findOneAndReplace", "findOneAndUpdate"] {
         method(
-            &proto,
+            proto,
             key,
             3,
             positional!(|This(e): This<Object<'js>>, filter: Value<'js>, update: Value<'js>, opts| {
@@ -211,12 +210,11 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
         }; 0, 1, 2),
         )?;
     }
-    method(&proto, "remove", 2, positional!(remove; 0, 1))?;
-    method(&proto, "update", 3, positional!(update; 0, 1, 2))?;
-    method(&proto, "mapReduce", 3, positional!(map_reduce; 0, 1, 2))?;
-    let ctor = class(
-        proto,
-        "Explainable",
+    method(proto, "remove", 2, positional!(remove; 0, 1))?;
+    method(proto, "update", 3, positional!(update; 0, 1, 2))?;
+    method(proto, "mapReduce", 3, positional!(map_reduce; 0, 1, 2))?;
+    class.describe_all(METHODS);
+    class.finish(
         3,
         |ctx: Ctx<'js>, mongo: Value<'js>, collection: Value<'js>, verbosity: Value<'js>| -> Result<Object<'js>> {
             let explain = Object::new(ctx)?;
@@ -226,8 +224,6 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
             Ok(explain)
         },
     )?;
-    describe(&ctor, "Explainable Class", Some("db.collection.explain"), METHODS, false)?;
-    ShellClass::Explainable.define(ctx, ctor)?;
     method(collection, "explain", 1, positional!(explain; 0)).map(drop)
 }
 

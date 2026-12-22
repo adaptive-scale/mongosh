@@ -5,16 +5,16 @@ use std::{cell::RefCell, io, path::Path, rc::Rc};
 use rquickjs::{
     function::Rest,
     object::{Accessor, Property},
-    Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Atom, Coerced, Constructor, Ctx, Error, Object, Result, Value,
 };
 use DefaultValue::{Bool, Null, Number, Text};
 use Shape::{Boolean, Compact, Nonnegative, NullableInteger, NullableString, Positive, Redaction};
 
 use super::{argument, call};
 use crate::{
+    classes::{ClassBuilder, ShellClass},
     errors::{validate_argument, ArgumentType},
-    help,
-    js::{install, js_state, state, strict_equal, Builtin, ShellSymbol},
+    js::{install, js_state, state, strict_equal, Builtin},
 };
 
 #[derive(Clone, Copy)]
@@ -374,31 +374,16 @@ pub(crate) fn display_batch_size(ctx: Ctx<'_>) -> Result<Value<'_>> {
 /// The values of the `config` and `DBQuery` globals.
 pub(super) fn globals<'js>(ctx: &Ctx<'js>) -> Result<[(&'static str, Object<'js>); 2]> {
     let defaults = defaults(ctx);
-    let prototype = Object::new(ctx.clone())?;
-
-    prototype.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), as_map)?).writable().configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
-    crate::js::methods! { &prototype, methods;
+    let mut class =
+        ClassBuilder::new(ctx, ShellClass::ShellConfig, "Shell Config")?.prefix("config").docs(crate::help::REPOSITORY);
+    class.printable(as_map)?;
+    crate::js::methods! { in class;
         "get"(1) => get, "Returns the value of a setting.";
         "set"(2) => set, "Changes a setting for this session.";
         "reset"(1) => reset, "Restores a setting to its default.";
     }
-
-    let class = Constructor::new_prototype(ctx, prototype, |ctx: Ctx<'js>| Object::new(ctx))?
-        .into_inner()
-        .with_name("ShellConfig")?;
-    let spec = Object::new(ctx.clone())?;
-    spec.set("type", "ShellConfig")?;
-    spec.set("help", "Shell Config")?;
-    spec.set("prefix", "config")?;
-    spec.set("docs", crate::help::REPOSITORY)?;
-    spec.set("methods", methods)?;
-    help::describe_class(ctx.clone(), class.clone().into_inner(), spec)?;
-    let constructor = class.into_value().get::<Constructor>()?;
-    let config_object: Object = constructor.construct(())?;
+    class.finish(0, |ctx: Ctx<'js>| Object::new(ctx))?;
+    let config_object: Object = ShellClass::ShellConfig.construct(ctx, ())?;
     let public_defaults = Object::new(ctx.clone())?;
     for key in ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor"] {
         public_defaults.set(key, defaults.get::<_, Value>(key)?)?;

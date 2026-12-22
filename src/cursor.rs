@@ -3,15 +3,14 @@
 use batch::new as open_batch;
 use lifecycle::Lifecycle;
 use rquickjs::{
-    function::{FuncArg, IntoJsFunc, Rest, This},
+    function::{FuncArg, Rest, This},
     object::Property,
-    Array, Atom, CatchResultExt, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
+    Array, Atom, CatchResultExt, Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass},
-    help,
     js::{argument, call, callback_value, object, set_defined, truthy, Builtin, ShellSymbol},
 };
 
@@ -59,32 +58,8 @@ pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, options: &Object<'js>
 
 pub(crate) use change_stream::{WatchArguments, WatchTarget};
 
-fn subclass<'js>(ctx: &Ctx<'js>) -> Result<(Object<'js>, Object<'js>)> {
-    let parent: Object = ShellClass::AbstractCursor.constructor(ctx).into_inner().into_inner();
-    let proto: Object = parent.get("prototype")?;
-    Ok((parent, Object::new_proto(ctx.clone(), Some(&proto))?))
-}
-
-fn describe_cursor<'js, F, P>(
-    parent: Object<'js>,
-    proto: Object<'js>,
-    class: ShellClass,
-    help: &str,
-    length: usize,
-    constructor: F,
-    methods: Object<'js>,
-) -> Result<()>
-where
-    F: IntoJsFunc<'js, P> + 'js,
-{
-    let ctx = parent.ctx();
-    let name = class.name();
-    let ctor = crate::js::constructor(proto, name, length, constructor)?;
-    ctor.set_prototype(Some(&parent))?;
-    let spec = object!(ctx; "type" => name, "help" => help, "prefix" => name,
-        "docs" => format!("{}/js-cursor", crate::help::MANUAL), "methods" => methods);
-    help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    class.define(ctx, ctor)
+fn cursor_class<'js>(ctx: &Ctx<'js>, class: ShellClass, title: &'static str) -> Result<ClassBuilder<'js>> {
+    Ok(ClassBuilder::extending(ctx, class, ShellClass::AbstractCursor, title)?.manual("js-cursor"))
 }
 
 fn json_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
@@ -568,22 +543,14 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_tailable"(0) => || false;
     }
     iterator::register(ctx, &proto)?;
-    let ctor = Constructor::new_prototype(ctx, proto, new_abstract)?
-        .into_inner()
-        .with_name("AbstractCursor")?
-        .with_length(1)?;
+    let ctor = crate::js::constructor(proto, ShellClass::AbstractCursor.name(), 1, new_abstract)?;
     ShellClass::AbstractCursor.define(ctx, ctor)
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     batch::register(ctx)?;
     iterator::register_completions(ctx)?;
-    let ctor = Constructor::new_prototype(ctx, Object::new(ctx.clone())?, iteration_result)?
-        .into_inner()
-        .with_name("CursorIterationResult")?;
-    let desc = object!(ctx; "type" => "CursorIterationResult", "help" => "CursorIterationResult", "methods" => Object::new(ctx.clone())?);
-    help::describe_class(ctx.clone(), ctor.clone().into_inner(), desc)?;
-    ShellClass::CursorIterationResult.define(ctx, ctor)?;
+    ClassBuilder::new(ctx, ShellClass::CursorIterationResult, "CursorIterationResult")?.finish(0, iteration_result)?;
     register_abstract(ctx)?;
     find::register(ctx)?;
     aggregation::register(ctx)?;

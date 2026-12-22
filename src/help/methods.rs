@@ -13,20 +13,20 @@ pub(super) enum ReturnKind {
 }
 
 impl ReturnKind {
-    fn for_method(receiver: &str, name: &str) -> Option<Self> {
+    fn for_method(receiver: ShellClass, name: &str) -> Option<Self> {
         use ShellClass::*;
         let class = match (receiver, name) {
-            ("Collection", "find") => Cursor,
-            ("Database" | "Collection", "aggregate") => AggregationCursor,
-            ("Collection", "explain") => Explainable,
-            ("Mongo" | "Database" | "Collection", "watch") => ChangeStreamCursor,
-            ("Database", "getSiblingDB") | ("Mongo" | "Collection", "getDB") | ("Session", "getDatabase") => Database,
-            ("Mongo" | "Database", "getCollection") => Collection,
-            ("Database" | "Collection" | "Session", "getMongo") => Mongo,
-            ("Mongo", "startSession") => Session,
-            ("Collection", "initializeOrderedBulkOp" | "initializeUnorderedBulkOp") => Bulk,
-            ("Collection", "getPlanCache") => PlanCache,
-            ("Cursor" | "AggregationCursor" | "RunCommandCursor", name) if CURSOR_CHAIN.contains(&name) => {
+            (Collection, "find") => Cursor,
+            (Database | Collection, "aggregate") => AggregationCursor,
+            (Collection, "explain") => Explainable,
+            (Mongo | Database | Collection, "watch") => ChangeStreamCursor,
+            (Database, "getSiblingDB") | (Mongo | Collection, "getDB") | (Session, "getDatabase") => Database,
+            (Mongo | Database, "getCollection") => Collection,
+            (Database | Collection | Session, "getMongo") => Mongo,
+            (Mongo, "startSession") => Session,
+            (Collection, "initializeOrderedBulkOp" | "initializeUnorderedBulkOp") => Bulk,
+            (Collection, "getPlanCache") => PlanCache,
+            (Cursor | AggregationCursor | RunCommandCursor, name) if CURSOR_CHAIN.contains(&name) => {
                 return Some(Self::Receiver)
             }
             _ => return None,
@@ -35,7 +35,7 @@ impl ReturnKind {
     }
 }
 
-pub(super) fn record(receiver: &str, name: &str, function: &Function<'_>) {
+pub(super) fn record(receiver: ShellClass, name: &str, function: &Function<'_>) {
     if let Some(kind) = ReturnKind::for_method(receiver, name) {
         let state = crate::js::state::<HelpState>(function.ctx());
         state.results.borrow_mut().insert(function.clone().into_value(), kind);

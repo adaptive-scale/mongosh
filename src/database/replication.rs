@@ -7,6 +7,7 @@ use rquickjs::{
 
 use super::{argument, assign, call, command_result, mongo, run_raw, truthy, CommandTarget};
 use crate::{
+    classes::ClassBuilder,
     errors::{self, ErrorClass, ErrorCode},
     js::{object, Builtin},
     sharding,
@@ -207,8 +208,8 @@ fn print_sharding<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     command_result(ctx, "StatsResult", report)
 }
 
-pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    crate::js::methods! { &proto, methods;
+pub fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
         "printShardingStatus"(1) => print_sharding, "Prints the sharding configuration and chunk distribution.";
         "printSecondaryReplicationInfo"(0) => print_secondary_replication, "Prints how far each secondary lags behind the primary.";
         "getReplicationInfo"(0) => get_replication_info, "Returns the size and time range of the oplog.";

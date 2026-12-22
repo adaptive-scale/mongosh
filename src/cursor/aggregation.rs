@@ -2,11 +2,10 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
-    Array, Ctx, Function, Object, Result, Value,
+    Array, Ctx, Object, Result, Value,
 };
 
-use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, truthy};
+use super::{argument, call, cursor_class, find, new_abstract, open_batch, set_defined, truthy};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
@@ -165,9 +164,8 @@ fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
 }
 
 fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
-    let (parent, proto) = subclass(ctx)?;
-
-    crate::js::methods! { &proto;
+    let mut class = cursor_class(ctx, ShellClass::AggregationCursor, "Aggregation Cursor")?;
+    crate::js::methods! { in class;
         "_hasWriteStage"(0) => has_write_stage;
         "_command"(0) => command;
         "_open"(0) => open_aggregation;
@@ -179,62 +177,51 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
         "skip"(1) => skip;
         "sort"(2) => sort;
     }
-    let methods = object!(ctx;
-        "batchSize" => super::documentation::BATCH_SIZE,
-        "close" => super::documentation::CLOSE,
-        "explain" => "Returns the execution plan of the aggregation pipeline.",
-        "forEach" => super::documentation::FOR_EACH,
-        "hasNext" => super::documentation::HAS_NEXT,
-        "isClosed" => super::documentation::IS_CLOSED,
-        "isExhausted" => super::documentation::IS_EXHAUSTED,
-        "itcount" => super::documentation::ITCOUNT,
-        "map" => super::documentation::MAP,
-        "maxTimeMS" => "Sets a time limit in milliseconds for the pipeline on the server.",
-        "next" => super::documentation::NEXT,
-        "objsLeftInBatch" => super::documentation::OBJS_LEFT_IN_BATCH,
-        "pretty" => super::documentation::PRETTY,
-        "projection" => "Appends a $project stage to the pipeline.",
-        "skip" => "Appends a $skip stage to the pipeline.",
-        "sort" => "Appends a $sort stage to the pipeline.",
-        "toArray" => super::documentation::TO_ARRAY,
-        "tryNext" => super::documentation::TRY_NEXT,
-    );
-    describe_cursor(parent, proto, ShellClass::AggregationCursor, "Aggregation Cursor", 5, aggregation, methods)
+    class.describe_all(&[
+        ("batchSize", super::documentation::BATCH_SIZE),
+        ("close", super::documentation::CLOSE),
+        ("explain", "Returns the execution plan of the aggregation pipeline."),
+        ("forEach", super::documentation::FOR_EACH),
+        ("hasNext", super::documentation::HAS_NEXT),
+        ("isClosed", super::documentation::IS_CLOSED),
+        ("isExhausted", super::documentation::IS_EXHAUSTED),
+        ("itcount", super::documentation::ITCOUNT),
+        ("map", super::documentation::MAP),
+        ("maxTimeMS", "Sets a time limit in milliseconds for the pipeline on the server."),
+        ("next", super::documentation::NEXT),
+        ("objsLeftInBatch", super::documentation::OBJS_LEFT_IN_BATCH),
+        ("pretty", super::documentation::PRETTY),
+        ("projection", "Appends a $project stage to the pipeline."),
+        ("skip", "Appends a $skip stage to the pipeline."),
+        ("sort", "Appends a $sort stage to the pipeline."),
+        ("toArray", super::documentation::TO_ARRAY),
+        ("tryNext", super::documentation::TRY_NEXT),
+    ]);
+    class.finish(5, aggregation).map(drop)
 }
 
 fn register_command(ctx: &Ctx<'_>) -> Result<()> {
-    let (parent, proto) = subclass(ctx)?;
-    proto.prop(
-        "_open",
-        Property::from(Function::new(ctx.clone(), open_command)?.with_name("_open")?).writable().configurable(),
-    )?;
-    proto.prop(
-        "_setBatchSize",
-        Property::from(Function::new(ctx.clone(), find::set_batch)?.with_name("_setBatchSize")?.with_length(1)?)
-            .writable()
-            .configurable(),
-    )?;
-    proto.prop(
-        "_setMaxTimeMS",
-        Property::from(Function::new(ctx.clone(), find::set_max_time)?.with_name("_setMaxTimeMS")?.with_length(1)?)
-            .writable()
-            .configurable(),
-    )?;
-    let methods = object!(ctx;
-        "batchSize" => "Sets how many documents the server returns per batch.",
-        "close" => super::documentation::CLOSE,
-        "forEach" => "Calls a function for each document.",
-        "hasNext" => super::documentation::HAS_NEXT,
-        "isClosed" => super::documentation::IS_CLOSED,
-        "isExhausted" => super::documentation::IS_EXHAUSTED,
-        "itcount" => super::documentation::ITCOUNT,
-        "maxTimeMS" => "Sets a time limit in milliseconds for each getMore.",
-        "next" => super::documentation::NEXT,
-        "objsLeftInBatch" => super::documentation::OBJS_LEFT_IN_BATCH,
-        "toArray" => super::documentation::TO_ARRAY,
-        "tryNext" => super::documentation::TRY_NEXT,
-    );
-    describe_cursor(parent, proto, ShellClass::RunCommandCursor, "Command Cursor", 4, run_command, methods)
+    let mut class = cursor_class(ctx, ShellClass::RunCommandCursor, "Command Cursor")?;
+    crate::js::methods! { in class;
+        "_open"(0) => open_command;
+        "_setBatchSize"(1) => find::set_batch;
+        "_setMaxTimeMS"(1) => find::set_max_time;
+    }
+    class.describe_all(&[
+        ("batchSize", "Sets how many documents the server returns per batch."),
+        ("close", super::documentation::CLOSE),
+        ("forEach", "Calls a function for each document."),
+        ("hasNext", super::documentation::HAS_NEXT),
+        ("isClosed", super::documentation::IS_CLOSED),
+        ("isExhausted", super::documentation::IS_EXHAUSTED),
+        ("itcount", super::documentation::ITCOUNT),
+        ("maxTimeMS", "Sets a time limit in milliseconds for each getMore."),
+        ("next", super::documentation::NEXT),
+        ("objsLeftInBatch", super::documentation::OBJS_LEFT_IN_BATCH),
+        ("toArray", super::documentation::TO_ARRAY),
+        ("tryNext", super::documentation::TRY_NEXT),
+    ]);
+    class.finish(4, run_command).map(drop)
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {

@@ -9,7 +9,7 @@ use rquickjs::{
 
 use crate::{
     bson_bindings,
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     help,
     js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without, ShellSymbol},
@@ -467,17 +467,9 @@ fn metadata_cursor<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     register_result(ctx)?;
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), |This(db): This<Object<'js>>| db.get::<_, Value>("_name"))?)
-            .writable()
-            .configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
-
-    crate::js::methods! { &proto, methods;
+    let mut class = ClassBuilder::new(ctx, ShellClass::Database, "Database Class")?.manual("js-database");
+    class.printable(|This(db): This<Object<'js>>| db.get::<_, Value>("_name"))?;
+    crate::js::methods! { in class;
         "_sessionHandle"(0) => session_handle;
         "_inTransaction"(0) => session_active;
         "_run"(2) => |This(db), args| run(db, args, false);
@@ -496,24 +488,24 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getCollection"(1) => collection, "Returns a collection by name. Needed for names that are not valid identifiers.";
         "dropDatabase"(1) => drop_database, "Drops the database along with its collections.";
     }
-    users_roles::register_users(ctx, &proto, &methods)?;
-    crate::js::methods! { &proto, methods;
+    users_roles::register_users(&mut class)?;
+    crate::js::methods! { in class;
         "createCollection"(2) => create_collection, "Creates a collection explicitly, for example a capped or time-series collection.";
         "createEncryptedCollection"(0) => |This(db): This<Object<'js>>| -> Result<()> {
             Err(errors::coded(db.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "Client-side field level encryption is not available in mongo-sh"))
         }, "Not available: requires client-side field level encryption.";
         "createView"(4) => create_view, "Creates a read-only view backed by an aggregation pipeline.";
     }
-    users_roles::register_roles(ctx, &proto, &methods)?;
-    admin::register(&proto, &methods)?;
-    replication::register(&proto, &methods)?;
-    crate::js::methods! { &proto, methods;
+    users_roles::register_roles(&mut class)?;
+    admin::register(&mut class)?;
+    replication::register(&mut class)?;
+    crate::js::methods! { in class;
         "watch"(2) => watch, "Opens a change stream on every collection of the database.";
         "sql"(2) => sql, "Runs a SQL query. Only available on Atlas Data Federation.";
         "checkMetadataConsistency"(1) => metadata_cursor, "Returns a cursor over sharding metadata inconsistencies for the database.";
     }
     for name in ["cloneDatabase", "cloneCollection", "copyDatabase"] {
-        proto.prop(
+        class.proto.prop(
             name,
             Property::from(
                 Function::new(ctx.clone(), move |This(db): This<Object<'js>>| -> Result<()> {
@@ -530,10 +522,5 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             .configurable(),
         )?;
     }
-    let ctor =
-        Constructor::new_prototype(ctx, proto, new_database)?.into_inner().with_name("Database")?.with_length(3)?;
-    let spec = object!(ctx; "type" => "Database", "help" => "Database Class", "prefix" => "Database",
-        "docs" => format!("{}/js-database", crate::help::MANUAL), "methods" => methods);
-    help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
-    ShellClass::Database.define(ctx, ctor)
+    class.finish(3, new_database).map(drop)
 }

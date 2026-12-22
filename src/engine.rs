@@ -1,5 +1,7 @@
 //! The QuickJS runtime, Rust shell bindings, and evaluation of user scripts.
 
+#[cfg(test)]
+use crate::classes::ShellClass;
 use rquickjs::{
     context::EvalOptions, qjs, CatchResultExt, Class, Context, Ctx, Exception, Object, Promise, Runtime, Value,
 };
@@ -84,11 +86,12 @@ impl Engine {
     /// Give a test's scripts an `internals` global with the shell's own classes.
     #[cfg(test)]
     pub(crate) fn expose_internals(&self) {
-        use crate::classes::ShellClass::{BatchCursor, Collection, ReplicaSet, Session};
         self.context
             .with(|ctx| {
                 let internals = crate::js::object!(ctx; "bson" => bson_bindings::library(&ctx), "inspect" => crate::inspect::function(&ctx));
-                for class in [BatchCursor, Collection, ReplicaSet, Session] {
+                for class in
+                    [ShellClass::BatchCursor, ShellClass::Collection, ShellClass::ReplicaSet, ShellClass::Session]
+                {
                     internals.set(class.name(), class.constructor(&ctx))?;
                 }
                 ctx.globals().set("internals", internals)

@@ -167,10 +167,10 @@ where
 }
 
 macro_rules! methods {
-    ($proto:expr, $help:expr; $($name:literal($length:literal) => $func:expr $(, $description:literal)?;)+) => {
+    (in $class:expr; $($name:literal($length:literal) => $func:expr $(, $description:expr)?;)+) => {
         $(
-            $crate::js::method($proto, $name, $length, $func)?;
-            $($help.set($name, $description)?;)?
+            $crate::js::method(&$class.proto, $name, $length, $func)?;
+            $($class.describe($name, $description);)?
         )+
     };
     ($proto:expr; $($name:literal($length:literal) => $func:expr;)+) => {

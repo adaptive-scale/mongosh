@@ -3,12 +3,12 @@
 use md5::{Digest, Md5};
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
-    Coerced, Ctx, Exception, Function, Object, Result, Value,
+    Coerced, Ctx, Exception, Object, Result, Value,
 };
 
 use super::{argument, assign, call, mongo, required, run_raw, truthy, without, write, CommandTarget};
 use crate::{
+    classes::ClassBuilder,
     errors::{self, validate_argument, ArgumentType as Arg, ErrorClass, ErrorCode},
     js::{object, strict_equal},
     native,
@@ -232,18 +232,8 @@ fn get_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str) ->
     run_raw(&db, cmd, CommandTarget::Database)
 }
 
-macro_rules! bind {
-    ($ctx:expr, $proto:expr, $methods:expr; $($name:literal($length:literal) => $func:expr, $description:literal;)+) => {
-        $(
-            let method = Function::new($ctx.clone(), $func)?.with_name($name)?.with_length($length)?;
-            $proto.prop($name, Property::from(method).writable().configurable())?;
-            $methods.set($name, $description)?;
-        )+
-    };
-}
-
-pub fn register_users<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    bind! {ctx, proto, methods;
+pub fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
         "createUser"(2) => |This(db), args| create_principal(db, args, "createUser", "user", &["user", "roles"]), "Creates a user in this database.";
         "updateUser"(3) => |This(db), args| update_principal(db, args, "updateUser"), "Replaces fields of a user's definition, such as roles or password.";
         "changeUserPassword"(3) => change_password, "Changes a user's password.";
@@ -259,8 +249,8 @@ pub fn register_users<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object
     Ok(())
 }
 
-pub fn register_roles<'js>(ctx: &Ctx<'js>, proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    bind! {ctx, proto, methods;
+pub fn register_roles<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
         "createRole"(2) => |This(db), args| create_principal(db, args, "createRole", "role", &["role", "privileges", "roles"]), "Creates a role with the given privileges and inherited roles.";
         "updateRole"(3) => |This(db), args| update_principal(db, args, "updateRole"), "Replaces fields of a role's definition.";
         "dropRole"(2) => |This(db), args| drop_principal(db, args, "dropRole"), "Removes a user-defined role.";

@@ -1,5 +1,9 @@
 use super::*;
-use crate::{classes::ShellClass, errors, js::Builtin};
+use crate::{
+    classes::{ClassBuilder, ShellClass},
+    errors,
+    js::Builtin,
+};
 
 mod modify;
 
@@ -336,16 +340,16 @@ fn result_class<'js>(
     indices: &'static [usize],
     length: usize,
 ) -> Result<()> {
-    let name = kind.name();
-    let ctor = class(Object::new(ctx.clone())?, name, length, move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
-        let result = Object::new(ctx.clone())?;
-        for (&key, &index) in keys.iter().zip(indices) {
-            result.set(key, argument(&ctx, &args, index))?;
-        }
-        Ok::<_, Error>(result)
-    })?;
-    describe(&ctor, name, None, &[], true)?;
-    kind.define(ctx, ctor)
+    ClassBuilder::new(ctx, kind, kind.name())?
+        .plain()
+        .finish(length, move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
+            let result = Object::new(ctx.clone())?;
+            for (&key, &index) in keys.iter().zip(indices) {
+                result.set(key, argument(&ctx, &args, index))?;
+            }
+            Ok::<_, Error>(result)
+        })
+        .map(drop)
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {

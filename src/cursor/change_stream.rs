@@ -3,15 +3,15 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Ctx, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Object, Result, Value,
 };
 
-use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass};
+use super::{argument, block_warning, call, new_abstract, open_batch, set_defined};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields},
     errors::{self, ErrorClass},
-    js::{assign, object, ShellSymbol},
+    js::{assign, object},
 };
 
 const AGGREGATE_OPTIONS: &Fields = &[
@@ -231,14 +231,10 @@ fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let (parent, proto) = subclass(ctx)?;
+    let mut class = super::cursor_class(ctx, ShellClass::ChangeStreamCursor, "Change Stream Cursor")?;
+    class.printable(printable)?;
 
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
-    )?;
-
-    crate::js::methods! { &proto;
+    crate::js::methods! { in class;
         "_open"(0) => open;
         "_tailable"(0) => || true;
         "_it"(0) => page;
@@ -266,25 +262,17 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getResumeToken"(0) => resume_token;
     }
     for name in ["batchSize", "maxTimeMS"] {
-        crate::help::attach_help(&proto.get(name)?, "", None, Some("Not available on change streams"))?;
+        crate::help::attach_help(&class.proto.get(name)?, "", None, Some("Not available on change streams"))?;
     }
-    crate::help::attach_help(&proto.get("objsLeftInBatch")?, "", None, None)?;
-    let methods = object!(ctx;
-        "close" => "Closes the change stream.",
-        "getResumeToken" => "Returns the token to resume the stream after the last event received.",
-        "hasNext" => "Waits until another event is available. Blocks while the stream is idle.",
-        "isClosed" => "Returns true once the change stream is closed.",
-        "itcount" => "Returns the number of events currently available.",
-        "next" => "Returns the next event, waiting for one if necessary.",
-        "tryNext" => "Returns the next event if one is available, otherwise null.",
-    );
-    describe_cursor(
-        parent,
-        proto,
-        ShellClass::ChangeStreamCursor,
-        "Change Stream Cursor",
-        6,
-        new_change_stream,
-        methods,
-    )
+    crate::help::attach_help(&class.proto.get("objsLeftInBatch")?, "", None, None)?;
+    class.describe_all(&[
+        ("close", "Closes the change stream."),
+        ("getResumeToken", "Returns the token to resume the stream after the last event received."),
+        ("hasNext", "Waits until another event is available. Blocks while the stream is idle."),
+        ("isClosed", "Returns true once the change stream is closed."),
+        ("itcount", "Returns the number of events currently available."),
+        ("next", "Returns the next event, waiting for one if necessary."),
+        ("tryNext", "Returns the next event if one is available, otherwise null."),
+    ]);
+    class.finish(6, new_change_stream).map(drop)
 }

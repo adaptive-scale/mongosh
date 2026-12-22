@@ -7,7 +7,7 @@ use rquickjs::{
 
 use super::lifecycle::end_sessions;
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass},
     js::{argument, call, object, truthy, Builtin},
     native,
@@ -273,8 +273,8 @@ pub(super) fn register_types<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ShellClass::WriteConcern.define(ctx, concern)
 }
 
-pub(super) fn register_methods<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    crate::js::methods! { proto, methods;
+pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
         "getReadPrefMode"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "mode", rquickjs::String::from_str(mongo.ctx().clone(), "primary")?.into_value()), "Returns the read preference mode of the connection.";
         "getReadPrefTagSet"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "tagSet", Value::new_undefined(mongo.ctx().clone())), "Returns the read preference tag set of the connection.";
         "getReadPref"(0) => |This(mongo): This<Object<'js>>| {

@@ -3,14 +3,13 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Error, Object, Result, Value,
 };
 
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
-    help,
-    js::{argument, call, object, truthy, Builtin, ShellSymbol},
+    js::{argument, call, object, truthy, Builtin},
 };
 
 pub(crate) mod status;
@@ -411,16 +410,11 @@ pub fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<S
 }
 
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
+    let mut class = ClassBuilder::new(ctx, ShellClass::Shard, "The Shard Class")?.manual("js-sharding");
+    class.printable(printable)?;
     macro_rules! def {
         ($name:literal($length:literal) => $func:expr $(, $description:literal)?) => {{
-            crate::js::methods! { &proto, methods; $name($length) => $func $(, $description)?; }
+            crate::js::methods! { in class; $name($length) => $func $(, $description)?; }
         }};
     }
     macro_rules! cmd {
@@ -621,11 +615,5 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
         "Reports progress of draining a shard that is being removed."
     );
 
-    let constructor =
-        Constructor::new_prototype(ctx, proto, new_shard)?.into_inner().with_name("Shard")?.with_length(1)?;
-    let manual = crate::help::MANUAL;
-    let description = object!(ctx; "type" => "Shard", "help" => "The Shard Class",
-        "prefix" => "Shard", "docs" => format!("{manual}/js-sharding"), "methods" => methods);
-    help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
-    ShellClass::Shard.define(ctx, constructor)
+    class.finish(1, new_shard).map(drop)
 }

@@ -3,15 +3,13 @@
 use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
+    Array, Coerced, Ctx, Error, Function, Object, Result, Value,
 };
 
 use crate::{
-    classes::ShellClass,
+    classes::{ClassBuilder, ShellClass},
     errors::{self, ErrorClass, ErrorCode},
-    help,
-    js::{argument, assign, call, object, Builtin, ShellSymbol},
+    js::{argument, assign, call, object, Builtin},
     shell,
 };
 
@@ -183,19 +181,10 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     bulk::register_result(ctx)?;
     lifecycle::register_close_promise(ctx)?;
     preferences::register_types(ctx)?;
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        ShellSymbol::Printable.get(ctx),
-        Property::from(Function::new(ctx.clone(), |This(mongo): This<Object<'js>>| {
-            mongo.get::<_, Value>("_redactedUri")
-        })?)
-        .writable()
-        .configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
-
-    crate::js::methods! { &proto, methods;
+    let title = "The Mongo Class. Represents a connection to a server";
+    let mut class = ClassBuilder::new(ctx, ShellClass::Mongo, title)?.manual("js-connection");
+    class.printable(|This(mongo): This<Object<'js>>| mongo.get::<_, Value>("_redactedUri"))?;
+    crate::js::methods! { in class;
         "_connect"(0) => connect;
         "_reconnect"(1) => reconnect;
         "_assertOpen"(0) => assert_open;
@@ -210,8 +199,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getDBNames"(1) => get_db_names, "Returns the names of all databases.";
         "close"(0) => close, "Closes the connection and ends its sessions.";
     }
-    preferences::register_methods(&proto, &methods)?;
-    crate::js::methods! { &proto, methods;
+    preferences::register_methods(&mut class)?;
+    crate::js::methods! { in class;
         "startSession"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let options = argument(ctx, &args, 0);
@@ -235,8 +224,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getKeyVault"(0) => |This(mongo): This<Object<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
         "getClientEncryption"(0) => |This(mongo): This<Object<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
     }
-    let ctor =
-        Constructor::new_prototype(ctx, proto, constructor_mongo)?.into_inner().with_name("Mongo")?.with_length(3)?;
+    let ctor = class.finish(3, constructor_mongo)?;
     let callable: Function = ctx.eval(
         r#"
         (() => {
@@ -249,8 +237,6 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     let ctor: Function = callable.call((ctor,))?;
     ctor.get::<_, Object>("prototype")?.set("constructor", ctor.clone())?;
-    let spec = object!(ctx; "type" => "Mongo", "help" => "The Mongo Class. Represents a connection to a server",
-        "prefix" => "Mongo", "docs" => format!("{}/js-connection", crate::help::MANUAL), "methods" => methods);
-    help::describe_class(ctx.clone(), ctor.clone().into_inner(), spec)?;
+    // `Mongo(uri)` works without `new`.
     ShellClass::Mongo.define(ctx, ctor)
 }
