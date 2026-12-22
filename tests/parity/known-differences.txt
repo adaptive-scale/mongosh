@@ -50,7 +50,6 @@ trial_uri:12     the bundled Snappy and Zstandard codecs work where the referenc
 wave_inspect:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result
 wave_inspect:8  class and bound function string representations differ
 wave_inspect:9  print has a different function name
-wave_inspect:13  Date.toString omits the parenthesized time-zone name
 wave_inspect:14  JSON.stringify uses different wording for the BigInt TypeError
 wave_bson:6  an unsupported Timestamp method omits its name in the TypeError
 wave_bson:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Object
@@ -65,8 +64,6 @@ wave4_conversion:9  mongosh forwards the nested Proxy rejection to the outer cat
 wave4_wire:4        handshake sends stock Rust-driver OS metadata instead of mongosh's OS name, version and type
 
 # Waves 5 and 6 (mongosh 2.14.4, MongoDB 8.0.32)
-wave56_bson:9   Timestamp.fromBits accepts a missing high word
-wave56_bson:10  BSONRegExp accepts non-string patterns
 wave56_surface:2  several globals and connect.prototype are absent in eval mode
 wave56_surface:5  snippet() is unavailable
 wave56_surface:4  help is a named function with apply and a different top-level attribute list
@@ -131,7 +128,6 @@ hunt_engine:16  sha256=d5852e32a448a6a72c81bee80bb2fcb6be9bbbe16c98d75bba88632e1
 hunt_engine:17  sha256=8c347c76a6da079bdd9fe96220ff360e67f5ff8961d8c5cceae7b627a0597ec3 QuickJS words built-in errors differently from V8
 hunt_engine:18  sha256=00b3b0b0f50eb9b018a7e8dfb8cf5126f6805b116545941353bbc5e47b5253e6 QuickJS words built-in errors differently from V8
 hunt_engine:19  sha256=fdaa66c6f8a406a7a37efe173e862e2b914e7d3392bc803123adbcaa931f4970 QuickJS words built-in errors differently from V8
-hunt_errors:11  sha256=7bdb5c01b11a4d0ad5ab34d9f8b356fd0700ab26ac1ce9b4ac6e5d2d3fa30f0d mongosh misreports an error without a prototype as an internal error
 hunt_inspect:1  sha256=fa8928d589ccc1e23d724a4e0a73cfc4aa22241849467a16182920fea9ccd05b mongosh throws while formatting an object that inherits from Date.prototype
 hunt_inspect:11  sha256=746bbea1d4428172bced6ec5f23d055ebf3558d1c7963cf33917b04703929e55 mongo-sh passes fewer option names to custom inspect functions
 hunt_scripting:1  sha256=7dce862b1e9223fb0549acb0a7cfff653bc4a7704b085e80206a4fd32627bbc9 mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
@@ -165,7 +161,6 @@ hunt_cli_uris:18  sha256=bb835a65398c93126bdf633ee377413b5cd40dacf4f0e11502e3bec
 hunt_server_results:2  sha256=c1b083b960a1daf6b21b827d04e9b4ad1633dd4da3a42bbceea2e8c5a3fec6e1 mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 hunt_server_results:3  sha256=c1b083b960a1daf6b21b827d04e9b4ad1633dd4da3a42bbceea2e8c5a3fec6e1 mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 hunt_server_results:4  sha256=2ea68573e35b47b2f6b3933b23e2cee8d3ec0091cb5eb0173e9aefab7eb5946c mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
-hunt_server_results:13  sha256=563426c16019127706fb47abeb39b1b35fc170c56741a8363fb80c614eb5a962 mongosh reports a minified variable name; mongo-sh names the missing callback
 hunt_server_results:15  sha256=186ff3aa8d898fc8fb739fc23d2e6fce73ee70dff0cee15b3aa3b1abd327b648 mongosh fails while writing to the invalid options value; mongo-sh ignores it
 hunt_server_results:19  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
 hunt_syntax:1  sha256=62c88bb31188052f0003d06211949c0ac43bdb0a9d625a33c6a8589a2410b5e2 the async rewriter hoists block functions too early; mongo-sh follows the language specification
@@ -183,7 +178,6 @@ hunt_api_arguments:25  sha256=386d47befed15fae04a56fe9b654a72f0dbf9cd657b02976fa
 hunt_api_arguments:29  sha256=baa1e56e3692712a0eee48256f925bd55abe74afb1ba1b30efde3b6e2d4b76bf mongosh fails on a minified internal name; mongo-sh gives a readable result
 hunt_api_arguments:33  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d1890ef0d29e8d2c8 mongo-sh does not support client-side field level encryption
 hunt_api_arguments:34  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d1890ef0d29e8d2c8 mongo-sh does not support client-side field level encryption
-hunt_bson:15  sha256=28ff479742d5d23c023c4c174ca366febce1617fff8ffa5233321ec7a64b4a9e mongosh does not expose UUID.isValid; mongo-sh does
 hunt_repl_top_level_await:1  sha256=d8e9783fb618e40b0eba22800fbfacd2c99ab9420251757a2ec4728f106464e6 the Readme documents top-level await as an extra; mongosh rejects it here
 hunt_builtins:8  sha256=42fb98ddf87dfcdc0f7d86eeddecf33ecca67210d6dd8880f1d783bdb9f84ee8 the Readme documents that QuickJS words engine errors differently
 hunt_config:8  sha256=e72ec5833ada121ee79326d17a61e78bfe453f5b5c14340180cabf1128b3e9f9 mongo-sh has no log files, telemetry, snippets, updates or OIDC, so these settings do not exist
@@ -202,4 +196,3 @@ hunt_polyfills:1  sha256=ce248b28c1d1b51f4d67a5e5a911fb9891616656447eb1bd9e09a22
 hunt_server_results:12  sha256=3a055d2a1ff061ba4ab7e647aa372ca1a0cb0dfa94518ab7df3c48cee6c51622 QuickJS's caught TypeError message does not include the source text of the callee
 hunt_instanceof:2  sha256=35c1a9f6a924b68b1082b9b41481d4a5ba26b78ca912005352f6769d0c7f1a35 BSON arrays use the shell realm in mongo-sh and the driver realm in mongosh
 hunt_method_arguments:6  sha256=6eeec8cab77457314b18044d635582208f540792513eb6dcfd324f2c23ee197b mongosh leaks internal TypeErrors for missing arguments; mongo-sh names the argument
-hunt_bson_arguments:10  sha256=10b1e4d02eb496d560a5748eae75e9d59e51e11b5e0d6e44bcdfb4364b8b1b27 mongosh writes 256 unused zero bytes for an empty Binary
