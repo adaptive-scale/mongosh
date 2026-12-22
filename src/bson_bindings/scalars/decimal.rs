@@ -12,8 +12,17 @@ use super::super::{
 };
 
 fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
+    const MIN_EXPONENT: i32 = -6176;
+    const MAX_EXPONENT: i32 = 6111;
+    const MIN_UNCLAMPED_EXPONENT: i32 = -(1 << 14);
+    static COEFFICIENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$").unwrap());
+    static POWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+$").unwrap());
     let invalid = || bson_error(ctx, format!("{input} not a valid Decimal128 string"));
     let reason = |reason| bson_error(ctx, format!("\"{input}\" is not a valid Decimal128 string - {reason}"));
+    if input.len() >= 7000 {
+        return Err(invalid());
+    }
     let (base, exponent) = match input.split_once(['e', 'E']) {
         Some((base, power)) => {
             let coefficient = base.trim_start_matches(['+', '-']);
@@ -26,19 +35,35 @@ fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>
             if coefficient.is_empty() {
                 return Err(reason("missing exponent base"));
             }
-            (base, power.parse::<i32>().ok())
+            if !COEFFICIENT.is_match(base) || !POWER.is_match(power) {
+                return Err(invalid());
+            }
+            let power =
+                power.parse::<i32>().unwrap_or_else(|_| if power.starts_with('-') { i32::MIN } else { i32::MAX });
+            (base, power)
         }
-        None => (input, Some(0)),
+        None => (input, 0),
     };
     if input.is_empty() || base.trim_start_matches(['+', '-']) == "." {
         return Err(invalid());
     }
-    let parsed = Decimal128::from_str(input).map_err(|error| {
+    let fractional = base.split_once('.').map_or(0, |(_, digits)| digits.len()) as i32;
+    let effective_exponent = exponent.saturating_sub(fractional);
+    let normalized = if effective_exponent < MIN_UNCLAMPED_EXPONENT {
+        Some(format!("{base}E{}", MIN_EXPONENT + fractional))
+    } else if effective_exponent > MAX_EXPONENT + 34 {
+        if base.bytes().any(|byte| matches!(byte, b'1'..=b'9')) {
+            return Err(reason("overflow"));
+        }
+        let sign = if base.starts_with('-') { "-" } else { "" };
+        Some(format!("{sign}0E{MAX_EXPONENT}"))
+    } else {
+        None
+    };
+    let parsed = Decimal128::from_str(normalized.as_deref().unwrap_or(input)).map_err(|error| {
         let coefficient: String = base.chars().filter(char::is_ascii_digit).collect();
         let digits = coefficient.trim_start_matches('0').len() as i32;
-        let fractional = base.split_once('.').map_or(0, |(_, digits)| digits.len()) as i32;
-        let below_minimum = digits <= 34
-            && exponent.is_some_and(|power| power.saturating_sub(fractional).saturating_add(digits) <= -6176);
+        let below_minimum = digits <= 34 && effective_exponent.saturating_add(digits) <= MIN_EXPONENT;
         match error {
             ParseError::EmptyExponent => reason("missing exponent power"),
             ParseError::Overflow => reason("overflow"),

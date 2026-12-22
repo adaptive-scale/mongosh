@@ -209,7 +209,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     })?;
     static_method(&ctor, "isValid", 1, |ctx: Ctx<'js>, Rest(args)| {
         let id = argument(&ctx, &args, 0);
-        if nullish(&id) {
+        if nullish(&id) || id.is_number() {
             return Ok(false);
         }
         match constructor(&ctx, "ObjectId")?.construct::<_, Object>((id,)) {

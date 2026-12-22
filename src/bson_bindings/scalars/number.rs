@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use rquickjs::{
     function::{Rest, This},
-    Coerced, Ctx, Error, Function, Object, Result, Value,
+    Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use super::super::{
@@ -41,22 +41,48 @@ fn number_to_string<'js>(This(object): This<Object<'js>>, Rest(args): Rest<Value
 
 fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: bool) -> Result<Object<'js>> {
     static INTEGER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+$").unwrap());
-    let input = js_string(&ctx, argument(&ctx, &args, 0))?;
-    let text = input.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}');
+    let arg = argument(&ctx, &args, 0);
+    if arg.is_null() || arg.is_undefined() {
+        let property = if int { "0" } else { "trim" };
+        let kind = if arg.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {kind} (reading '{property}')")));
+    }
     let kind = if int { "Int32" } else { "Double" };
-    if int && !INTEGER.is_match(text) {
-        return Err(bson_error(&ctx, format!("Input: '{input}' is not a valid Int32 string")));
+    let value: f64;
+    if int {
+        let input = js_string(&ctx, arg.clone())?;
+        value = arg.get::<Coerced<f64>>()?.0;
+        let reason = if value < f64::from(i32::MIN) {
+            "is smaller than the minimum value for Int32"
+        } else if value > f64::from(i32::MAX) {
+            "is larger than the maximum value for Int32"
+        } else if value.fract() != 0.0 {
+            "is not a safe integer"
+        } else if !arg.is_string() || !INTEGER.is_match(&input) || (value == 0.0 && value.is_sign_negative()) {
+            "is not a valid Int32 string"
+        } else {
+            return constructor(&ctx, kind)?.construct((value,));
+        };
+        return Err(bson_error(&ctx, format!("Input: '{input}' {reason}")));
     }
-    let number: Function = ctx.globals().get("Number")?;
-    let value: f64 = number.call((text,))?;
-    if int && !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
-        return Err(bson_error(
-            &ctx,
-            format!("Input: '{input}' is smaller than the minimum value for Int32 or larger than the maximum"),
-        ));
+
+    let Some(input) = arg.as_string() else {
+        return Err(Exception::throw_type(&ctx, "e.trim is not a function"));
+    };
+    let input = input.to_string()?;
+    let text = input.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}');
+    if input.is_empty() {
+        return Err(bson_error(&ctx, "Input is an empty string"));
     }
-    if !int && (text.is_empty() || value.is_nan() && text != "NaN") {
-        return Err(bson_error(&ctx, format!("Input: '{input}' is not a valid Double string")));
+    if input != text {
+        return Err(bson_error(&ctx, format!("Input: '{input}' contains whitespace")));
+    }
+    value = arg.get::<Coerced<f64>>()?.0;
+    if !value.is_finite() && !matches!(text, "NaN" | "Infinity" | "-Infinity") {
+        return Err(bson_error(&ctx, format!("Input: {input} is not representable as a Double")));
+    }
+    if value.is_finite() && matches!(text.as_bytes(), [b'0', b'x' | b'X' | b'o' | b'O' | b'b' | b'B', ..]) {
+        return Err(bson_error(&ctx, format!("Input: '{input}' is not in decimal or exponential notation")));
     }
     constructor(&ctx, kind)?.construct((Value::new_float(ctx, value),))
 }
