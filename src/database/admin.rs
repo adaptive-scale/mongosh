@@ -113,6 +113,7 @@ fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
 fn stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let value = argument(ctx, &args, 0);
+    crate::bson_bindings::assert_arg(ctx, &value, &["number", "object", "undefined"], 0, "Database.stats")?;
     let options = if value.is_number() {
         object!(ctx; "scale" => value)
     } else {

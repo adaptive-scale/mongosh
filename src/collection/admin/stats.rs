@@ -17,7 +17,8 @@ pub(in crate::collection) fn storage_stats<'js>(collection: &Object<'js>, option
 }
 
 const ADDITIVE: &[&str] = &["count", "size", "storageSize", "totalIndexSize", "totalSize", "numOrphanDocs"];
-const FIRST_SHARD: &[&str] = &["userFlags", "capped", "max", "paddingFactorNote", "indexDetails", "wiredTiger"];
+const FIRST_SHARD: &[&str] =
+    &["userFlags", "capped", "max", "paddingFactorNote", "indexDetails", "wiredTiger", "timeseries"];
 const SCALED: &[&str] = &["size", "storageSize", "totalIndexSize", "totalSize"];
 
 fn accumulate(target: &Object<'_>, key: &str, value: f64) -> Result<()> {

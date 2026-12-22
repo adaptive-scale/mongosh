@@ -90,6 +90,18 @@ fn find_option<'js>(ctx: &Ctx<'js>, key: &str, value: Value<'js>) -> Result<Valu
         return Ok(Value::new_undefined(ctx.clone()));
     }
     match key {
+        "projection" if value.is_array() => {
+            let fields: rquickjs::Array = value.get()?;
+            let projection = Object::new(ctx.clone())?;
+            if fields.is_empty() {
+                projection.set("_id", 1)?;
+            }
+            for name in fields.iter::<Value>() {
+                let name = rquickjs::Atom::from_value(ctx.clone(), &name?)?;
+                projection.prop(name, rquickjs::object::Property::from(1).writable().enumerable().configurable())?;
+            }
+            Ok(projection.into_value())
+        }
         "singleBatch"
         | "returnKey"
         | "showRecordId"

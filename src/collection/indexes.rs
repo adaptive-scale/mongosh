@@ -43,8 +43,15 @@ fn create_indexes<'js>(
         if spec.get::<_, Value>("name")?.is_undefined() {
             spec.set("name", index_name(key)?)?;
         }
-        let ordered = object!(ctx; "key" => spec.get::<_, Value>("key")?, "name" => spec.get::<_, Value>("name")?);
-        indexes.set(index, assign(ctx, (ordered, spec))?)?;
+        let key: Value = spec.get("key")?;
+        let key = if key.is_string() || key.is_array() {
+            // Index key specifications use the enumerable positions of strings and arrays.
+            assign(ctx, (Object::new(ctx.clone())?, key))?.into_value()
+        } else {
+            key
+        };
+        let ordered = object!(ctx; "name" => spec.get::<_, Value>("name")?, "key" => key);
+        indexes.set(index, assign(ctx, (ordered, without(&spec, &["name", "key"])?))?)?;
     }
     let command = object!(ctx; "createIndexes" => name(&collection)?, "indexes" => indexes.clone());
     if !quorum.is_undefined() {
