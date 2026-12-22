@@ -15,7 +15,7 @@ cleanup() {
 trap cleanup EXIT
 
 if (( $# == 0 )); then
-    set -- mongo:4.0.28 mongo:4.2 mongo:4.4 mongo:8.0.40
+    set -- mongo:3.6.23 mongo:4.0.28 mongo:4.2 mongo:4.4 mongo:8.0.40
 fi
 
 for image in "$@"; do

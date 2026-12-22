@@ -14,8 +14,8 @@ use crate::{
 };
 
 // mongo-sh qualifies these older servers with the authenticated shell matrix.
-const DRIVER_MIN_DB_VERSION: &str = "4.0";
-const DRIVER_MIN_WIRE_VERSION: i32 = 7;
+const DRIVER_MIN_DB_VERSION: &str = "3.6";
+const DRIVER_MIN_WIRE_VERSION: i32 = 6;
 const DRIVER_MAX_WIRE_VERSION: i32 = 29;
 
 /// Enum representing the possible types of servers that the driver can connect to.

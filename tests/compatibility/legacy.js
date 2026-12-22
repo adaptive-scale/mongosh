@@ -27,6 +27,14 @@ try {
         scoped.insertOne({_id: "transaction"});
         session.commitTransaction();
         check(collection.find({_id: "transaction"}).readConcern("local").tryNext() !== null, "transaction committed");
+    } else {
+        let rejected = false;
+        try {
+            session.startTransaction();
+        } catch (error) {
+            rejected = /transactions/i.test(error.message);
+        }
+        check(rejected, "transactions are unavailable on this server");
     }
 } finally {
     session.endSession();
