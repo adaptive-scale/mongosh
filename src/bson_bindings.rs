@@ -39,18 +39,15 @@ pub(crate) fn assert_arg<'js>(
     if js == "undefined" {
         return Err(invalid_input(ctx, format!("Missing required argument at position {index} ({api})")));
     }
-    let kind = if let Some(object) = value.as_object().filter(|_| !value.is_function()) {
-        let tag: Value = object.get("_bsontype")?;
-        if tag.get::<Coerced<bool>>()?.0 {
-            format!("bson:{}", tag.get::<Coerced<String>>()?.0)
-        } else {
-            js.to_owned()
+    if expected.iter().any(|kind| kind.starts_with("bson:")) {
+        if let Some(object) = value.as_object().filter(|_| !value.is_function()) {
+            if let Some(tag) = object.get::<_, Value>("_bsontype")?.as_string() {
+                let tag = tag.to_string()?;
+                if expected.iter().any(|kind| kind.strip_prefix("bson:") == Some(tag.as_str())) {
+                    return Ok(());
+                }
+            }
         }
-    } else {
-        js.to_owned()
-    };
-    if expected.contains(&kind.as_str()) {
-        return Ok(());
     }
     let options = expected
         .iter()
@@ -58,11 +55,7 @@ pub(crate) fn assert_arg<'js>(
         .map(|&kind| kind.strip_prefix("bson:").unwrap_or(kind))
         .collect::<Vec<_>>()
         .join(" or ");
-    let actual = kind.strip_prefix("bson:").unwrap_or(&kind);
-    Err(invalid_input(
-        ctx,
-        format!("Argument at position {index} must be of type {options}, got {actual} instead ({api})"),
-    ))
+    Err(invalid_input(ctx, format!("Argument at position {index} must be of type {options}, got {js} instead ({api})")))
 }
 
 pub fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {

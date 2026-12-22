@@ -28,11 +28,20 @@ fn register_boundary<'js>(bson: &Object<'js>, name: &'static str, key: &'static 
 
 fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let pattern = argument(&ctx, &args, 0);
+    let Some(pattern_string) = pattern.as_string() else {
+        let message = if nullish(&pattern) {
+            let value = if pattern.is_null() { "null" } else { "undefined" };
+            format!("Cannot read properties of {value} (reading 'indexOf')")
+        } else {
+            "e.indexOf is not a function".into()
+        };
+        return Err(rquickjs::Exception::throw_type(&ctx, &message));
+    };
     let options = argument(&ctx, &args, 1);
     let mut flags: Vec<_> = if nullish(&options) { Vec::new() } else { js_string(&ctx, options)?.chars().collect() };
     flags.sort_unstable();
     let options: String = flags.iter().collect();
-    let pattern_text = js_string(&ctx, pattern.clone())?;
+    let pattern_text = pattern_string.to_string()?;
     if pattern_text.contains('\0') || options.contains('\0') {
         let (kind, input) = if pattern_text.contains('\0') {
             ("patterns", pattern)

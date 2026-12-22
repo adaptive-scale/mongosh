@@ -42,16 +42,15 @@ fn number_to_string<'js>(This(object): This<Object<'js>>, Rest(args): Rest<Value
 fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: bool) -> Result<Object<'js>> {
     static INTEGER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+$").unwrap());
     let arg = argument(&ctx, &args, 0);
-    if arg.is_null() || arg.is_undefined() {
+    if arg.is_null() || (int && arg.is_undefined()) {
         let property = if int { "0" } else { "trim" };
         let kind = if arg.is_null() { "null" } else { "undefined" };
         return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {kind} (reading '{property}')")));
     }
     let kind = if int { "Int32" } else { "Double" };
-    let value: f64;
+    let value: f64 = ctx.globals().get::<_, Function>("Number")?.call((arg.clone(),))?;
     if int {
         let input = js_string(&ctx, arg.clone())?;
-        value = arg.get::<Coerced<f64>>()?.0;
         let reason = if value < f64::from(i32::MIN) {
             "is smaller than the minimum value for Int32"
         } else if value > f64::from(i32::MAX) {
@@ -67,7 +66,11 @@ fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: boo
     }
 
     let Some(input) = arg.as_string() else {
-        return Err(Exception::throw_type(&ctx, "e.trim is not a function"));
+        return Err(if value.is_finite() {
+            Exception::throw_type(&ctx, "e.trim is not a function")
+        } else {
+            bson_error(&ctx, format!("Input: {} is not representable as a Double", js_string(&ctx, arg)?))
+        });
     };
     let input = input.to_string()?;
     let text = input.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}');
@@ -77,7 +80,6 @@ fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: boo
     if input != text {
         return Err(bson_error(&ctx, format!("Input: '{input}' contains whitespace")));
     }
-    value = arg.get::<Coerced<f64>>()?.0;
     if !value.is_finite() && !matches!(text, "NaN" | "Infinity" | "-Infinity") {
         return Err(bson_error(&ctx, format!("Input: {input} is not representable as a Double")));
     }

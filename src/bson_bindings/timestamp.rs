@@ -30,6 +30,9 @@ pub(crate) fn from_parts<'js>(
 }
 
 fn timestamp_part<'js>(ctx: &Ctx<'js>, value: Value<'js>, name: &str) -> Result<i32> {
+    if value.is_null() {
+        return Err(rquickjs::Exception::throw_type(ctx, "Cannot read properties of null (reading '_bsontype')"));
+    }
     let number: Function = ctx.globals().get("Number")?;
     let part: f64 = number.call((value.clone(),))?;
     if !value.is_number() {
@@ -113,8 +116,8 @@ pub(super) fn register<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result<()
         tagged(value.ctx(), "$timestamp", parts)
     })?;
     static_method(&ctor, "fromBits", 2, |ctx: Ctx<'js>, Rest(args)| {
-        let parts = tagged(&ctx, "i", f64::from(argument(&ctx, &args, 0).get::<Coerced<i32>>()?.0 as u32))?;
-        parts.set("t", f64::from(argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u32))?;
+        let parts = tagged(&ctx, "i", argument(&ctx, &args, 0))?;
+        parts.set("t", argument(&ctx, &args, 1))?;
         constructor(&ctx, "Timestamp")?.construct::<_, Object>((parts,))
     })?;
     for (name, length) in [("fromInt", 1), ("fromNumber", 1), ("fromString", 2)] {
@@ -143,7 +146,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"const ts = Timestamp.fromBits(-1, -2);
+                r#"const ts = Timestamp.fromBits(4294967295, 4294967294);
                    ts.t === 4294967294 && ts.i === 4294967295 && EJSON.stringify(ts) ===
                       '{"$timestamp":{"t":4294967294,"i":4294967295}}'"#,
                 "<test>",

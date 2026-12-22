@@ -3,7 +3,7 @@ use mongodb::bson::oid::ObjectId;
 use rquickjs::{
     function::{Opt, Rest, This},
     object::Accessor,
-    Atom, Coerced, Constructor, Ctx, Error, Object, Result, TypedArray, Value,
+    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, TypedArray, Value,
 };
 
 use super::super::{
@@ -89,15 +89,47 @@ fn oid_hex(This(oid): This<Object<'_>>) -> Result<String> {
 fn oid_serialize<'js>(
     This(oid): This<Object<'js>>,
     destination: Object<'js>,
-    Coerced(offset): Coerced<f64>,
+    Rest(args): Rest<Value<'js>>,
 ) -> Result<i32> {
+    let ctx = oid.ctx();
+    let offset = argument(ctx, &args, 0);
+    let add: Function = msh(ctx).get("objectIdOffset")?;
     let buffer: Object = buffer(&oid)?;
     for index in 0..12 {
-        let position = offset + f64::from(index);
-        let key = Atom::from_value(oid.ctx().clone(), &Value::new_float(oid.ctx().clone(), position))?;
+        let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
+        let key = Atom::from_value(ctx.clone(), &position)?;
         destination.set(key, buffer.get::<_, Value>(index)?)?;
     }
     Ok(12)
+}
+
+fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let ctx = oid.ctx();
+    let input = argument(ctx, &args, 0);
+    let Some(text) = input.as_string() else {
+        let message = if nullish(&input) {
+            let value = if input.is_null() { "null" } else { "undefined" };
+            format!("Cannot read properties of {value} (reading 'charCodeAt')")
+        } else {
+            "e.charCodeAt is not a function".into()
+        };
+        return Err(Exception::throw_type(ctx, &message));
+    };
+    let units = crate::shell_core::code_units(text.clone())?;
+    let mut bytes = [0u8; 12];
+    for (index, unit) in units.into_iter().take(24).enumerate() {
+        let nibble = char::from_u32(u32::from(unit)).and_then(|ch| ch.to_digit(16)).unwrap_or_default() as u8;
+        bytes[index / 2] |= nibble << if index % 2 == 0 { 4 } else { 0 };
+    }
+    let buffer: Object = buffer(&oid)?;
+    for (index, byte) in bytes.iter().enumerate() {
+        buffer.set(index as u32, *byte)?;
+    }
+    if oid_cache_enabled(ctx)?.get::<Coerced<bool>>()?.0 {
+        let cache: Object = msh(ctx).get("objectIdHexCache")?;
+        call::<Value>(&cache, "set", (oid.clone(), hex::encode(bytes)))?;
+    }
+    Ok(())
 }
 
 fn oid_string<'js>(This(oid): This<Object<'js>>, Opt(encoding): Opt<Value<'js>>) -> Result<String> {
@@ -161,6 +193,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     let ctx = bson.ctx();
     let weak_map: Constructor = ctx.globals().get("WeakMap")?;
     msh(ctx).set("objectIdHexCache", weak_map.construct::<_, Object>(())?)?;
+    msh(ctx).set("objectIdOffset", ctx.eval::<Function, _>("(offset, index) => offset + index")?)?;
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "ObjectId", 1, proto.clone(), object_id)?;
     describe(&proto, "ObjectId", |This(oid): This<Object<'js>>, Rest(args)| {
@@ -189,6 +222,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         call(&cache, "has", (oid,))
     })?;
     method(&proto, "serializeInto", 2, oid_serialize)?;
+    method(&proto, "setFromHex", 1, oid_set_from_hex)?;
     method(&proto, "toHexString", 0, oid_hex)?;
     method(&proto, "toString", 1, oid_string)?;
     method(&proto, "toJSON", 0, oid_hex)?;

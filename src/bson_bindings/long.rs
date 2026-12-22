@@ -100,7 +100,7 @@ fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     let value = argument(&ctx, &args, 0);
     let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
     let n = value.get::<Coerced<f64>>()?.0;
-    let static_value = if value.as_number().is_some_and(f64::is_nan) {
+    let static_value = if n.is_nan() {
         Some(if unsigned { "UZERO" } else { "ZERO" })
     } else if unsigned && n < 0.0 {
         Some("UZERO")
@@ -115,11 +115,6 @@ fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     };
     if let Some(name) = static_value {
         return constructor(&ctx, "Long")?.get(name);
-    }
-    if n.is_nan() {
-        // Math.trunc() followed by BigInt() reports conversion failures the
-        // same way as other callers of the built-in.
-        ctx.globals().get::<_, Function>("BigInt")?.call::<_, Value>((n,))?;
     }
     let bits = if unsigned { n as u64 } else { (n as i64) as u64 };
     Long { bits, unsigned }.object(&ctx)
@@ -150,6 +145,11 @@ fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
         let message = if nullish(&text) {
             let name = if text.is_null() { "null" } else { "undefined" };
             format!("Cannot read properties of {name} (reading 'length')")
+        } else if let Some(object) = text.as_object() {
+            if object.get::<_, Value>("length")?.as_number() == Some(0.0) {
+                return Err(bson_error(&ctx, "empty string"));
+            }
+            if text.is_array() { "e.substring is not a function" } else { "e.indexOf is not a function" }.into()
         } else {
             "e.indexOf is not a function".into()
         };
@@ -269,12 +269,18 @@ fn long_string<'js>(This(value): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = value.ctx();
     let radix = argument(ctx, &args, 0);
     let radix = if radix.get::<Coerced<bool>>()?.0 { radix.get::<Coerced<f64>>()?.0 } else { 10.0 };
-    if !(2.0..=36.0).contains(&radix) {
+    if radix < 2.0 || radix > 36.0 {
         return Err(bson_error(ctx, "radix"));
+    }
+    let number = Long::read(&value)?;
+    if number.bits == 0 {
+        return Ok("0".to_owned());
+    }
+    if radix.is_nan() {
+        return Err(bson_error(ctx, "division by zero"));
     }
     let prototype: Object = ctx.globals().get::<_, Object>("BigInt")?.get("prototype")?;
     let to_string: Function = prototype.get("toString")?;
-    let number = Long::read(&value)?;
     if radix.fract() == 0.0 {
         return to_string.call((This(number.bigint(ctx.clone())?), radix));
     }
@@ -336,7 +342,13 @@ fn arithmetic<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, op: Operati
     if matches!(op, Operation::Multiply) && left.bits == 0 {
         return constructor(value.ctx(), "Long")?.get(if left.unsigned { "UZERO" } else { "ZERO" });
     }
-    let right = operand(&value, &args, left)?.integer();
+    let ctor = constructor(value.ctx(), "Long")?;
+    let right: Object = call(ctor.as_inner().as_inner(), "fromValue", (argument(value.ctx(), &args, 0),))?;
+    let mut right = Long::read(&right)?;
+    if left.unsigned && matches!(op, Operation::Divide | Operation::Modulo) {
+        right.unsigned = true;
+    }
+    let right = right.integer();
     let number = left.integer();
     if right == 0 && matches!(op, Operation::Divide | Operation::Modulo) {
         return Err(bson_error(value.ctx(), "division by zero"));

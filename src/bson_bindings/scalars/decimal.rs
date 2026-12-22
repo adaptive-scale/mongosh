@@ -8,7 +8,7 @@ use rquickjs::{
 };
 
 use super::super::{
-    argument, bson_error, buffer, call, class, constructor, describe, js_string, method, show, static_method, tagged,
+    argument, bson_error, buffer, call, class, constructor, describe, method, show, static_method, tagged,
 };
 
 fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
@@ -91,8 +91,7 @@ fn decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
     tagged(&ctx, "bytes", bytes)
 }
 
-fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+fn decimal_string_input(ctx: &Ctx<'_>, input: Value<'_>) -> Result<String> {
     let Some(text) = input.as_string() else {
         let message = if input.is_null() || input.is_undefined() {
             let name = if input.is_null() { "null" } else { "undefined" };
@@ -100,9 +99,14 @@ fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
         } else {
             "e.match is not a function".into()
         };
-        return Err(Exception::throw_type(&ctx, &message));
+        return Err(Exception::throw_type(ctx, &message));
     };
-    constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text.to_string()?)?,))
+    text.to_string()
+}
+
+fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let text = decimal_string_input(&ctx, argument(&ctx, &args, 0))?;
+    constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text)?,))
 }
 
 fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -112,8 +116,7 @@ fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Re
     static FINITE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([+-]?)([0-9]+|[0-9]*\.[0-9]*)?([eE])?([+-]?)([0-9]*)$").unwrap());
 
-    let input = argument(&ctx, &args, 0);
-    let text = js_string(&ctx, input)?;
+    let text = decimal_string_input(&ctx, argument(&ctx, &args, 0))?;
     let invalid = || bson_error(&ctx, format!("{text} not a valid Decimal128 string"));
     let reason = |reason| bson_error(&ctx, format!("\"{text}\" is not a valid Decimal128 string - {reason}"));
     let make = |normalized: &str| constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, normalized)?,));
