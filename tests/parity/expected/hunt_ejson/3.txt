@@ -1,0 +1,3 @@
+[stderr]
+BSONError: UUID string representation must be 32 hex digits or canonical hyphenated representation
+[exit 1]

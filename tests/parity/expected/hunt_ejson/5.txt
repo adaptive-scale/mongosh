@@ -1,0 +1,3 @@
+[stderr]
+BSONError: $numberLong string "abc" is in an invalid format
+[exit 1]

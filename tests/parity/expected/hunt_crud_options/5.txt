@@ -1,0 +1,3 @@
+[stderr]
+RangeError: The value of "offset" is out of range. It must be >= 0 && <= 17825792. Received 17825794
+[exit 1]
