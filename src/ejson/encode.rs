@@ -240,7 +240,11 @@ pub(super) fn serialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
     let opts = options(&ctx, argument(&ctx, &args, 1), OptionMode::Serialize)?;
-    serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))
+    let value = serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))?;
+    if value.is_symbol() || value.is_function() {
+        return Err(Exception::throw_syntax(&ctx, "\"undefined\" is not valid JSON"));
+    }
+    Ok(value)
 }
 
 pub(super) fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

@@ -57,6 +57,7 @@ pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     api.set("stringify", Function::new(ctx.clone(), encode::stringify)?.with_name("stringify")?.with_length(4)?)?;
     api.set("serialize", Function::new(ctx.clone(), encode::serialize)?.with_name("serialize")?.with_length(2)?)?;
     api.set("deserialize", Function::new(ctx.clone(), decode::deserialize)?.with_name("deserialize")?.with_length(2)?)?;
+    api.set("help", crate::help::help_with_metadata(Object::new(ctx.clone())?)?)?;
     object.get::<_, Function>("freeze")?.call::<_, ()>((api.clone(),))?;
     msh(ctx).set("EJSON", api.clone())?;
     global.set("EJSON", api)
