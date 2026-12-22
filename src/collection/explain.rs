@@ -28,10 +28,7 @@ fn find<'js>(
     options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = explain.ctx();
-    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
-    if truthy(&projection)? {
-        options.set("projection", projection)?;
-    }
+    let options = reads::find_options(ctx, projection, options)?;
     construct(ctx, "ExplainableCursor", (mongo(&explain)?, owner(&explain)?, query, options, verbosity(&explain)?))
 }
 
@@ -45,10 +42,7 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
             return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading '$out')")));
         }
     }
-    let options = match options.as_object() {
-        Some(options) => without(options, &["explain"])?,
-        None => assign(ctx, (Object::new(ctx.clone())?, options))?,
-    };
+    let options = without(&options, &["explain"])?;
     let collection = owner(&explain)?;
     let cursor: Object = construct(
         ctx,
@@ -92,10 +86,10 @@ fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Val
         "deprecated",
         ("Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.",),
     )?;
+    required(ctx, "remove", std::slice::from_ref(&query), 1)?;
     let options = writes::remove_options(options)?;
     let limit = i32::from(truthy(&get(&options, "justOne")?)?).into_js(ctx)?;
-    let command =
-        writes::delete_command(&owner(&explain)?, or_object(ctx, query)?, options, limit, CommandMode::Explain)?;
+    let command = writes::delete_command(&owner(&explain)?, query, options, limit, CommandMode::Explain)?;
     call(&explain, "_explain", (command,))
 }
 
@@ -111,6 +105,10 @@ fn update<'js>(
         "deprecated",
         ("Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.",),
     )?;
+    required(ctx, "update", &[filter.clone(), update.clone()], 2)?;
+    require_document(&filter, "Selector must be a valid JavaScript object")?;
+    require_document(&update, "Document must be a valid JavaScript object")?;
+    writes::check_update(&update, false)?;
     let options = or_object(ctx, options)?;
     let collection = owner(&explain)?;
     let multi = truthy(&get(&options, "multi")?)?.into_js(ctx)?;
@@ -124,8 +122,9 @@ fn map_reduce<'js>(
     reduce: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
+    let command = admin::map_reduce_command(&owner(&explain)?, map, reduce, options)?;
     admin::warn_map_reduce(explain.ctx())?;
-    call(&explain, "_explain", (admin::map_reduce_command(&owner(&explain)?, map, reduce, options)?,))
+    call(&explain, "_explain", (command,))
 }
 
 fn explained<'js>(This(cursor): This<Object<'js>>) -> Result<Value<'js>> {

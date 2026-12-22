@@ -127,6 +127,11 @@ pub(crate) fn execute<'js, T: rquickjs::FromJs<'js>>(
     target: CommandTarget,
 ) -> Result<T> {
     options.session = command_session(db)?;
+    let command = if command.is_array() {
+        assign(db.ctx(), (Object::new(db.ctx().clone())?, command))?.into_value()
+    } else {
+        command
+    };
     crate::command::run(&mongo(db)?, target.name(db)?, command, options)?.get()
 }
 
@@ -182,7 +187,8 @@ fn new_command_cursor<'js>(
 
 fn list_collections<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
-    let filter = object_default(ctx, argument(ctx, &args, 0))?;
+    let filter = argument(ctx, &args, 0);
+    let filter = if crate::js::nullish(&filter) { Object::new(ctx.clone())?.into_value() } else { filter };
     let batch = Object::new(ctx.clone())?;
     let command = object!(ctx; "listCollections" => 1, "filter" => filter, "cursor" => batch.clone());
     let options = pick(ctx, argument(ctx, &args, 1), &["nameOnly", "authorizedCollections", "comment"])?;
@@ -210,7 +216,7 @@ fn collection_names<'js>(This(db): This<Object<'js>>) -> Result<Array<'js>> {
 
 fn collection_infos<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
-    let filter = object_default(ctx, argument(ctx, &args, 0))?;
+    let filter = argument(ctx, &args, 0);
     let options = object_default(ctx, argument(ctx, &args, 1))?;
     call(&db, "_listCollections", (filter, options))
 }
@@ -281,10 +287,7 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
 fn aggregate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let (pipeline, input_options) = crate::cursor::aggregation_arguments(ctx, args)?;
-    let options: Object = match input_options {
-        Some(options) => ctx.globals().get::<_, Function>("Object")?.call((object_default(ctx, options)?,))?,
-        None => Object::new(ctx.clone())?,
-    };
+    let options = crate::cursor::aggregation_options(ctx, input_options)?;
     let explain: Value = options.get("explain")?;
     let rest = without(&options, &["explain"])?;
     let ctor: Constructor = msh(ctx).get("AggregationCursor")?;

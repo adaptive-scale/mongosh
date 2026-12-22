@@ -14,6 +14,9 @@ fn active_namespace<'js>(ctx: &Ctx<'js>, ns: &str) -> Result<Object<'js>> {
 
 fn drop_collection<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<bool> {
     let ctx = collection.ctx();
+    if options.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'encryptedFields')"));
+    }
     let command =
         assign(ctx, (object!(ctx; "drop" => name(&collection)?), pick(ctx, options, &["writeConcern", "comment"])?))?;
     match run::<Object>(&collection, command, false).and_then(|reply| crate::errors::check_single_write(&reply)) {
@@ -92,7 +95,7 @@ fn run_command<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "runCommand", std::slice::from_ref(&command), 1)?;
+    crate::bson_bindings::assert_arg(ctx, &command, &["string", "object"], 0, "Collection.runCommand")?;
     let command = if let Some(key) = command.as_string() {
         let key = key.to_string()?;
         if truthy(&options)? {
@@ -139,11 +142,18 @@ pub(super) fn map_reduce_command<'js>(
     options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    if crate::js::nullish(&options) {
+        let value = if options.is_null() { "null" } else { "undefined" };
+        return Err(Exception::throw_type(ctx, &format!("Cannot read properties of {value} (reading 'out')")));
+    }
     let options = if options.is_string() {
         object!(ctx; "out" => options)
     } else {
         assign(ctx, (Object::new(ctx.clone())?, options))?
     };
+    if options.get::<_, Value>("out")?.is_undefined() {
+        return Err(invalid(ctx, "Missing 'out' option"));
+    }
     map_reduce_with_options(collection, map, reduce, options)
 }
 

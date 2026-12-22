@@ -50,6 +50,19 @@ pub(crate) fn aggregation_arguments<'js>(
     Ok((pipeline, None))
 }
 
+pub(crate) fn aggregation_options<'js>(ctx: &Ctx<'js>, input: Option<Value<'js>>) -> Result<Object<'js>> {
+    let options = Object::new(ctx.clone())?;
+    let Some(input) = input else { return Ok(options) };
+    if input.as_object().is_none() && input.get::<Coerced<bool>>()?.0 {
+        let value = input.get::<Coerced<String>>()?.0;
+        return Err(rquickjs::Exception::throw_type(
+            ctx,
+            &format!("Cannot use 'in' operator to search for 'background' in {value}"),
+        ));
+    }
+    crate::js::assign(ctx, (options, input))
+}
+
 pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, explain: Value<'js>) -> Result<Value<'js>> {
     if truthy(&explain)? {
         return call(&cursor, "explain", (explain,));
@@ -328,27 +341,17 @@ fn close(This(cursor): This<Object<'_>>) -> Result<()> {
 }
 
 fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let value = argument(cursor.ctx(), &args, 0);
-    let Some(callback) = value.into_function() else {
-        return Err(thrown(
-            cursor.ctx(),
-            "MongoshInvalidInputError",
-            "Missing required argument at position 0 (Cursor.forEach)",
-        ));
-    };
-    iterate_callback(&cursor, &callback)
-}
-
-fn iterate_callback<'js>(cursor: &Object<'js>, callback: &Function<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
+    let callback = argument(ctx, &args, 0).into_function();
     loop {
-        let doc: Value = call(cursor, "tryNext", ())?;
+        let doc: Value = call(&cursor, "tryNext", ())?;
         if doc.is_null() {
-            if call::<bool>(cursor, "isExhausted", ())? || !call::<bool>(cursor, "_tailable", ())? {
+            if call::<bool>(&cursor, "isExhausted", ())? || !call::<bool>(&cursor, "_tailable", ())? {
                 break;
             }
             continue;
         }
+        let callback = callback.as_ref().ok_or_else(|| rquickjs::Exception::throw_type(ctx, "e is not a function"))?;
         let result = callback_value(callback.call((doc,))?)?;
         let result = match result.as_promise() {
             Some(promise) => crate::scheduler::settle::<Value>(ctx, promise).map_err(|error| ctx.throw(error))?,

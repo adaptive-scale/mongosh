@@ -6,10 +6,7 @@ use rquickjs::{
     Array, Ctx, Function, Object, Result, Value,
 };
 
-use super::{
-    argument, assert_number, call, describe_cursor, find, format_sort, new_abstract, open_batch, set_defined, subclass,
-    thrown, truthy,
-};
+use super::{argument, call, describe_cursor, find, new_abstract, open_batch, set_defined, subclass, thrown, truthy};
 use crate::engine::msh;
 use crate::js::object;
 
@@ -161,14 +158,17 @@ fn projection<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
 }
 
 fn skip<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(cursor.ctx(), &args, 0);
-    assert_number(&value, "skip")?;
+    let ctx = cursor.ctx();
+    let value = argument(ctx, &args, 0);
+    let value = if value.is_undefined() { Value::new_null(ctx.clone()) } else { value };
     call(&cursor, "_addStage", (object!(cursor.ctx(); "$skip" => value),))
 }
 
-fn sort<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Result<Object<'js>> {
-    let opts = format_sort(cursor.ctx().clone(), args)?;
-    call(&cursor, "_addStage", (object!(cursor.ctx(); "$sort" => opts),))
+fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let ctx = cursor.ctx();
+    let value = argument(ctx, &args, 0);
+    let value = if value.is_undefined() { Value::new_null(ctx.clone()) } else { value };
+    call(&cursor, "_addStage", (object!(ctx; "$sort" => value),))
 }
 
 fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {

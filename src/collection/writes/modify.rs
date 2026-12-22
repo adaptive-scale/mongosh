@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Object, Result, Value,
+    Exception, Object, Result, Value,
 };
 
 use crate::js::{argument, assign, call, method, object, pick, truthy};
@@ -153,6 +153,9 @@ fn modify_method<'js>(
             require_document(update, "Argument \"update\" must be an object")?;
         }
         check_update(update, replacement)?;
+    }
+    if options.is_null() {
+        return Err(Exception::throw_type(ctx, "Cannot read properties of null (reading 'explain')"));
     }
     let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
     let body = if let Some(update) = update {

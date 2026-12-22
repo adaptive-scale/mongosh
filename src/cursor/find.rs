@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Coerced, Ctx, Error, Function, Object, Result, Value,
+    Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use super::{
@@ -338,11 +338,12 @@ fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
 }
 
 fn tailable<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let options = argument(cursor.ctx(), &args, 0);
+    if options.is_null() {
+        return Err(Exception::throw_type(cursor.ctx(), "Cannot read properties of null (reading 'awaitData')"));
+    }
     call::<Value>(&cursor, "_set", ("tailable", true))?;
-    if argument(cursor.ctx(), &args, 0)
-        .as_object()
-        .is_some_and(|opts| opts.get::<_, Coerced<bool>>("awaitData").is_ok_and(|val| val.0))
-    {
+    if crate::js::property::<Coerced<bool>>(&options, "awaitData")?.0 {
         cursor.get::<_, Object>("_options")?.set("awaitData", true)?;
     }
     Ok(cursor)

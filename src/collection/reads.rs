@@ -13,6 +13,28 @@ fn read_options<'js>(ctx: &Ctx<'js>, options: Value<'js>, fields: &[&str]) -> Re
     Ok(options)
 }
 
+pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
+    let projected = truthy(&projection)?;
+    if options.is_null() {
+        let message = if projected {
+            "Cannot set properties of null (setting 'projection')"
+        } else {
+            "Cannot read properties of null (reading 'explain')"
+        };
+        return Err(Exception::throw_type(ctx, message));
+    }
+    if projected && !options.is_undefined() && !options.is_object() {
+        let kind = crate::js::typeof_name(&options);
+        let text = text(options)?;
+        return Err(Exception::throw_type(ctx, &format!("Cannot create property 'projection' on {kind} '{text}'")));
+    }
+    let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    if projected {
+        opts.set("projection", projection)?;
+    }
+    Ok(opts)
+}
+
 fn make_find<'js>(
     collection: &Object<'js>,
     query: Value<'js>,
@@ -20,11 +42,8 @@ fn make_find<'js>(
     options: Value<'js>,
 ) -> Result<(Object<'js>, Value<'js>)> {
     let ctx = collection.ctx();
-    let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let opts = find_options(ctx, projection, options)?;
     reject_operation_session(opts.as_value())?;
-    if truthy(&projection)? {
-        opts.set("projection", projection)?;
-    }
     let explain: Value = opts.get("explain")?;
     let cursor = construct(ctx, "Cursor", (mongo(collection)?, collection.clone(), query, opts))?;
     Ok((cursor, explain))
@@ -60,12 +79,9 @@ fn find_one<'js>(
     Ok(result)
 }
 
-pub(super) fn pipeline_options<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Value<'js>)> {
+pub(super) fn pipeline_options<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Object<'js>)> {
     let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
-    let options = match options {
-        Some(options) => or_object(ctx, options)?,
-        None => Object::new(ctx.clone())?.into_value(),
-    };
+    let options = crate::cursor::aggregation_options(ctx, options)?;
     Ok((pipeline, options))
 }
 
@@ -84,12 +100,9 @@ pub(super) fn aggregation_cursor<'js>(
 fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let (pipeline, options) = pipeline_options(ctx, args)?;
-    let Some(options) = options.as_object() else {
-        return Err(Exception::throw_type(ctx, "invalid 'in' operand"));
-    };
     reject_operation_session(options.as_value())?;
     let explain: Value = options.get("explain")?;
-    let cursor = aggregation_cursor(&collection, pipeline, without(options, &["explain"])?)?;
+    let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
     crate::cursor::finish_aggregation(cursor, explain)
 }
 
@@ -111,15 +124,11 @@ pub(super) fn query_command<'js>(
     if mode == super::CommandMode::Execute {
         crate::convert::prepare_query(&query)?;
     }
+    let explain_count = matches!(kind, QueryCommand::Count) && mode == CommandMode::Explain;
     let (command, fields): (_, &[_]) = match kind {
         QueryCommand::Count => (
-            object!(ctx; "count" => name(collection)?, "query" => or_object(ctx, query)?),
-            match mode {
-                super::CommandMode::Execute => {
-                    &["limit", "skip", "hint", "maxTimeMS", "collation", "readConcern", "comment"]
-                }
-                super::CommandMode::Explain => &["limit", "skip", "hint", "maxTimeMS", "collation"],
-            },
+            object!(ctx; "count" => name(collection)?, "query" => if crate::js::nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
+            &["limit", "skip", "hint", "maxTimeMS", "collation", "readConcern", "comment"],
         ),
         QueryCommand::Distinct(field) => (
             object!(ctx; "distinct" => name(collection)?, "key" => field, "query" => or_object(ctx, query)?),
@@ -131,6 +140,7 @@ pub(super) fn query_command<'js>(
     };
     let options = match mode {
         super::CommandMode::Execute => read_options(ctx, options, fields)?,
+        super::CommandMode::Explain if explain_count => return assign(ctx, (command, options)),
         super::CommandMode::Explain => pick(ctx, options, fields)?,
     };
     assign(ctx, (command, options))
