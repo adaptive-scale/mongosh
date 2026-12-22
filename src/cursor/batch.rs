@@ -305,6 +305,7 @@ impl<'js> BatchCursor<'js> {
             return Ok(false);
         }
         self.state.set(Lifecycle::Fetching(handle));
+        let session_ended = native::cursor_session_ended(handle);
         let result = native::cursor_more(self.ctx(), handle, signal);
         if !matches!(self.state(), Lifecycle::Fetching(_)) {
             // A callback closed the cursor while the driver owned the handle.
@@ -317,7 +318,9 @@ impl<'js> BatchCursor<'js> {
                 Ok(false)
             }
             Err(error) => {
-                self.state.set(Lifecycle::Killed);
+                // As in the Node driver, a failed read kills the cursor unless its
+                // session is gone. Later reads of that cursor just find the end.
+                self.state.set(if session_ended { Lifecycle::Failed } else { Lifecycle::Killed });
                 native::cursor_close(handle);
                 Err(error)
             }

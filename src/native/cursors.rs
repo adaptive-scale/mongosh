@@ -306,6 +306,15 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
 }
 
+/// Whether the cursor belongs to an explicit session that has ended.
+pub(crate) fn cursor_session_ended(handle: CursorId) -> bool {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let session = state.clients.get(&handle.client).and_then(|client| client.cursors.get(handle)?.session);
+        session.is_some_and(|id| state.sessions.get(id).is_none() && !state.sessions.is_active(id))
+    })
+}
+
 /// Fetch a server batch. None means exhaustion; an empty tailable batch
 /// is represented by a reply with zero documents.
 pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'js>) -> JsResult<Option<Value<'js>>> {

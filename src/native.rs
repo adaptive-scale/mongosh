@@ -34,7 +34,9 @@ mod runtime;
 mod sessions;
 
 pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
-pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
+pub(crate) use cursors::{
+    cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, cursor_session_ended, CursorOptions,
+};
 pub(crate) use deadline::TimeoutError;
 pub(crate) use handles::{ClientId, CursorId, SessionId};
 pub(crate) use process::*;
