@@ -97,7 +97,15 @@ fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
 
 fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
-    let name = required_name(ctx, &args, "getCollection")?;
+    let name = argument(ctx, &args, 0);
+    if name.is_undefined() {
+        return Err(errors::invalid(ctx, "Missing required argument at position 0"));
+    }
+    let Some(name) = name.as_string() else {
+        let kind = crate::js::typeof_name(&name);
+        return Err(errors::invalid(ctx, format!("Argument at position 0 must be of type string, got {kind} instead")));
+    };
+    let name = name.to_string()?;
     let Some((database, collection)) = name.split_once('.').filter(|(db, coll)| !db.is_empty() && !coll.is_empty())
     else {
         return Err(thrown(ctx, "MongoshInvalidInputError", "Collection must be of the format <db>.<collection>"));
@@ -181,7 +189,9 @@ fn hashed<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
                     documents.set(0, Object::new(ctx.clone())?)?;
                     let stage = Array::new(ctx.clone())?;
                     stage.set(0, object!(ctx; "$documents" => documents))?;
-                    call(&admin, "aggregate", (stage, limit.clone(), project.clone()))?
+                    stage.set(1, limit.clone())?;
+                    stage.set(2, project.clone())?;
+                    call(&admin, "aggregate", (stage,))?
                 }
             };
             call::<Option<Object>>(&cursor, "next", ())
@@ -204,6 +214,7 @@ fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
 
 pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let internals = msh(ctx);
+    bulk::register_result(ctx)?;
     lifecycle::register_close_promise(ctx, &internals)?;
     preferences::register_types(ctx, &internals)?;
     let proto = Object::new(ctx.clone())?;

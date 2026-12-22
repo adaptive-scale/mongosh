@@ -13,6 +13,14 @@ use crate::{
     native, write_batch,
 };
 
+pub(super) fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let name = "ClientBulkWriteResult";
+    let result = crate::js::constructor(Object::new(ctx.clone())?, name, 0, |ctx: Ctx<'js>| Object::new(ctx))?;
+    let spec = object!(ctx; "type" => name, "help" => name, "methods" => Object::new(ctx.clone())?, "plain" => true);
+    crate::help::describe_class(ctx.clone(), result.clone().into_inner(), spec)?;
+    crate::engine::msh(ctx).set(name, result)
+}
+
 fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
     let ctx = value.ctx().clone();
     if nullish(&value) {

@@ -11,7 +11,8 @@ pub(super) struct BulkResult<'js> {
 
 impl<'js> BulkResult<'js> {
     pub(super) fn new(ctx: &Ctx<'js>, acknowledged: bool, verbose: bool) -> Result<Self> {
-        let result = object!(ctx; "acknowledged" => acknowledged);
+        let result: Object = crate::engine::msh(ctx).get::<_, Constructor>("ClientBulkWriteResult")?.construct(())?;
+        result.set("acknowledged", acknowledged)?;
         for (field, _) in COUNTS {
             result.set(field, 0)?;
         }
