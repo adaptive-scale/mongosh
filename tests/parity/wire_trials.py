@@ -90,12 +90,15 @@ def request_fields(data):
     return fields
 
 
+REJECTED_BATCHES = ("first-batch-rejected", "next-batch-rejected")
+
 CURSOR_BATCHES = {
     "empty-first": [(777, [], "test.c"), (0, [5], "test.c")],
     "early-close": [(0, [1], "test.c")],
     "different-namespace": [(777, [1, 2], "test.c"), (0, [3], "other.c")],
     "changed-id": [(777, [1], "test.c"), (888, [2], "test.c"), (0, [3], "test.c")],
     "duplicate-ids": [(777, [1, 1], "test.c"), (0, [1], "test.c")],
+    **dict.fromkeys(REJECTED_BATCHES, [(777, [1], "test.c"), (777, [2], "test.c"), (0, [3], "test.c")]),
 }
 
 
@@ -263,6 +266,20 @@ SCENARIOS = {
     "capture": "capture",
 }
 
+BATCH_REJECTION = """
+const cursor = db.c.find().batchSize(1);
+if (readFirst) print("first", cursor.next()._id);
+const failure = {};
+const isZero = Long.prototype.isZero;
+Long.prototype.isZero = function () { throw failure; };
+try { cursor.next(); }
+catch (error) { print("same error", error === failure); }
+finally { Long.prototype.isZero = isZero; }
+print("state", cursor.isClosed(), cursor.isExhausted());
+print("remaining", JSON.stringify(cursor.toArray()));
+print("ping", db.runCommand({ping: 1}).ok);
+"""
+
 
 def run(binary, variant):
     with MongoFixture(variant) as server, socket.socket() as dead_seed, tempfile.TemporaryDirectory() as home:
@@ -277,7 +294,11 @@ def run(binary, variant):
                 address = f"127.0.0.1:{dead_seed.getsockname()[1]},{address}"
                 options = "replicaSet=rs0"
             uri = f"mongodb://{address}/test?{options}&serverSelectionTimeoutMS=1500"
-            cmd = [binary, uri, "--quiet", "--eval", PROBES[SCENARIOS[variant]]]
+            probe = PROBES[SCENARIOS[variant]]
+            if variant in REJECTED_BATCHES:
+                first = variant == "next-batch-rejected"
+                probe = f"const readFirst = {json.dumps(first)};" + BATCH_REJECTION
+            cmd = [binary, uri, "--quiet", "--eval", probe]
             try:
                 result = subprocess.run(cmd, env=environment(home), cwd=home, capture_output=True,
                                         text=True, timeout=15)
@@ -295,6 +316,9 @@ def run(binary, variant):
                 [command, values.get("getMore"), "batchSize" in values]
                 for command, values in server.requests if command in ("find", "getmore")
             ])
+        if variant in REJECTED_BATCHES:
+            outcome.append([[fields["$db"], fields["killCursors"]] for command, fields in server.requests
+                            if command == "killcursors"])
         if variant == "capture":
             outcome.append([[command, list(values)] for command, values in server.requests
                             if command in ("insert", "find", "update")])

@@ -5,6 +5,8 @@
   "different-namespace": [[0, "ids [1,2,3]\nping 1\n", "", [["find", null, false], ["getmore", 777, false]]]],
   "changed-id": [[0, "ids [1,2,3]\nping 1\n", "", [["find", null, false], ["getmore", 777, false], ["getmore", 888, false]]]],
   "duplicate-ids": [[0, "ids [1,1,1]\nping 1\n", "", [["find", null, false], ["getmore", 777, false]]]],
+  "first-batch-rejected": [[0, "same error true\nstate true true\nremaining []\nping 1\n", "", [["find", null, true]], [["test", "c"]]]],
+  "next-batch-rejected": [[0, "first 1\nsame error true\nstate true true\nremaining []\nping 1\n", "", [["find", null, true], ["getmore", 777, true]], [["test", "c"]]]],
   "codeless": [[0, "ping MongoServerError undefined null fixture rejected command\n", ""], [1, "", "MongoServerError: fixture rejected command\n"]],
   "string-code": [[0, "ping MongoServerError string 42 fixture rejected command\n", ""], [1, "", "MongoRuntimeError: The server returned an invalid reply to a database operation: error deserializing command error: Kind: The server returned an invalid reply to a database operation: invalid type: string \"42\", expected i32, labels: {}, source: None, server response: None\n"]],
   "string-ok": [[0, "ping MongoServerError undefined null n/a\n", ""], [1, "", "MongoRuntimeError: The server returned an invalid reply to a database operation: expected ok value to be a number, instead got String(\"1\")\n"]],

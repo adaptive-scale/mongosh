@@ -85,9 +85,23 @@ fn zero_id<'js>(ctx: &Ctx<'js>, id: Value<'js>) -> Result<bool> {
 }
 
 fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> {
+    if let Err(error) = accept_reply(&batch, reply).catch(batch.ctx()) {
+        let _ = finish(This(batch.clone())).catch(batch.ctx());
+        return Err(error.throw(batch.ctx()));
+    }
+    if let Lifecycle::Fetching(handle) = Lifecycle::get(&batch)? {
+        Lifecycle::Live(handle).set(&batch)?;
+    }
+    Ok(())
+}
+
+fn accept_reply<'js>(batch: &Object<'js>, reply: Value<'js>) -> Result<()> {
     let ctx = batch.ctx();
+    let state = Lifecycle::get(batch)?;
     let cursor = reply.as_object().map(|reply| reply.get::<_, Option<Object>>("cursor")).transpose()?.flatten();
-    let Some(cursor) = cursor else { return call(&batch, "finish", ()) };
+    let Some(cursor) = cursor else {
+        return if Lifecycle::get(batch)? == state { finish(This(batch.clone())) } else { Ok(()) };
+    };
     let first: Value = cursor.get("firstBatch")?;
     let docs: Value = if truthy(&first)? {
         first
@@ -100,18 +114,23 @@ fn accept<'js>(This(batch): This<Object<'js>>, reply: Value<'js>) -> Result<()> 
         }
     };
     let docs: Array = crate::inspect::mark_server(docs, true)?.get()?;
+    let id: Value = cursor.get("id")?;
+    let token: Value = cursor.get("postBatchResumeToken")?;
+    let exhausted = zero_id(ctx, id)?;
+    // Reply processing can call JavaScript that closes the cursor.
+    if Lifecycle::get(batch)? != state {
+        return Ok(());
+    }
     // A getMore is issued only after the previous batch is exhausted.
     let empty = docs.is_empty();
     batch.set("buffer", docs)?;
     batch.set("position", 0)?;
-    let id: Value = cursor.get("id")?;
-    let token: Value = cursor.get("postBatchResumeToken")?;
     if empty && !token.is_undefined() {
         batch.set("resumeToken", token.clone())?;
     }
     batch.set("postBatchResumeToken", token)?;
-    if zero_id(ctx, id)? {
-        call::<()>(&batch, "finish", ())?;
+    if exhausted {
+        finish(This(batch.clone()))?;
     }
     Ok(())
 }
@@ -150,14 +169,10 @@ fn start(This(batch): This<Object<'_>>) -> Result<()> {
     match opened {
         Ok((handle, reply)) if opening => {
             if let Some(handle) = handle {
-                Lifecycle::Live(handle.id()).set(&batch)?;
+                Lifecycle::Fetching(handle.id()).set(&batch)?;
                 handle.publish();
             }
-            let result: Result<()> = call(&batch, "accept", (reply,));
-            if result.is_err() {
-                finish(This(batch))?;
-            }
-            result
+            accept(This(batch), reply)
         }
         // A callback closed the cursor while it was opening. Dropping the
         // unpublished handle releases the driver cursor.
@@ -201,7 +216,6 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
         // A callback closed the cursor while the driver owned the handle.
         return result.map(|_| false);
     }
-    Lifecycle::Live(handle).set(&batch)?;
     let reply = match result {
         Ok(Some(reply)) => reply,
         result => {
@@ -209,7 +223,7 @@ fn fetch(This(batch): This<Object<'_>>) -> Result<bool> {
             return result.map(|_| false);
         }
     };
-    call::<()>(&batch, "accept", (reply,))?;
+    accept(This(batch), reply)?;
     Ok(true)
 }
 
@@ -326,6 +340,26 @@ mod tests {
             super::Lifecycle::Live(handle).set(&batch).unwrap();
             assert!(!super::fetch(rquickjs::function::This(batch.clone())).unwrap());
             assert!(super::Lifecycle::get(&batch).unwrap().killed());
+        });
+    }
+
+    #[test]
+    fn closing_during_reply_processing_discards_the_in_flight_batch() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let batch: rquickjs::Object = ctx.eval("new __msh.BatchCursor(null, 'test', null, {})").unwrap();
+            let handle = rquickjs::Value::new_int(ctx.clone(), 1).get().unwrap();
+            super::Lifecycle::Fetching(handle).set(&batch).unwrap();
+            ctx.globals().set("batch", batch.clone()).unwrap();
+            ctx.eval::<(), _>(
+                r#"
+                Long.prototype.isZero = function () { batch.close(); return false; };
+                batch.accept({cursor: {id: Long(1), nextBatch: [{ _id: 1 }]}});
+                "#,
+            )
+            .unwrap();
+            assert!(super::Lifecycle::get(&batch).unwrap().killed());
+            assert_eq!(super::buffered(rquickjs::function::This(batch)).unwrap(), 0);
         });
     }
 

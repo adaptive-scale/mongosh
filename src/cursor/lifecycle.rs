@@ -8,7 +8,7 @@ use rquickjs::{
 
 use crate::native::CursorId;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lifecycle {
     Unopened,
     Opening,
