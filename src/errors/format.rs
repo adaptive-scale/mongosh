@@ -400,7 +400,11 @@ fn render<'js>(error: Object<'js>, seen: &mut Vec<Object<'js>>, escape: bool) ->
     seen.push(error.clone());
     let config: Object = msh(ctx).get("config")?;
     let colored = config.get::<_, Coerced<bool>>("colors")?.0;
-    let name = error_name(&error)?;
+    let name = if error.get_prototype().is_none() && error.get::<_, Value>("name")?.is_undefined() {
+        "MongoshInternalError".to_owned()
+    } else {
+        error_name(&error)?
+    };
     let shown_name = headline(&name, escape);
     let mut result =
         if colored { format!("\r\x1b[1m\x1b[31m{shown_name}\x1b[39m\x1b[22m") } else { format!("\r{shown_name}") };
