@@ -13,7 +13,7 @@ use rquickjs::{Ctx, Exception, Result as JsResult, Value};
 
 use super::{
     client_for, drive,
-    handles::{self, Pending, Slot},
+    handles::{Completion, Pending},
     runtime, selection_criteria, with_session, CursorId, SessionId, STATE,
 };
 use crate::{
@@ -176,7 +176,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId(state.new_id());
-        state.cursors.insert(id, Slot::Available(entry));
+        state.cursors.insert(id, entry);
         id
     });
     Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
@@ -186,7 +186,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
 /// is represented by a reply with zero documents.
 pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'js>) -> JsResult<Option<Value<'js>>> {
     let conv = Conv::new(ctx)?;
-    let Some(mut entry) = STATE.with(|s| s.borrow_mut().cursors.get_mut(&handle).and_then(Slot::checkout)) else {
+    let Some(mut entry) = STATE.with(|s| s.borrow_mut().cursors.checkout(handle)) else {
         return Ok(None);
     };
     let result = match &mut entry.driver {
@@ -199,15 +199,15 @@ pub(crate) fn cursor_more<'js>(ctx: &Ctx<'js>, handle: CursorId, signal: Value<'
     };
     let reply = result
         .and_then(|batch| batch.as_ref().map(|batch| batch_to_js(ctx, &conv, batch, entry.reply_kind)).transpose());
-    let keep = matches!(reply, Ok(Some(_)));
-    if let Some(entry) = STATE.with(|state| handles::complete(&mut state.borrow_mut().cursors, &handle, entry, keep)) {
+    let completion = if matches!(reply, Ok(Some(_))) { Completion::Restore } else { Completion::Release };
+    if let Some(entry) = STATE.with(|state| state.borrow_mut().cursors.complete(handle, entry, completion)) {
         drop_cursor(entry);
     }
     reply
 }
 
 pub(crate) fn cursor_close(handle: CursorId) {
-    if let Some(entry) = STATE.with(|state| handles::close(&mut state.borrow_mut().cursors, &handle)) {
+    if let Some(entry) = STATE.with(|state| state.borrow_mut().cursors.close(handle)) {
         drop_cursor(entry);
     }
 }
@@ -215,7 +215,7 @@ pub(crate) fn cursor_close(handle: CursorId) {
 /// Close an opened cursor before returning to the shell.
 pub(crate) fn cursor_kill(ctx: &Ctx<'_>, handle: CursorId) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let Some(mut entry) = STATE.with(|state| handles::close(&mut state.borrow_mut().cursors, &handle)) else {
+    let Some(mut entry) = STATE.with(|state| state.borrow_mut().cursors.close(handle)) else {
         return Ok(());
     };
     let result = match &mut entry.driver {

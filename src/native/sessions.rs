@@ -9,9 +9,8 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    client_for, drive,
-    handles::{self, Pending, Slot},
-    opt_number, opt_object, parse_read_preference, runtime, with_session, ClientId, SessionId, STATE,
+    client_for, drive, handles::Pending, opt_number, opt_object, parse_read_preference, runtime, with_session,
+    ClientId, SessionId, STATE,
 };
 use crate::{
     bson_bindings,
@@ -85,14 +84,14 @@ pub(crate) fn session_start<'js>(
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let handle = SessionId(state.new_id());
-        state.sessions.insert(handle, Slot::Available(session));
+        state.sessions.insert(handle, session);
         handle
     });
     Ok(StartedSession { handle: Pending::new(handle, session_end), id })
 }
 
 pub(crate) fn session_end(handle: SessionId) {
-    let session = STATE.with(|state| handles::close(&mut state.borrow_mut().sessions, &handle));
+    let session = STATE.with(|state| state.borrow_mut().sessions.close(handle));
     let _guard = runtime().enter();
     drop(session);
 }
@@ -120,7 +119,7 @@ pub(crate) fn session_state<'js>(ctx: &Ctx<'js>, handle: SessionId, field: Sessi
     let conv = Conv::new(ctx)?;
     let (cluster_time, operation_time) = STATE.with(|s| {
         let s = s.borrow();
-        match s.sessions.get(&handle).and_then(Slot::available) {
+        match s.sessions.get(handle) {
             Some(session) => {
                 (session.cluster_time().and_then(|ct| bson::to_document(ct).ok()), session.operation_time())
             }

@@ -24,8 +24,8 @@ mod sessions;
 pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
 use cursors::CursorEntry;
 pub(crate) use cursors::{cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
-use handles::Slot;
 pub(crate) use handles::{ClientId, CursorId, SessionId};
+use handles::{Completion, Registry};
 pub(crate) use process::*;
 pub(crate) use runtime::{block_on, WasInterrupted};
 pub(crate) use runtime::{clear_interrupt, install_interrupt_handler, interrupt_requested, runtime, Evaluating};
@@ -37,8 +37,8 @@ pub(crate) use sessions::{
 struct State {
     next_id: u32,
     clients: HashMap<ClientId, connection::ClientEntry>,
-    cursors: HashMap<CursorId, Slot<CursorEntry>>,
-    sessions: HashMap<SessionId, Slot<ClientSession>>,
+    cursors: Registry<CursorId, CursorEntry>,
+    sessions: Registry<SessionId, ClientSession>,
 }
 
 impl State {
@@ -101,10 +101,10 @@ fn with_session<T>(
     operation: impl FnOnce(&mut ClientSession) -> JsResult<T>,
 ) -> JsResult<T> {
     let mut session = STATE
-        .with(|state| state.borrow_mut().sessions.get_mut(&id).and_then(Slot::checkout))
+        .with(|state| state.borrow_mut().sessions.checkout(id))
         .ok_or_else(|| Exception::throw_message(ctx, "Cannot use a session that has ended"))?;
     let result = operation(&mut session);
-    let release = STATE.with(|state| handles::complete(&mut state.borrow_mut().sessions, &id, session, true));
+    let release = STATE.with(|state| state.borrow_mut().sessions.complete(id, session, Completion::Restore));
     if release.is_some() {
         let _guard = runtime().enter();
         drop(release);

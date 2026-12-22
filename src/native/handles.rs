@@ -1,3 +1,8 @@
+use std::{
+    collections::{hash_map::Entry, HashMap},
+    hash::Hash,
+};
+
 use rquickjs::{Ctx, Exception, FromJs, IntoJs, Result, Value};
 
 // The shell stores handles as JavaScript numbers. Distinct Rust types keep a
@@ -59,76 +64,81 @@ impl<T: Copy> Drop for Pending<T> {
     }
 }
 
-// Driver calls may run JavaScript while a resource is checked out. Keep its
-// slot reserved until the call returns, or until a callback closes it.
-pub(super) enum Slot<T> {
+// Driver calls may run JavaScript after checking out a resource. Reserving
+// its key lets nested operations request close without holding a driver lock.
+enum Slot<T> {
     Available(T),
     InFlight,
     Closing,
 }
 
-impl<T> Slot<T> {
-    pub(super) fn available(&self) -> Option<&T> {
-        match self {
-            Self::Available(value) => Some(value),
-            Self::InFlight | Self::Closing => None,
+pub(super) enum Completion {
+    Restore,
+    Release,
+}
+
+pub(super) struct Registry<K, T>(HashMap<K, Slot<T>>);
+
+impl<K, T> Default for Registry<K, T> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<K: Copy + Eq + Hash, T> Registry<K, T> {
+    pub(super) fn insert(&mut self, key: K, value: T) {
+        let previous = self.0.insert(key, Slot::Available(value));
+        debug_assert!(previous.is_none(), "driver handle reused");
+    }
+
+    pub(super) fn get(&self, key: K) -> Option<&T> {
+        match self.0.get(&key)? {
+            Slot::Available(value) => Some(value),
+            Slot::InFlight | Slot::Closing => None,
         }
     }
 
-    pub(super) fn checkout(&mut self) -> Option<T> {
-        if !matches!(self, Self::Available(_)) {
-            return None;
-        }
-        let Self::Available(value) = std::mem::replace(self, Self::InFlight) else { unreachable!() };
+    pub(super) fn checkout(&mut self, key: K) -> Option<T> {
+        let slot @ Slot::Available(_) = self.0.get_mut(&key)? else { return None };
+        let Slot::Available(value) = std::mem::replace(slot, Slot::InFlight) else { unreachable!() };
         Some(value)
     }
 
-    pub(super) fn request_close(&mut self) -> bool {
-        if matches!(self, Self::Available(_)) {
-            return true;
+    /// Return the value to release after the registry borrow ends.
+    pub(super) fn complete(&mut self, key: K, value: T, completion: Completion) -> Option<T> {
+        let Entry::Occupied(mut entry) = self.0.entry(key) else { return Some(value) };
+        match entry.get() {
+            Slot::InFlight if matches!(completion, Completion::Restore) => {
+                *entry.get_mut() = Slot::Available(value);
+                None
+            }
+            Slot::Available(_) => Some(value),
+            Slot::InFlight | Slot::Closing => {
+                entry.remove();
+                Some(value)
+            }
         }
-        *self = Self::Closing;
-        false
     }
 
-    pub(super) fn into_available(self) -> Option<T> {
-        match self {
-            Self::Available(value) => Some(value),
-            Self::InFlight | Self::Closing => None,
+    pub(super) fn close(&mut self, key: K) -> Option<T> {
+        let Entry::Occupied(mut entry) = self.0.entry(key) else { return None };
+        if let Slot::Available(_) = entry.get() {
+            let Slot::Available(value) = entry.remove() else { unreachable!() };
+            Some(value)
+        } else {
+            *entry.get_mut() = Slot::Closing;
+            None
         }
     }
-}
 
-pub(super) fn complete<K: Eq + std::hash::Hash, T>(
-    entries: &mut std::collections::HashMap<K, Slot<T>>,
-    key: &K,
-    value: T,
-    keep: bool,
-) -> Option<T> {
-    let Some(slot) = entries.get_mut(key) else { return Some(value) };
-    if keep && matches!(slot, Slot::InFlight) {
-        *slot = Slot::Available(value);
-        return None;
-    }
-    entries.remove(key);
-    Some(value)
-}
-
-pub(super) fn close<K: Eq + std::hash::Hash, T>(
-    entries: &mut std::collections::HashMap<K, Slot<T>>,
-    key: &K,
-) -> Option<T> {
-    if entries.get_mut(key)?.request_close() {
-        entries.remove(key)?.into_available()
-    } else {
-        None
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn unpublished_handle_is_released_exactly_once() {
@@ -153,13 +163,29 @@ mod tests {
 
     #[test]
     fn closing_a_checked_out_handle_prevents_its_restoration() {
-        let mut entries = HashMap::from([(1, Slot::Available("cursor"))]);
-        let cursor = entries.get_mut(&1).unwrap().checkout().unwrap();
-        assert_eq!(entries.get_mut(&1).unwrap().checkout(), None);
-        assert_eq!(complete(&mut entries, &1, cursor, true), None);
-        let cursor = entries.get_mut(&1).unwrap().checkout().unwrap();
-        assert_eq!(close(&mut entries, &1), None);
-        assert_eq!(complete(&mut entries, &1, cursor, true), Some("cursor"));
+        let mut entries = Registry::default();
+        entries.insert(1, "cursor");
+        let cursor = entries.checkout(1).unwrap();
+        assert_eq!(entries.get(1), None);
+        assert_eq!(entries.checkout(1), None);
+        assert_eq!(entries.complete(1, cursor, Completion::Restore), None);
+        assert_eq!(entries.get(1), Some(&"cursor"));
+
+        let cursor = entries.checkout(1).unwrap();
+        assert_eq!(entries.close(1), None);
+        assert_eq!(entries.complete(1, cursor, Completion::Restore), Some("cursor"));
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn release_and_close_remove_registry_entries() {
+        let mut entries = Registry::default();
+        entries.insert(1, "exhausted");
+        entries.insert(2, "open");
+        let cursor = entries.checkout(1).unwrap();
+        assert_eq!(entries.complete(1, cursor, Completion::Release), Some("exhausted"));
+        assert_eq!(entries.close(1), None);
+        assert_eq!(entries.close(2), Some("open"));
         assert!(entries.is_empty());
     }
 }
