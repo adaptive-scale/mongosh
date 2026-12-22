@@ -1,0 +1,3 @@
+[stderr]
+Error: { code: 1, codeName: 'Z', message: 'q', name: 'MongoServerError' }
+[exit 1]

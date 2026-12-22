@@ -1,0 +1,2 @@
+{ toString: null }
+[exit 0]

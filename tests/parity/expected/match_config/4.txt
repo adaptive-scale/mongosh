@@ -1,0 +1,3 @@
+[stderr]
+TypeError: config.delete is not a function
+[exit 1]

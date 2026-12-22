@@ -1,0 +1,3 @@
+[stderr]
+Error: { message: 'only' }
+[exit 1]

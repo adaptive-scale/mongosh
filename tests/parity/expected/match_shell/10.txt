@@ -1,0 +1,3 @@
+[stderr]
+ReferenceError: DB is not defined
+[exit 1]

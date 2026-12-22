@@ -1,0 +1,13 @@
+┌─────────┬───┐
+│ (index) │ b │
+├─────────┼───┤
+│ 0       │ 2 │
+└─────────┴───┘
+┌─────────┐
+│ (index) │
+├─────────┤
+│ 0       │
+└─────────┘
+[stderr]
+TypeError: The "properties" argument must be an instance of Array. Received type string ('a')
+[exit 1]

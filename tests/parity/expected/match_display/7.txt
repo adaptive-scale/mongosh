@@ -1,0 +1,4 @@
+{
+  e: { code: 1, codeName: 'Z', message: 'q', name: 'MongoServerError' }
+}
+[exit 0]

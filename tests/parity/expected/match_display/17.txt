@@ -1,0 +1,2 @@
+{ constructor: null, a: 1 }
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+Error: [Function (anonymous)]
+[exit 1]

@@ -1,0 +1,2 @@
+[Object: null prototype] { rawJSON: '1' }
+[exit 0]
