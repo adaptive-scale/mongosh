@@ -57,7 +57,6 @@ wave_bson:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Ob
 wave_cli:2  eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 wave_cli:4  accessing rs without a database throws during an equality comparison
 wave_repl_strict:1  the REPL preserves JavaScript strict runtime semantics, including undeclared assignment errors
-wave_server:2  deprecated methods expose fewer own error properties
 wave_server:3  DBQuery.Option exposes legacy bit flags
 wave_connections:7  unauthorized write errors expose a different command field order
 
@@ -128,8 +127,8 @@ hunt_engine:11  sha256=dd7bd3b644b2eb5863e62bd7b6d86cdef2d99f25d2941ef1bcebd7093
 hunt_engine:12  sha256=e39ffbbd01fce2409fb993ccf0829174da141700a61a33862d2643a50fab180c QuickJS words destructuring, iteration and operand errors differently
 hunt_engine:13  sha256=774cd0dc788ccedf012d15dcb3f4ba5d3e27d76c181ce465e3ed228e93097fb4 dynamic import fails with a different error because neither shell supports it
 hunt_engine:14  sha256=bf34c04a417b4e1090a27bc0e461578a0299498e74bf5ff0d78347c0386ef7c3 QuickJS words destructuring, iteration and operand errors differently
-hunt_engine:16  sha256=574c69827e241f3bab03e1f26ca79784b25b531a69716bc1c35fc53eb2c7211c QuickJS words built-in errors differently from V8
-hunt_engine:17  sha256=bfeed2d7cf4ac937dbfe20dc580edbfa1430eaf636cf84fd79dd86e7003edb47 QuickJS words built-in errors differently from V8
+hunt_engine:16  sha256=d5852e32a448a6a72c81bee80bb2fcb6be9bbbe16c98d75bba88632e13473e35 QuickJS words built-in errors differently from V8
+hunt_engine:17  sha256=8c347c76a6da079bdd9fe96220ff360e67f5ff8961d8c5cceae7b627a0597ec3 QuickJS words built-in errors differently from V8
 hunt_engine:18  sha256=00b3b0b0f50eb9b018a7e8dfb8cf5126f6805b116545941353bbc5e47b5253e6 QuickJS words built-in errors differently from V8
 hunt_engine:19  sha256=fdaa66c6f8a406a7a37efe173e862e2b914e7d3392bc803123adbcaa931f4970 QuickJS words built-in errors differently from V8
 hunt_errors:11  sha256=7bdb5c01b11a4d0ad5ab34d9f8b356fd0700ab26ac1ce9b4ac6e5d2d3fa30f0d mongosh misreports an error without a prototype as an internal error
@@ -186,5 +185,18 @@ hunt_api_arguments:33  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d18
 hunt_api_arguments:34  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d1890ef0d29e8d2c8 mongo-sh does not support client-side field level encryption
 hunt_bson:15  sha256=28ff479742d5d23c023c4c174ca366febce1617fff8ffa5233321ec7a64b4a9e mongosh does not expose UUID.isValid; mongo-sh does
 hunt_repl_top_level_await:1  sha256=d8e9783fb618e40b0eba22800fbfacd2c99ab9420251757a2ec4728f106464e6 the Readme documents top-level await as an extra; mongosh rejects it here
-hunt_builtins:8  sha256=bbd24de017355504c24479beaeac4a582e6df7c84c4287976d70ef33083a8478 the Readme documents that QuickJS words engine errors differently
+hunt_builtins:8  sha256=42fb98ddf87dfcdc0f7d86eeddecf33ecca67210d6dd8880f1d783bdb9f84ee8 the Readme documents that QuickJS words engine errors differently
 hunt_config:8  sha256=e72ec5833ada121ee79326d17a61e78bfe453f5b5c14340180cabf1128b3e9f9 mongo-sh has no log files, telemetry, snippets, updates or OIDC, so these settings do not exist
+hunt_engine:15  sha256=dd6e997fc87e84b0625ff16206319eef810fbdce86c81ca3c8182c16e749e61b QuickJS reports the same source location for both calls in a chained call and cannot identify the failing callee
+hunt_errors:9  sha256=72c6968be75692f45ceb57db264589dcba79b6d6df3af4f4fbe7da39b8667a90 QuickJS exposes the native error stack through a prototype accessor instead of a deletable own property
+hunt_inspect:5  sha256=02fc27b4933d0370c0c977fde9c66373fb15fbbce2289da70bbc12143479c8a3 QuickJS does not expose a non-consuming preview of native Map iterator entries
+hunt_inspect:6  sha256=02fc27b4933d0370c0c977fde9c66373fb15fbbce2289da70bbc12143479c8a3 QuickJS does not expose a non-consuming preview of native Map iterator keys
+hunt_inspect:7  sha256=25d8179de7cc26c2f88b3ef9d228b74cadccc9b92ee559540540de68bee38ed2 QuickJS does not expose a non-consuming preview of native Set iterator values
+hunt_builtin_values:4  sha256=02fc27b4933d0370c0c977fde9c66373fb15fbbce2289da70bbc12143479c8a3 QuickJS does not expose a non-consuming preview of native Map iterator entries
+hunt_builtin_values:5  sha256=25d8179de7cc26c2f88b3ef9d228b74cadccc9b92ee559540540de68bee38ed2 QuickJS does not expose a non-consuming preview of native Set iterator values
+hunt_builtins:3  sha256=9ffcc315b1f36ac06f1804870eab5e8510125e39e2a214de4d5ada2080c71645 QuickJS and V8 round large Number conversions to non-decimal radices differently
+hunt_hostile_globals:14  sha256=b245165562ea653b6e318dd66cce92970b54577ab603a27b4d4afdecc5fd371d database and collection implementation fields are non-enumerable in mongo-sh
+hunt_hostile_globals:15  sha256=2b742cc8536226c4cef8ea363880eaf44fbb3354d5831147da08c9183663a025 database and collection implementation fields are non-enumerable in mongo-sh
+hunt_syntax:7  sha256=229e8e255ac2bb53645a8c65f0bf6250d251f47479e9bceb51772b3b69c2bc31 QuickJS does not expose legacy own arguments and caller properties on ordinary functions
+hunt_polyfills:1  sha256=ce248b28c1d1b51f4d67a5e5a911fb9891616656447eb1bd9e09a2265d00f349 QuickJS rejects null as an Array.sort comparator according to ECMA-262
+hunt_server_results:12  sha256=3a055d2a1ff061ba4ab7e647aa372ca1a0cb0dfa94518ab7df3c48cee6c51622 QuickJS's caught TypeError message does not include the source text of the callee
