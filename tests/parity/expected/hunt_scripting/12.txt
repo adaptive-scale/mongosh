@@ -1,0 +1,11 @@
+[
+  'avgObjSize',     'capped',
+  'indexSizes',     'nindexes',
+  'ns',             'numOrphanDocs',
+  'ok',             'scaleFactor',
+  'sharded',        'size',
+  'storageSize',    'timeseries',
+  'totalIndexSize', 'totalSize',
+  'wiredTiger'
+]
+[exit 0]

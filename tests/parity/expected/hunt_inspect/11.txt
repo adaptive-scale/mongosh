@@ -1,0 +1,2 @@
+breakLength,colors,compact,customInspect,depth,getters,maxArrayLength,maxStringLength,numericSeparator,showHidden,showProxy,sorted,stylize
+[exit 0]

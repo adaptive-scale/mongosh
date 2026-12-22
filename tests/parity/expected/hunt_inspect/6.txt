@@ -1,0 +1,2 @@
+[Map Iterator] { 1 }
+[exit 0]

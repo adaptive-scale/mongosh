@@ -1,0 +1,6 @@
+DataView {
+  [byteLength]: 2,
+  [byteOffset]: 0,
+  [buffer]: ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 }
+}
+[exit 0]

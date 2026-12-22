@@ -1,0 +1,2 @@
+[Error: m] { code: 5, extra: { a: 1 } }
+[exit 0]

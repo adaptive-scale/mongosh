@@ -1,0 +1,9 @@
+rs0 [direct: primary] test> | Uncaught:
+<CR>SyntaxError: Missing semicolon. (1:9)
+
+> 1 | { a: 1, b: 2 }
+    |          ^
+  2 | 1
+  3 |
+
+rs0 [direct: primary] test> [exit 0]

@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> [Function: _objectWithoutPropertiesLoose]
+rs0 [direct: primary] test> { w: 2 }
+rs0 [direct: primary] test> [exit 0]

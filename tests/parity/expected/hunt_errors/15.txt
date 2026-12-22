@@ -1,0 +1,3 @@
+[stderr]
+Error: 
+[exit 1]

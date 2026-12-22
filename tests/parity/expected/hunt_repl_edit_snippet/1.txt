@@ -1,0 +1,6 @@
+rs0 [direct: primary] test> Opening an editor...
+Uncaught <CR>Error: Command failed with an error: please define an external editor
+rs0 [direct: primary] test> Opening an editor...
+Uncaught <CR>Error: Command failed with an error: please define an external editor
+rs0 [direct: primary] test> Unknown command "undefined". Run 'snippet help' to list all available commands.
+rs0 [direct: primary] test> [exit 0]

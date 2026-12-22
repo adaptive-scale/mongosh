@@ -1,0 +1,17 @@
+--nodb --quiet --json --eval '() => 1'
+###
+--nodb --quiet --json --eval 'help'
+###
+--nodb --quiet --json --eval 'Error.stackTraceLimit = 0; Object.assign(new Error("q"), { code: 5, name: "Zed" })'
+###
+--nodb --quiet --json --eval 'try { db } catch (e) { Object.keys(e) }'
+###
+--nodb --quiet __FIX__/hunt_use.js
+###
+--nodb --quiet __FIX__/hunt_module.js
+###
+--nodb --quiet __FIX__/hunt_exit_in_timer.js
+###
+--nodb --quiet __FIX__/hunt_async_order.js
+###
+--nodb --quiet __FIX__/hunt_missing_load.js

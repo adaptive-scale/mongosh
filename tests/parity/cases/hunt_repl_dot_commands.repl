@@ -1,0 +1,7 @@
+.help
+.foo
+.load /nonexistent.js
+.clear
+1
+.exit
+2

@@ -1,0 +1,2 @@
+var p = Promise.reject(new Error('unhandled'))
+5

@@ -1,0 +1,3 @@
+[stderr]
+TypeError: this is not a Date object.
+[exit 1]

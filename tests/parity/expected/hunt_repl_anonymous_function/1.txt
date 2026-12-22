@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> [Function: _cr]
+rs0 [direct: primary] test> [AsyncFunction: _cr]
+rs0 [direct: primary] test> [exit 0]

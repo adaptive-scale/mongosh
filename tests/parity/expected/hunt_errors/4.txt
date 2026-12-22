@@ -1,0 +1,2 @@
+[AggregateError: agg] { [errors]: [ [Error: a], 1 ] }
+[exit 0]

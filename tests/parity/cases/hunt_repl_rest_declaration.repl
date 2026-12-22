@@ -1,0 +1,2 @@
+const { q, ...rest } = { q: 1, w: 2 }
+rest

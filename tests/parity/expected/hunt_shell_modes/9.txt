@@ -1,0 +1,2 @@
+ENOENT -2 open /nonexistent/x.js ENOENT: no such file or directory, open '/nonexistent/x.js'
+[exit 0]
