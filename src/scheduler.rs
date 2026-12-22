@@ -45,15 +45,15 @@ fn tick_timers(ctx: &Ctx<'_>, cutoff: Option<Instant>) -> JsResult<Option<Durati
 fn timer_turn<'js>(
     ctx: &Ctx<'js>,
     cutoff: Option<Instant>,
-    stop_on_rejection: Option<&Class<'js, ScriptState<'js>>>,
+    stop_on_failure: Option<&Class<'js, ScriptState<'js>>>,
 ) -> JsResult<Option<Duration>> {
     if crate::runtime_globals::run_next_ticks(ctx)? {
         return Ok(Some(Duration::ZERO));
     }
     timers::run_due(ctx, cutoff, || {
         timer_checkpoint(ctx)?;
-        match stop_on_rejection {
-            Some(state) => Ok(state.try_borrow()?.pending.is_empty()),
+        match stop_on_failure {
+            Some(state) => Ok(state.try_borrow()?.first_failure().is_none()),
             None => Ok(true),
         }
     })
@@ -134,7 +134,15 @@ pub(crate) fn finish_pipe(ctx: &Ctx<'_>) -> JsResult<()> {
 #[derive(Default)]
 struct ScriptState<'js> {
     pending: Vec<(Value<'js>, Value<'js>)>,
-    timer_failure: Option<ScriptTaskError<'js>>,
+    // An exception from a timer or a microtask.
+    uncaught: Option<ScriptTaskError<'js>>,
+}
+
+impl<'js> ScriptState<'js> {
+    fn first_failure(&self) -> Option<ScriptTaskError<'js>> {
+        let rejection = || self.pending.first().map(|(_, reason)| ScriptTaskError::Rejection(reason.clone()));
+        self.uncaught.clone().or_else(rejection)
+    }
 }
 
 // Each promise and its reason belong to the owning JS context and are traced.
@@ -148,7 +156,7 @@ impl<'js> Trace<'js> for ScriptState<'js> {
             promise.trace(tracer);
             reason.trace(tracer);
         }
-        if let Some(ScriptTaskError::Rejection(value) | ScriptTaskError::Callback(value)) = &self.timer_failure {
+        if let Some(ScriptTaskError::Rejection(value) | ScriptTaskError::Callback(value)) = &self.uncaught {
             value.trace(tracer);
         }
     }
@@ -167,12 +175,25 @@ fn active_script<'js>(ctx: &Ctx<'js>) -> JsResult<Option<Class<'js, ScriptState<
     ctx.globals().get::<_, Object>("__msh").and_then(|internals| internals.get("scriptTasks"))
 }
 
+/// The tracker of the running script, or of the REPL.
+fn failure_tracker<'js>(ctx: &Ctx<'js>) -> JsResult<Option<Class<'js, ScriptState<'js>>>> {
+    match active_script(ctx)? {
+        None => msh(ctx).get("replRejections"),
+        script => Ok(script),
+    }
+}
+
+/// Record an exception that no JavaScript caller can receive.
+pub(crate) fn track_uncaught<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) {
+    if let Ok(Some(state)) = failure_tracker(ctx) {
+        if let Ok(mut state) = state.try_borrow_mut() {
+            state.uncaught.get_or_insert(ScriptTaskError::Callback(thrown));
+        }
+    }
+}
+
 pub(crate) fn track_rejection<'js>(ctx: Ctx<'js>, promise: Value<'js>, reason: Value<'js>, handled: bool) {
-    let state = match active_script(&ctx) {
-        Ok(None) => msh(&ctx).get("replRejections"),
-        state => state,
-    };
-    if let Ok(Some(state)) = state {
+    if let Ok(Some(state)) = failure_tracker(&ctx) {
         if let Ok(mut state) = state.try_borrow_mut() {
             if handled {
                 state.pending.retain(|(pending, _)| pending != &promise);
@@ -189,9 +210,10 @@ pub(crate) fn install_repl_rejection_tracker(ctx: &Ctx<'_>) -> JsResult<()> {
 
 pub(crate) fn report_repl_rejections(ctx: &Ctx<'_>) -> JsResult<bool> {
     let state: Class<ScriptState> = msh(ctx).get("replRejections")?;
-    let reasons = std::mem::take(&mut state.try_borrow_mut()?.pending);
-    let reported = !reasons.is_empty();
-    for (_, reason) in reasons {
+    let ScriptState { pending, uncaught } = std::mem::take(&mut *state.try_borrow_mut()?);
+    let uncaught = uncaught.map(|(ScriptTaskError::Rejection(thrown) | ScriptTaskError::Callback(thrown))| thrown);
+    let reported = uncaught.is_some() || !pending.is_empty();
+    for reason in uncaught.into_iter().chain(pending.into_iter().map(|(_, reason)| reason)) {
         println!("{}", errors::format::describe_interactive(ctx, reason));
     }
     Ok(reported)
@@ -218,30 +240,32 @@ impl<'js> ScriptTasks<'js> {
         Ok(Self { internals, state })
     }
 
-    pub(crate) fn timer_failure(&self) -> JsResult<Option<ScriptTaskError<'js>>> {
-        Ok(self.state.try_borrow()?.timer_failure.clone())
+    /// The first exception thrown by a timer or a microtask.
+    pub(crate) fn uncaught(&self) -> JsResult<Option<ScriptTaskError<'js>>> {
+        Ok(self.state.try_borrow()?.uncaught.clone())
     }
 
     pub(crate) fn finish(self) -> Result<(), ScriptTaskError<'js>> {
         let ctx = self.internals.ctx();
         let result = self.run_until_idle(ctx);
-        if let Ok(Some(failure)) = self.timer_failure() {
+        if let Ok(Some(failure)) = self.uncaught() {
             return Err(failure);
         }
         match result {
             Ok(None) => Ok(()),
-            Ok(Some(reason)) => Err(ScriptTaskError::Rejection(reason)),
+            Ok(Some(failure)) => Err(failure),
             Err(error) => Err(ScriptTaskError::Callback(thrown_value(ctx, error))),
         }
     }
 
-    fn run_until_idle(&self, ctx: &Ctx<'js>) -> JsResult<Option<Value<'js>>> {
+    fn run_until_idle(&self, ctx: &Ctx<'js>) -> JsResult<Option<ScriptTaskError<'js>>> {
         loop {
             drain_repl_jobs(ctx)?;
-            if let Some(reason) = first_rejection(&self.state)? {
-                return Ok(Some(reason));
+            let failure = self.state.try_borrow()?.first_failure();
+            if failure.is_some() {
+                return Ok(failure);
             }
-            if !crate::runtime_globals::has_next_ticks(ctx)? && !timers::has_referenced(ctx)? {
+            if !crate::runtime_globals::has_next_ticks(ctx)? && !timers::keep_script_alive(ctx)? {
                 return Ok(None);
             }
             if let Some(delay) = timer_turn(ctx, None, Some(&self.state))? {
@@ -316,23 +340,19 @@ pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
 
 fn tick_in_script_sleep<'js>(ctx: &Ctx<'js>, state: &Class<'js, ScriptState<'js>>) -> JsResult<Option<Duration>> {
     let failure = match timer_turn(ctx, None, Some(state)) {
-        Ok(delay) => match first_rejection(state)? {
-            Some(reason) => ScriptTaskError::Rejection(reason),
+        Ok(delay) => match state.try_borrow()?.first_failure() {
+            Some(failure) => failure,
             None => return Ok(delay),
         },
         Err(error) => ScriptTaskError::Callback(thrown_value(ctx, error)),
     };
-    state.try_borrow_mut()?.timer_failure.get_or_insert(failure);
+    state.try_borrow_mut()?.uncaught.get_or_insert(failure);
     // Stop synchronous script execution at this timer checkpoint. The CLI
     // still has the original rejection or callback exception for diagnostics.
     let stop = Exception::from_message(ctx.clone(), "Script stopped by a timer error")?.into_object().into_value();
     // The value is a fresh QuickJS Error owned by this context.
     unsafe { qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), stop.as_raw()) };
     Err(ctx.throw(stop))
-}
-
-fn first_rejection<'js>(state: &Class<'js, ScriptState<'js>>) -> JsResult<Option<Value<'js>>> {
-    Ok(state.try_borrow()?.pending.first().map(|(_, reason)| reason.clone()))
 }
 
 #[cfg(test)]

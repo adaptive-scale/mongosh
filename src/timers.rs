@@ -23,6 +23,13 @@ struct Timer<'js> {
     receiver: Object<'js>,
 }
 
+impl Timer<'_> {
+    /// Intervals never end by themselves, so a script does not wait for them.
+    fn keeps_script_alive(&self) -> bool {
+        self.referenced && self.interval.is_none()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct ScheduleKey {
     deadline: Instant,
@@ -41,49 +48,62 @@ struct Timers<'js> {
     // Use the deadline index to find due work and the ID index for handle operations.
     pending: BTreeMap<ScheduleKey, Timer<'js>>,
     by_id: HashMap<u64, Instant>,
-    referenced: usize,
+    // Intervals whose callback is running. A callback that sleeps or waits runs
+    // other timers, but must not start itself again.
+    running: HashMap<u64, Timer<'js>>,
+    keeping_alive: usize,
 }
 
 impl<'js> Timers<'js> {
     fn insert(&mut self, id: u64, deadline: Instant, mut timer: Timer<'js>) {
+        self.running.remove(&id);
         if let Some(previous) = self.by_id.insert(id, deadline) {
             let replaced =
                 self.pending.remove(&ScheduleKey { deadline: previous, id }).expect("scheduled timer is indexed");
-            self.referenced -= usize::from(replaced.referenced);
+            self.keeping_alive -= usize::from(replaced.keeps_script_alive());
         }
         self.revision += 1;
         timer.revision = self.revision;
-        self.referenced += usize::from(timer.referenced);
+        self.keeping_alive += usize::from(timer.keeps_script_alive());
         self.pending.insert(ScheduleKey { deadline, id }, timer);
     }
 
     fn remove(&mut self, key: ScheduleKey) -> Option<Timer<'js>> {
         let timer = self.pending.remove(&key)?;
         self.by_id.remove(&key.id);
-        self.referenced -= usize::from(timer.referenced);
+        self.keeping_alive -= usize::from(timer.keeps_script_alive());
         Some(timer)
     }
 
     fn set_referenced(&mut self, id: u64, handle: &Object<'js>, referenced: bool) {
-        let Some(key) = self.key_for(id) else { return };
-        if let Some(timer) = self.pending.get_mut(&key).filter(|timer| &timer.receiver == handle) {
-            self.referenced -= usize::from(timer.referenced);
-            self.referenced += usize::from(referenced);
-            timer.referenced = referenced;
-        }
+        let Some(timer) = self.find_mut(id).filter(|timer| &timer.receiver == handle) else { return };
+        let before = timer.keeps_script_alive();
+        timer.referenced = referenced;
+        let after = timer.keeps_script_alive();
+        self.keeping_alive -= usize::from(before);
+        self.keeping_alive += usize::from(after);
     }
 
-    /// Return whether the ID is in the queue. A handle of the other kind is ignored.
+    /// Return whether the ID is still scheduled. A handle of the other kind is ignored.
     fn cancel_pending(&mut self, id: u64, immediate: bool) -> Result<bool> {
-        let Some(key) = self.key_for(id) else { return Ok(false) };
-        let timer = self.pending.get(&key).expect("scheduled timer is indexed");
+        let Some(timer) = self.find_mut(id) else { return Ok(false) };
         if timer.immediate == immediate {
             // A frozen handle may reject the update. Keep its scheduled work
             // and reference count intact when cancelling fails.
             timer.receiver.set("_timerCancelled", true)?;
-            self.remove(key);
+            match self.key_for(id) {
+                Some(key) => self.remove(key),
+                None => self.running.remove(&id),
+            };
         }
         Ok(true)
+    }
+
+    fn find_mut(&mut self, id: u64) -> Option<&mut Timer<'js>> {
+        match self.key_for(id) {
+            Some(key) => self.pending.get_mut(&key),
+            None => self.running.get_mut(&id),
+        }
     }
 
     fn key_for(&self, id: u64) -> Option<ScheduleKey> {
@@ -97,7 +117,7 @@ impl<'js> Timers<'js> {
             .collect()
     }
 
-    fn take_due(&mut self, due: DueTimer, now: Instant) -> Option<Timer<'js>> {
+    fn take_due(&mut self, due: DueTimer) -> Option<Timer<'js>> {
         // A previous callback may have cancelled or refreshed a timer from
         // this tick's snapshot.
         let current = self.pending.get(&due.key)?;
@@ -105,12 +125,17 @@ impl<'js> Timers<'js> {
             return None;
         }
         let timer = self.remove(due.key)?;
-        if let Some(interval) = timer.interval {
-            // Publish the next occurrence before invoking the callback so
-            // clearInterval can cancel it, including from the callback.
-            self.insert(due.key.id, now + interval, timer.clone());
+        if timer.interval.is_some() {
+            self.running.insert(due.key.id, timer.clone());
         }
         Some(timer)
+    }
+
+    /// Schedule the next run of an interval, unless its callback cancelled or refreshed it.
+    fn finish_run(&mut self, id: u64) {
+        let Some(timer) = self.running.remove(&id) else { return };
+        let interval = timer.interval.expect("only intervals run again");
+        self.insert(id, Instant::now() + interval, timer);
     }
 
     fn next_delay(&self, cutoff: Option<Instant>) -> Option<Duration> {
@@ -129,7 +154,7 @@ unsafe impl<'js> JsLifetime<'js> for Timers<'js> {
 
 impl<'js> Trace<'js> for Timers<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
-        for timer in self.pending.values() {
+        for timer in self.pending.values().chain(self.running.values()) {
             timer.callback.trace(tracer);
             timer.arguments.trace(tracer);
             timer.receiver.trace(tracer);
@@ -150,8 +175,8 @@ fn queue<'js>(ctx: &Ctx<'js>) -> Result<Class<'js, Timers<'js>>> {
     crate::engine::msh(ctx).get("timers")
 }
 
-pub(crate) fn has_referenced(ctx: &Ctx<'_>) -> Result<bool> {
-    Ok(queue(ctx)?.try_borrow()?.referenced != 0)
+pub(crate) fn keep_script_alive(ctx: &Ctx<'_>) -> Result<bool> {
+    Ok(queue(ctx)?.try_borrow()?.keeping_alive != 0)
 }
 
 #[derive(Clone, Copy)]
@@ -282,9 +307,12 @@ pub(crate) fn run_due(
     let due = queue.try_borrow()?.due_by(due_by);
     let ran = !due.is_empty();
     for due in due {
-        let timer = queue.try_borrow_mut()?.take_due(due, now);
+        let id = due.key.id;
+        let timer = queue.try_borrow_mut()?.take_due(due);
         let Some(timer) = timer else { continue };
-        crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver))?;
+        let result = crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver));
+        queue.try_borrow_mut()?.finish_run(id);
+        result?;
         if !after_callback()? {
             break;
         }
@@ -389,9 +417,12 @@ mod tests {
                 ("clearImmediate(timer)", true),
                 ("clearTimeout(+timer)", false),
                 ("timer.refresh()", false),
+                ("var timer = setInterval(() => {}, 60000)", false),
+                ("timer.unref().ref()", false),
+                ("clearInterval(timer)", false),
             ] {
                 ctx.eval::<rquickjs::Value, _>(source).unwrap();
-                assert_eq!(super::has_referenced(&ctx).unwrap(), expected, "{source}");
+                assert_eq!(super::keep_script_alive(&ctx).unwrap(), expected, "{source}");
             }
             let rejected: bool = ctx
                 .eval(
@@ -400,7 +431,7 @@ mod tests {
                 )
                 .unwrap();
             assert!(rejected);
-            assert!(super::has_referenced(&ctx).unwrap());
+            assert!(super::keep_script_alive(&ctx).unwrap());
         });
     }
 
@@ -415,6 +446,30 @@ mod tests {
             )
             .unwrap();
             assert_eq!(result.get::<String>().unwrap(), "timer:RangeError");
+        });
+    }
+
+    #[test]
+    fn a_slow_interval_does_not_start_itself_again() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(
+                &ctx,
+                r#"
+                const order = [];
+                const timer = setInterval(() => {
+                    order.push('start');
+                    sleep(10);
+                    order.push('end');
+                    if (order.length === 4) clearInterval(+timer);
+                }, 1);
+                sleep(60);
+                order.join(',');
+                "#,
+                "<slow interval test>",
+            )
+            .unwrap();
+            assert_eq!(result.get::<String>().unwrap(), "start,end,start,end");
         });
     }
 

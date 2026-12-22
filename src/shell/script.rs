@@ -74,28 +74,31 @@ fn run_sources<'js>(
     let input_error = |error| Failure::Input(thrown_value(ctx, error));
     let tasks = ScriptTasks::begin(ctx).map_err(input_error)?;
     let result = (|| {
-        evaluate(ctx, evals).map_err(Failure::Input)?;
+        evaluate(ctx, evals, &tasks)?;
         for file in files {
             *running_file = true;
             super::load_file(ctx, file).map_err(input_error)?;
         }
         Ok(())
     })();
-    if let Some(failure) = tasks.timer_failure().map_err(input_error)? {
+    if let Some(failure) = tasks.uncaught().map_err(input_error)? {
         return Err(Failure::Task(failure));
     }
     result?;
     tasks.finish().map_err(Failure::Task)
 }
 
-fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String]) -> Result<(), Value<'js>> {
+fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String], tasks: &ScriptTasks<'js>) -> Result<(), Failure<'js>> {
     let mut last = None;
     for script in evals {
-        last = Some(engine::evaluate(ctx, engine::Input::Eval(script))?);
+        last = Some(engine::evaluate(ctx, engine::Input::Eval(script)).map_err(Failure::Input)?);
         scheduler::drain_jobs(ctx);
+        if let Some(failure) = tasks.uncaught().map_err(|error| Failure::Input(thrown_value(ctx, error)))? {
+            return Err(Failure::Task(failure));
+        }
     }
     if let Some(value) = last {
-        super::output::print_result(ctx, value)?;
+        super::output::print_result(ctx, value).map_err(Failure::Input)?;
     }
     Ok(())
 }

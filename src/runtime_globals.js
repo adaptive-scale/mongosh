@@ -8,6 +8,10 @@
     const cleanupRegistry = new FinalizationRegistry(cleanup => cleanup());
     const registerCleanup = cleanupRegistry.register.bind(cleanupRegistry);
     const unregisterCleanup = cleanupRegistry.unregister.bind(cleanupRegistry);
+    // Signals that can abort by themselves stay alive while someone listens.
+    const listened = new Set();
+    const hold = listened.add.bind(listened);
+    const release = listened.delete.bind(listened);
 
     function reasonError(name, message, code) {
         const error = new Error(message);
@@ -23,6 +27,7 @@
         #reason;
         #listeners = [];
         #onabort = null;
+        #abortsItself = false;
 
         constructor(token) {
             if (token !== makeSignal) throw new TypeError("Illegal constructor");
@@ -42,6 +47,7 @@
                 throw new RangeError('The value of "delay" is out of range');
             }
             const signal = new AbortSignal(makeSignal);
+            signal.#abortsItself = true;
             const reference = new SignalRef(signal);
             const token = {};
             const timer = scheduleTimeout(() => {
@@ -69,6 +75,7 @@
                     return combined;
                 }
             }
+            combined.#abortsItself = true;
             const reference = new SignalRef(combined);
             const token = {};
             const unlink = () => {
@@ -84,7 +91,7 @@
                 target[signalAbort](this.#reason);
             }
             for (const input of inputs) {
-                input.#listeners.push({ listener: abort, capture: false, once: false });
+                input.#listeners.push({ listener: abort, capture: false, once: false, internal: true });
             }
             // Hold the inputs while this signal is live without letting them retain it.
             registerCleanup(combined, unlink, token);
@@ -110,6 +117,7 @@
             const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
             if (!this.#listeners.some(entry => entry.listener === listener && entry.capture === capture)) {
                 this.#listeners.push({ listener, capture, once: Boolean(options?.once) });
+                if (this.#abortsItself && !this.#aborted) hold(this);
             }
         }
 
@@ -118,11 +126,13 @@
             const capture = typeof options === "boolean" ? options : Boolean(options?.capture);
             const index = this.#listeners.findIndex(entry => entry.listener === listener && entry.capture === capture);
             if (index >= 0) this.#listeners.splice(index, 1);
+            if (this.#listeners.every(entry => entry.internal)) release(this);
         }
 
         [signalAbort](reason) {
             if (this.#aborted) return;
             this.#aborted = true;
+            release(this);
             this.#reason = reason === undefined ? reasonError("AbortError", "This operation was aborted", 20) : reason;
             const event = { type: "abort", target: this, currentTarget: this, defaultPrevented: false };
             for (const entry of this.#listeners.slice()) {

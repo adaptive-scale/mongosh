@@ -60,7 +60,15 @@ pub(crate) fn exit_code(ctx: &Ctx<'_>) -> Result<i32> {
 
 fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
     let queue: Function = msh(&ctx).get("queueMicrotask")?;
-    queue.call((callback(&ctx, value)?,))
+    let callback = callback(&ctx, value)?;
+    // QuickJS drops an exception thrown by a job.
+    let job = move |ctx: Ctx<'js>| {
+        if let Err(error) = callback.call::<_, Value>(()) {
+            let thrown = crate::engine::thrown_value(&ctx, error);
+            crate::scheduler::track_uncaught(&ctx, thrown);
+        }
+    };
+    queue.call((Function::new(ctx, job)?,))
 }
 
 fn queue_next_tick<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
