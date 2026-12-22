@@ -23,9 +23,9 @@ and rewrite the file atomically, including after trimming all entries.
 | --- | --- | --- |
 | Completion paging preserves Escape, Enter, and Ctrl+C behavior | `src/lib.rs`, `src/tty/unix.rs` | Run `tests/parity/terminal.py --uri <disposable-server-uri>` to cover completion paging, submission, and recovery |
 | Resize repaints the prompt even while input is idle | `src/tty/unix.rs`, `src/lib.rs` | Run `tests/parity/terminal.py` and check prompt redraw on resize |
-| Timers run while waiting for the next command | `src/keymap.rs`, `src/edit.rs`, `src/tty/` | Run the idle timer checks in `tests/parity/hunt_terminal.py` |
+| Timers run while waiting for the next command | `src/keymap.rs`, `src/edit.rs`, `src/tty/` | Run the idle timer checks in `tests/parity/terminal.py` |
 | Invalid UTF-8 input and very long completion lists keep the session alive | `src/tty/unix.rs`, `src/lib.rs` | Run the recovery checks in `tests/parity/terminal.py` |
-| Pipe history retains the native format after normalization | `src/history.rs` | Run the history probes in `tests/parity/process_wave56.py` |
+| Pipe history retains the native format after normalization | `src/history.rs` | Run the history probes in `tests/parity/process.py` |
 | Unread terminal input survives a readline boundary | Cargo's `buffer-redux` feature and terminal input creation | Run the paste, bracketed paste and line-by-line probes in `tests/parity/terminal.py` |
 
 When upgrading, apply the series to the new published crate with

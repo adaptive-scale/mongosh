@@ -272,7 +272,7 @@ bash tests/parity/parity.sh --record my_case      # record a new case from the c
 make parity-server-stop
 ```
 
-Cases for other deployments are grouped in lanes: set `PARITY_LANE` to `sharded`, `secondary`, `standalone` or `failpoint` and point `PARITY_URI` at such a server. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`TRIAL_COVERAGE.md`](tests/parity/TRIAL_COVERAGE.md) describes the cases and the terminal tests.
+Cases for other deployments are grouped in lanes: set `PARITY_LANE` to `sharded`, `secondary`, `standalone` or `failpoint` and point `PARITY_URI` at such a server. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`COVERAGE.md`](tests/parity/COVERAGE.md) describes the cases and the terminal tests.
 
 ### Releases
 

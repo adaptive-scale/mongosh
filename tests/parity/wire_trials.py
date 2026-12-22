@@ -24,7 +24,7 @@ import time
 import traceback
 
 from results import write_results
-from terminal import DIRECTORY, environment
+from terminal_checks import DIRECTORY, environment
 
 
 @dataclass(frozen=True)

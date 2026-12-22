@@ -17,7 +17,7 @@ import tempfile
 import time
 import uuid
 
-from terminal import DIRECTORY, environment
+from terminal_checks import DIRECTORY, environment
 
 
 PORTS = (27017, 27018, 27019)

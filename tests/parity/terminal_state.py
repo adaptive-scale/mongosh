@@ -1,137 +1,152 @@
-#!/usr/bin/env python3
-"""Check Wave 4 terminal, startup, and environment parity with mongosh 2.14.4.
+"""Startup files, settings, history and environment probes."""
 
-Usage: python3 tests/parity/terminal_wave4.py [path/to/shell] [--strict] [--uri URI]
-"""
-
-import argparse
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
-import time
 
 from pty_fixture import spawn_terminal
-from terminal import DIRECTORY, PROMPT, environment
+from terminal_checks import PROMPT, Check, environment, in_terminal, open_shell
 
 
 CONFIG_PATHS = (".mongodb/mongosh/config", ".mongodb/mongo-sh/config.json")
 HISTORY_PATHS = (".mongodb/mongosh/mongosh_repl_history", ".mongodb/mongo-sh/repl_history")
-KNOWN_DIFFERENCES = {}
+CLI_ARGUMENTS = [
+    ("explicit quiet=false banner", ["--quiet=false"], 0, rb"Using (?:Mongosh|mongo-sh):"),
+    ("legacy -uri option rejection", ["--quiet", "-uri", "mongodb://127.0.0.1:1"], 1,
+     rb"unrecognized option: -uri\b"),
+    ("bare dash rejection", ["--quiet", "-"], 1, rb"unrecognized option: -\r?\n"),
+    ("dash script filename", ["--quiet", "--file", "-"], 1, rb"open '/[^']*-'"),
+]
 
 
-@contextmanager
-def startup_terminal(binary, home, *, prompt=PROMPT, color=False, uri=None):
-    env = environment(home)
-    if color:
-        env.pop("NO_COLOR", None)
-        env["FORCE_COLOR"] = "1"
-    with spawn_terminal([binary, uri or "--nodb", "--quiet"], env, size=(24, 120)) as terminal:
-        terminal.expect(prompt, seconds=20)
-        yield terminal
+def repl_state(binary, home, _uri):
+    def shell(*args, stdin=None):
+        completed = subprocess.run(
+            [binary, "--nodb", "--quiet", *args],
+            env=environment(home), input=stdin or "", capture_output=True, text=True, check=True, timeout=10,
+        )
+        return completed.stdout
 
-
-def reverse_history_search(terminal):
-    terminal.send(b"var wave4Search = 41; wave4Search\n")
-    terminal.expect(rb"[\r\n]41[\r\n]+[ ]*> ")
-    terminal.send(b"2 + 3\n")
-    terminal.expect(rb"[\r\n]5[\r\n]+[ ]*> ")
-    terminal.send(b"\x12wave4Search")
-    terminal.expect(rb"search[^\r\n]*wave4Search")
-    terminal.send(b"\r")
-    return terminal.read(rb"[\r\n]41[\r\n]+[ ]*> ")[1]
-
-
-def delete_word(terminal):
-    terminal.send(b"Math.max()")
-    terminal.expect(rb"Math\.max\(\)")
-    terminal.send(b"\x17(42, 41)\r")
-    return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
-
-
-def delete_version_word(binary, home, uri):
-    prompt = rb"(?:^|[\r\n])[^\r\n]*> "
-    with startup_terminal(binary, home, prompt=prompt, uri=uri) as terminal:
-        terminal.send(b"db.version()")
-        terminal.expect(rb"db\.version\(\)")
-        terminal.send(b"\x17()\r")
-        return terminal.read(rb"[\r\n]['\"]?\d+\.\d+\.\d+[^\r\n]*[\r\n]+[^\r\n]+> ")[1]
-
-
-def delete_character(terminal):
-    terminal.send(b"print(4x2)")
-    terminal.expect(rb"print\(4x2\)")
-    for _ in range(3):
-        terminal.send(b"\x1b[D")
-        # Send cursor-motion keys separately from the delete and submit keys.
-        time.sleep(0.07)
-    terminal.send(b"\x04")
-    terminal.expect(rb"print\(42\)")
-    terminal.send(b"\r")
-    return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
-
-
-def empty_prompt_eof(terminal):
-    terminal.send(b"\x04")
-    try:
-        terminal.read(rb"[\r\n]> ", seconds=2)
-    except RuntimeError as error:
-        return "shell exited" in str(error)
-    return False
-
-
-def continuation_eof(terminal):
-    terminal.send(b"const wave4EOF = {\r")
-    terminal.expect(rb"(?:^|[\r\n])\| ")
-    terminal.send(b"\x04")
-    try:
-        _, ended = terminal.read(rb"(?:[\r\n]> |SyntaxError)", seconds=0.25)
-        if ended:
-            return False
-        terminal.send(b"value: 42}; print(wave4EOF.value)\r")
-        return terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
-    except RuntimeError:
-        # A shell that treats Ctrl-D as final EOF can exit here.
+    shell("--eval", 'config.set("inspectDepth", 2)')
+    if shell("--eval", 'config.get("inspectDepth")').strip() != "2":
         return False
 
+    (Path(home) / ".mongoshrc.js").write_text(
+        'config.set("inspectDepth", 1); print("rc-ran");\n', encoding="utf-8",
+    )
+    code = 'print("depth", config.get("inspectDepth"))\n'
+    repl = shell(stdin=code)
+    without_rc = shell("--norc", stdin=code)
+    evaluation = shell("--eval", code)
+    return (
+        "rc-ran" in repl and "depth 1" in repl
+        and "rc-ran" not in without_rc and "depth 1" in without_rc
+        and "rc-ran" not in evaluation
+    )
 
-def typing_highlight(binary, home):
-    with startup_terminal(binary, home, color=True) as terminal:
-        terminal.send(b"db.c.find({age:{$gt:25}})")
-        transcript, matched = terminal.read(rb"25}}\)", raw=True)
-        return matched and re.search(rb"\x1b\[33m", transcript) is not None
+
+def history_recall(terminal):
+    terminal.send(b"6 * 7\n")
+    terminal.expect(rb"[\r\n]42[\r\n]+[ ]*> ")
+    # This fixture value is deliberately entered in a sensitive command.
+    secret = b"fixture-history-secret"
+    terminal.send(b'db.auth("fixture-user", "' + secret + b'")\n')
+    terminal.expect(rb"(?:Error|not defined)[^\n]*[\r\n]+[ ]*> ")
+    terminal.send(b"\x1b[A\n")
+    recalled = terminal.read(rb"[\r\n]42[\r\n]+[ ]*> ")[1]
+    terminal.send(b"print(JSON.stringify(history()))\n")
+    terminal.expect(rb'[\r\n]\["6 \* 7"\][\r\n]+[ ]*> ')
+    terminal.send(b'config.set("historyLength", 0)\n')
+    terminal.expect(rb"has been changed[\r\n]+[ ]*> ")
+    terminal.send(b"91\n")
+    terminal.expect(rb"[\r\n]91[\r\n]+[ ]*> ")
+    terminal.send(b"print(history().includes('91'))\n")
+    terminal.expect(rb"[\r\n]false[\r\n]+[ ]*> ")
+    histories = terminal.home.rglob("*history*")
+    content = b"\n".join(path.read_bytes() for path in histories if path.is_file())
+    return recalled and b"6 * 7" in content and secret not in content
 
 
-def custom_prompt(binary, home):
+def redacted_history(terminal):
+    prompt = rb"[\r\n]+[ ]*> "
+    terminal.send(b'config.set("redactHistory", "remove-redact")\n')
+    terminal.expect(rb"has been changed" + prompt)
+    terminal.send(b'"jane.doe@example.com 10.20.30.40".length\n')
+    terminal.expect(rb"[\r\n]32" + prompt)
+    terminal.send(b"db.auth('jane', 'fixture-history-secret')\n")
+    terminal.expect(rb"(?:Error|not defined)[^\n]*" + prompt)
+    terminal.send(b"print(history()[1])\n")
+    recalled = terminal.read(rb'[\r\n]"<email> <ip address>".length' + prompt)[1]
+    histories = terminal.home.rglob("*history*")
+    content = b"\n".join(path.read_bytes() for path in histories if path.is_file())
+    return recalled and b"<ip address>" in content and not any(
+        private in content for private in (b"jane", b"10.20.30.40", b"fixture-history-secret"))
+
+
+def error_headline(binary, home, _uri):
+    # Capture the exact 2.14.4 output without writing control bytes to the terminal.
+    code = (
+        'const message = String.fromCharCode(0,7,9,10,13,27,31,127,128,133,155,160); '
+        'const error = new Error(message); error.name = "Odd"+String.fromCharCode(27); '
+        'error.codeName = "Code"+String.fromCharCode(7); '
+    )
+    headline = (
+        b"\rOdd\\x1B[Code\\x07]: \\x00\\x07\t\n\\x0D\\x1B\\x1F\\x7F"
+        b"\\x80\\x85\\x9B\xc2\xa0\n"
+    )
+    original = b"Odd\x1b: \x00\x07\t\n\r\x1b\x1f\x7f\xc2\x80\xc2\x85\xc2\x9b\xc2\xa0\n"
+
+    def run(*args, input=b""):
+        result = subprocess.run(
+            [binary, "--nodb", "--quiet", *args], input=input, env=environment(home),
+            capture_output=True, timeout=10,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    returned = run("--eval", code + 'print(error.message === message); error')
+    repl = run(input=(code + "throw error\nerror\nerror.message === message\n").encode())
+    script = Path(home) / "throw-headline.js"
+    script.write_text(code + "throw error\n", encoding="utf-8")
+    return (
+        returned == (0, b"true\n" + headline, b"")
+        and repl == (0, b"> Uncaught:\n" + headline + b"> " + headline + b"> true\n> ", b"")
+        and run("--eval", code + "throw error") == (1, b"", original)
+        and run("--file", str(script)) == (1, b"", original)
+    )
+
+
+def locale_environment(binary, home, _uri):
+    env = {**environment(home), "LC_ALL": "", "LC_MESSAGES": "", "LANG": "de_DE.UTF-8"}
+    result = subprocess.run(
+        [binary, "--nodb", "--quiet", "--locale", "fr_FR", "--eval",
+         "print(Intl.NumberFormat().resolvedOptions().locale, (1234567.891).toLocaleString())"],
+        env=env, capture_output=True, timeout=10,
+    )
+    return result.returncode == 0 and result.stdout == b"de-DE 1.234.567,891\n"
+
+
+def custom_prompt(binary, home, _uri):
     for code, prompt in [
         ("prompt = function () { return 'FUNC>'; };", b"FUNC>"),
         ("prompt = 'TEXT>'", b"TEXT>"),
     ]:
         (Path(home) / ".mongoshrc.js").write_text(code + "\n", encoding="utf-8")
-        with startup_terminal(binary, home, prompt=prompt) as terminal:
+        with open_shell(binary, home, prompt=prompt) as terminal:
             terminal.send(b"20 + 22\r")
             if not terminal.read(rb"[\r\n]42[\r\n]+" + prompt)[1]:
                 return False
     return True
 
 
-def rc_directory(binary, home):
+def rc_directory(binary, home, _uri):
     (Path(home) / ".mongoshrc.js").mkdir()
     result = subprocess.run(
         [binary, "--nodb", "--quiet"], env=environment(home), input=b"print(42)\nexit\n",
         capture_output=True, timeout=25,
     )
     return result.returncode == 0 and b"EISDIR" in result.stdout + result.stderr and b"42" in result.stdout
-
-
-def config_write_failure(binary, home):
-    # Block writes at either shell's config location without relying on file permissions.
-    for path in CONFIG_PATHS:
-        (Path(home) / path).mkdir(parents=True)
-    return blocked_config(binary, home, 6)
 
 
 def eval_config(binary, home, code):
@@ -149,7 +164,14 @@ def blocked_config(binary, home, saved_depth):
             and f"depth {saved_depth}".encode() in relaunched.stdout.splitlines())
 
 
-def readonly_home(binary, home):
+def config_write_failure(binary, home, _uri):
+    # Block writes at either shell's config location without relying on file permissions.
+    for path in CONFIG_PATHS:
+        (Path(home) / path).mkdir(parents=True)
+    return blocked_config(binary, home, 6)
+
+
+def readonly_home(binary, home, _uri):
     base = Path(home)
     if os.geteuid() == 0:
         # A file blocks directory creation even when the runner can bypass mode bits.
@@ -162,9 +184,9 @@ def readonly_home(binary, home):
         base.chmod(0o755)
 
 
-def readonly_config(binary, home):
+def readonly_config(binary, home, _uri):
     if os.geteuid() == 0:
-        return config_write_failure(binary, home)
+        return config_write_failure(binary, home, _uri)
     contents = '{"enableTelemetry": false, "inspectDepth": 1}'
     for path in CONFIG_PATHS:
         config = Path(home) / path
@@ -174,7 +196,7 @@ def readonly_config(binary, home):
     return blocked_config(binary, home, 1) and all((Path(home) / path).read_text() == contents for path in CONFIG_PATHS)
 
 
-def history_directory(binary, home):
+def history_directory(binary, home, _uri):
     for path in HISTORY_PATHS:
         (Path(home) / path).mkdir(parents=True)
     result = subprocess.run(
@@ -184,17 +206,17 @@ def history_directory(binary, home):
     if (result.returncode or b"Error: Could not open history file." not in result.stdout + result.stderr
             or b"history will not be persisted" not in result.stdout + result.stderr or b"42" not in result.stdout):
         return False
-    with startup_terminal(binary, home) as terminal:
+    with open_shell(binary, home) as terminal:
         terminal.send(b"print(42)\r")
         terminal.expect(rb"[\r\n]42[\r\n]+[ ]*> ")
         terminal.send(b"print(history().includes('print(42)'))\r")
         terminal.expect(rb"[\r\n]true[\r\n]+[ ]*> ")
-    with startup_terminal(binary, home) as terminal:
+    with open_shell(binary, home) as terminal:
         terminal.send(b"print(history().includes('print(42)'))\r")
         return terminal.read(rb"[\r\n]false[\r\n]+[ ]*> ")[1]
 
 
-def non_regular_state_paths(binary, home):
+def non_regular_state_paths(binary, home, _uri):
     base = Path(home) / ".mongodb" / "mongo-sh"
     base.mkdir(parents=True)
     state_pipe = base / "state.pipe"
@@ -206,7 +228,7 @@ def non_regular_state_paths(binary, home):
     if not blocked_config(binary, home, 6):
         return False
     warning_and_prompt = rb"REPL session history will not be persisted\.[\r\n]+[ ]*> "
-    with startup_terminal(binary, home, prompt=warning_and_prompt) as terminal:
+    with open_shell(binary, home, prompt=warning_and_prompt) as terminal:
         terminal.send(b"print(4242)\r")
         terminal.expect(rb"[\r\n]4242[\r\n]+[ ]*> ")
     if not config.is_symlink() or not state_pipe.is_fifo() or not history.is_fifo():
@@ -222,10 +244,10 @@ def non_regular_state_paths(binary, home):
             and config.is_symlink() and json.loads(target.read_text(encoding="utf-8"))["inspectDepth"] == 2)
 
 
-def concurrent_history(binary, home):
+def concurrent_history(binary, home, _uri):
     history = Path(home) / ".mongodb" / "mongo-sh" / "repl_history"
     commands = []
-    with startup_terminal(binary, home) as first, startup_terminal(binary, home) as second:
+    with open_shell(binary, home) as first, open_shell(binary, home) as second:
         for offset in range(4):
             entries = [(first, 4100 + offset), (second, 4200 + offset)]
             for terminal, value in entries:
@@ -237,13 +259,13 @@ def concurrent_history(binary, home):
     version, *entries = history.read_text(encoding="utf-8").splitlines()
     if version != "#V2" or sorted(entries) != sorted(commands) or history.stat().st_mode & 0o077:
         return False
-    with startup_terminal(binary, home) as relaunched:
+    with open_shell(binary, home) as relaunched:
         relaunched.send(b"print(JSON.stringify(history()))\r")
         # history() excludes the current input, which was recorded before evaluation.
         return relaunched.read(re.escape(json.dumps(entries, separators=(",", ":")).encode()))[1]
 
 
-def discard_state_with_null_device(binary, home):
+def discard_state_with_null_device(binary, home, _uri):
     base = Path(home) / ".mongodb" / "mongo-sh"
     base.mkdir(parents=True)
     config = base / "config.json"
@@ -261,7 +283,7 @@ def discard_state_with_null_device(binary, home):
     return b"will not be persisted" not in output and config.is_symlink() and history.is_symlink()
 
 
-def lossy_state_read(binary, home):
+def lossy_state_read(binary, home, _uri):
     base = Path(home) / ".mongodb" / "mongo-sh"
     base.mkdir(parents=True)
     (base / "config.json").write_bytes(b'{"inspectDepth": 3, "unknown": "caf\xe9"}')
@@ -270,7 +292,7 @@ def lossy_state_read(binary, home):
     result = eval_config(binary, home, 'print(config.get("inspectDepth"))')
     if result.returncode or result.stdout != b"3\n":
         return False
-    with startup_terminal(binary, home) as terminal:
+    with open_shell(binary, home) as terminal:
         terminal.send(b"\x1b[A")
         terminal.expect(rb"print\('after'\)")
         terminal.send(b"\r")
@@ -281,7 +303,7 @@ def lossy_state_read(binary, home):
     return contents == "#V2\nprint('before')\nprint('caf\ufffd')\nprint('after')\nprint('kept')\n"
 
 
-def private_history_symlink(binary, home):
+def private_history_symlink(binary, home, _uri):
     base = Path(home) / ".mongodb" / "mongo-sh"
     base.mkdir(parents=True)
     target = base / "history-target"
@@ -289,38 +311,38 @@ def private_history_symlink(binary, home):
     target.chmod(0o644)
     history = base / "repl_history"
     history.symlink_to(target)
-    with startup_terminal(binary, home) as terminal:
+    with open_shell(binary, home) as terminal:
         terminal.send(b"print(4242)\r")
         terminal.expect(rb"[\r\n]4242[\r\n]+[ ]*> ")
     return (history.is_symlink() and (target.stat().st_mode & 0o777) == 0o600
             and target.read_text(encoding="utf-8") == "#V2\nprint(4242)\n")
 
 
-def config_unknown_key(binary, home):
+def config_unknown_key(binary, home, _uri):
     for path in CONFIG_PATHS:
         config = Path(home) / path
         config.parent.mkdir(parents=True)
         config.write_text(
-            '{"enableTelemetry": false, "wave4Unknown": {"value": 7}, "__proto__": {"custom": true}}', encoding="utf-8",
+            '{"enableTelemetry": false, "unknownKey": {"value": 7}, "__proto__": {"custom": true}}', encoding="utf-8",
         )
     result = eval_config(
         binary, home,
-        'print(config.get("wave4Unknown").value); print(config.set("wave4Unknown", 8)); config.set("inspectDepth", 2)',
+        'print(config.get("unknownKey").value); print(config.set("unknownKey", 8)); config.set("inspectDepth", 2)',
     )
     relaunched = eval_config(
         binary, home,
-        'print(config.get("wave4Unknown").value, config.get("inspectDepth"), config.get("__proto__").custom)',
+        'print(config.get("unknownKey").value, config.get("inspectDepth"), config.get("__proto__").custom)',
     )
     configs = [json.loads((Path(home) / path).read_text(encoding="utf-8")) for path in CONFIG_PATHS]
     return (result.returncode == relaunched.returncode == 0
             and b"7" in result.stdout.splitlines()
-            and b'Option "wave4Unknown" is not available in this environment' in result.stdout
+            and b'Option "unknownKey" is not available in this environment' in result.stdout
             and b"7 2 true" in relaunched.stdout.splitlines()
-            and any(config.get("inspectDepth") == 2 and config.get("wave4Unknown") == {"value": 7}
+            and any(config.get("inspectDepth") == 2 and config.get("unknownKey") == {"value": 7}
                     and config.get("__proto__") == {"custom": True} for config in configs))
 
 
-def rc_process_exit(binary, home):
+def rc_process_exit(binary, home, _uri):
     (Path(home) / ".mongoshrc.js").write_text('print("rc started"); process.exit(3);\n', encoding="utf-8")
     result = subprocess.run(
         [binary, "--nodb", "--quiet"], env=environment(home), input=b"print(42)\nexit\n",
@@ -329,7 +351,7 @@ def rc_process_exit(binary, home):
     return result.returncode == 3 and b"rc started" in result.stdout and b"42" not in result.stdout
 
 
-def import_reference_settings_and_history(binary, home):
+def import_reference_settings_and_history(binary, home, _uri):
     source = Path(home) / ".mongodb" / "mongosh"
     source.mkdir(parents=True)
     reference_config = {"inspectDepth": 2, "historyLength": 4, "enableTelemetry": True, "unknown": 456}
@@ -343,7 +365,7 @@ def import_reference_settings_and_history(binary, home):
         "print('import-oldest')\n"
     )
     history.write_text(reference_history, encoding="utf-8")
-    with startup_terminal(binary, home) as terminal:
+    with open_shell(binary, home) as terminal:
         terminal.send(b"\x1b[A")
         terminal.expect(rb"print\('import-newest'\)")
         terminal.send(b"\r")
@@ -359,12 +381,12 @@ def import_reference_settings_and_history(binary, home):
     assert history.read_text(encoding="utf-8") == reference_history
     assert json.loads(config.read_text(encoding="utf-8")) == reference_config
     history.write_text("'import-later'\n", encoding="utf-8")
-    with startup_terminal(binary, home) as terminal:
+    with open_shell(binary, home) as terminal:
         terminal.send(b"""print(config.get('inspectDepth'), history().includes("'import-later'"))\r""")
         return terminal.read(rb"[\r\n]3 false[\r\n]")[1]
 
 
-def fractional_timezone(binary, home):
+def fractional_timezone(binary, home, _uri):
     result = subprocess.run(
         [binary, "--nodb", "--quiet", "--eval",
          'print(ISODate("2024-06-15T12:00:00").toISOString()); '
@@ -378,69 +400,43 @@ def fractional_timezone(binary, home):
     ]
 
 
-def wave4_terminal_outcomes(binary, uri=None):
-    def run_in_terminal(probe):
-        def run(binary, home):
-            with startup_terminal(binary, home) as terminal:
-                return probe(terminal)
-        return run
-
-    probes = [
-        ("reverse history search", run_in_terminal(reverse_history_search)),
-        ("Ctrl-W word deletion", run_in_terminal(delete_word)),
-        ("Ctrl-D during continuation", run_in_terminal(continuation_eof)),
-        ("Ctrl-D deletes mid-line", run_in_terminal(delete_character)),
-        ("Ctrl-D exits at an empty prompt", run_in_terminal(empty_prompt_eof)),
-        ("syntax highlighting while typing", typing_highlight),
-        ("custom prompt", custom_prompt),
-        ("rc directory diagnostic", rc_directory),
-        ("config write warning", config_write_failure),
-        ("read-only config", readonly_config),
-        ("unwritable HOME", readonly_home),
-        ("history directory diagnostic", history_directory),
-        ("named pipes in state paths", non_regular_state_paths),
-        ("concurrent terminal history", concurrent_history),
-        ("state paths redirected to null device", discard_state_with_null_device),
-        ("invalid UTF-8 in settings and terminal history", lossy_state_read),
-        ("private history through a symlink", private_history_symlink),
-        ("fractional timezone parsing", fractional_timezone),
-        ("unknown config keys", config_unknown_key),
-        ("exit from startup script", rc_process_exit),
-        ("import reference settings and history", import_reference_settings_and_history),
-    ]
-    if uri:
-        probes.append(("Ctrl-W on db.version()", lambda binary, home: delete_version_word(binary, home, uri)))
-    for label, probe in probes:
-        with tempfile.TemporaryDirectory() as home:
-            try:
-                yield label, probe(binary, home), None
-            except (RuntimeError, subprocess.TimeoutExpired) as error:
-                yield label, False, error
+def cli_argument(args, status, pattern):
+    def check(binary, home, _uri):
+        # Feed stdin to verify that "-" never runs it as a script.
+        evaluation = [] if "--file" in args else ["--eval", 'print("ran")']
+        result = subprocess.run(
+            [binary, "--nodb", *evaluation, *args], env=environment(home), input=b"print(99)\n",
+            capture_output=True, timeout=10,
+        )
+        return (
+            result.returncode == status
+            and re.search(pattern, result.stdout + result.stderr) is not None
+            and b"99" not in result.stdout.splitlines()
+            and (status != 0 or b"ran" in result.stdout.splitlines())
+        )
+    return check
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
-    parser.add_argument("--strict", action="store_true", help="fail on known differences too")
-    parser.add_argument("--uri", help="enable the connected db.version() editing case")
-    args = parser.parse_args()
-    binary = args.shell.resolve()
-    failures = 0
-    for label, matched, error in wave4_terminal_outcomes(binary, args.uri):
-        reason = KNOWN_DIFFERENCES.get(label)
-        if error is not None:
-            print(f"FAIL {label}: {error}")
-            failures += 1
-        elif matched:
-            suffix = " (known difference now matches)" if reason and not args.strict else ""
-            print(f"PASS {label}{suffix}")
-        elif reason and not args.strict:
-            print(f"KNOWN {label}: {reason}")
-        else:
-            print(f"FAIL {label}")
-            failures += 1
-    return bool(failures)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+CHECKS = [
+    Check("rc loading and config persistence", repl_state),
+    Check("history recall and redaction", in_terminal(history_recall)),
+    Check("private values redacted from history", in_terminal(redacted_history)),
+    Check("error headline escaping", error_headline),
+    *(Check(label, cli_argument(*expected)) for label, *expected in CLI_ARGUMENTS),
+    Check("LANG and --locale", locale_environment),
+    Check("custom prompt", custom_prompt),
+    Check("rc directory diagnostic", rc_directory),
+    Check("config write warning", config_write_failure),
+    Check("read-only config", readonly_config),
+    Check("unwritable HOME", readonly_home),
+    Check("history directory diagnostic", history_directory),
+    Check("named pipes in state paths", non_regular_state_paths),
+    Check("concurrent terminal history", concurrent_history),
+    Check("state paths redirected to null device", discard_state_with_null_device),
+    Check("invalid UTF-8 in settings and terminal history", lossy_state_read),
+    Check("private history through a symlink", private_history_symlink),
+    Check("fractional timezone parsing", fractional_timezone),
+    Check("unknown config keys", config_unknown_key),
+    Check("exit from startup script", rc_process_exit),
+    Check("import reference settings and history", import_reference_settings_and_history),
+]

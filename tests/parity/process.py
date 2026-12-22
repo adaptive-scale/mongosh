@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check wave 5/6 process behavior against mongosh 2.14.4.
+"""Check process behavior against mongosh 2.14.4.
 
-Usage: python3 tests/parity/process_wave56.py [shell-binary] [--strict] [--uri REPLICA_SET_URI]
+Usage: python3 tests/parity/process.py [shell-binary] [--strict] [--uri REPLICA_SET_URI]
 """
 
 import argparse
@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from results import write_results
-from terminal import DIRECTORY, environment
+from terminal_checks import DIRECTORY, environment
 
 
 def run(binary, home, *args, stdin=b""):
