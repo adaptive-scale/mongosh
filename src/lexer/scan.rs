@@ -108,27 +108,73 @@ fn is_line_terminator(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
+/// The source as indexed characters, so ASCII input needs no separate table.
+trait Text {
+    fn len(&self) -> usize;
+    /// The character at an index, or NUL past the end.
+    fn at(&self, index: usize) -> char;
+    /// The byte offset of an index.
+    fn offset(&self, index: usize) -> usize;
+}
+
+struct Ascii<'src>(&'src [u8]);
+
+impl Text for Ascii<'_> {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn at(&self, index: usize) -> char {
+        char::from(self.0.get(index).copied().unwrap_or(0))
+    }
+
+    fn offset(&self, index: usize) -> usize {
+        index.min(self.0.len())
+    }
+}
+
+struct Unicode {
+    chars: Vec<(usize, char)>,
+    bytes: usize,
+}
+
+impl Text for Unicode {
+    fn len(&self) -> usize {
+        self.chars.len()
+    }
+
+    fn at(&self, index: usize) -> char {
+        self.chars.get(index).map_or('\0', |entry| entry.1)
+    }
+
+    fn offset(&self, index: usize) -> usize {
+        self.chars.get(index).map_or(self.bytes, |entry| entry.0)
+    }
+}
+
 #[derive(Default)]
 struct Trivia {
     line_break: bool,
     unterminated: bool,
 }
 
-fn skip_trivia(at: impl Fn(usize) -> char, end: usize, i: &mut usize) -> Trivia {
+/// Skip whitespace and comments.
+fn skip_trivia(text: &impl Text, i: &mut usize) -> Trivia {
+    let end = text.len();
     let mut trivia = Trivia::default();
     while *i < end {
-        let c = at(*i);
+        let c = text.at(*i);
         if is_line_terminator(c) || c.is_whitespace() || c == '\u{feff}' {
             trivia.line_break |= is_line_terminator(c);
             *i += 1;
-        } else if c == '/' && at(*i + 1) == '/' {
-            while *i < end && !is_line_terminator(at(*i)) {
+        } else if c == '/' && text.at(*i + 1) == '/' {
+            while *i < end && !is_line_terminator(text.at(*i)) {
                 *i += 1;
             }
-        } else if c == '/' && at(*i + 1) == '*' {
+        } else if c == '/' && text.at(*i + 1) == '*' {
             *i += 2;
-            while *i < end && !(at(*i) == '*' && at(*i + 1) == '/') {
-                trivia.line_break |= is_line_terminator(at(*i));
+            while *i < end && !(text.at(*i) == '*' && text.at(*i + 1) == '/') {
+                trivia.line_break |= is_line_terminator(text.at(*i));
                 *i += 1;
             }
             if *i == end {
@@ -145,277 +191,340 @@ fn skip_trivia(at: impl Fn(usize) -> char, end: usize, i: &mut usize) -> Trivia 
 
 pub(crate) fn scan(src: &str) -> Scan {
     if src.is_ascii() {
-        let bytes = src.as_bytes();
-        return scan_with(src, bytes.len(), |i| char::from(bytes.get(i).copied().unwrap_or(0)), |i| i.min(bytes.len()));
+        Scanner::new(src, Ascii(src.as_bytes())).run()
+    } else {
+        Scanner::new(src, Unicode { chars: src.char_indices().collect(), bytes: src.len() }).run()
     }
-    let chars: Vec<(usize, char)> = src.char_indices().collect();
-    scan_with(
-        src,
-        chars.len(),
-        |i| chars.get(i).map_or('\0', |entry| entry.1),
-        |i| chars.get(i).map_or(src.len(), |entry| entry.0),
-    )
 }
 
-fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl Fn(usize) -> usize) -> Scan {
-    let mut edits = Vec::new();
-    let mut stack: Vec<Open> = Vec::new();
-    let mut prev = Prev::None;
-    let mut last_punctuation = None;
-    // Name of a top-level function declaration whose body is next.
-    let mut pending_decl = None;
-    let mut incomplete_header = false;
-    let mut after_async = None;
-    let mut unterminated = false;
-    let mut i = 0;
+struct Scanner<'src, T> {
+    src: &'src str,
+    text: T,
+    /// Index of the next character.
+    i: usize,
+    edits: Vec<Edit>,
+    stack: Vec<Open<'src>>,
+    prev: Prev,
+    last_punctuation: Option<char>,
+    /// Name of a top-level function declaration whose body is next.
+    pending_decl: Option<&'src str>,
+    /// Where an `async function` declaration started.
+    after_async: Option<usize>,
+    incomplete_header: bool,
+    unterminated: bool,
+}
 
-    // Skip a shebang line.
-    if src.starts_with("#!") {
-        while i < n && !is_line_terminator(at(i)) {
-            i += 1;
+impl<'src, T: Text> Scanner<'src, T> {
+    fn new(src: &'src str, text: T) -> Self {
+        Self {
+            src,
+            text,
+            i: 0,
+            edits: Vec::new(),
+            stack: Vec::new(),
+            prev: Prev::None,
+            last_punctuation: None,
+            pending_decl: None,
+            after_async: None,
+            incomplete_header: false,
+            unterminated: false,
         }
     }
 
-    while i < n {
-        let trivia = skip_trivia(at, n, &mut i);
-        unterminated |= trivia.unterminated;
-        if i == n {
-            break;
+    fn run(mut self) -> Scan {
+        // Skip a shebang line.
+        if self.src.starts_with("#!") {
+            self.skip_while(|c| !is_line_terminator(c));
         }
-        let c = at(i);
+        loop {
+            let trivia = skip_trivia(&self.text, &mut self.i);
+            self.unterminated |= trivia.unterminated;
+            // An unterminated literal can leave the index past the end.
+            if !self.more() {
+                break;
+            }
+            let c = self.peek(0);
+            if c == '\'' || c == '"' {
+                self.string(c);
+            } else if c == '`' {
+                self.i += 1;
+                self.template();
+            } else if c == '/' && self.regex_allowed() {
+                self.regex();
+            } else if is_ident_start(c) {
+                self.word(self.statement_start(trivia.line_break));
+            } else if c.is_ascii_digit() || (c == '.' && self.peek(1).is_ascii_digit()) {
+                self.number();
+            } else {
+                self.punctuation(c);
+            }
+        }
+        Scan {
+            incomplete: self.unterminated
+                || self.incomplete_header
+                || !self.stack.is_empty()
+                || self.dangling_operator(),
+            open_delimiters: self.stack.len(),
+            edits: self.edits,
+        }
+    }
 
-        // A statement can start here when the previous token ended one.
-        let statement_start = stack.is_empty()
-            && match prev {
+    fn peek(&self, ahead: usize) -> char {
+        self.text.at(self.i + ahead)
+    }
+
+    fn more(&self) -> bool {
+        self.i < self.text.len()
+    }
+
+    fn skip_while(&mut self, accept: impl Fn(char) -> bool) {
+        while self.more() && accept(self.peek(0)) {
+            self.i += 1;
+        }
+    }
+
+    fn slice(&self, start: usize, end: usize) -> &'src str {
+        &self.src[self.text.offset(start)..self.text.offset(end)]
+    }
+
+    fn name_at(&self, start: usize) -> &'src str {
+        let mut end = start;
+        while end < self.text.len() && is_ident_part(self.text.at(end)) {
+            end += 1;
+        }
+        self.slice(start, end)
+    }
+
+    fn edit(&mut self, start: usize, end: usize, text: String) {
+        self.edits.push(Edit { start: self.text.offset(start), end: self.text.offset(end), text });
+    }
+
+    /// Whether the previous token ended a statement, so that one can start here.
+    fn statement_start(&self, line_break: bool) -> bool {
+        self.stack.is_empty()
+            && match self.prev {
                 Prev::None | Prev::Semicolon | Prev::CloseBrace => true,
-                Prev::Value => trivia.line_break,
+                Prev::Value => line_break,
                 Prev::Keyword | Prev::ControlHead | Prev::ControlBody | Prev::Operator => false,
-            };
+            }
+    }
 
-        if c == '\'' || c == '"' {
+    fn regex_allowed(&self) -> bool {
+        match self.prev {
+            Prev::None | Prev::Operator | Prev::Keyword | Prev::Semicolon | Prev::ControlBody => true,
+            Prev::CloseBrace => self.stack.is_empty(),
+            Prev::Value | Prev::ControlHead => false,
+        }
+    }
+
+    /// An operator at the end waits for its operand on the next line.
+    fn dangling_operator(&self) -> bool {
+        self.prev == Prev::Operator
+            && self.stack.is_empty()
+            && matches!(
+                self.last_punctuation,
+                Some(
+                    '.' | ',' | '=' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?' | ':' | '!' | '~'
+                )
+            )
+    }
+
+    fn string(&mut self, quote: char) {
+        self.i += 1;
+        while self.more() && self.peek(0) != quote && !is_line_terminator(self.peek(0)) {
+            if self.peek(0) == '\\' {
+                if self.i + 1 == self.text.len() {
+                    self.unterminated = true;
+                }
+                self.i += 1;
+            }
+            self.i += 1;
+        }
+        self.i += 1;
+        self.prev = Prev::Value;
+    }
+
+    /// Scan the body of a template literal, starting just after its opening
+    /// backtick or after the `}` that closes an interpolation. Stop after the
+    /// closing backtick or after the `${` that re-enters code.
+    fn template(&mut self) {
+        self.prev = Prev::Value;
+        while self.more() {
+            match self.peek(0) {
+                '\\' => self.i += 2,
+                '`' => {
+                    self.i += 1;
+                    return;
+                }
+                '$' if self.peek(1) == '{' => {
+                    self.i += 2;
+                    self.stack.push(Open::TemplateExpr);
+                    self.prev = Prev::Operator;
+                    return;
+                }
+                _ => self.i += 1,
+            }
+        }
+        self.unterminated = true;
+    }
+
+    fn regex(&mut self) {
+        self.i += 1;
+        let mut in_class = false;
+        while self.more() && !is_line_terminator(self.peek(0)) {
+            match self.peek(0) {
+                '\\' => self.i += 1,
+                '[' => in_class = true,
+                ']' => in_class = false,
+                '/' if !in_class => break,
+                _ => {}
+            }
+            self.i += 1;
+        }
+        self.i += 1;
+        self.skip_while(is_ident_part);
+        self.prev = Prev::Value;
+    }
+
+    fn number(&mut self) {
+        let is_hex = self.peek(0) == '0' && matches!(self.peek(1), 'x' | 'X');
+        self.i += 1;
+        while self.more() && (is_ident_part(self.peek(0)) || self.peek(0) == '.') {
+            // Exponent signs belong to the number: 1e-5
+            if !is_hex && matches!(self.peek(0), 'e' | 'E') && matches!(self.peek(1), '-' | '+') {
+                self.i += 1;
+            }
+            self.i += 1;
+        }
+        self.prev = Prev::Value;
+    }
+
+    fn word(&mut self, statement_start: bool) {
+        let start = self.i;
+        self.skip_while(is_ident_part);
+        let word = self.slice(start, self.i);
+        let after_dot = self.prev == Prev::Operator && self.last_punctuation == Some('.');
+
+        let async_start = self.after_async.take();
+        if (statement_start || async_start.is_some()) && !after_dot {
+            self.declaration(word, start, async_start);
+        }
+
+        self.prev = match word {
+            "if" | "for" | "while" | "with" | "switch" | "catch" if !after_dot => Prev::ControlHead,
+            "await" if self.prev == Prev::ControlHead => Prev::ControlHead,
+            _ if !after_dot && EXPRESSION_KEYWORDS.contains(&word) => Prev::Keyword,
+            _ => Prev::Value,
+        };
+    }
+
+    /// Edit a top-level declaration that `word` starts.
+    fn declaration(&mut self, word: &str, start: usize, async_start: Option<usize>) {
+        let mut after = self.i;
+        let trivia = skip_trivia(&self.text, &mut after);
+        let next = self.text.at(after);
+        match word {
+            "const" => self.edit(start, self.i, "var".into()),
+            "let" if is_ident_start(next) || next == '[' || next == '{' => self.edit(start, self.i, "var".into()),
+            "async" if !trivia.line_break && self.name_at(after) == "function" => self.after_async = Some(start),
+            "function" => self.function_header(after, async_start.unwrap_or(start)),
+            _ => {}
+        }
+    }
+
+    /// `function name() {}` or `function* name() {}`, from after the keyword.
+    fn function_header(&mut self, mut i: usize, declaration: usize) {
+        if self.text.at(i) == '*' {
             i += 1;
-            while i < n && at(i) != c && !is_line_terminator(at(i)) {
-                if at(i) == '\\' {
-                    if i + 1 == n {
-                        unterminated = true;
-                    }
-                    i += 1;
-                }
-                i += 1;
-            }
-            i += 1;
-            prev = Prev::Value;
-            continue;
+            skip_trivia(&self.text, &mut i);
         }
-
-        if c == '`' {
-            i += 1;
-            (i, prev) = scan_template(&at, n, i, &mut stack, &mut unterminated);
-            continue;
-        }
-
-        if c == '/' {
-            let regex_allowed =
-                matches!(prev, Prev::None | Prev::Operator | Prev::Keyword | Prev::Semicolon | Prev::ControlBody)
-                    || (prev == Prev::CloseBrace && stack.is_empty());
-            if regex_allowed {
-                i += 1;
-                let mut in_class = false;
-                while i < n && !is_line_terminator(at(i)) {
-                    match at(i) {
-                        '\\' => i += 1,
-                        '[' => in_class = true,
-                        ']' => in_class = false,
-                        '/' if !in_class => break,
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                i += 1;
-                while i < n && is_ident_part(at(i)) {
-                    i += 1;
-                }
-                prev = Prev::Value;
-                continue;
+        if is_ident_start(self.text.at(i)) {
+            let name = self.name_at(i);
+            if name == "db" {
+                // Assign through the shell's db setter instead of
+                // replacing its accessor with a global declaration.
+                self.edit(declaration, declaration, "db = ".into());
             }
+            self.pending_decl = Some(name);
+            i += name.chars().count();
+            skip_trivia(&self.text, &mut i);
         }
+        self.incomplete_header = i == self.text.len();
+    }
 
-        if is_ident_start(c) {
-            let start = i;
-            while i < n && is_ident_part(at(i)) {
-                i += 1;
-            }
-            let word = &src[pos(start)..pos(i)];
-            let after_dot = prev == Prev::Operator && last_punctuation == Some('.');
-
-            let async_start = after_async.take();
-            let declares = (statement_start || async_start.is_some()) && !after_dot;
-            if declares && matches!(word, "const" | "let" | "async" | "function") {
-                let mut j = i;
-                let lookahead = skip_trivia(at, n, &mut j);
-                let next = at(j);
-                let name_at = |mut k: usize| {
-                    let from = k;
-                    while k < n && is_ident_part(at(k)) {
-                        k += 1;
-                    }
-                    &src[pos(from)..pos(k)]
-                };
-                match word {
-                    "const" => {
-                        edits.push(Edit { start: pos(start), end: pos(i), text: "var".into() });
-                    }
-                    "let" if is_ident_start(next) || next == '[' || next == '{' => {
-                        edits.push(Edit { start: pos(start), end: pos(i), text: "var".into() });
-                    }
-                    "async" if !lookahead.line_break && name_at(j) == "function" => {
-                        after_async = Some(start);
-                    }
-                    "function" => {
-                        // function name() {}, function* name() {}
-                        let mut k = j;
-                        if at(k) == '*' {
-                            k += 1;
-                            skip_trivia(at, n, &mut k);
-                        }
-                        if is_ident_start(at(k)) {
-                            let name = name_at(k);
-                            if name == "db" {
-                                // Assign through the shell's db setter instead of
-                                // replacing its accessor with a global declaration.
-                                let start = pos(async_start.unwrap_or(start));
-                                edits.push(Edit { start, end: start, text: "db = ".into() });
-                            }
-                            pending_decl = Some(name);
-                            k += name.chars().count();
-                            skip_trivia(at, n, &mut k);
-                        }
-                        incomplete_header = k == n;
-                    }
-                    _ => {}
-                }
-            }
-
-            prev = match word {
-                "if" | "for" | "while" | "with" | "switch" | "catch" if !after_dot => Prev::ControlHead,
-                "await" if prev == Prev::ControlHead => Prev::ControlHead,
-                _ if !after_dot && EXPRESSION_KEYWORDS.contains(&word) => Prev::Keyword,
-                _ => Prev::Value,
-            };
-            continue;
-        }
-
-        if c.is_ascii_digit() || (c == '.' && at(i + 1).is_ascii_digit()) {
-            let is_hex = c == '0' && matches!(at(i + 1), 'x' | 'X');
-            i += 1;
-            while i < n && (is_ident_part(at(i)) || at(i) == '.') {
-                // Exponent signs belong to the number: 1e-5
-                if !is_hex && matches!(at(i), 'e' | 'E') && matches!(at(i + 1), '-' | '+') {
-                    i += 1;
-                }
-                i += 1;
-            }
-            prev = Prev::Value;
-            continue;
-        }
-
-        match c {
+    fn punctuation(&mut self, c: char) {
+        self.prev = match c {
             '(' => {
-                stack.push(if prev == Prev::ControlHead { Open::ControlParen } else { Open::Paren });
-                prev = Prev::Operator;
+                self.stack.push(if self.prev == Prev::ControlHead { Open::ControlParen } else { Open::Paren });
+                Prev::Operator
             }
             '[' => {
-                stack.push(Open::Bracket);
-                prev = Prev::Operator;
+                self.stack.push(Open::Bracket);
+                Prev::Operator
             }
             '{' => {
-                let declaration = stack.is_empty().then(|| pending_decl.take()).flatten();
-                let opening = match declaration {
-                    Some(name) => Open::DeclBody(name),
-                    None if prev == Prev::Operator
-                        && (matches!(last_punctuation, Some('=' | '(' | '[' | ','))
-                            || (last_punctuation == Some(':') && stack.last() == Some(&Open::Object))) =>
-                    {
-                        Open::Object
-                    }
-                    None => Open::Block,
-                };
-                stack.push(opening);
-                prev = Prev::Operator;
+                let opening = self.opening_brace();
+                self.stack.push(opening);
+                Prev::Operator
             }
             ')' | ']' => {
-                let opening = stack.pop();
-                if c == ')' && stack.is_empty() && pending_decl.is_some() {
-                    let mut next = i + 1;
-                    skip_trivia(at, n, &mut next);
-                    incomplete_header = next == n;
+                let opening = self.stack.pop();
+                if c == ')' && self.stack.is_empty() && self.pending_decl.is_some() {
+                    let mut next = self.i + 1;
+                    skip_trivia(&self.text, &mut next);
+                    self.incomplete_header = next == self.text.len();
                 }
-                prev = if c == ')' && opening == Some(Open::ControlParen) { Prev::ControlBody } else { Prev::Value };
+                if c == ')' && opening == Some(Open::ControlParen) {
+                    Prev::ControlBody
+                } else {
+                    Prev::Value
+                }
             }
-            '}' => match stack.pop() {
+            '}' => match self.stack.pop() {
                 Some(Open::TemplateExpr) => {
-                    i += 1;
-                    (i, prev) = scan_template(&at, n, i, &mut stack, &mut unterminated);
-                    continue;
+                    self.i += 1;
+                    return self.template();
                 }
                 Some(Open::DeclBody(name)) => {
                     // End the statement so the next line cannot be parsed as
                     // a call on it, then name the declaration as its value.
-                    edits.push(Edit { start: pos(i + 1), end: pos(i + 1), text: format!(";{name};") });
-                    prev = Prev::Semicolon;
+                    self.edit(self.i + 1, self.i + 1, format!(";{name};"));
+                    Prev::Semicolon
                 }
-                Some(Open::Object) => prev = Prev::Value,
-                _ => prev = Prev::CloseBrace,
+                Some(Open::Object) => Prev::Value,
+                _ => Prev::CloseBrace,
             },
-            ';' => prev = Prev::Semicolon,
-            '+' | '-' if at(i + 1) == c => {
+            ';' => Prev::Semicolon,
+            '+' | '-' if self.peek(1) == c => {
                 // `x++` ends a value, `++x` does not; either way the input is
                 // not left waiting for an operand.
-                i += 1;
-                prev = Prev::Value;
+                self.i += 1;
+                Prev::Value
             }
-            _ => prev = Prev::Operator,
-        }
-        last_punctuation = Some(c);
-        i += 1;
+            _ => Prev::Operator,
+        };
+        self.last_punctuation = Some(c);
+        self.i += 1;
     }
 
-    let dangling_operator = prev == Prev::Operator
-        && stack.is_empty()
-        && matches!(
-            last_punctuation,
-            Some('.' | ',' | '=' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?' | ':' | '!' | '~')
-        );
-    Scan {
-        edits,
-        incomplete: unterminated || incomplete_header || !stack.is_empty() || dangling_operator,
-        open_delimiters: stack.len(),
-    }
-}
-
-/// Scan the body of a template literal starting just after its opening
-/// backtick (or just after the `}` closing an interpolation). Returns the
-/// index after the closing backtick, or after the `${` that re-enters code.
-fn scan_template(
-    at: &dyn Fn(usize) -> char,
-    n: usize,
-    mut i: usize,
-    stack: &mut Vec<Open<'_>>,
-    unterminated: &mut bool,
-) -> (usize, Prev) {
-    while i < n {
-        match at(i) {
-            '\\' => i += 2,
-            '`' => return (i + 1, Prev::Value),
-            '$' if at(i + 1) == '{' => {
-                stack.push(Open::TemplateExpr);
-                return (i + 2, Prev::Operator);
+    fn opening_brace(&mut self) -> Open<'src> {
+        if self.stack.is_empty() {
+            if let Some(name) = self.pending_decl.take() {
+                return Open::DeclBody(name);
             }
-            _ => i += 1,
+        }
+        let starts_object = self.prev == Prev::Operator
+            && match self.last_punctuation {
+                Some('=' | '(' | '[' | ',') => true,
+                Some(':') => self.stack.last() == Some(&Open::Object),
+                _ => false,
+            };
+        if starts_object {
+            Open::Object
+        } else {
+            Open::Block
         }
     }
-    *unterminated = true;
-    (i, Prev::Value)
 }
 
 #[cfg(test)]
