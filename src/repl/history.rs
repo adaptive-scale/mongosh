@@ -9,6 +9,7 @@ use std::{
 use rquickjs::{Array, CatchResultExt};
 use rustyline::history::{DefaultHistory, History};
 
+use super::redaction::{is_sensitive, Redaction};
 use crate::{
     engine::{self, Engine},
     shell::config::{history_length, HISTORY_DEFAULT},
@@ -30,30 +31,6 @@ fn usable_history_path() -> Option<PathBuf> {
         return None;
     }
     Some(path)
-}
-
-/// Like mongosh, keep commands that carry credentials out of the history.
-fn is_sensitive(input: &str) -> bool {
-    const WORDS: &[&str] =
-        &["createUser", "auth", "updateUser", "changeUserPassword", "connect", "Mongo", "passwordPrompt"];
-    if ["mongodb://", "mongodb+srv://"].into_iter().any(|scheme| {
-        input.match_indices(scheme).any(|(index, _)| {
-            input[index + scheme.len()..]
-                .split(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '\'' | '"'))
-                .next()
-                .is_some_and(|authority| authority.contains('@'))
-        })
-    }) {
-        return true;
-    }
-    WORDS.iter().any(|word| {
-        input.match_indices(word).any(|(at, _)| {
-            let before = input[..at].chars().next_back();
-            let after = input[at + word.len()..].chars().next();
-            let boundary = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-            boundary(before) && boundary(after)
-        })
-    })
 }
 
 fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline::Result<()> {
@@ -99,18 +76,16 @@ impl TerminalHistory {
         Self { path }
     }
 
-    pub(super) fn record(&mut self, history: &mut DefaultHistory, input: &str, limit: usize) {
-        if limit == 0 || is_sensitive(input) {
-            return;
-        }
+    pub(super) fn record(&mut self, history: &mut DefaultHistory, input: &str, limit: usize, redaction: Redaction) {
+        let Some(input) = redaction.apply(input).filter(|_| limit != 0) else { return };
         // A lower limit applies as new entries are added without clearing
         // commands that are already available for recall in this session.
         let limit = limit.max(history.len());
         let _ = history.set_max_len(limit);
-        if !history.add(input).unwrap_or_default() {
+        if !history.add(&input).unwrap_or_default() {
             return;
         }
-        if self.path.as_ref().is_some_and(|path| persist_entry(path, history, input, limit).is_err()) {
+        if self.path.as_ref().is_some_and(|path| persist_entry(path, history, &input, limit).is_err()) {
             warn_history();
             self.path = None;
         }
@@ -175,19 +150,26 @@ fn write_history(path: &Path, history: &DefaultHistory) -> rustyline::Result<()>
 pub(super) fn prepare_piped_history(engine: &Engine) {
     let Some(path) = usable_history_path() else { return };
     let mut history = DefaultHistory::new();
-    if read_piped_history(&path, configured_history_length(engine), &mut history).is_err() {
+    if read_piped_history(&path, configured_history_length(engine), Redaction::configured(engine), &mut history)
+        .is_err()
+    {
         warn_history();
     }
     snapshot_history(engine, &history);
 }
 
-fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -> rustyline::Result<()> {
-    if normalize_piped_history(path, limit, history)?.is_none() {
+fn read_piped_history(
+    path: &Path,
+    limit: usize,
+    redaction: Redaction,
+    history: &mut DefaultHistory,
+) -> rustyline::Result<()> {
+    if normalize_piped_history(path, limit, redaction, history)?.is_none() {
         return Ok(());
     }
     let _lock = lock_history(path)?;
     history.clear()?;
-    if let Some(normalized) = normalize_piped_history(path, limit, history)? {
+    if let Some(normalized) = normalize_piped_history(path, limit, redaction, history)? {
         state_file::replace(path, &normalized, Permissions::Private)?;
     }
     Ok(())
@@ -196,6 +178,7 @@ fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -
 fn normalize_piped_history(
     path: &Path,
     limit: usize,
+    redaction: Redaction,
     history: &mut DefaultHistory,
 ) -> rustyline::Result<Option<Vec<u8>>> {
     let contents = match state_file::open_read(path) {
@@ -215,7 +198,7 @@ fn normalize_piped_history(
         loaded.ignore_dups(false)?;
         loaded.set_max_len(usize::MAX)?;
         loaded.read_snapshot(String::from_utf8_lossy(contents).as_bytes())?;
-        for entry in loaded.iter().filter(|entry| !is_sensitive(entry)) {
+        for entry in loaded.iter().filter(|entry| redaction.allows(entry)) {
             history.add(entry)?;
         }
     } else {
@@ -241,11 +224,12 @@ pub(super) fn configured_history_length(engine: &Engine) -> usize {
 }
 
 pub(super) fn snapshot_history(engine: &Engine, history: &DefaultHistory) {
+    let redaction = Redaction::configured(engine);
     engine.context().with(|ctx| {
         let result = (|| {
             let entries = Array::new(ctx.clone())?;
             // The reference excludes the current input, which is the newest entry.
-            for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| !is_sensitive(entry)) {
+            for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| redaction.allows(entry)) {
                 let line = entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
                 entries.set(entries.len(), line)?;
             }

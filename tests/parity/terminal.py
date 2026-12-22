@@ -141,6 +141,22 @@ def history_recall(terminal):
     return recalled and b"6 * 7" in content and secret not in content
 
 
+def redacted_history(terminal):
+    prompt = rb"[\r\n]+[ ]*> "
+    terminal.send(b'config.set("redactHistory", "remove-redact")\n')
+    terminal.expect(rb"has been changed" + prompt)
+    terminal.send(b'"jane.doe@example.com 10.20.30.40".length\n')
+    terminal.expect(rb"[\r\n]32" + prompt)
+    terminal.send(b"db.auth('jane', 'fixture-history-secret')\n")
+    terminal.expect(rb"(?:Error|not defined)[^\n]*" + prompt)
+    terminal.send(b"print(history()[1])\n")
+    recalled = terminal.read(rb'[\r\n]"<email> <ip address>".length' + prompt)[1]
+    histories = terminal.home.rglob("*history*")
+    content = b"\n".join(path.read_bytes() for path in histories if path.is_file())
+    return recalled and b"<ip address>" in content and not any(
+        private in content for private in (b"jane", b"10.20.30.40", b"fixture-history-secret"))
+
+
 def completion_pager(terminal):
     terminal.resize(5, 80)
     terminal.send(b"db.")
@@ -309,6 +325,7 @@ def main():
     with tempfile.TemporaryDirectory() as home:
         outcomes.append(("rc loading and config persistence", repl_state(binary, home), None))
     outcomes.append(terminal_outcome(binary, "history recall and redaction", history_recall))
+    outcomes.append(terminal_outcome(binary, "private values redacted from history", redacted_history))
     with tempfile.TemporaryDirectory() as home:
         outcomes.append(("error headline escaping", error_headline(binary, home), None))
     with tempfile.TemporaryDirectory() as home:

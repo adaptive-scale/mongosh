@@ -151,15 +151,11 @@ impl ConnString {
         } else {
             return Err(format!("Invalid connection string \"{}\"", redact_input(uri)));
         };
+        // The first @ ends the credentials wherever it is. A password with an
+        // unescaped / or ? must not be taken for a host list and displayed.
+        let (userinfo, rest) = rest.split_once('@').map_or((None, rest), |(userinfo, rest)| (Some(userinfo), rest));
         let (rest, query) = split_query(rest);
-        let (authority, database) = match rest.split_once('/') {
-            Some((a, d)) => (a, d),
-            None => (rest, ""),
-        };
-        let (userinfo, hosts) = match authority.rsplit_once('@') {
-            Some((u, h)) => (Some(u), h),
-            None => (None, authority),
-        };
+        let (hosts, database) = rest.split_once('/').unwrap_or((rest, ""));
         if hosts.is_empty() {
             return Err(format!("Protocol and host list are required in {:?}", redact_input(uri)));
         }
@@ -170,7 +166,7 @@ impl ConnString {
                 if user.contains(RESERVED) {
                     return Err("Username contains unescaped characters".into());
                 }
-                if password.is_some_and(|pass| pass.contains(RESERVED)) {
+                if password.is_some_and(|pass| pass.contains(RESERVED)) || hosts.contains('@') {
                     return Err("Password contains unescaped characters".into());
                 }
                 (Some(decode_credentials(user)?), password.map(decode_credentials).transpose()?)
@@ -325,6 +321,10 @@ fn sensitive_option(name: &str, value: &str) -> bool {
 pub(crate) fn redact_input(input: &str) -> String {
     let (main, query) = split_query(input);
     let (scheme, address) = if let Some(index) = main.find("://") { main.split_at(index + 3) } else { ("", main) };
+    // This @ may end a password with an unescaped ?, so no part is safe to show.
+    if query.is_some_and(|query| query.contains('@')) {
+        return format!("{scheme}<credentials>");
+    }
     let mut result = String::from(scheme);
     if let Some((_, rest)) = address.rsplit_once('@') {
         result.push_str("<credentials>@");
@@ -369,6 +369,25 @@ mod tests {
         let error = ConnString::parse("mongodb://alice:secret@/?tlsCertificateKeyFilePassword=tls-secret").unwrap_err();
         assert!(!error.contains("secret"));
         assert!(error.contains("mongodb://<credentials>@/"));
+    }
+
+    #[test]
+    fn unescaped_delimiters_never_expose_part_of_a_password() {
+        for delimiter in ["/", "?", "#", "@", ":"] {
+            for (scheme, host) in [
+                ("mongodb://", "host/"),
+                ("mongodb+srv://", "host/"),
+                ("mongodb://", "/"),
+                ("other://", "host"),
+                ("", "host"),
+            ] {
+                let uri = format!("{scheme}alice:first{delimiter}second@{host}");
+                let error = ConnString::parse(&uri).unwrap_err();
+                assert!(!error.contains("first") && !error.contains("second"), "{error}");
+            }
+        }
+        let connection = ConnString::parse("mongodb://alice:secret@host/db?appName=a@b").unwrap();
+        assert_eq!(connection.to_redacted(), "mongodb://<credentials>@host/db?appName=a@b");
     }
 
     #[test]

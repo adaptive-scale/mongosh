@@ -74,6 +74,10 @@ pub(crate) fn history_length(ctx: &Ctx<'_>) -> Result<f64> {
     Ok(user(ctx)?.get::<_, Value>("historyLength")?.as_number().unwrap_or(f64::from(HISTORY_DEFAULT)))
 }
 
+pub(crate) fn redact_history(ctx: &Ctx<'_>) -> Result<String> {
+    user(ctx)?.get("redactHistory")
+}
+
 #[derive(Clone, Copy)]
 enum InputSource {
     Shell,

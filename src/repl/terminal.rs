@@ -23,7 +23,9 @@ use super::{
     eval_and_print,
     history::{configured_history_length, snapshot_history, TerminalHistory},
     input::PendingInput,
-    prompt, CONTINUATION_PROMPT,
+    prompt,
+    redaction::Redaction,
+    CONTINUATION_PROMPT,
 };
 
 struct ShellHelper {
@@ -185,7 +187,8 @@ pub(super) fn run(engine: &Engine) -> i32 {
             }
         }
 
-        history.record(editor.history_mut(), input.source(), configured_history_length(engine));
+        let redaction = Redaction::configured(engine);
+        history.record(editor.history_mut(), input.source(), configured_history_length(engine), redaction);
         if input.is_exit_command() {
             break;
         }

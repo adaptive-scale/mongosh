@@ -12,6 +12,7 @@ use crate::{
 mod history;
 mod input;
 mod pipe;
+mod redaction;
 mod terminal;
 
 /// Prompt shown while a statement continues on the next line.

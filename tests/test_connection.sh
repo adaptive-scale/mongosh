@@ -76,6 +76,12 @@ output=$(run_eval '
 ')
 assert_equals "$output" $'malformed URI rejected\nfalse' "malformed URI errors redact the password"
 
+output=$(for delimiter in / '?' '#' @; do
+    "$MONGOSH" "mongodb://trial-user:first${delimiter}second@127.0.0.1:1/" --eval 1 2>&1 || true
+done)
+assert_not_contains "$output" "first" "unescaped password delimiters do not expose the start of the password"
+assert_not_contains "$output" "second" "unescaped password delimiters do not expose the end of the password"
+
 # ──────────────────────────────────────────────
 print_group "Connection made with db = connect() in a --nodb shell"
 # ──────────────────────────────────────────────
