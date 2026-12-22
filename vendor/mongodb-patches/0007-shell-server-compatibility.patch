@@ -1,0 +1,49 @@
+diff --git a/src/client/auth/scram.rs b/src/client/auth/scram.rs
+index 1507e8e24493e1fcb3a93b8f65977e776d7f0701..0c809dd95b199647e79168a15d968b70707cc770 100644
+--- a/src/client/auth/scram.rs
++++ b/src/client/auth/scram.rs
+@@ -222,10 +222,24 @@ impl ScramVersion {
+         server_final.validate(salted_password.as_slice(), &client_final, self)?;
+ 
+         if !server_final.done {
+-            return Err(Error::authentication_error(
+-                "SCRAM",
+-                "expected SCRAM authentication to have completed",
+-            ));
++            // MongoDB before 4.4 requires an empty SASL round trip after
++            // verifying the server's proof, even with skipEmptyExchange set.
++            let command = SaslContinue::new(
++                source.to_string(),
++                server_final.conversation_id.clone(),
++                Vec::new(),
++                server_api.cloned(),
++            )
++            .into_command();
++            let acknowledgement = conn.send_message(command).await?;
++            let acknowledgement =
++                SaslResponse::parse("SCRAM", acknowledgement.auth_response_body("SCRAM")?)?;
++            if !acknowledgement.done
++                || acknowledgement.conversation_id != server_final.conversation_id
++                || !acknowledgement.payload.is_empty()
++            {
++                return Err(Error::invalid_authentication_response("SCRAM"));
++            }
+         }
+ 
+         if should_update_cache {
+diff --git a/src/sdam/description/server.rs b/src/sdam/description/server.rs
+index 2c84eb1db8ffa737300958b76cccbdc51f4cccb9..1cd6016818f5543733580b8a9237fb0730ea7807 100644
+--- a/src/sdam/description/server.rs
++++ b/src/sdam/description/server.rs
+@@ -13,8 +13,9 @@ use crate::{
+     serde_util,
+ };
+ 
+-const DRIVER_MIN_DB_VERSION: &str = "4.4";
+-const DRIVER_MIN_WIRE_VERSION: i32 = 9;
++// mongo-sh qualifies these older servers with the authenticated shell matrix.
++const DRIVER_MIN_DB_VERSION: &str = "4.0";
++const DRIVER_MIN_WIRE_VERSION: i32 = 7;
+ const DRIVER_MAX_WIRE_VERSION: i32 = 29;
+ 
+ /// Enum representing the possible types of servers that the driver can connect to.

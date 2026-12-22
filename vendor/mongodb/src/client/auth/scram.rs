@@ -222,10 +222,24 @@ impl ScramVersion {
         server_final.validate(salted_password.as_slice(), &client_final, self)?;
 
         if !server_final.done {
-            return Err(Error::authentication_error(
-                "SCRAM",
-                "expected SCRAM authentication to have completed",
-            ));
+            // MongoDB before 4.4 requires an empty SASL round trip after
+            // verifying the server's proof, even with skipEmptyExchange set.
+            let command = SaslContinue::new(
+                source.to_string(),
+                server_final.conversation_id.clone(),
+                Vec::new(),
+                server_api.cloned(),
+            )
+            .into_command();
+            let acknowledgement = conn.send_message(command).await?;
+            let acknowledgement =
+                SaslResponse::parse("SCRAM", acknowledgement.auth_response_body("SCRAM")?)?;
+            if !acknowledgement.done
+                || acknowledgement.conversation_id != server_final.conversation_id
+                || !acknowledgement.payload.is_empty()
+            {
+                return Err(Error::invalid_authentication_response("SCRAM"));
+            }
         }
 
         if should_update_cache {
