@@ -243,6 +243,24 @@ def concurrent_history(binary, home):
         return relaunched.read(re.escape(json.dumps(entries, separators=(",", ":")).encode()))[1]
 
 
+def discard_state_with_null_device(binary, home):
+    base = Path(home) / ".mongodb" / "mongo-sh"
+    base.mkdir(parents=True)
+    config = base / "config.json"
+    history = base / "repl_history"
+    for path in (config, history):
+        path.symlink_to(os.devnull)
+    changed = eval_config(binary, home, 'config.set("inspectDepth", 2); print(config.get("inspectDepth"))')
+    relaunched = eval_config(binary, home, 'print(config.get("inspectDepth"))')
+    if changed.returncode or relaunched.returncode or changed.stdout != b"2\n" or relaunched.stdout != b"6\n":
+        return False
+    with spawn_terminal([binary, "--nodb", "--quiet"], environment(home), size=(24, 120)) as terminal:
+        output = terminal.expect(PROMPT)
+        terminal.send(b"print(4242)\r")
+        output += terminal.expect(rb"[\r\n]4242[\r\n]+[ ]*> ")
+    return b"will not be persisted" not in output and config.is_symlink() and history.is_symlink()
+
+
 def config_unknown_key(binary, home):
     for path in CONFIG_PATHS:
         config = Path(home) / path
@@ -347,6 +365,7 @@ def wave4_terminal_outcomes(binary, uri=None):
         ("history directory diagnostic", history_directory),
         ("named pipes in state paths", non_regular_state_paths),
         ("concurrent terminal history", concurrent_history),
+        ("state paths redirected to null device", discard_state_with_null_device),
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),

@@ -1,7 +1,7 @@
 //! Atomic persistence for shell-owned state files.
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
@@ -27,7 +27,20 @@ pub(crate) enum Permissions {
     Private,
 }
 
-fn open_regular(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+#[cfg(unix)]
+fn is_null_device(metadata: &Metadata) -> bool {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    metadata.file_type().is_char_device()
+        && fs::metadata("/dev/null")
+            .is_ok_and(|null| null.file_type().is_char_device() && metadata.rdev() == null.rdev())
+}
+
+#[cfg(not(unix))]
+fn is_null_device(_: &Metadata) -> bool {
+    false
+}
+
+fn open_state_file(path: &Path, options: &mut OpenOptions, allow_null: bool) -> io::Result<File> {
     // Opening a FIFO can block before the handle is available for inspection.
     #[cfg(unix)]
     {
@@ -36,7 +49,7 @@ fn open_regular(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     }
     let file = options.open(path)?;
     let metadata = file.metadata()?;
-    if metadata.is_file() {
+    if metadata.is_file() || (allow_null && is_null_device(&metadata)) {
         Ok(file)
     } else if metadata.is_dir() {
         Err(io::ErrorKind::IsADirectory.into())
@@ -46,7 +59,7 @@ fn open_regular(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 }
 
 pub(crate) fn open_read(path: &Path) -> io::Result<File> {
-    open_regular(path, OpenOptions::new().read(true))
+    open_state_file(path, OpenOptions::new().read(true), true)
 }
 
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
@@ -63,7 +76,7 @@ pub(crate) fn lock(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = open_regular(path, &mut options)?;
+    let file = open_state_file(path, &mut options, false)?;
     file.lock()?;
     Ok(file)
 }
@@ -80,14 +93,16 @@ pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::
         Err(error) => return Err(error),
     };
     if metadata.as_ref().is_some_and(|metadata| metadata.is_symlink()) {
-        // Honor an existing symlink to a regular file, including a missing target.
-        // Validate the open handle before truncating it.
-        let mut file = open_regular(path, OpenOptions::new().write(true).create(true).truncate(false))?;
-        file.set_len(0)?;
+        // Honor symlinks to regular files or to the null device. Validate
+        // the open handle before truncating a regular destination.
+        let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;
+        if file.metadata()?.is_file() {
+            file.set_len(0)?;
+        }
         return file.write_all(contents);
     }
     let permissions = if metadata.is_some() {
-        Some(open_regular(path, OpenOptions::new().write(true))?.metadata()?.permissions())
+        Some(open_state_file(path, OpenOptions::new().write(true), false)?.metadata()?.permissions())
     } else {
         None
     };
