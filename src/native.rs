@@ -52,9 +52,17 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-/// Drop every driver handle. Called before the process exits so cursors and
-/// sessions are released while the runtime is still alive.
-pub fn shutdown() {
+/// Release driver handles when the shell leaves its execution scope.
+pub(crate) struct DriverScope;
+
+impl Drop for DriverScope {
+    fn drop(&mut self) {
+        shutdown();
+    }
+}
+
+/// Drop driver handles while the runtime is still alive.
+fn shutdown() {
     let (cursors, sessions, clients) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         (std::mem::take(&mut s.cursors), std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))

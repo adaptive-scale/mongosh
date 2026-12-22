@@ -61,6 +61,52 @@ fn build_info() -> String {
     )
 }
 
+fn prepare_tls(cli: &cli::Cli) -> Result<(), String> {
+    // Resolve process-wide TLS settings before prompting or opening a connection.
+    let disabled_protocols = cli
+        .tls_disabled_protocols
+        .as_deref()
+        .map(tls::DisabledProtocols::parse)
+        .transpose()
+        .map_err(|message| format!("MongoshInvalidInputError: {message}"))?
+        .unwrap_or_default();
+    let client_cert = cli
+        .tls_certificate_selector
+        .as_deref()
+        .map(tls::resolve_selector)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    tls::set_process_options(tls::ProcessOptions { disabled_protocols, client_cert, fips: cli.tls_fips_mode });
+    Ok(())
+}
+
+fn prepare_connection(cli: &cli::Cli) -> Result<Option<connection_string::ConnString>, String> {
+    use connection_string::AddressError;
+
+    if cli.nodb {
+        return Ok(None);
+    }
+    let mut connection = cli::build_conn_string(cli).map_err(|error| match error {
+        AddressError::Parse(message) => format!("MongoParseError: {message}"),
+        AddressError::InvalidInput(message) => format!("MongoshInvalidInputError: [COMMON-10001] {message}"),
+    })?;
+    let has_username = connection.username.as_ref().is_some_and(|username| !username.is_empty());
+    if !has_username && cli.password.as_ref().is_some_and(|password| !password.is_empty()) {
+        let hint = if cli.port.is_none() { " (did you mean '--port' instead of '-p'?)" } else { "" };
+        return Err(format!("MongoshInvalidInputError: [COMMON-10001] Invalid connection information: Password specified but no username provided{hint}"));
+    }
+
+    let prompt_error = |error| format!("Error: could not read password: {error}");
+    if cli.password_prompt && has_username || connection.needs_password() {
+        connection.password = Some(native::read_password("Enter password: ").map_err(prompt_error)?);
+    }
+    if connection.tls_key_needs_password() {
+        let password = rpassword::prompt_password("Enter TLS key file password: ").map_err(prompt_error)?;
+        connection.set_tls_key_password(&password);
+    }
+    Ok(Some(connection))
+}
+
 fn run(cli: cli::Cli) -> i32 {
     if let Err(message) = cli.validate() {
         eprintln!("{message}");
@@ -70,68 +116,13 @@ fn run(cli: cli::Cli) -> i32 {
     let stdout_tty = std::io::stdout().is_terminal();
     let stdin_tty = std::io::stdin().is_terminal();
     let colors = terminal_color::enabled(stdout_tty);
-
-    // The command line's TLS options that hold for every connection. A
-    // certificate selector is looked up now, so a bad one fails at startup.
-    let disabled_protocols = match cli.tls_disabled_protocols.as_deref().map(tls::DisabledProtocols::parse) {
-        None => tls::DisabledProtocols::default(),
-        Some(Ok(disabled)) => disabled,
-        Some(Err(message)) => {
-            eprintln!("MongoshInvalidInputError: {message}");
+    let conn = match prepare_tls(&cli).and_then(|()| prepare_connection(&cli)) {
+        Ok(conn) => conn,
+        Err(message) => {
+            eprintln!("{message}");
             return 1;
         }
     };
-    let client_cert = match cli.tls_certificate_selector.as_deref().map(tls::resolve_selector) {
-        None => None,
-        Some(Ok(cert)) => Some(cert),
-        Some(Err(err)) => {
-            eprintln!("{err}");
-            return 1;
-        }
-    };
-    tls::set_process_options(tls::ProcessOptions { disabled_protocols, client_cert, fips: cli.tls_fips_mode });
-
-    let mut conn = None;
-    if !cli.nodb {
-        let mut built = match cli::build_conn_string(&cli) {
-            Ok(conn) => conn,
-            Err(connection_string::AddressError::Parse(message)) => {
-                eprintln!("MongoParseError: {message}");
-                return 1;
-            }
-            Err(connection_string::AddressError::InvalidInput(message)) => {
-                eprintln!("MongoshInvalidInputError: [COMMON-10001] {message}");
-                return 1;
-            }
-        };
-        if built.username.as_deref().is_none_or(str::is_empty)
-            && cli.password.as_ref().is_some_and(|password| !password.is_empty())
-        {
-            let hint = if cli.port.is_none() { " (did you mean '--port' instead of '-p'?)" } else { "" };
-            eprintln!("MongoshInvalidInputError: [COMMON-10001] Invalid connection information: Password specified but no username provided{hint}");
-            return 1;
-        }
-        let can_prompt = built.username.as_ref().is_some_and(|username| !username.is_empty());
-        if cli.password_prompt && can_prompt || built.needs_password() {
-            match native::read_password("Enter password: ") {
-                Ok(password) => built.password = Some(password),
-                Err(err) => {
-                    eprintln!("Error: could not read password: {err}");
-                    return 1;
-                }
-            }
-        }
-        if built.tls_key_needs_password() {
-            match rpassword::prompt_password("Enter TLS key file password: ") {
-                Ok(password) => built.set_tls_key_password(&password),
-                Err(err) => {
-                    eprintln!("Error: could not read password: {err}");
-                    return 1;
-                }
-            }
-        }
-        conn = Some(built);
-    }
 
     let engine = match Engine::new() {
         Ok(engine) => engine,
@@ -141,6 +132,7 @@ fn run(cli: cli::Cli) -> i32 {
         }
     };
 
+    let _driver_scope = native::DriverScope;
     let json = cli.json.is_some();
     let options = shell::config::StartupOptions {
         interactive,
@@ -167,7 +159,6 @@ fn run(cli: cli::Cli) -> i32 {
         Ok(())
     });
     if let Err(code) = setup {
-        native::shutdown();
         return code;
     }
 
@@ -189,7 +180,6 @@ fn run(cli: cli::Cli) -> i32 {
     }
 
     let _ = std::io::stdout().flush();
-    native::shutdown();
     code
 }
 
