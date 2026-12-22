@@ -19,8 +19,7 @@ fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
 }
 
 fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> {
-    let validate = value.is_string();
-    if !value.is_number() && !validate {
+    if !value.is_number() && !value.is_string() {
         let is_long: bool = call(&bson(ctx, "Long")?, "isLong", (value.clone(),))?;
         if is_long {
             value = call(value.as_object().expect("Long is an object"), "toNumber", ())?;
@@ -86,7 +85,10 @@ fn codec<'js>(
                 None => false,
             };
             if !valid {
-                return Err(bson_error(ctx, "UUID string representation must be 32 hex digits or canonical hyphenated representation"));
+                return Err(bson_error(
+                    ctx,
+                    "UUID string representation must be 32 hex digits or canonical hyphenated representation",
+                ));
             }
             construct(ctx, "UUID", (value,))?
         }

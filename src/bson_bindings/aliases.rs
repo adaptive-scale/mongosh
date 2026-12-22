@@ -186,10 +186,7 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
         time.set(name, source.get::<_, Value>(name)?)?;
     }
     global.set("Timestamp", time)?;
-    let uuid = alias(ctx, "UUID", 1, Some("UUID"), uuid)?;
-    // The shell's UUID wrapper uses Binary.prototype for instanceof checks.
-    let binary_proto: Object = constructor(ctx, "Binary")?.get("prototype")?;
-    uuid.prop("prototype", Property::from(binary_proto).writable())?;
+    let uuid = alias(ctx, "UUID", 1, Some("Binary"), uuid)?;
     let source = constructor(ctx, "UUID")?;
     for name in ["generate", "isValid", "createFromHexString", "createFromBase64"] {
         uuid.set(name, source.get::<_, Value>(name)?)?;
@@ -200,8 +197,8 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     global.set("NumberDecimal", alias(ctx, "NumberDecimal", 0, Some("Decimal128"), number_decimal)?)?;
     global.set("ISODate", msh(ctx).get::<_, Function>("ISODate")?)?;
     global.set("MD5", alias(ctx, "MD5", 1, None, md5)?)?;
-    global.set("HexData", alias(ctx, "HexData", 2, None, |ctx, args| bin_data(ctx, args, false))?)?;
-    global.set("BinData", alias(ctx, "BinData", 2, None, |ctx, args| bin_data(ctx, args, true))?)?;
+    global.set("HexData", alias(ctx, "HexData", 2, Some("Binary"), |ctx, args| bin_data(ctx, args, false))?)?;
+    global.set("BinData", alias(ctx, "BinData", 2, Some("Binary"), |ctx, args| bin_data(ctx, args, true))?)?;
     for (name, order) in [
         ("LegacyJavaUUID", Some([7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8])),
         ("LegacyCSharpUUID", Some([3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15])),
