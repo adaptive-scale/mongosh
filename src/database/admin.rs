@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Constructor, Error, Exception, Function, Object, Result, Value,
 };
 
-use super::{argument, assign, call, command_result, invalid, mongo, pick, required, runtime_error, truthy, without};
+use super::{argument, assign, call, command_result, invalid, mongo, pick, runtime_error, truthy, without};
 use super::{run_raw, CommandTarget};
 use crate::engine::msh;
 use crate::js::object;
@@ -201,9 +201,10 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 
 fn command_help<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, "commandHelp", 1)?;
+    let name = argument(ctx, &args, 0);
+    crate::bson_bindings::assert_arg(ctx, &name, &["string"], 0, "Database.commandHelp")?;
     let cmd = Object::new(ctx.clone())?;
-    let name = Atom::from_value(ctx.clone(), &argument(ctx, &args, 0))?;
+    let name = Atom::from_value(ctx.clone(), &name)?;
     cmd.prop(name, Property::from(1).writable().enumerable().configurable())?;
     cmd.set("help", true)?;
     let reply = run_raw(&db, cmd, CommandTarget::Database)?;

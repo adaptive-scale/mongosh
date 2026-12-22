@@ -4,13 +4,13 @@ use md5::{Digest, Md5};
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Coerced, Ctx, Function, Object, Result, Value,
+    Coerced, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use super::{argument, assign, call, invalid, mongo, required, thrown, truthy, without, write};
 use super::{run_raw, CommandTarget};
 use crate::js::object;
-use crate::{js::strict_equal, native};
+use crate::{bson_bindings::assert_arg, js::strict_equal, native};
 
 fn create_principal<'js>(
     db: Object<'js>,
@@ -20,8 +20,11 @@ fn create_principal<'js>(
     fields: &[&str],
 ) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, method, 1)?;
-    let principal: Object = argument(ctx, &args, 0).get()?;
+    let principal = argument(ctx, &args, 0);
+    assert_arg(ctx, &principal, &["object"], 0, &format!("Database.{method}"))?;
+    let principal: Object = principal
+        .into_object()
+        .ok_or_else(|| Exception::throw_type(ctx, "Cannot convert undefined or null to object"))?;
     for key in fields {
         if principal.get::<_, Value>(*key)?.is_undefined() {
             return Err(invalid(ctx, format!("Missing required property: \"{key}\"")));
@@ -49,8 +52,9 @@ fn create_principal<'js>(
 
 fn update_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, method, 2)?;
     let user = argument(ctx, &args, 0);
+    assert_arg(ctx, &user, &["string"], 0, &format!("Database.{method}"))?;
+    required(ctx, &args, method, 2)?;
     let command = assign(ctx, (object!(ctx; method => user.clone()), argument(ctx, &args, 1)))?;
     if method == "updateUser" {
         apply_password_digestor(&command, user)?;
@@ -162,14 +166,20 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
 
 fn drop_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, method, 1)?;
-    let cmd = object!(ctx; method => argument(ctx, &args, 0));
+    let name = argument(ctx, &args, 0);
+    assert_arg(ctx, &name, &["string"], 0, &format!("Database.{method}"))?;
+    let cmd = object!(ctx; method => name);
     write(&db, cmd, argument(ctx, &args, 1))
 }
 
 fn drop_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    write(&db, object!(ctx; method => 1), argument(ctx, &args, 0))
+    let concern = argument(ctx, &args, 0);
+    let cmd = object!(ctx; method => 1);
+    if truthy(&concern)? {
+        cmd.set("writeConcern", concern)?;
+    }
+    run_raw(&db, cmd, CommandTarget::Database)
 }
 
 fn permission_change<'js>(
@@ -179,8 +189,10 @@ fn permission_change<'js>(
     field: &str,
 ) -> Result<Value<'js>> {
     let ctx = db.ctx();
+    let name = argument(ctx, &args, 0);
+    assert_arg(ctx, &name, &["string"], 0, &format!("Database.{method}"))?;
     required(ctx, &args, method, 2)?;
-    let cmd = object!(ctx; method => argument(ctx, &args, 0), field => argument(ctx, &args, 1));
+    let cmd = object!(ctx; method => name, field => argument(ctx, &args, 1));
     write(&db, cmd, argument(ctx, &args, 2))
 }
 
@@ -193,8 +205,8 @@ fn get_principal<'js>(
     field: &str,
 ) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, method, 1)?;
     let name = argument(ctx, &args, 0);
+    assert_arg(ctx, &name, &["string"], 0, &format!("Database.{method}"))?;
     let selector = object!(ctx; kind => name.clone(), "db" => db.get::<_, Value>("_name")?);
     let cmd = assign(ctx, (object!(ctx; command => selector), argument(ctx, &args, 1)))?;
     let reply: Object = run_raw(&db, cmd, CommandTarget::Database)?;
