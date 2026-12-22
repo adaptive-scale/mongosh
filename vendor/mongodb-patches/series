@@ -6,3 +6,4 @@
 0005-ended-session-transaction-state.patch src/client/session.rs
 0006-x509-explicit-subject.patch src/client/auth/x509.rs
 0007-shell-server-compatibility.patch src/sdam/description/server.rs src/client/auth/scram.rs
+0008-srv-polling-shutdown.patch src/sdam/srv_polling.rs

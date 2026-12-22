@@ -56,7 +56,15 @@ impl SrvPollingMonitor {
         shutdown: TopologyShutdown,
     ) {
         if let Some(monitor) = Self::new(topology, topology_watcher, client_options) {
-            runtime::spawn(shutdown.tasks.track_future(monitor.execute()));
+            // mongo-sh patch: Client::shutdown waits for tracked tasks, so a
+            // poll or its rescan delay must not outlive the topology.
+            let token = shutdown.token.clone();
+            runtime::spawn(shutdown.tasks.track_future(async move {
+                tokio::select! {
+                    _ = token.cancelled() => {}
+                    _ = monitor.execute() => {}
+                }
+            }));
         }
     }
 

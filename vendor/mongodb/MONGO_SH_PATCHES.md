@@ -13,6 +13,7 @@ patch series is in [mongodb-patches](../mongodb-patches/series).
 | Ended session transaction state | Expose the terminal transaction state so the shell can retain it after returning a session to the pool. | `hunt_server_arguments` and `trial_sessions`. |
 | Explicit X.509 subject | Send the certificate subject in the authentication command's `user` field. | `tests/tls/run.sh` covers explicit and implicit subjects and a mismatched subject. |
 | Shell server compatibility | Accept MongoDB 4.0 and 4.2 wire versions and complete their final SCRAM acknowledgement after verifying the server proof. | `tests/compatibility/legacy.sh`. |
+| SRV polling shutdown | Stop SRV polling when the client shuts down so closing or replacing a connection does not wait for the 60 second rescan. | `tests/srv/run.sh` |
 
 Prompt roles come from public SDAM events. The shell sets `DriverInfo` for
 its identity and uses the driver's OS metadata. URI compressor validation
