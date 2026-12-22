@@ -211,11 +211,11 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
         return Ok(());
     }
     let path = dir.join("config.json");
-    let (contents, import) = match std::fs::read_to_string(path) {
+    let (contents, import) = match crate::state_file::read_to_string(&path) {
         Ok(contents) => (contents, false),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let Some(dir) = crate::state_file::legacy_directory() else { return Ok(()) };
-            let Ok(contents) = std::fs::read_to_string(dir.join("config")) else { return Ok(()) };
+            let Ok(contents) = crate::state_file::read_to_string(&dir.join("config")) else { return Ok(()) };
             (contents, true)
         }
         Err(_) => return Ok(()),

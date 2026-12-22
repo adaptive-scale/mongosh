@@ -1,7 +1,8 @@
 //! Atomic persistence for shell-owned state files.
 
 use std::{
-    io,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -26,13 +27,37 @@ pub(crate) enum Permissions {
     Private,
 }
 
+fn open_regular(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    // Opening a FIFO can block before the handle is available for inspection.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.is_file() {
+        Ok(file)
+    } else if metadata.is_dir() {
+        Err(io::ErrorKind::IsADirectory.into())
+    } else {
+        Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"))
+    }
+}
+
+pub(crate) fn open_read(path: &Path) -> io::Result<File> {
+    open_regular(path, OpenOptions::new().read(true))
+}
+
+pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
+    let mut contents = String::new();
+    open_read(path)?.read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
 // Replace a complete snapshot while retaining the existing last-writer-wins policy.
 pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
-    use std::{
-        fs,
-        io::Write,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
     let metadata = match fs::symlink_metadata(path) {
@@ -41,19 +66,22 @@ pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    if metadata.as_ref().is_some_and(|metadata| !metadata.is_file()) {
-        // Preserve the explicitly configured destination for symlinks and special files.
-        return fs::write(path, contents);
+    if metadata.as_ref().is_some_and(|metadata| metadata.is_symlink()) {
+        // Honor an existing symlink to a regular file, including a missing target.
+        // Validate the open handle before truncating it.
+        let mut file = open_regular(path, OpenOptions::new().write(true).create(true).truncate(false))?;
+        file.set_len(0)?;
+        return file.write_all(contents);
     }
     let permissions = if metadata.is_some() {
-        Some(fs::OpenOptions::new().write(true).open(path)?.metadata()?.permissions())
+        Some(open_regular(path, OpenOptions::new().write(true))?.metadata()?.permissions())
     } else {
         None
     };
     let (temporary, mut file) = loop {
         let index = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_extension(format!("{}.{index}.tmp", std::process::id()));
-        let mut options = fs::OpenOptions::new();
+        let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         if policy == Permissions::Private {

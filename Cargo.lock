@@ -1616,6 +1616,7 @@ dependencies = [
  "icu_datetime",
  "icu_decimal",
  "icu_locale_core",
+ "libc",
  "md-5",
  "mongodb",
  "oxc_allocator",

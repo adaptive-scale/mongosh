@@ -194,6 +194,34 @@ def history_directory(binary, home):
         return terminal.read(rb"[\r\n]false[\r\n]+[ ]*> ")[1]
 
 
+def non_regular_state_paths(binary, home):
+    base = Path(home) / ".mongodb" / "mongo-sh"
+    base.mkdir(parents=True)
+    state_pipe = base / "state.pipe"
+    os.mkfifo(state_pipe)
+    config = base / "config.json"
+    history = base / "repl_history"
+    config.symlink_to(state_pipe)
+    os.mkfifo(history)
+    if not blocked_config(binary, home, 6):
+        return False
+    warning_and_prompt = rb"REPL session history will not be persisted\.[\r\n]+[ ]*> "
+    with startup_terminal(binary, home, prompt=warning_and_prompt) as terminal:
+        terminal.send(b"print(4242)\r")
+        terminal.expect(rb"[\r\n]4242[\r\n]+[ ]*> ")
+    if not config.is_symlink() or not state_pipe.is_fifo() or not history.is_fifo():
+        return False
+
+    # A symlink pointing to an ordinary file is still usable.
+    config.unlink()
+    target = base / "config-target.json"
+    target.write_text('{"inspectDepth": 3}', encoding="utf-8")
+    config.symlink_to(target)
+    result = eval_config(binary, home, 'print(config.get("inspectDepth")); config.set("inspectDepth", 2)')
+    return (result.returncode == 0 and b"3" in result.stdout.splitlines()
+            and config.is_symlink() and json.loads(target.read_text(encoding="utf-8"))["inspectDepth"] == 2)
+
+
 def config_unknown_key(binary, home):
     for path in CONFIG_PATHS:
         config = Path(home) / path
@@ -296,6 +324,7 @@ def wave4_terminal_outcomes(binary, uri=None):
         ("read-only config", readonly_config),
         ("unwritable HOME", readonly_home),
         ("history directory diagnostic", history_directory),
+        ("named pipes in state paths", non_regular_state_paths),
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),

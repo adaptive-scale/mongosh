@@ -1,7 +1,7 @@
 //! On-disk REPL history, legacy import, and the shell history view.
 
 use std::{
-    fs, io,
+    io::{self, BufReader, Read},
     path::{Path, PathBuf},
 };
 
@@ -61,10 +61,19 @@ fn is_sensitive(input: &str) -> bool {
 fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline::Result<()> {
     let Some(dir) = state_file::legacy_directory() else { return Ok(()) };
     let source = dir.join("mongosh_repl_history");
-    if !source.is_file() {
-        return Ok(());
-    }
-    let contents = fs::read(&source)?;
+    let mut contents = Vec::new();
+    match state_file::open_read(&source) {
+        Ok(mut file) => file.read_to_end(&mut contents)?,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput | io::ErrorKind::IsADirectory
+            ) =>
+        {
+            return Ok(())
+        }
+        Err(error) => return Err(error.into()),
+    };
     // Mongosh stores a newest-first plain-text list. Rustyline inserts
     // oldest-first and applies the configured limit as it goes.
     for entry in String::from_utf8_lossy(&contents).lines().rev() {
@@ -82,11 +91,11 @@ pub(super) struct TerminalHistory {
 impl TerminalHistory {
     pub(super) fn load(history: &mut DefaultHistory) -> Self {
         let path = usable_history_path().and_then(|path| {
-            let result = match history.load(&path) {
-                Err(ReadlineError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                    import_mongosh_history(history).and_then(|()| history.save(&path))
-                }
-                result => result,
+            let result = match state_file::open_read(&path) {
+                Ok(file) => history.read_snapshot(BufReader::new(file)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => import_mongosh_history(history)
+                    .and_then(|()| if history.is_empty() { Ok(()) } else { write_history(&path, history) }),
+                Err(error) => Err(ReadlineError::Io(error)),
             };
             if result.is_err() {
                 warn_history();
@@ -105,12 +114,20 @@ impl TerminalHistory {
         // A lower limit applies as new entries are added without clearing
         // commands that are already available for recall in this session.
         let _ = history.set_max_len(limit.max(history.len()));
-        let _ = history.add(input);
-        if self.path.as_ref().is_some_and(|path| history.save(path).is_err()) {
+        if !history.add(input).unwrap_or_default() {
+            return;
+        }
+        if self.path.as_ref().is_some_and(|path| write_history(path, history).is_err()) {
             warn_history();
             self.path = None;
         }
     }
+}
+
+fn write_history(path: &Path, history: &DefaultHistory) -> rustyline::Result<()> {
+    let mut contents = Vec::new();
+    history.write_snapshot(&mut contents)?;
+    Ok(state_file::replace(path, &contents, Permissions::Private)?)
 }
 
 pub(super) fn prepare_piped_history(engine: &Engine) {
@@ -123,9 +140,12 @@ pub(super) fn prepare_piped_history(engine: &Engine) {
 }
 
 fn read_piped_history(path: &Path, limit: usize, history: &mut DefaultHistory) -> rustyline::Result<()> {
-    let contents = match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => Some(fs::read(path)?),
-        Ok(_) => return Err(io::Error::other("history is not a regular file").into()),
+    let contents = match state_file::open_read(path) {
+        Ok(mut file) => {
+            let mut contents = Vec::new();
+            file.read_to_end(&mut contents)?;
+            Some(contents)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
