@@ -63,6 +63,7 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
         set_defined(&options, "explain", opts.get("explain")?)?;
         set_defined(&options, "signal", opts.get("signal")?)?;
     }
+    super::initial_max_time(&cursor, &options)?;
     cursor.set("_collection", collection)?;
     cursor.set("_filter", filter)?;
     cursor.set("_options", options)?;
@@ -212,7 +213,10 @@ pub(super) fn set_batch<'js>(This(cursor): This<Object<'js>>, value: Value<'js>)
 }
 
 pub(super) fn set_max_time<'js>(This(cursor): This<Object<'js>>, value: Value<'js>) -> Result<()> {
-    cursor.get::<_, Object>("_options")?.set("maxTimeMS", value)
+    if cursor.get::<_, Option<bool>>("_hasInitialMaxTime")? != Some(true) {
+        cursor.get::<_, Object>("_options")?.set("maxTimeMS", value)?;
+    }
+    Ok(())
 }
 
 fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

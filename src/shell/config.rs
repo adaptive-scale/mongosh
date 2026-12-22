@@ -18,8 +18,8 @@ enum Shape {
     Compact,
     Redaction,
     NullableInteger,
+    NullableString,
     Boolean,
-    Any,
 }
 
 enum DefaultValue {
@@ -36,7 +36,7 @@ struct Setting {
 }
 
 use DefaultValue::{Bool, Null, Number, Text};
-use Shape::{Any, Boolean, Compact, Nonnegative, NullableInteger, Positive, Redaction};
+use Shape::{Boolean, Compact, Nonnegative, NullableInteger, NullableString, Positive, Redaction};
 
 pub(crate) const HISTORY_DEFAULT: i32 = 1000;
 
@@ -48,8 +48,8 @@ const SETTINGS: &[Setting] = &[
     Setting { name: "historyLength", default: Number(HISTORY_DEFAULT), shape: Nonnegative },
     Setting { name: "showStackTraces", default: Bool(false), shape: Boolean },
     Setting { name: "redactHistory", default: Text("remove"), shape: Redaction },
-    Setting { name: "enableTelemetry", default: Bool(false), shape: Any },
-    Setting { name: "editor", default: Null, shape: Any },
+    Setting { name: "enableTelemetry", default: Bool(false), shape: Boolean },
+    Setting { name: "editor", default: Null, shape: NullableString },
 ];
 
 pub(crate) fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -77,6 +77,13 @@ impl Setting {
             Compact if !value.is_bool() && value.as_number().is_none_or(|number| number < 0.0) => {
                 "a boolean or a positive integer"
             }
+            NullableString if !value.is_string() && !value.is_null() => "a string or null",
+            NullableInteger
+                if !value.is_null() && !value.as_number().is_some_and(|number| number.is_finite() && number > 0.0) =>
+            {
+                "null or a positive integer"
+            }
+            Boolean if !value.is_bool() => "a boolean",
             Redaction
                 if !value
                     .as_string()
@@ -96,10 +103,11 @@ impl Setting {
         match self.shape {
             Positive => integer(1.0),
             Nonnegative => integer(0.0),
-            NullableInteger => value.is_null() || integer(0.0),
+            NullableInteger => value.is_null() || value.as_number().is_some_and(|n| n.is_finite() && n > 0.0),
+            NullableString => value.is_null() || value.is_string(),
             Compact => value.is_bool() || integer(0.0),
             Boolean => value.is_bool(),
-            Redaction | Any => false,
+            Redaction => false,
         }
     }
 }
@@ -108,12 +116,16 @@ fn setting(name: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.name == name)
 }
 
-pub(super) fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+pub(crate) fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     msh(ctx).get("config")
 }
 
 fn user<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     config(ctx)?.get("user")
+}
+
+pub(crate) fn max_time(ctx: &Ctx<'_>) -> Result<Option<f64>> {
+    Ok(user(ctx)?.get::<_, Value>("maxTimeMS")?.as_number().filter(|n| n.is_finite() && *n > 0.0))
 }
 
 fn defaults<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -148,13 +160,6 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let input = setting_key(&ctx, &args, "set")?;
     let name = input.as_string().map(|name| name.to_string()).transpose()?;
     let value = argument(&ctx, &args, 1);
-    if value.is_undefined() {
-        if name.as_deref() == Some("inspectDepth") && args.len() > 1 {
-            return Ok("Cannot set option \"inspectDepth\": inspectDepth must be a positive integer".to_owned());
-        } else {
-            return Err(shell_error(&ctx, "Missing required argument at position 1 (ShellConfig.set)", "COMMON-10001"));
-        }
-    }
     let user = user(&ctx)?;
     let key = Atom::from_value(ctx.clone(), &input)?;
     if !defaults(&ctx)?.contains_key(key.clone())? {

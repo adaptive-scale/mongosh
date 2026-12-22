@@ -164,6 +164,16 @@ pub(crate) fn prepare<'js>(
             }
         }
     }
+    if matches!(operation, Operation::Read | Operation::CollectionWrite | Operation::ClientBulkWrite) {
+        if let Some(command) = document.as_object() {
+            if command.get::<_, Value>("maxTimeMS")?.is_undefined() {
+                if let Some(max_time) = crate::shell::config::max_time(ctx)? {
+                    let extra = object!(ctx; "maxTimeMS" => max_time);
+                    document = assign(ctx, (Object::new(ctx.clone())?, document, extra))?.into_value();
+                }
+            }
+        }
+    }
     let database = database
         .as_string()
         .ok_or_else(|| Exception::throw_type(ctx, "database name must be a string"))?

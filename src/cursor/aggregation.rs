@@ -30,6 +30,7 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     if options.contains_key("background")? {
         crate::native::write_text("Warning: the background option is not supported by the aggregate method and will be ignored, use runCommand to use { background: true } with Atlas Data Federation\n", false);
     }
+    super::initial_max_time(&cursor, &options)?;
     cursor.set("_options", options)?;
     Ok(cursor)
 }

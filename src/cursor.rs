@@ -435,6 +435,17 @@ pub(crate) fn read_command_option(key: &str, value: &Value<'_>) -> bool {
     }
 }
 
+fn initial_max_time(cursor: &Object<'_>, options: &Object<'_>) -> Result<()> {
+    let time: Value = options.get("maxTimeMS")?;
+    if time.is_number() {
+        crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
+    } else if let Some(time) = crate::shell::config::max_time(cursor.ctx())? {
+        options.set("maxTimeMS", time)?;
+        crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 enum ReadMode {
     Wait,
