@@ -241,10 +241,15 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
         let raw: Object = result.get("result")?;
         raw.get::<_, Array>("writeConcernErrors")?.get::<Value>(0)
     })?;
+    driver_proto.prop(
+        "ok",
+        Accessor::from(|This(result): This<Object<'js>>| result.get::<_, Object>("result")?.get::<_, Value>("ok"))
+            .configurable(),
+    )?;
     msh(ctx).set(
         "DriverBulkWriteResult",
         class(driver_proto, "BulkWriteResult", 1, |ctx: Ctx<'js>, counts: Object<'js>| -> Result<Object<'js>> {
-            let result = object!(&ctx; "ok" => 1);
+            let result = Object::new(ctx)?;
             for key in [
                 "insertedCount",
                 "matchedCount",
