@@ -19,6 +19,10 @@ enum Prev {
     Value,
     /// Keyword after which an expression starts (`return`, `typeof`, ...).
     Keyword,
+    /// A control keyword awaiting its parenthesized header.
+    ControlHead,
+    /// A control header ended and its body can start with a regex.
+    ControlBody,
     /// `}` ending a statement block.
     CloseBrace,
     /// `;`
@@ -30,10 +34,11 @@ enum Prev {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Open<'src> {
     Paren,
+    ControlParen,
     Bracket,
     Block,
     Object,
-    /// `{` opening the body of a top-level class or function declaration.
+    /// `{` opening the body of a top-level function declaration.
     /// Closing it ends the statement and re-states the declared name, so the
     /// declaration is also the value of the line (as it is in mongosh).
     DeclBody(&'src str),
@@ -157,7 +162,7 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
     let mut stack: Vec<Open> = Vec::new();
     let mut prev = Prev::None;
     let mut last_punctuation = None;
-    // Name of a top-level class/function declaration whose body is next.
+    // Name of a top-level function declaration whose body is next.
     let mut pending_decl = None;
     let mut incomplete_header = false;
     let mut after_async = None;
@@ -184,7 +189,7 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
             && match prev {
                 Prev::None | Prev::Semicolon | Prev::CloseBrace => true,
                 Prev::Value => trivia.line_break,
-                Prev::Keyword | Prev::Operator => false,
+                Prev::Keyword | Prev::ControlHead | Prev::ControlBody | Prev::Operator => false,
             };
 
         if c == '\'' || c == '"' {
@@ -205,14 +210,14 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
 
         if c == '`' {
             i += 1;
-            i = scan_template(&at, n, i, &mut stack, &mut unterminated);
-            prev = Prev::Value;
+            (i, prev) = scan_template(&at, n, i, &mut stack, &mut unterminated);
             continue;
         }
 
         if c == '/' {
-            let regex_allowed = matches!(prev, Prev::None | Prev::Operator | Prev::Keyword | Prev::Semicolon)
-                || (prev == Prev::CloseBrace && stack.is_empty());
+            let regex_allowed =
+                matches!(prev, Prev::None | Prev::Operator | Prev::Keyword | Prev::Semicolon | Prev::ControlBody)
+                    || (prev == Prev::CloseBrace && stack.is_empty());
             if regex_allowed {
                 i += 1;
                 let mut in_class = false;
@@ -245,7 +250,7 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
 
             let async_start = after_async.take();
             let declares = (statement_start || async_start.is_some()) && !after_dot;
-            if declares && matches!(word, "const" | "let" | "class" | "async" | "function") {
+            if declares && matches!(word, "const" | "let" | "async" | "function") {
                 let mut j = i;
                 let lookahead = skip_trivia(at, n, &mut j);
                 let next = at(j);
@@ -262,14 +267,6 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
                     }
                     "let" if is_ident_start(next) || next == '[' || next == '{' => {
                         edits.push(Edit { start: pos(start), end: pos(i), text: "var".into() });
-                    }
-                    "class" if is_ident_start(next) => {
-                        let name = name_at(j);
-                        if name != "extends" {
-                            edits.push(Edit { start: pos(start), end: pos(start), text: format!("var {name} = ") });
-                            pending_decl = Some(name);
-                            incomplete_header = j + name.chars().count() == n;
-                        }
                     }
                     "async" if !lookahead.line_break && name_at(j) == "function" => {
                         after_async = Some(start);
@@ -299,7 +296,12 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
                 }
             }
 
-            prev = if !after_dot && EXPRESSION_KEYWORDS.contains(&word) { Prev::Keyword } else { Prev::Value };
+            prev = match word {
+                "if" | "for" | "while" | "with" | "switch" | "catch" if !after_dot => Prev::ControlHead,
+                "await" if prev == Prev::ControlHead => Prev::ControlHead,
+                _ if !after_dot && EXPRESSION_KEYWORDS.contains(&word) => Prev::Keyword,
+                _ => Prev::Value,
+            };
             continue;
         }
 
@@ -319,7 +321,7 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
 
         match c {
             '(' => {
-                stack.push(Open::Paren);
+                stack.push(if prev == Prev::ControlHead { Open::ControlParen } else { Open::Paren });
                 prev = Prev::Operator;
             }
             '[' => {
@@ -342,19 +344,18 @@ fn scan_with(src: &str, n: usize, at: impl Fn(usize) -> char + Copy, pos: impl F
                 prev = Prev::Operator;
             }
             ')' | ']' => {
-                stack.pop();
+                let opening = stack.pop();
                 if c == ')' && stack.is_empty() && pending_decl.is_some() {
                     let mut next = i + 1;
                     skip_trivia(at, n, &mut next);
                     incomplete_header = next == n;
                 }
-                prev = Prev::Value;
+                prev = if c == ')' && opening == Some(Open::ControlParen) { Prev::ControlBody } else { Prev::Value };
             }
             '}' => match stack.pop() {
                 Some(Open::TemplateExpr) => {
                     i += 1;
-                    i = scan_template(&at, n, i, &mut stack, &mut unterminated);
-                    prev = Prev::Value;
+                    (i, prev) = scan_template(&at, n, i, &mut stack, &mut unterminated);
                     continue;
                 }
                 Some(Open::DeclBody(name)) => {
@@ -401,20 +402,20 @@ fn scan_template(
     mut i: usize,
     stack: &mut Vec<Open<'_>>,
     unterminated: &mut bool,
-) -> usize {
+) -> (usize, Prev) {
     while i < n {
         match at(i) {
             '\\' => i += 2,
-            '`' => return i + 1,
+            '`' => return (i + 1, Prev::Value),
             '$' if at(i + 1) == '{' => {
                 stack.push(Open::TemplateExpr);
-                return i + 2;
+                return (i + 2, Prev::Operator);
             }
             _ => i += 1,
         }
     }
     *unterminated = true;
-    i
+    (i, Prev::Value)
 }
 
 #[cfg(test)]

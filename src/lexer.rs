@@ -15,10 +15,10 @@ pub(crate) use scan::{scan, Scan};
 pub(crate) use scan::{PreparedSource, SourceMap};
 
 pub(crate) fn prepare(src: &str, repl: bool, scan: Option<Scan>) -> Result<PreparedSource<'_>, String> {
-    if let Some(message) = syntax_diagnostic(src, repl) {
+    let mut scanned = scan.unwrap_or_else(|| scan::scan(src));
+    if let Some(message) = syntax_diagnostic(src, repl, &mut scanned) {
         return Err(message);
     }
-    let mut scanned = scan.unwrap_or_else(|| scan::scan(src));
     completion_edits(src, &mut scanned);
     Ok(rewrite(src, Some(scanned)))
 }
@@ -89,8 +89,10 @@ fn completion_edits(source: &str, scan: &mut Scan) {
 }
 
 pub(crate) fn waits_for_statement(source: &str) -> bool {
-    let first = source.trim_start().split(|ch| !is_ident_part(ch)).next().unwrap_or_default();
-    if !matches!(first, "class" | "try" | "for" | "while" | "do" | "if" | "switch" | "with") {
+    if !source
+        .split(|ch| !is_ident_part(ch))
+        .any(|word| matches!(word, "class" | "try" | "for" | "while" | "do" | "if" | "switch" | "with"))
+    {
         return false;
     }
     let allocator = Allocator::default();
@@ -105,8 +107,9 @@ pub(crate) fn waits_for_statement(source: &str) -> bool {
         })
 }
 
-fn syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
-    let check_bindings = src.contains("let") || src.contains("const") || src.contains("class");
+fn syntax_diagnostic(src: &str, repl: bool, scan: &mut Scan) -> Option<String> {
+    let has_class = src.contains("class");
+    let check_bindings = src.contains("let") || src.contains("const") || has_class;
     let strict = src.contains("use strict");
     let check_commands = src.contains("use") || src.contains("show");
     if !check_bindings && !strict && !check_commands {
@@ -116,6 +119,16 @@ fn syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
     let allocator = Allocator::default();
     let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
     let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
+    if has_class && parsed.errors.is_empty() {
+        for statement in &parsed.program.body {
+            if let Statement::ClassDeclaration(class) = statement {
+                if let Some(name) = &class.id {
+                    scan.insert(class.span.start as usize, format!("var {} = ", name.name));
+                    scan.insert(class.span.end as usize, format!(";{};", name.name));
+                }
+            }
+        }
+    }
     let analysis = (!parsed.panicked && (check_bindings || strict))
         .then(|| SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program));
 
@@ -269,7 +282,7 @@ mod tests {
     use super::*;
 
     fn rewrite_toplevel(source: &str) -> std::borrow::Cow<'_, str> {
-        rewrite(source, None).code
+        prepare(source, false, None).unwrap().code
     }
 
     #[test]
@@ -316,6 +329,10 @@ mod tests {
         );
         assert_eq!(rewrite_toplevel("x = class {}"), "x = class {}");
         assert_eq!(rewrite_toplevel("var A = class B {}"), "var A = class B {}");
+        assert_eq!(
+            rewrite_toplevel("class A extends class { a() {} } {}; new A()"),
+            "var A = class A extends class { a() {} } {};A;; new A()"
+        );
     }
 
     #[test]
@@ -344,6 +361,25 @@ mod tests {
     fn slash_after_an_object_is_division() {
         assert_eq!(rewrite_toplevel("const quotient = {} / 2; let count = 1"), "var quotient = {} / 2; var count = 1");
         assert_eq!(rewrite_toplevel("{ f() } /let = [1]/; const count = 1"), "{ f() } /let = [1]/; var count = 1");
+    }
+
+    #[test]
+    fn slash_after_a_control_header_starts_a_regex() {
+        assert!(!is_incomplete(r#"if (true) /[(]/.test("x")"#));
+        assert!(!is_incomplete(r#"obj.if(true) / 2"#));
+        let literal = "if (1) /`/.test('x');\nconst s = `\nlet a = 1\nfunction f() {}\n`;";
+        assert_eq!(rewrite_toplevel(literal), literal.replacen("const", "var", 1));
+        let interpolation = "`${/[`]/.test(x)}`; let n = 1";
+        assert_eq!(rewrite_toplevel(interpolation), interpolation.replace("let", "var"));
+    }
+
+    #[test]
+    fn waits_for_guarded_statements_after_other_tokens() {
+        for header in ["/* note */ if (false)", "let n = 0; if (n)", "label: if (false)"] {
+            assert!(waits_for_statement(header), "{header}");
+            assert!(!waits_for_statement(&format!("{header}\n  work()")), "{header}");
+        }
+        assert!(!waits_for_statement("const label = 'if'"));
     }
 
     #[test]
