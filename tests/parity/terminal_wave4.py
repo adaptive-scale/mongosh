@@ -261,6 +261,26 @@ def discard_state_with_null_device(binary, home):
     return b"will not be persisted" not in output and config.is_symlink() and history.is_symlink()
 
 
+def lossy_state_read(binary, home):
+    base = Path(home) / ".mongodb" / "mongo-sh"
+    base.mkdir(parents=True)
+    (base / "config.json").write_bytes(b'{"inspectDepth": 3, "unknown": "caf\xe9"}')
+    history = base / "repl_history"
+    history.write_bytes(b"#V2\nprint('before')\nprint('caf\xe9')\nprint('after')\n")
+    result = eval_config(binary, home, 'print(config.get("inspectDepth"))')
+    if result.returncode or result.stdout != b"3\n":
+        return False
+    with startup_terminal(binary, home) as terminal:
+        terminal.send(b"\x1b[A")
+        terminal.expect(rb"print\('after'\)")
+        terminal.send(b"\r")
+        terminal.expect(rb"[\r\n]after[\r\n]+[ ]*> ")
+        terminal.send(b"print('kept')\r")
+        terminal.expect(rb"[\r\n]kept[\r\n]+[ ]*> ")
+    contents = history.read_text(encoding="utf-8")
+    return contents == "#V2\nprint('before')\nprint('caf\ufffd')\nprint('after')\nprint('kept')\n"
+
+
 def config_unknown_key(binary, home):
     for path in CONFIG_PATHS:
         config = Path(home) / path
@@ -366,6 +386,7 @@ def wave4_terminal_outcomes(binary, uri=None):
         ("named pipes in state paths", non_regular_state_paths),
         ("concurrent terminal history", concurrent_history),
         ("state paths redirected to null device", discard_state_with_null_device),
+        ("invalid UTF-8 in settings and terminal history", lossy_state_read),
         ("fractional timezone parsing", fractional_timezone),
         ("unknown config keys", config_unknown_key),
         ("exit from startup script", rc_process_exit),

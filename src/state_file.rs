@@ -63,9 +63,9 @@ pub(crate) fn open_read(path: &Path) -> io::Result<File> {
 }
 
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
-    let mut contents = String::new();
-    open_read(path)?.read_to_string(&mut contents)?;
-    Ok(contents)
+    let mut contents = Vec::new();
+    open_read(path)?.read_to_end(&mut contents)?;
+    Ok(String::from_utf8(contents).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
 pub(crate) fn lock(path: &Path) -> io::Result<File> {

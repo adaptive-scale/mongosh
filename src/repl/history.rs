@@ -1,7 +1,8 @@
 //! On-disk REPL history, legacy import, and the shell history view.
 
 use std::{
-    io::{self, BufReader, Read},
+    fs::File,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -118,7 +119,7 @@ impl TerminalHistory {
 
 fn load_terminal_history(path: &Path, history: &mut DefaultHistory) -> rustyline::Result<()> {
     match state_file::open_read(path) {
-        Ok(file) => return history.read_snapshot(BufReader::new(file)),
+        Ok(file) => return read_snapshot(history, file),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
@@ -131,14 +132,14 @@ fn load_terminal_history(path: &Path, history: &mut DefaultHistory) -> rustyline
     match state_file::open_read(path) {
         Ok(file) => {
             history.clear()?;
-            history.read_snapshot(BufReader::new(file))
+            read_snapshot(history, file)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => write_history(path, history),
         Err(error) => Err(error.into()),
     }
 }
 
-fn lock_history(path: &Path) -> io::Result<std::fs::File> {
+fn lock_history(path: &Path) -> io::Result<File> {
     // Lock a stable file because committing a snapshot replaces the history inode.
     state_file::lock(&path.with_extension("lock"))
 }
@@ -152,11 +153,17 @@ fn persist_entry(path: &Path, history: &DefaultHistory, input: &str, limit: usiz
     };
     let mut persisted = DefaultHistory::new();
     persisted.set_max_len(limit)?;
-    persisted.read_snapshot(BufReader::new(file))?;
+    read_snapshot(&mut persisted, file)?;
     if persisted.add(input)? {
         write_history(path, &persisted)?;
     }
     Ok(())
+}
+
+fn read_snapshot(history: &mut DefaultHistory, mut file: File) -> rustyline::Result<()> {
+    let mut contents = Vec::new();
+    file.read_to_end(&mut contents)?;
+    history.read_snapshot(String::from_utf8_lossy(&contents).as_bytes())
 }
 
 fn write_history(path: &Path, history: &DefaultHistory) -> rustyline::Result<()> {
