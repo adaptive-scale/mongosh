@@ -246,7 +246,7 @@ index 1bcddbf9b22e676d50d4af2245509994b53c1a55..5e0afd674ea7b73e337d5ad00417bb6a
          &self.state.info.address
      }
 diff --git a/src/operation/run_command.rs b/src/operation/run_command.rs
-index 3156c373a484902095642637d5148a409527af49..b36c876894942aaaeb56067e2bc061868ee76f81 100644
+index 3156c373a484902095642637d5148a409527af49..9f316447460901d733921de78c16c6ba406a5b58 100644
 --- a/src/operation/run_command.rs
 +++ b/src/operation/run_command.rs
 @@ -5,8 +5,8 @@ use crate::{
@@ -255,7 +255,7 @@ index 3156c373a484902095642637d5148a409527af49..b36c876894942aaaeb56067e2bc06186
      cmap::{conn::PinnedConnectionHandle, Command, RawCommandResponse, StreamDescription},
 -    error::{Error, Result},
 -    operation::{Base, OperationImpl},
-+    error::{Error, Result, RETRYABLE_READ_CODES, RETRYABLE_WRITE_ERROR},
++    error::{Error, ErrorKind, Result, WriteConcernError, WriteFailure, RETRYABLE_READ_CODES, RETRYABLE_WRITE_ERROR},
 +    operation::{Base, OperationImpl, Retryability},
      options::ClientOptions,
      selection_criteria::SelectionCriteria,
@@ -316,7 +316,29 @@ index 3156c373a484902095642637d5148a409527af49..b36c876894942aaaeb56067e2bc06186
          Ok(Command::from_operation(self, self.command.clone()))
      }
  
-@@ -92,15 +111,40 @@ impl BaseOperation for RunCommand<'_> {
+@@ -79,6 +98,21 @@ impl BaseOperation for RunCommand<'_> {
+         response: &'a RawCommandResponse,
+         _context: ExecutionContext<'a>,
+     ) -> Result<Self::O> {
++        // mongo-sh patch: let the executor retry a write whose concern failed
++        // with a retryable error. Other replies keep the error for the shell.
++        if self.retryable_write {
++            if let Ok(concern) = response.raw_body().get_document("writeConcernError") {
++                let concern: WriteConcernError =
++                    crate::bson_compat::deserialize_from_slice(concern.as_bytes())?;
++                let labels: Option<Vec<String>> = response.raw_body().get_array("errorLabels").ok().map(|labels| {
++                    labels
++                        .into_iter()
++                        .filter_map(|label| Some(label.ok()?.as_str()?.to_owned()))
++                        .collect()
++                });
++                return Err(Error::new(ErrorKind::Write(WriteFailure::WriteConcernError(concern)), labels));
++            }
++        }
+         Ok(response.raw_body().try_into()?)
+     }
+ 
+@@ -92,15 +126,40 @@ impl BaseOperation for RunCommand<'_> {
      }
  
      fn supports_sessions(&self) -> bool {

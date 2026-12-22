@@ -168,6 +168,18 @@ fn with_write_concern<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     Ok(cmd)
 }
 
+/// Schema helpers inherit the connection's write concern. User and role
+/// commands, and commands the user spells out, only carry an explicit one.
+pub(crate) fn apply_default_write_concern<'js>(db: &Object<'js>, command: &Object<'js>) -> Result<()> {
+    if !command.get::<_, Value>("writeConcern")?.is_undefined() || command_session(db)?.in_transaction {
+        return Ok(());
+    }
+    if let Some(concern) = mongo(db)?.get::<_, Option<Object>>("_writeConcern")? {
+        command.set("writeConcern", crate::command::WriteConcern::Collection.normalize(&concern)?)?;
+    }
+    Ok(())
+}
+
 fn write<'js>(db: &Object<'js>, command: Object<'js>, concern: Value<'js>) -> Result<Value<'js>> {
     let command: Object = call(db, "_withWriteConcern", (command, concern))?;
     run_raw(db, command, CommandTarget::Database)
@@ -302,8 +314,9 @@ fn drop_database<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     let concern = argument(ctx, &args, 0);
     let concern =
         if concern.is_object() && !concern.is_function() { concern } else { Value::new_undefined(ctx.clone()) };
-    let reply: Object = write(&db, object!(ctx; "dropDatabase" => 1), concern)?.get()?;
-    crate::errors::check_single_write(&reply)?;
+    let command: Object = call(&db, "_withWriteConcern", (object!(ctx; "dropDatabase" => 1), concern))?;
+    apply_default_write_concern(&db, &command)?;
+    let reply: Object = run_raw(&db, command, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => reply.get::<_, Value>("ok")?, "dropped" => db.get::<_, Value>("_name")?))
 }
 
@@ -313,6 +326,7 @@ fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'j
     crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
     let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
     let command = assign(ctx, (object!(ctx; "create" => name), opts))?;
+    apply_default_write_concern(&db, &command)?;
     run_raw::<Value>(&db, command, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => 1))
 }
@@ -334,6 +348,7 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
             cmd.set("collation", collation)?;
         }
     }
+    apply_default_write_concern(&db, &cmd)?;
     run_raw::<Value>(&db, cmd, CommandTarget::Database)?;
     Ok(object!(ctx; "ok" => 1))
 }

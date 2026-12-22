@@ -91,6 +91,9 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
             set_defined(&cmd, key, value)?;
         }
     }
+    if call(&cursor, "_hasWriteStage", ())? {
+        crate::database::apply_default_write_concern(&cursor.get("_database")?, &cmd)?;
+    }
     Ok(cmd)
 }
 

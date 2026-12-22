@@ -115,7 +115,7 @@ fn modify<'js>(
     }
     let acknowledged = super::concern_acknowledged(&command.get("writeConcern")?)?;
     let reply: Object = run_write(&collection, command)?;
-    crate::errors::check_single_write(&reply)?;
+    crate::errors::check_write_errors(&reply)?;
     if acknowledged {
         reply.get("value")
     } else {

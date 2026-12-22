@@ -69,6 +69,64 @@ if [ "$is_single_replica" = "true" ]; then
         [problem, coll.countDocuments({_id: 'default'}), override.acknowledged, coll.countDocuments({_id: 'transaction'})].join(',');
     ")
     assert_equals "$output" "MongoWriteConcernError,1,true,1" "URI concern applies to writes, and overrides and transactions work"
+
+    print_group "Unsatisfied write concerns"
+    failures='
+        const failure = action => {
+            try { action(); return "no error"; } catch (error) { return error.name; }
+        };
+        const summary = actions => Object.entries(actions)
+            .filter(([, action]) => failure(action) !== "MongoWriteConcernError")
+            .map(([name]) => name).join(",") || "all failed";
+    '
+    output=$(run_eval "$failures
+        const database = $db_expr;
+        const coll = database.concerns;
+        const writeConcern = {w: 2, wtimeout: 50};
+        summary({
+            out: () => coll.aggregate([{\$out: 'concerns_out'}], {writeConcern}).toArray(),
+            merge: () => coll.aggregate([{\$merge: 'concerns_out'}], {writeConcern}).toArray(),
+            create: () => database.createCollection('concerns_new', {writeConcern}),
+            index: () => coll.createIndex({value: 1}, {writeConcern}),
+            command: () => database.runCommand({insert: 'concerns', documents: [{}], writeConcern}),
+            createUser: () => database.createUser({user: 'concern', pwd: 'x', roles: []}, writeConcern),
+            dropUser: () => database.dropUser('concern', writeConcern),
+        });
+    ")
+    assert_equals "$output" "all failed" "Commands and cursors report an explicit concern that fails"
+
+    output=$("${MONGOSH}" "${MONGO_URI}${separator}w=2&wtimeoutMS=50" "${CONN_ARGS[@]:1}" --quiet --eval "$failures
+        const database = $db_expr;
+        summary({
+            create: () => database.createCollection('concerns_uri'),
+            view: () => database.createView('concerns_view', 'concerns', []),
+            index: () => database.concerns.createIndex({other: 1}),
+            out: () => database.concerns.aggregate([{\$out: 'concerns_out'}]).toArray(),
+            drop: () => database.concerns_out.drop(),
+        }) + ';' + database.runCommand({insert: 'concerns', documents: [{}]}).ok;
+    ")
+    assert_equals "$output" "all failed;1" "Schema helpers inherit the URI concern and raw commands do not"
+fi
+
+has_failpoints=$(run_eval 'try { db.adminCommand({getParameter: 1, enableTestCommands: 1}).enableTestCommands } catch { false }')
+if [ "$is_single_replica" = "true" ] && [ "$has_failpoints" = "true" ]; then
+    print_group "Retries and partial bulk results"
+    output=$("${MONGOSH}" "${MONGO_URI}${separator}appName=concern-test" "${CONN_ARGS[@]:1}" --quiet --eval "
+        const coll = $db_expr.retries;
+        const fail = (failCommands, data) => db.adminCommand({configureFailPoint: 'failCommand', mode: {times: 1},
+            data: {failCommands, appName: 'concern-test', ...data}});
+        fail(['insert'], {writeConcernError: {code: 189, errmsg: 'stepdown'}, errorLabels: ['RetryableWriteError']});
+        const retried = coll.insertOne({_id: 1}).acknowledged;
+        fail(['update'], {closeConnection: true});
+        let partial;
+        try {
+            coll.bulkWrite([{insertOne: {document: {_id: 2}}}, {updateMany: {filter: {}, update: {\$set: {a: 1}}}}]);
+        } catch (error) {
+            partial = [error.name, error.result.insertedCount, error.result.insertedIds[0]];
+        }
+        [retried, ...partial].join(',');
+    ")
+    assert_equals "$output" "true,MongoBulkWriteError,1,2" "Retryable concern errors are retried and network errors keep the partial result"
 fi
 
 print_summary

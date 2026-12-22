@@ -59,11 +59,11 @@ fn create_indexes<'js>(
     let Some(keys) = keys.as_array() else {
         return Err(invalid(ctx, "The \"keyPatterns\" argument must be an array."));
     };
-    let options = pick(ctx, options, INDEX_OPTIONS)?;
+    let index_options = pick(ctx, options.clone(), INDEX_OPTIONS)?;
     let indexes = Array::new(ctx.clone())?;
     for (index, key) in keys.iter::<Value>().enumerate() {
         let key = key?;
-        let spec = assign(ctx, (object!(ctx; "key" => key.clone()), options.clone()))?;
+        let spec = assign(ctx, (object!(ctx; "key" => key.clone()), index_options.clone()))?;
         if spec.get::<_, Value>("name")?.is_undefined() {
             spec.set("name", index_name(key)?)?;
         }
@@ -81,7 +81,7 @@ fn create_indexes<'js>(
     if !quorum.is_undefined() {
         command.set("commitQuorum", quorum)?;
     }
-    run::<Value>(&collection, call(&collection, "_withWriteConcern", (command,))?, false)?;
+    run::<Value>(&collection, call(&collection, "_withWriteConcern", (command, options))?, false)?;
     project(&indexes, "name")
 }
 

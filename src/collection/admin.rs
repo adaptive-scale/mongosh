@@ -21,8 +21,9 @@ fn drop_collection<'js>(This(collection): This<Object<'js>>, options: Value<'js>
     }
     let command =
         assign(ctx, (object!(ctx; "drop" => name(&collection)?), pick(ctx, options, &["writeConcern", "comment"])?))?;
-    match run::<Object>(&collection, command, false).and_then(|reply| crate::errors::check_single_write(&reply)) {
-        Ok(()) => Ok(true),
+    crate::database::apply_default_write_concern(&database(&collection)?, &command)?;
+    match run::<Value>(&collection, command, false) {
+        Ok(_) => Ok(true),
         Err(Error::Exception) => {
             let error = ctx.catch();
             if string_equals(&get(&error, "codeName")?, "NamespaceNotFound")?

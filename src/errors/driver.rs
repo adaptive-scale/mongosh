@@ -137,13 +137,26 @@ fn write_concern<'js>(
         }
         doc! { "ok": 1, "writeConcernError": detail }
     });
-    let mut response = result.clone();
-    if let Ok(detail) = result.get_document("writeConcernError") {
+    write_concern_reply(ctx, conv, &result)
+}
+
+/// Report a reply whose write was applied but did not reach its write concern.
+pub(crate) fn check_write_concern<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &Document) -> Result<()> {
+    if !reply.contains_key("writeConcernError") {
+        return Ok(());
+    }
+    Err(ctx.throw(write_concern_reply(ctx, conv, reply)?.into_value()))
+}
+
+fn write_concern_reply<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &Document) -> Result<Object<'js>> {
+    let mut response = reply.clone();
+    if let Ok(detail) = reply.get_document("writeConcernError") {
         response.extend(detail.clone());
     }
-    super::write_concern(ctx, concern.message.as_str(), conv.document_to_js_with_longs(&response, true)?, || {
-        conv.document_to_js_with_longs(&result, true)
-    })
+    let message = response.get_str("errmsg").ok();
+    let error = construct(ctx, "MongoWriteConcernError", (message, conv.document_to_js_with_longs(&response, true)?))?;
+    error.set("result", conv.document_to_js_with_longs(reply, true)?)?;
+    Ok(error)
 }
 
 pub(crate) fn tls_setup_error(ctx: &Ctx<'_>, message: &str) -> rquickjs::Error {

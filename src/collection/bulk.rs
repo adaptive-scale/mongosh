@@ -106,11 +106,16 @@ fn execute_batches<'js>(
             Err(Error::Exception) => {
                 let error = ctx.catch();
                 let classes: Object = msh(ctx).get("errors")?;
-                let server_error: Object = classes.get("MongoServerError")?;
-                if let Some(error) = error.as_object().filter(|error| error.is_instance_of(server_error)) {
-                    return outcome.command_failure(error);
+                let concern_error: Object = classes.get("MongoWriteConcernError")?;
+                let interrupted: Object = classes.get("MongoshInterruptedError")?;
+                match error.as_object() {
+                    // The batch was applied, so its reply still counts.
+                    Some(error) if error.is_instance_of(concern_error) => error.get("result")?,
+                    Some(error) if !error.is_instance_of(interrupted) => {
+                        return outcome.command_failure(error, inserts)
+                    }
+                    _ => return Err(ctx.throw(error)),
                 }
-                return Err(ctx.throw(error));
             }
             Err(error) => return Err(error),
         };

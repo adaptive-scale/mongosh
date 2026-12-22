@@ -192,14 +192,14 @@ index 5d44b80b3a1e448bb09d00f8616536b9ac881ca4..8e271eab280f562cf8b2d5f05c64eacd
  
      /// Returns the diff between this topology description and the provided one, or `None` if
 diff --git a/src/sdam/monitor.rs b/src/sdam/monitor.rs
-index 0a5bb190b13142c492532a4fec47df9dd6a2cef9..41c26f842a3544d9b82aa8db8fa46c84e3c0c314 100644
+index 0a5bb190b13142c492532a4fec47df9dd6a2cef9..926a7b668d4a38f9acfb6930bfc412b7f57c372f 100644
 --- a/src/sdam/monitor.rs
 +++ b/src/sdam/monitor.rs
 @@ -176,6 +176,10 @@ impl Monitor {
                      HelloResult::Err(e)
                  }
              }
-+            HelloResult::Cancelled { ref reason } if reason.is_shutting_down() => {
++            HelloResult::Cancelled { ref reason } if reason.is_state_change_error() => {
 +                tokio::time::sleep(self.client_options.min_heartbeat_frequency()).await;
 +                self.perform_hello().await
 +            }
@@ -207,7 +207,7 @@ index 0a5bb190b13142c492532a4fec47df9dd6a2cef9..41c26f842a3544d9b82aa8db8fa46c84
          };
  
 diff --git a/src/sdam/topology.rs b/src/sdam/topology.rs
-index cd8dddf84f806268ea12cb56e6786df037dadcde..fe39ac0a90d0fff430cd306289dfb18e878845de 100644
+index cd8dddf84f806268ea12cb56e6786df037dadcde..ef91915419890761d17568bc5c086299a487065f 100644
 --- a/src/sdam/topology.rs
 +++ b/src/sdam/topology.rs
 @@ -166,7 +166,7 @@ impl Topology {
@@ -292,7 +292,7 @@ index cd8dddf84f806268ea12cb56e6786df037dadcde..fe39ac0a90d0fff430cd306289dfb18e
 +            }
 +            // An awaitable hello can otherwise leave a server unavailable
 +            // until the regular heartbeat completes, even after a pool clear.
-+            if updated && !is_load_balanced && error.is_shutting_down() {
++            if updated && !is_load_balanced {
 +                server.monitor_manager.cancel_in_progress_check(error);
              }
              server.monitor_manager.request_immediate_check();

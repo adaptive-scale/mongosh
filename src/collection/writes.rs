@@ -111,7 +111,7 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
             pick(ctx, options.clone(), &["bypassDocumentValidation", "comment"])?,
         ),
     )?;
-    crate::errors::check_single_write(&run_write(
+    crate::errors::check_write_errors(&run_write(
         &collection,
         call(&collection, "_withWriteConcern", (command, options.clone()))?,
     )?)?;
@@ -218,7 +218,7 @@ fn update<'js>(
         );
     }
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
-    crate::errors::check_single_write(&reply)?;
+    crate::errors::check_write_errors(&reply)?;
     let upserted: Value = reply.get("upserted")?;
     let count = upserted.as_array().map_or(0, Array::len);
     let id = match upserted.as_array().filter(|array| !array.is_empty()) {
@@ -344,7 +344,7 @@ fn delete<'js>(
     let ctx = collection.ctx();
     let command = delete_command(&collection, filter, options.clone(), limit, CommandMode::Execute)?;
     let reply: Object = run_write(&collection, call(&collection, "_withWriteConcern", (command, options.clone()))?)?;
-    crate::errors::check_single_write(&reply)?;
+    crate::errors::check_write_errors(&reply)?;
     let acknowledged = call::<bool>(&collection, "_acknowledged", (options,))?;
     let deleted =
         if acknowledged { to_number(reply.get("n")?)?.into_js(ctx)? } else { Value::new_undefined(ctx.clone()) };

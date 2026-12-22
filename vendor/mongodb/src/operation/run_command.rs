@@ -5,7 +5,7 @@ use crate::{
     bson_compat::{cstr, CStr},
     client::SESSIONS_UNSUPPORTED_COMMANDS,
     cmap::{conn::PinnedConnectionHandle, Command, RawCommandResponse, StreamDescription},
-    error::{Error, Result, RETRYABLE_READ_CODES, RETRYABLE_WRITE_ERROR},
+    error::{Error, ErrorKind, Result, WriteConcernError, WriteFailure, RETRYABLE_READ_CODES, RETRYABLE_WRITE_ERROR},
     operation::{Base, OperationImpl, Retryability},
     options::ClientOptions,
     selection_criteria::SelectionCriteria,
@@ -98,6 +98,21 @@ impl BaseOperation for RunCommand<'_> {
         response: &'a RawCommandResponse,
         _context: ExecutionContext<'a>,
     ) -> Result<Self::O> {
+        // mongo-sh patch: let the executor retry a write whose concern failed
+        // with a retryable error. Other replies keep the error for the shell.
+        if self.retryable_write {
+            if let Ok(concern) = response.raw_body().get_document("writeConcernError") {
+                let concern: WriteConcernError =
+                    crate::bson_compat::deserialize_from_slice(concern.as_bytes())?;
+                let labels: Option<Vec<String>> = response.raw_body().get_array("errorLabels").ok().map(|labels| {
+                    labels
+                        .into_iter()
+                        .filter_map(|label| Some(label.ok()?.as_str()?.to_owned()))
+                        .collect()
+                });
+                return Err(Error::new(ErrorKind::Write(WriteFailure::WriteConcernError(concern)), labels));
+            }
+        }
         Ok(response.raw_body().try_into()?)
     }
 

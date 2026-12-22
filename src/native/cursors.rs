@@ -161,16 +161,25 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         _ => CursorReply::Documents,
     };
     let entry = CursorEntry { driver, reply_kind };
-    // Keep driver resources in the Tokio context if decoding the first
-    // batch fails and the cursor must be dropped here.
-    let first_batch =
-        match first.as_ref().map(|batch| conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)).transpose() {
-            Ok(first_batch) => first_batch,
-            Err(error) => {
-                drop_driver_resource(entry);
-                return Err(error);
-            }
-        };
+    // Keep driver resources in the Tokio context if the first batch reports a
+    // failure or cannot be decoded and the cursor must be dropped here.
+    let decoded = first.as_ref().map(|batch| {
+        let reply = batch.as_raw_document();
+        // Client bulk writes collect these errors in their partial result.
+        if !matches!(operation, Operation::ClientBulkWrite) && matches!(reply.get("writeConcernError"), Ok(Some(_))) {
+            let reply =
+                reply.try_into().map_err(|error| super::throw_driver_error(ctx, &conv, MongoError::from(error)))?;
+            crate::errors::driver::check_write_concern(ctx, &conv, &reply)?;
+        }
+        conv.decode_cursor_reply(reply, reply_kind)
+    });
+    let first_batch = match decoded.transpose() {
+        Ok(first_batch) => first_batch,
+        Err(error) => {
+            drop_driver_resource(entry);
+            return Err(error);
+        }
+    };
     if let Err(error) = active.check_connection(ctx) {
         drop_driver_resource(entry);
         return Err(error);

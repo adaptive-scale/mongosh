@@ -34,7 +34,7 @@ fi
 CONN_ARGS=("${MONGO_URI}" -u "${MONGO_USER}" -p "${MONGO_PASS}" --authenticationDatabase "${MONGO_AUTH_DB:-admin}")
 
 # Test database used for all tests (cleaned up at end)
-TEST_DB="mongo_sh_test_db"
+TEST_DB="${TEST_DB:-mongo_sh_test_db}"
 
 # Run a mongosh eval command and capture output
 # Usage: run_eval "js expression"

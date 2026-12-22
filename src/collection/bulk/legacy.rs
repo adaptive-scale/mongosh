@@ -244,7 +244,7 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     msh(ctx).set(
         "DriverBulkWriteResult",
         class(driver_proto, "BulkWriteResult", 1, |ctx: Ctx<'js>, counts: Object<'js>| -> Result<Object<'js>> {
-            let result = Object::new(ctx)?;
+            let result = object!(&ctx; "ok" => 1);
             for key in [
                 "insertedCount",
                 "matchedCount",

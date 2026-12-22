@@ -220,9 +220,8 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         Some(id) => with_session(ctx, id, |session| drive(ctx, &conv, async { action.session(session).await }))?,
         None => drive(ctx, &conv, async { action.await })?,
     };
-    let promote_longs =
-        matches!(operation, crate::command::Operation::CollectionWrite) && reply.contains_key("writeConcernError");
-    conv.document_to_js_with_longs(&reply, promote_longs)
+    crate::errors::driver::check_write_concern(ctx, &conv, &reply)?;
+    conv.document_to_js(&reply)
 }
 
 fn insert_overflow_offset(command: &bson::RawDocument, capacity: usize) -> usize {

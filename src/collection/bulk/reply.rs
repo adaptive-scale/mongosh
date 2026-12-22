@@ -66,7 +66,6 @@ pub(super) struct Outcome<'js> {
     counts: Counts<'js>,
     write_errors: Array<'js>,
     failed: HashSet<usize>,
-    attempted: HashSet<usize>,
     concern_error: Option<Value<'js>>,
 }
 
@@ -77,7 +76,6 @@ impl<'js> Outcome<'js> {
             counts: Counts::new(ctx)?,
             write_errors: Array::new(ctx.clone())?,
             failed: HashSet::new(),
-            attempted: HashSet::new(),
             concern_error: None,
         })
     }
@@ -85,7 +83,6 @@ impl<'js> Outcome<'js> {
     /// Returns true when the write must stop dispatching batches.
     pub(super) fn record(&mut self, batch: &Batch<'_, 'js>, reply: &Object<'js>) -> Result<bool> {
         let ctx = reply.ctx();
-        self.attempted.extend(batch.ops.iter().map(|op| op.index));
         self.counts.record(batch, reply)?;
         let errors: Value = reply.get("writeErrors")?;
         if let Some(errors) = errors.as_array() {
@@ -106,8 +103,9 @@ impl<'js> Outcome<'js> {
         Ok(self.ordered && !self.failed.is_empty())
     }
 
-    pub(super) fn command_failure(self, error: &Object<'js>) -> Result<Object<'js>> {
+    pub(super) fn command_failure(self, error: &Object<'js>, inserts: Vec<(usize, Value<'js>)>) -> Result<Object<'js>> {
         let ctx = error.ctx();
+        self.record_inserted_ids(inserts)?;
         let details: Value = error.get("errorResponse")?;
         let message: Value = error.get("message")?;
         let result = self.driver_result(self.counts.to_object()?, Array::new(ctx.clone())?)?;
@@ -140,8 +138,9 @@ impl<'js> Outcome<'js> {
         Ok(result)
     }
 
-    pub(super) fn finish(self, inserts: Vec<(usize, Value<'js>)>, concern: &Value<'js>) -> Result<Object<'js>> {
-        let ctx = concern.ctx();
+    /// Like the Node driver, report the ID of every insert that no write error
+    /// rules out, including inserts in batches that were never sent.
+    fn record_inserted_ids(&self, inserts: Vec<(usize, Value<'js>)>) -> Result<()> {
         let first_error = self.failed.iter().copied().min();
         for (position, (index, id)) in inserts.into_iter().enumerate() {
             let key = if self.ordered { index } else { position };
@@ -151,12 +150,18 @@ impl<'js> Outcome<'js> {
             let include = match first_error {
                 Some(first) if self.ordered => position < first,
                 Some(_) => !self.failed.contains(&key),
-                None => self.attempted.contains(&index),
+                None => true,
             };
             if include {
                 self.counts.inserted_ids.set(key as u32, id)?;
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn finish(self, inserts: Vec<(usize, Value<'js>)>, concern: &Value<'js>) -> Result<Object<'js>> {
+        let ctx = concern.ctx();
+        self.record_inserted_ids(inserts)?;
         let counts = self.counts.to_object()?;
         if self.concern_error.is_none() && self.write_errors.is_empty() {
             return construct(ctx, "BulkWriteResult", (writes::concern_acknowledged(concern)?, counts));

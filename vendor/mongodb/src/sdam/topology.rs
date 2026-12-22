@@ -688,7 +688,7 @@ impl TopologyWorker {
             }
             // An awaitable hello can otherwise leave a server unavailable
             // until the regular heartbeat completes, even after a pool clear.
-            if updated && !is_load_balanced && error.is_shutting_down() {
+            if updated && !is_load_balanced {
                 server.monitor_manager.cancel_in_progress_check(error);
             }
             server.monitor_manager.request_immediate_check();
