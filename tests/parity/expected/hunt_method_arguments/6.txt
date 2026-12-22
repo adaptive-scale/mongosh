@@ -1,0 +1,8 @@
+TypeError Cannot read properties of undefined (reading 'map')
+TypeError Cannot read properties of null (reading 'map')
+TypeError e.map is not a function
+TypeError e.map is not a function
+TypeError Cannot convert undefined or null to object
+MongoInvalidArgumentError Argument "operations" must be an array of documents
+TypeError Cannot read properties of null (reading 'query')
+[exit 0]

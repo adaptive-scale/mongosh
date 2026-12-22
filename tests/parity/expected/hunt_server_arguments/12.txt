@@ -1,0 +1,3 @@
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead (Shard.addShard)
+MongoshInvalidInputError [COMMON-10001] Argument at position 2 must be of type string, got number instead (Shard.moveChunk)
+[exit 0]

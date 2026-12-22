@@ -1,0 +1,2 @@
+MongoServerError BSON field 'updateSearchIndex.definition' is missing but a required field
+[exit 0]

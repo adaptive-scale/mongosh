@@ -1,0 +1,6 @@
+BSONError Input: undefined is not representable as a Double
+BSONError Input: NaN is not representable as a Double
+BSONError Input: Infinity is not representable as a Double
+BSONError Input: [object Object] is not representable as a Double
+BSONError Input: 1,2 is not representable as a Double
+[exit 0]

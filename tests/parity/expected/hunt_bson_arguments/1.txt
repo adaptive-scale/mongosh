@@ -1,0 +1,17 @@
+add -1 199
+add Infinity 9223372036854776007
+subtract -1 201
+subtract Infinity 9223372036854776009
+multiply -1 18446744073709551416
+multiply Infinity 18446744073709551416
+divide -1 0
+divide Infinity 0
+modulo -1 200
+modulo Infinity 200
+and -1 200
+and Infinity 200
+or -1 18446744073709551615
+or Infinity 9223372036854775807
+xor -1 18446744073709551415
+xor Infinity 9223372036854775607
+[exit 0]

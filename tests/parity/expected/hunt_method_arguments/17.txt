@@ -1,0 +1,5 @@
+MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0
+MongoshInvalidInputError [COMMON-10001] Argument at position 0 must be of type string, got number instead
+
+ClientBulkWriteResult
+[exit 0]

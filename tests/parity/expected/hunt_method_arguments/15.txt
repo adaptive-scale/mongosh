@@ -1,0 +1,4 @@
+TypeError Cannot read properties of undefined (reading 'out')
+TypeError Cannot read properties of undefined (reading 'out')
+MongoshInvalidInputError [COMMON-10001] Missing 'out' option
+[exit 0]

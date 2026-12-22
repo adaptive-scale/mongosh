@@ -1,0 +1,7 @@
+TypeError Cannot read properties of null (reading 'explain')
+TypeError Cannot read properties of null (reading 'explain')
+TypeError Cannot read properties of null (reading 'explain')
+TypeError Cannot read properties of null (reading 'encryptedFields')
+TypeError Cannot read properties of null (reading 'awaitData')
+1
+[exit 0]
