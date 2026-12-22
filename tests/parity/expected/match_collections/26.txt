@@ -1,0 +1,3 @@
+[stderr]
+MongoshRuntimeError: collection parity_match_collections_26.c not found
+[exit 1]

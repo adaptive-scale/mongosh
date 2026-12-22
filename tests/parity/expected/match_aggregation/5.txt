@@ -1,0 +1,15 @@
+DeprecationWarning: Collection.mapReduce() is deprecated. Use an aggregation instead.
+See https://mongodb.com/docs/manual/core/map-reduce for details.
+{
+  results: [ { _id: 1, value: 2 } ],
+  ok: 1,
+  '$clusterTime': {
+    clusterTime: Timestamp(<ts>),
+    signature: {
+      hash: Binary.createFromBase64('<hash>', 0),
+      keyId: Long('<keyId>')
+    }
+  },
+  operationTime: Timestamp(<ts>)
+}
+[exit 0]

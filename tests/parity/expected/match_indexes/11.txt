@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Must specify at least one index to create
+[exit 1]

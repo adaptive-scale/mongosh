@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: No write concern mode named 'nope' found in replica set configuration
+[exit 1]

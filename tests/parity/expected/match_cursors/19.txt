@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: SyntaxError: expected expression, got end of script
+[exit 1]

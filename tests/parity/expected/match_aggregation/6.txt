@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Illegal key in $sort specification: a: "x"
+[exit 1]

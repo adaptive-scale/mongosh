@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Namespace parity_match_collections_2.v is a view, not a collection
+[exit 1]

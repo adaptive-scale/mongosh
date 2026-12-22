@@ -1,0 +1,13 @@
+{"nInsertOps":1,"nUpdateOps":1,"nRemoveOps":0,"nBatches":2}
+MongoBatchReExecutionError This batch has already been executed, create new batch to execute
+[
+  { originalZeroIndex: 0, batchType: 1, operations: [ { _id: 1 } ] },
+  {
+    originalZeroIndex: 1,
+    batchType: 2,
+    operations: [
+      { q: { _id: 1 }, u: { '$set': { a: 1 } }, upsert: true }
+    ]
+  }
+]
+[exit 0]

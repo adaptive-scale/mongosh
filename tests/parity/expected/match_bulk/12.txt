@@ -1,0 +1,3 @@
+[stderr]
+MongoAPIError: Client bulk write update models must only contain atomic modifiers (start with $) and must not be empty.
+[exit 1]

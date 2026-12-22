@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Primary read preference cannot be combined with tags
+[exit 1]

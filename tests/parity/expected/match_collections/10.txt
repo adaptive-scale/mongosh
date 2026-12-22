@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: the 'size' field is required when 'capped' is true
+[exit 1]

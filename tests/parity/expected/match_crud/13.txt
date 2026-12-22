@@ -1,0 +1,2 @@
+{ acknowledged: true, deletedCount: 0 }
+[exit 0]

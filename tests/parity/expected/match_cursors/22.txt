@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Field 'locale' is invalid in: { locale: "xx" }
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+TypeError: db.c.explain().updateOne is not a function
+[exit 1]

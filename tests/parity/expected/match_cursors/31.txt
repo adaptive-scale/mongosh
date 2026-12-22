@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: BSON field '$changeStream.0' is an unknown field.
+[exit 1]

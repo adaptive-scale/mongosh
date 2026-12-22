@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: PlanExecutor error during aggregation :: caused by :: Namespace parity_match_collections_3.v is a view, not a collection
+[exit 1]

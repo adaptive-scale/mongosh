@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: grantRolesToUser command requires a non-empty "roles" array
+[exit 1]

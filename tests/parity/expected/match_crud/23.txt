@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: unknown operator: $foo
+[exit 1]

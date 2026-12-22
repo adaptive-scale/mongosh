@@ -1,0 +1,3 @@
+[stderr]
+TypeError: Cannot create property 'scale' on string 'x'
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: The namespace does not exist
+[exit 1]

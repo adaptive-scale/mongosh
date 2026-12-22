@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Operation passed in cannot be an Array
+[exit 1]

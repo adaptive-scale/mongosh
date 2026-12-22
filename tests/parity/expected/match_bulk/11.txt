@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Cannot request unacknowledged write concern and verbose results
+[exit 1]

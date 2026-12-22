@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Capped collection size must be greater than zero
+[exit 1]

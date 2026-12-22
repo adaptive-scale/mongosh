@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: ns not found parity_match_indexes_3.c
+[exit 1]

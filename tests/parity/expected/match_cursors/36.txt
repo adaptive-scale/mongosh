@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: resume token string was not a valid hex string
+[exit 1]

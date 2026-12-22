@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Query filter must be a plain object or ObjectId
+[exit 1]

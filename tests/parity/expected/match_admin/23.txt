@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Scale factor must be greater than zero
+[exit 1]

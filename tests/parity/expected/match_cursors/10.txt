@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: database parity_match_cursors_10 does not exist
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+MongoClientBulkWriteError: Mongo client bulk write encountered errors during execution.
+[exit 1]

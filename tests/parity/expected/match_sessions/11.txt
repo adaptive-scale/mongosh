@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Properties "causalConsistency" and "snapshot" are mutually exclusive
+[exit 1]

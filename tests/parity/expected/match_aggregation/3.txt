@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: Cursor options must be an object
+[exit 1]

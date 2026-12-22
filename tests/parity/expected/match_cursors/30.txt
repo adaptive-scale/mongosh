@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Regular expression is invalid: missing closing parenthesis
+[exit 1]

@@ -1,0 +1,22 @@
+[
+  { v: 2, key: { _id: 1 }, name: '_id_' },
+  { v: 2, key: { '$**': 1 }, name: '$**_1' },
+  { v: 2, key: { a: 1 }, name: 'h', hidden: true },
+  { v: 2, key: { b: 'hashed' }, name: 'b_hashed' },
+  {
+    v: 2,
+    key: { c: '2dsphere' },
+    name: 'c_2dsphere',
+    '2dsphereIndexVersion': 3
+  },
+  {
+    v: 2,
+    key: { _fts: 'text', _ftsx: 1 },
+    name: 'd_text',
+    weights: { d: 3 },
+    default_language: 'english',
+    language_override: 'language',
+    textIndexVersion: 3
+  }
+]
+[exit 0]

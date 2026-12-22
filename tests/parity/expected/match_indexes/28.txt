@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: can't find index with key: { name: "a_1" }
+[exit 1]

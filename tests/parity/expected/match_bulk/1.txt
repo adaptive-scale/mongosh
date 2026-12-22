@@ -1,0 +1,3 @@
+[stderr]
+MongoClientBulkWriteExecutionError: No client bulk write models were provided.
+[exit 1]

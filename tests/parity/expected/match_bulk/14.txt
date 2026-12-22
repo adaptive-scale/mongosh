@@ -1,0 +1,4 @@
+MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Bulk.find)
+MongoInvalidArgumentError Replacement document must not use atomic operators
+MongoBulkWriteError multi update is not supported for replacement-style update
+[exit 0]

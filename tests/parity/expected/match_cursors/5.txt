@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: query requires text score metadata, but it is not available
+[exit 1]

@@ -1,0 +1,4 @@
+Warning: If there are no documents in the batch, next will block. Use tryNext if you want to check if there are any documents without waiting, or cursor.disableBlockWarnings() if you want to disable this warning.
+[stderr]
+MongoAPIError: ChangeStream is closed
+[exit 1]

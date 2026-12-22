@@ -1,0 +1,3 @@
+[stderr]
+MongoInvalidArgumentError: ReadPreference tags must be an array
+[exit 1]

@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Unrecognized pipeline stage name: '$nope'
+[exit 1]

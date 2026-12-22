@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: the match filter must be an expression in an object
+[exit 1]
