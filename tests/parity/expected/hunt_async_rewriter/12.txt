@@ -1,0 +1,2 @@
+{ a: Promise { 1 } }
+[exit 0]

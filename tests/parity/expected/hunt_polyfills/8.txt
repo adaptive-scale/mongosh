@@ -1,0 +1,2 @@
+forEach::2 map::1 some::2 every::2 filter::2 find:value:1 findIndex:value:1 findLast:findLast:1 reduce::1 reduceRight::1 sort::1 flatMap::0 flat:flat:0 at:at:1
+[exit 0]

@@ -1,0 +1,15 @@
+[
+  'Collator',
+  'DateTimeFormat',
+  'DisplayNames',
+  'DurationFormat',
+  'ListFormat',
+  'Locale',
+  'NumberFormat',
+  'PluralRules',
+  'RelativeTimeFormat',
+  'Segmenter',
+  'getCanonicalLocales',
+  'supportedValuesOf'
+]
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+TypeError: A dynamic import callback was not specified.
+[exit 1]

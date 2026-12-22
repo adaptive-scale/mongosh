@@ -84,3 +84,51 @@ wave_audit_runtime:9  numeric ObjectId validity and legacy binary subtype coerci
 wave_audit_server:5   stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
 wave_audit_cli:1      edit reports a different name and the sp namespace is absent
 wave_audit_cli:2      rs and sh accessors throw without a database
+
+# Parity hunt (mongosh 2.14.4, MongoDB 8.0.32)
+hunt_async_rewriter:1  sha256=8d1f2627c822ff04a9ebc71740aa7c76531c185fd9130c435054618e8015cdef mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+hunt_async_rewriter:2  sha256=d72d0909e1e004c2ad7544e0f7083cb6994e4450dd67d0f0fd62fa9d0868f203 mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+hunt_async_rewriter:3  sha256=45de1a58781417df01f3adfd4b8b86672e837cf2159484161b0cf604b6b954bd mongosh drops the constructed object when an implicitly awaited call runs in a constructor function
+hunt_async_rewriter:4  sha256=8c465ca55b71678273c3e6b43167af3e2d3cdf08060dac1637068ff27336a9b6 mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+hunt_async_rewriter:5  sha256=8c465ca55b71678273c3e6b43167af3e2d3cdf08060dac1637068ff27336a9b6 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+hunt_async_rewriter:6  sha256=ff1be9cbe2dc67c028314356952d04fddcbce28d10cc831a4c227e41c4751ca0 mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+hunt_async_rewriter:7  sha256=e68e250ea8e51a44a99648bffbba754f59d0d6aeac7d92ea63adfe9e99104e3a mongosh's rewriter cannot run implicitly awaited calls in generators (_de is not defined)
+hunt_async_rewriter:8  sha256=bc38f68c5e9944629ebd7bc6ec08a7734368efcfc469220daa55d5153a73b96d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:9  sha256=166e8f6084fbd2941de8f287e5b0f758ddca34e18c4a8175c6a2c899480ba317 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:10  sha256=d0edbbc307d332b46f4a5fe0fafe9b18695db56e69288a0120da2be4f9eb0d38 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:11  sha256=3e48ca54fb50b64971f51cc524f33b76355133450c84d075f94d443b8546d46d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:12  sha256=f37604ab397749ca64d1b76de0c4069bfcdf17b275c2a0833d2cdd226866b268 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:13  sha256=f5e579a02fdb96937ffdb3a43202471cbb6d317fef11b883965f282268dc90b9 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:14  sha256=5666c2622034a4148b5bfb5150737b434a84ea50e2bcf7198bb8048da2e9c2d4 mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+hunt_async_rewriter:15  sha256=248d209914f50ed23364e96bd36ab9d8869b36ac75b88cddc710575688917b62 mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+hunt_async_rewriter:16  sha256=7695e0e71b2ebbbb31e727d006ef931ed25d1cc2e087f8b816a5380ec611af4b mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+hunt_async_rewriter:17  sha256=e243a6548d3ef816213a83dac8e53eb8b34df473a8f6db198bb899c5bbf9102d mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+hunt_async_rewriter:18  sha256=1f6d539e4786ef7d157405ca4b083b1add9fe594c2be99801ea0c2a4c6c10945 mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+hunt_async_rewriter:19  sha256=4631e0930a0f9f7e4be1c0521d60b93ecd9e9a43d8b95261cce06bfd7d3254bc mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+hunt_async_rewriter:20  sha256=2ea68573e35b47b2f6b3933b23e2cee8d3ec0091cb5eb0173e9aefab7eb5946c mongosh finishes the setter after the assignment has completed; mongo-sh finishes it first
+hunt_async_rewriter:21  sha256=5526ac32f4c3f8359e7a641719c58ad9a92e666c95321cf04685f42c75f837b1 mongosh's rewriter breaks proxy traps that wait for a call
+hunt_async_rewriter:22  sha256=2f45edfa33393043e2fb02bc99c9644da468bdc7b19cf215a4d364bda0ca50ce mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:23  sha256=dc8d46a12b8086846e0e1cfbdb95c45a818848001e11d7270bbc3ef417a01a0d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:24  sha256=49a33b1aa19394321c6f0889d2dbc98c11d7fa01970b57a59b0ff2a2da25cbd5 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+hunt_async_rewriter:25  sha256=2cead02392cb79b9759c1493ce9a30385d7dabd93941ee56b3dbb02fac6cd641 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+hunt_async_rewriter:26  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+hunt_async_rewriter:27  sha256=5db6e7551c0bab74ef2e46efeab5a029cd7f18514cf5303f89ea148165171c20 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+hunt_async_rewriter:28  sha256=bfb980bfdee6b7f05fb2e184078a47b531d0302bfbba991e285b944b9e6a15d2 mongosh's rewriter breaks labelled continue from an inner loop
+hunt_polyfills:2  sha256=3b5001997198cf2fcb7a5f16edbffed035af412aacc6fe3841616d3e8cf63aae mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+hunt_polyfills:3  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+hunt_polyfills:4  sha256=dd7bd3b644b2eb5863e62bd7b6d86cdef2d99f25d2941ef1bcebd7093ed5fc2e mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+hunt_polyfills:5  sha256=84d4810e6c36142e401e1628e1639ecf874a022c6a25675aa14291c1ad34056e mongosh's replacement Array.prototype.filter does not preserve subclasses
+hunt_polyfills:6  sha256=469619faf87b4f9a0ef0f847f387dfc675fcb92f77f8a7af82712088b832e60a mongosh's replacement Map.prototype.forEach ignores entries added during iteration
+hunt_polyfills:7  sha256=bf4b44c6ec2666ea4508a82de5156a7c61284528caabeee92b21a11fe2b9aa8c mongosh's replacement array methods are anonymous and advertise different arities
+hunt_polyfills:8  sha256=afbd8c4509f8b6f075f0832de73c064c270dbf0729fd25c6d6454082c3177e0a mongosh's replacement array methods are anonymous and advertise different arities
+hunt_polyfills:9  sha256=00aad3267ee2cbb333e845260fcbae5c1de872ce8318c83ecbe12cb98ce60e7d mongosh's replacement array methods word invalid-callback errors differently
+hunt_engine:5  sha256=f37f97a7035c05f10475774c0bd47408c1d2067e22c97c64709ae8328709f4eb QuickJS and Node.js support different recent language features; QuickJS has no WebAssembly
+hunt_engine:10  sha256=60c1ff19bf7de904ce6bbcf1412861e290c1c6abb6fd3e6d14a532f831bd90a8 QuickJS words destructuring, iteration and operand errors differently
+hunt_engine:11  sha256=dd7bd3b644b2eb5863e62bd7b6d86cdef2d99f25d2941ef1bcebd7093ed5fc2e QuickJS words destructuring, iteration and operand errors differently
+hunt_engine:12  sha256=e39ffbbd01fce2409fb993ccf0829174da141700a61a33862d2643a50fab180c QuickJS words destructuring, iteration and operand errors differently
+hunt_engine:13  sha256=774cd0dc788ccedf012d15dcb3f4ba5d3e27d76c181ce465e3ed228e93097fb4 dynamic import fails with a different error because neither shell supports it
+hunt_engine:14  sha256=bf34c04a417b4e1090a27bc0e461578a0299498e74bf5ff0d78347c0386ef7c3 QuickJS words destructuring, iteration and operand errors differently
+hunt_engine:16  sha256=574c69827e241f3bab03e1f26ca79784b25b531a69716bc1c35fc53eb2c7211c QuickJS words built-in errors differently from V8
+hunt_engine:17  sha256=bfeed2d7cf4ac937dbfe20dc580edbfa1430eaf636cf84fd79dd86e7003edb47 QuickJS words built-in errors differently from V8
+hunt_engine:18  sha256=00b3b0b0f50eb9b018a7e8dfb8cf5126f6805b116545941353bbc5e47b5253e6 QuickJS words built-in errors differently from V8
+hunt_engine:19  sha256=fdaa66c6f8a406a7a37efe173e862e2b914e7d3392bc803123adbcaa931f4970 QuickJS words built-in errors differently from V8

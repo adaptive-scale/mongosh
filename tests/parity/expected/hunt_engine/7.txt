@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Unexpected end of JSON input
+[exit 1]

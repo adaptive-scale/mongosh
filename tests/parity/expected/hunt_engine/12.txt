@@ -1,0 +1,3 @@
+[stderr]
+TypeError: {} is not iterable
+[exit 1]

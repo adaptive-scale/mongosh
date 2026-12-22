@@ -1,0 +1,3 @@
+[stderr]
+TypeError: Cannot use 'in' operator to search for 'a' in b
+[exit 1]

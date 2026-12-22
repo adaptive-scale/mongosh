@@ -1,0 +1,5 @@
+Map(2) {
+  Promise { <pending> } => [ 1 ],
+  Promise { <pending> } => [ 2 ]
+}
+[exit 0]

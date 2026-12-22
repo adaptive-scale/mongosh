@@ -1,0 +1,13 @@
+private TypeError | Cannot read private member #p from an object whose class did not declare it
+call class TypeError | Class constructor A cannot be invoked without 'new'
+extends TypeError | Class extends value 5 is not a constructor or null
+super ReferenceError | Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+new number TypeError | 5 is not a constructor
+new method TypeError | Math.max is not a constructor
+not iterable TypeError | 5 is not iterable
+spread TypeError | 5 is not iterable
+instanceof TypeError | Right-hand side of 'instanceof' is not callable
+generator TypeError | Generator is already running
+call void TypeError | (void 0) is not a function
+call string TypeError | "abc" is not a function
+[exit 0]

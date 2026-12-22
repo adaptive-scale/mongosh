@@ -1,0 +1,3 @@
+[stderr]
+SyntaxError: Invalid regular expression: /[/: Unterminated character class
+[exit 1]
