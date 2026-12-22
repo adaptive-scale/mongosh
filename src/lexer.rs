@@ -14,42 +14,56 @@ pub(crate) use scan::{scan, Scan};
 pub(crate) use scan::{PreparedSource, SourceMap};
 
 pub(crate) fn prepare(src: &str, repl: bool, scan: Option<Scan>) -> Result<PreparedSource<'_>, String> {
-    if let Some(message) = lexical_diagnostic(src, repl).or_else(|| shell_command_syntax_diagnostic(src)) {
+    if let Some(message) = syntax_diagnostic(src, repl) {
         return Err(message);
     }
     Ok(rewrite(src, scan))
 }
 
-fn lexical_diagnostic(src: &str, repl: bool) -> Option<String> {
+fn syntax_diagnostic(src: &str, repl: bool) -> Option<String> {
     let check_bindings = src.contains("let") || src.contains("const") || src.contains("class");
     let strict = src.contains("use strict");
-    if !check_bindings && !strict {
+    let check_commands = src.contains("use") || src.contains("show");
+    if !check_bindings && !strict && !check_commands {
         return None;
     }
+
     let allocator = Allocator::default();
     let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
     let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
-    let mut errors = parsed.errors;
-    if !parsed.panicked {
-        let analyzed = SemanticBuilder::new().with_check_syntax_error(strict).build(&parsed.program);
-        if check_bindings {
-            if let Some((name, offset)) = duplicate_top_level_binding(&analyzed.semantic) {
-                return Some(crate::errors::format::duplicate_binding_message(src, &name, offset));
-            }
+    let analysis = (!parsed.panicked && (check_bindings || strict))
+        .then(|| SemanticBuilder::new().with_check_syntax_error(strict).build(&parsed.program));
+
+    if check_bindings {
+        if let Some((name, offset)) =
+            analysis.as_ref().and_then(|analysis| duplicate_top_level_binding(&analysis.semantic))
+        {
+            return Some(crate::errors::format::duplicate_binding_message(src, &name, offset));
         }
-        errors.extend(analyzed.errors);
     }
-    if !strict {
-        return None;
+    if strict {
+        let errors = parsed.errors.iter().chain(analysis.iter().flat_map(|analysis| &analysis.errors));
+        if let Some(message) = strict_syntax_diagnostic(
+            src,
+            repl,
+            errors.filter_map(|error| {
+                let label = error.labels.as_ref()?.first()?;
+                Some((label.offset(), label.len(), error.message.as_ref()))
+            }),
+        ) {
+            return Some(message);
+        }
     }
-    strict_syntax_diagnostic(
-        src,
-        repl,
-        errors.iter().filter_map(|error| {
-            let label = error.labels.as_ref()?.first()?;
-            Some((label.offset(), label.len(), error.message.as_ref()))
-        }),
-    )
+    if check_commands {
+        let semicolons = parsed.errors.iter().filter_map(|error| {
+            if !error.message.starts_with("Expected a semicolon") {
+                return None;
+            }
+            Some(error.labels.as_ref()?.first()?.offset())
+        });
+        return bare_command_diagnostic(src, semicolons);
+    }
+    None
 }
 
 fn duplicate_top_level_binding(semantic: &oxc_semantic::Semantic<'_>) -> Option<(String, usize)> {
@@ -76,18 +90,8 @@ fn duplicate_top_level_binding(semantic: &oxc_semantic::Semantic<'_>) -> Option<
 
 /// Script files parse bare use/show statements as JavaScript. Match the
 /// semicolon diagnostic that mongosh emits for these invalid statements.
-fn shell_command_syntax_diagnostic(src: &str) -> Option<String> {
-    if !src.contains("use") && !src.contains("show") {
-        return None;
-    }
-    let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, src, SourceType::cjs()).parse();
-    parsed.errors.iter().find_map(|error| {
-        if !error.message.starts_with("Expected a semicolon") {
-            return None;
-        }
-        let label = error.labels.as_ref()?.first()?;
-        let offset = label.offset();
+fn bare_command_diagnostic(src: &str, mut missing_semicolons: impl Iterator<Item = usize>) -> Option<String> {
+    missing_semicolons.find_map(|offset| {
         let before = src.get(..offset)?.trim_end();
         let previous = before.rsplit(|c| !is_ident_part(c)).next()?;
         matches!(previous, "use" | "show")
