@@ -29,14 +29,32 @@ output=$(run_eval "
 ")
 assert_equals "$output" "majority,local,majority,local" "find and aggregate propagate defaults and explicit overrides"
 
+print_group "Database enumeration with a URI read concern"
+separator="?"
+if [[ "$MONGO_URI" == *\?* ]]; then separator="&"; fi
+for level in majority available linearizable snapshot local; do
+    output=$("${MONGOSH}" "${MONGO_URI}${separator}readConcernLevel=${level}" "${CONN_ARGS[@]:1}" --quiet --eval "
+        const mongo = db.getMongo();
+        const byInfo = mongo.getDBs().databases.some(entry => entry.name === '${TEST_DB}');
+        [byInfo, mongo.getDBNames().includes('${TEST_DB}')].join(',');
+    ")
+    assert_equals "$output" "true,true" "Database listing works with readConcernLevel=${level}"
+done
+
+output=$("${MONGOSH}" "${MONGO_URI}${separator}readConcernLevel=majority" "${CONN_ARGS[@]:1}" --quiet --eval "
+    const database = $db_expr;
+    database.concerns.find().comment('uri-read-concern').toArray();
+    database.getCollection('system.profile')
+        .findOne({'command.comment': 'uri-read-concern'}).command.readConcern.level;
+")
+assert_equals "$output" "majority" "Data reads still inherit the URI read concern"
+
 is_single_replica=$(run_eval '
     const hello = db.adminCommand({hello: 1});
     Boolean(hello.setName && hello.hosts.length === 1 && !hello.passives?.length && !hello.arbiters?.length);
 ')
 if [ "$is_single_replica" = "true" ]; then
     print_group "Write concern from the connection URI"
-    separator="?"
-    if [[ "$MONGO_URI" == *\?* ]]; then separator="&"; fi
     output=$("${MONGOSH}" "${MONGO_URI}${separator}w=2&wtimeoutMS=150" "${CONN_ARGS[@]:1}" --quiet --eval "
         const database = $db_expr;
         const coll = database.concerns;

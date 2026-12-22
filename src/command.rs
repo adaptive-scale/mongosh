@@ -13,6 +13,7 @@ pub(crate) enum Operation {
     #[default]
     Raw,
     Read,
+    ListDatabases,
     CollectionWrite,
     CursorRead,
     WriteAggregation,
@@ -22,7 +23,7 @@ pub(crate) enum Operation {
 
 impl Operation {
     fn uses_read_preference(self) -> bool {
-        matches!(self, Self::Read | Self::CursorRead | Self::ChangeStream)
+        matches!(self, Self::Read | Self::ListDatabases | Self::CursorRead | Self::ChangeStream)
     }
 
     fn uses_read_concern(self) -> bool {
@@ -169,7 +170,10 @@ pub(crate) fn prepare<'js>(
             }
         }
     }
-    if matches!(operation, Operation::Read | Operation::CollectionWrite | Operation::ClientBulkWrite) {
+    if matches!(
+        operation,
+        Operation::Read | Operation::ListDatabases | Operation::CollectionWrite | Operation::ClientBulkWrite
+    ) {
         if let Some(command) = document.as_object() {
             if command.get::<_, Value>("maxTimeMS")?.is_undefined() {
                 if let Some(max_time) = crate::shell::config::max_time(ctx)? {

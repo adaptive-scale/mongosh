@@ -113,7 +113,7 @@ fn get_dbs<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) ->
         &mongo,
         "admin",
         command,
-        crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() },
+        crate::command::Options { operation: crate::command::Operation::ListDatabases, ..Default::default() },
     )
 }
 
