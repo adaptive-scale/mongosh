@@ -249,10 +249,14 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let user = user(ctx)?;
     for entry in saved.props::<Atom, Value>() {
         let (key, value) = entry?;
-        if legacy
-            && !setting(&key.to_string()?).is_some_and(|setting| setting.shape.accepts(&value, InputSource::LegacyFile))
-        {
-            continue;
+        if legacy {
+            let name = key.to_string()?;
+            // Consent given to mongosh does not extend to this shell.
+            if name == "enableTelemetry"
+                || !setting(&name).is_some_and(|setting| setting.shape.accepts(&value, InputSource::LegacyFile))
+            {
+                continue;
+            }
         }
         user.prop(key, Property::from(value).writable().enumerable().configurable())?;
     }
