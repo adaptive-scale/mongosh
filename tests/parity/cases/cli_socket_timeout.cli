@@ -1,4 +1,4 @@
-'mongodb://127.0.0.1:__PORT__/parity_wave56_socket?directConnection=true&socketTimeoutMS=700' __AUTH__ --quiet --eval '
+'mongodb://127.0.0.1:__PORT__/parity_socket_timeout?directConnection=true&socketTimeoutMS=700' __AUTH__ --quiet --eval '
     db.c.replaceOne({_id: 1}, {_id: 1}, {upsert: true});
     try {
         print("slow query", db.c.find({$where: "sleep(3000); return true"}).toArray().length);

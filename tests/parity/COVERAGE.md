@@ -3,8 +3,9 @@
 Every case is named after the feature it covers. The transcripts in `expected/`
 come from mongosh 2.14.4 on MongoDB 8.0.32, except for some older cases that
 were recorded with 2.12.0. The server image has another mongosh, so set
-`PARITY_REFERENCE` to the documented version when recording. A failing case is a regression, an open bug, or an
-intentional change that needs an entry with a reason in `known-differences.txt`.
+`PARITY_REFERENCE` to the documented version when recording. A failing case is a
+regression, an open bug, or an intentional change that needs an entry with a
+reason in `known-differences.txt`.
 
 ## Cases
 
