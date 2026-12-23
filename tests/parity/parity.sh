@@ -20,6 +20,10 @@
 #   parity.sh --show case:N         print both outputs for one snippet
 #   python3 tests/parity/terminal.py [shell-binary]   run interactive PTY checks
 #
+# A first line "// parity: nodb" runs the snippets of a .js or .repl case
+# without a server; "// parity: nodb cwd=DIR" also starts the shell in
+# fixtures/DIR, with NODE_PATH set to its sibling directory "node-path".
+#
 # Select mongos_*, secondary_*, and standalone_* cases explicitly against a
 # disposable sharded cluster, multi-member replica set, or standalone server.
 # Point PARITY_URI (and PARITY_CONTAINER when recording) at that deployment.
@@ -40,7 +44,7 @@
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN="${MONGO_SH_BIN:-${DIR}/../../target/debug/mongo-sh}"
+BIN="$(realpath -m "${MONGO_SH_BIN:-${DIR}/../../target/debug/mongo-sh}")"
 URI="${PARITY_URI:-mongodb://127.0.0.1:27717}"
 USER_NAME="${PARITY_USER:-admin}"
 PASSWORD="${PARITY_PASS:-password}"
@@ -53,7 +57,7 @@ LANE="${PARITY_LANE:-default}"
 
 case_topology() {
     case "$1" in
-        strict_syntax|declarations|script_files|locale) echo offline ;;
+        strict_syntax|declarations|script_files|locale|node_*) echo offline ;;
         failpoint/*) echo failpoint ;;
         mongos_*) echo sharded ;;
         secondary_*) echo secondary ;;
@@ -81,8 +85,7 @@ done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
     case "$LANE" in
-        offline) cases=(strict_syntax declarations script_files locale) ;;
-        default|replica|failpoint|sharded|secondary|standalone)
+        default|offline|replica|failpoint|sharded|secondary|standalone)
             for f in "${DIR}"/cases/*.{js,repl,cli} "${DIR}"/cases/failpoint/*.js; do
                 [ -f "$f" ] || continue
                 case_name="${f#"${DIR}/cases/"}"
@@ -121,6 +124,13 @@ PORT="$(printf '%s' "$URI" | sed -E 's/.*:([0-9]+).*/\1/')"
 
 reference() {
     docker exec -i "$CONTAINER" "$REFERENCE_SHELL" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
+}
+reference_nodb() {
+    docker exec -i -w "$REFERENCE_FIXTURES/$NODB_CWD" -e NODE_PATH="$REFERENCE_FIXTURES/node/node-path" \
+        "$CONTAINER" "$REFERENCE_SHELL" --nodb --quiet "$@"
+}
+candidate_nodb() {
+    (cd "${DIR}/fixtures/$NODB_CWD" && HOME="$tmp/home" NODE_PATH="${DIR}/fixtures/node/node-path" "$BIN" --nodb --quiet "$@")
 }
 reference_cli() {
     docker exec -i "$CONTAINER" "$REFERENCE_SHELL" "$@"
@@ -191,8 +201,21 @@ split_case() {
     echo "$n"
 }
 
+# The options in a case file's "// parity:" line.
+case_directive() {
+    local file
+    for file in "${DIR}/cases/$1.js" "${DIR}/cases/$1.repl"; do
+        if [ -f "$file" ]; then sed -nE '1s#^// parity: ##p' "$file"; return; fi
+    done
+}
+
 run_one() {
-    local runner="$1" name="$2" i="$3" out="$4" status
+    local runner="$1" name="$2" i="$3" out="$4" status directive NODB_CWD=.
+    directive="$(case_directive "$name")"
+    if [[ "$directive" = nodb* ]]; then
+        runner="${runner}_nodb"
+        if [[ "$directive" = *cwd=* ]]; then NODB_CWD="${directive##*cwd=}"; fi
+    fi
     if [ -f "${DIR}/cases/$name.repl" ]; then
         "$runner" > "$out.stdout" 2> "$out.stderr" < "$tmp/$name/$i.js"
         status=$?
