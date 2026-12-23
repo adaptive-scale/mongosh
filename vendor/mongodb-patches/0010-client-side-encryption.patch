@@ -1,9 +1,12 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 7e8020b7fdc79907c12d11f97be60cedd606e19d..ab6499b556759581329b92442952d1faede4f410 100644
+index 7e8020b7fdc79907c12d11f97be60cedd606e19d..5e25ad28bad417e098eccfc683ac3e7fef2a6325 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -108,6 +108,10 @@ gssapi-auth = [
+@@ -106,8 +106,13 @@ gssapi-auth = [
+     "dep:windows-sys",
+     "dns-resolver",
  ]
++fips = ["dep:aws-lc-rs"]
  in-use-encryption = [
      "dep:mongocrypt",
 +    "dep:aes",
@@ -13,10 +16,16 @@ index 7e8020b7fdc79907c12d11f97be60cedd606e19d..ab6499b556759581329b92442952d1fa
      "dep:rayon",
      "dep:num_cpus",
  ]
-@@ -262,6 +266,23 @@ version = "0.5.1"
+@@ -262,6 +267,29 @@ version = "0.5.1"
  [dependencies.md-5]
  version = "0.11.0"
  
++[dependencies.aws-lc-rs]
++version = "1"
++features = ["fips"]
++optional = true
++default-features = false
++
 +[dependencies.aes]
 +version = "0.9"
 +optional = true
@@ -68,23 +77,23 @@ index a64117ffdc4220637ccf0d2104b7be1deea76f8e..c8138667e68be70dfa567ed1c629e583
              .use_range_v2()?
 diff --git a/src/client/csfle/crypto.rs b/src/client/csfle/crypto.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..106b62e9cc770c67dacdd925773e9617ceec37d1
+index 0000000000000000000000000000000000000000..2deb768095a4a2aff60d7de800f200178aebe4ed
 --- /dev/null
 +++ b/src/client/csfle/crypto.rs
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,154 @@
 +//! The cryptography that libmongocrypt needs, for builds of it without OpenSSL.
++//! With the `fips` feature, all of it comes from the FIPS module of aws-lc.
 +
 +use std::{fmt::Display, io::Write};
 +
-+use aes::{
-+    cipher::{block_padding::NoPadding, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, StreamCipher},
-+    Aes256,
-+};
 +use mongocrypt::{
 +    error::{Error, ErrorKind, Result},
 +    CryptBuilder,
 +};
-+use ring::{digest, hmac, rand, rand::SecureRandom, signature};
++
++use library::{
++    cbc_decrypt, cbc_encrypt, ctr, digest, hmac, modulus_len, rand, rand::SecureRandom, signature,
++};
 +
 +fn failed(error: impl Display) -> Error {
 +    Error {
@@ -98,24 +107,92 @@ index 0000000000000000000000000000000000000000..106b62e9cc770c67dacdd925773e9617
 +    output.write_all(bytes).map_err(failed)
 +}
 +
-+// libmongocrypt pads the text itself.
-+fn cbc_encrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
-+    let cipher = cbc::Encryptor::<Aes256>::new_from_slices(key, iv).map_err(failed)?;
-+    write(output, &cipher.encrypt_padded_vec::<NoPadding>(input))
++/// AES-256 without padding, because libmongocrypt pads the text itself. In CTR
++/// mode, encryption and decryption are the same operation.
++#[cfg(not(feature = "fips"))]
++mod library {
++    use std::io::Write;
++
++    use aes::{
++        cipher::{
++            block_padding::NoPadding, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, StreamCipher,
++        },
++        Aes256,
++    };
++    use mongocrypt::error::Result;
++    pub(super) use ring::{digest, hmac, rand, signature};
++
++    use super::{failed, write};
++
++    pub(super) fn modulus_len(key: &signature::RsaKeyPair) -> usize {
++        key.public().modulus_len()
++    }
++
++    pub(super) fn cbc_encrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++        let cipher = cbc::Encryptor::<Aes256>::new_from_slices(key, iv).map_err(failed)?;
++        write(output, &cipher.encrypt_padded_vec::<NoPadding>(input))
++    }
++
++    pub(super) fn cbc_decrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++        let cipher = cbc::Decryptor::<Aes256>::new_from_slices(key, iv).map_err(failed)?;
++        write(output, &cipher.decrypt_padded_vec::<NoPadding>(input).map_err(failed)?)
++    }
++
++    pub(super) fn ctr(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++        let mut text = input.to_vec();
++        ctr::Ctr128BE::<Aes256>::new_from_slices(key, iv)
++            .map_err(failed)?
++            .apply_keystream(&mut text);
++        write(output, &text)
++    }
 +}
 +
-+fn cbc_decrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
-+    let cipher = cbc::Decryptor::<Aes256>::new_from_slices(key, iv).map_err(failed)?;
-+    write(output, &cipher.decrypt_padded_vec::<NoPadding>(input).map_err(failed)?)
-+}
++#[cfg(feature = "fips")]
++mod library {
++    use std::io::Write;
 +
-+/// Encryption and decryption are the same operation.
-+fn ctr(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
-+    let mut text = input.to_vec();
-+    ctr::Ctr128BE::<Aes256>::new_from_slices(key, iv)
-+        .map_err(failed)?
-+        .apply_keystream(&mut text);
-+    write(output, &text)
++    use aws_lc_rs::{
++        cipher::{DecryptingKey, DecryptionContext, EncryptingKey, EncryptionContext, UnboundCipherKey, AES_256},
++        iv::FixedLength,
++    };
++    pub(super) use aws_lc_rs::{digest, hmac, rand, signature};
++    use mongocrypt::error::Result;
++
++    use super::{failed, write};
++
++    pub(super) fn modulus_len(key: &signature::RsaKeyPair) -> usize {
++        key.public_modulus_len()
++    }
++
++    pub(super) fn cbc_encrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++        encrypt(EncryptingKey::cbc, key, iv, input, output)
++    }
++
++    pub(super) fn cbc_decrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++        let key = UnboundCipherKey::new(&AES_256, key).and_then(DecryptingKey::cbc).map_err(failed)?;
++        let context = DecryptionContext::Iv128(FixedLength::try_from(iv).map_err(failed)?);
++        let mut text = input.to_vec();
++        write(output, key.decrypt(&mut text, context).map_err(failed)?)
++    }
++
++    pub(super) fn ctr(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++        encrypt(EncryptingKey::ctr, key, iv, input, output)
++    }
++
++    fn encrypt(
++        mode: impl FnOnce(UnboundCipherKey) -> std::result::Result<EncryptingKey, aws_lc_rs::error::Unspecified>,
++        key: &[u8],
++        iv: &[u8],
++        input: &[u8],
++        output: &mut dyn Write,
++    ) -> Result<()> {
++        let key = UnboundCipherKey::new(&AES_256, key).and_then(mode).map_err(failed)?;
++        let context = EncryptionContext::Iv128(FixedLength::try_from(iv).map_err(failed)?);
++        let mut text = input.to_vec();
++        // "Less safe", because the caller chooses the initialization vector.
++        key.less_safe_encrypt(&mut text, context).map_err(failed)?;
++        write(output, &text)
++    }
 +}
 +
 +fn random(output: &mut dyn Write, count: u32) -> Result<()> {
@@ -128,10 +205,13 @@ index 0000000000000000000000000000000000000000..106b62e9cc770c67dacdd925773e9617
 +    write(output, hmac::sign(&hmac::Key::new(algorithm, key), input).as_ref())
 +}
 +
-+/// Signs the requests to Google Cloud. The key is in PKCS#8 form.
++/// Signs the requests to Google Cloud. Its keys are in PKCS#8 form. OpenSSL, which
++/// other drivers use, also takes the PKCS#1 form.
 +fn sign_rsa_sha256(key: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
-+    let key = signature::RsaKeyPair::from_pkcs8(key).map_err(failed)?;
-+    let mut signed = vec![0; key.public().modulus_len()];
++    let key = signature::RsaKeyPair::from_pkcs8(key)
++        .or_else(|_| signature::RsaKeyPair::from_der(key))
++        .map_err(failed)?;
++    let mut signed = vec![0; modulus_len(&key)];
 +    key.sign(
 +        &signature::RSA_PKCS1_SHA256,
 +        &rand::SystemRandom::new(),

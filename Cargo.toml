@@ -136,7 +136,7 @@ aws-auth = ["mongodb/aws-auth"]
 kerberos = ["mongodb/gssapi-auth"]
 # FIPS-validated cryptography (aws-lc FIPS) for --tlsFIPSMode. Building it needs
 # CMake, Go and a C compiler; builds without it reject --tlsFIPSMode.
-fips = ["rustls/fips"]
+fips = ["rustls/fips", "mongodb/fips"]
 
 # These libraries carry changes for the shell.
 # `make vendor` downloads and patches them. Each directory with patches has a

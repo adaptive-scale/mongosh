@@ -240,7 +240,7 @@ mongosh's TLS options work on the command line and, where mongosh allows it, in 
 
 The deprecated `--ssl*` spellings of these options are accepted with mongosh's deprecation warning.
 
-**FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
+**FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS and field level encryption. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connections and field level encryption. SCRAM password hashing is done by the driver's own code, and the Node.js module `crypto` is not available in this mode.
 
 TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
 
@@ -260,7 +260,7 @@ encrypted.getDB("app").createEncryptedCollection("people", { provider: "local", 
 
 - **Explicit encryption** with `getClientEncryption()`, and reading encrypted documents, need nothing else. Pass `explicitEncryptionOnly: true` or `bypassQueryAnalysis: true` to use it on MongoDB Community.
 - **Automatic encryption** needs MongoDB Enterprise or Atlas, as in mongosh. It also needs a component from MongoDB that reads your queries: either the [`crypt_shared` library](https://www.mongodb.com/docs/manual/core/queryable-encryption/install-library/), named with `--cryptSharedLibPath`, or `mongocryptd` in your `PATH`. The static Linux binaries cannot load a library, so they need `mongocryptd`.
-- `--tlsFIPSMode` turns encryption off, because its cryptography is not FIPS-validated.
+- A FIPS build uses the FIPS-validated aws-lc module for encryption too, so encryption works with `--tlsFIPSMode`.
 
 ## Shell examples
 

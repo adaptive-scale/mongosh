@@ -27,14 +27,6 @@ const DOCUMENTATION: &str = "https://mongodb.com/docs/manual/core/security-clien
 pub(crate) use client::create_encrypted_collection;
 pub(crate) use state_collections::{create_collection, drop_state_collections};
 
-/// The cryptography for encryption is not FIPS-validated.
-pub(crate) fn available() -> std::result::Result<(), &'static str> {
-    if crate::tls::fips_mode() {
-        return Err("Client-side field level encryption is not available in FIPS mode");
-    }
-    Ok(())
-}
-
 /// The encryption of one connection.
 pub(crate) struct Encryption<'js> {
     pub(crate) options: EncryptionOptions,
@@ -61,7 +53,6 @@ impl<'js> Encryption<'js> {
     /// The second argument of `Mongo()`.
     pub(crate) fn from_js(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<Self> {
         let (options, key_vault_client) = options::parse(ctx, value)?;
-        available().map_err(|message| rquickjs::Exception::throw_message(ctx, message))?;
         Ok(Self { key_vault_client, ..options.into() })
     }
 

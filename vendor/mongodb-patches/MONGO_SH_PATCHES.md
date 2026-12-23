@@ -15,7 +15,7 @@ The shell builds against the published `mongodb` 3.9.1 crate with the patches in
 | Shell server compatibility | Accept MongoDB 4.0 and 4.2 wire versions and complete their final SCRAM acknowledgement after verifying the server proof. | `tests/compatibility/legacy.sh`. |
 | SRV polling shutdown | Stop SRV polling when the client shuts down so closing or replacing a connection does not wait for the 60 second rescan. | `tests/srv/run.sh` |
 | Raw command read concern | Let causal and snapshot sessions add their timestamp to a read concern already present in a raw command. Mark the raw commands that take a causal read concern. | `transactions` |
-| Client-side encryption | Supply the cryptography that the bundled libmongocrypt is built without: AES from the `aes` crate, and hashes, random values and RSA signatures from `ring`. `ClientEncryption::run()` lets the shell run the operations of libmongocrypt that the driver has no method for, such as rewrapping keys. An operation without output, such as rewrapping when no key matches, returns an empty document. | The `encryption` checks |
+| Client-side encryption | Supply the cryptography that the bundled libmongocrypt is built without: AES from the `aes` crate, and hashes, random values and RSA signatures from `ring`. With the `fips` feature, all of these come from the FIPS module of aws-lc instead. `ClientEncryption::run()` lets the shell run the operations of libmongocrypt that the driver has no method for, such as rewrapping keys. An operation without output, such as rewrapping when no key matches, returns an empty document. | The `encryption` checks |
 
 Prompt roles come from public SDAM events. The shell sets `DriverInfo` for
 its identity and uses the driver's OS metadata. URI compressor validation

@@ -408,7 +408,6 @@ impl Cli {
         if self.aws_kms.is_empty() && self.key_vault_namespace.is_none() {
             return Ok(None);
         }
-        crate::encryption::available().map_err(|message| format!("Error: {message}"))?;
         let mut kms_providers = Vec::new();
         if !self.aws_kms.is_empty() {
             let credentials = self.aws_kms.iter().map(|(name, value)| ((*name).to_owned(), value.into())).collect();
