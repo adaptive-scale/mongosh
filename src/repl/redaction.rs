@@ -49,7 +49,7 @@ pub(crate) fn is_sensitive(input: &str) -> bool {
 }
 
 /// Replace private values with the placeholders mongosh uses, in its order.
-fn redact(input: &str) -> Cow<'_, str> {
+pub(crate) fn redact(input: &str) -> Cow<'_, str> {
     const USER_DIRECTORIES: &str = "Users|user|users|usr|u01|home|Documents and Settings|Profiles";
     static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         [

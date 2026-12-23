@@ -17,6 +17,10 @@ use crate::{
     settings,
 };
 
+mod api;
+
+pub(crate) use api::Logged;
+
 /// A process has one session, and its exit handler must reach the file.
 static LOG: Mutex<Option<SessionLog>> = Mutex::new(None);
 
@@ -39,6 +43,7 @@ pub(crate) enum Event {
     Connect = 4,
     Error = 6,
     Evaluate = 7,
+    ApiCall = 11,
     LoadFile = 12,
     LoadStartupFile = 14,
     Custom = 54,
@@ -55,6 +60,7 @@ impl Event {
             Self::StartRepl => ("repl", "Started REPL"),
             Self::Connect => ("connect", "Connecting to server"),
             Self::Evaluate => ("repl", "Evaluating input"),
+            Self::ApiCall => ("shell-api", "Performed API call"),
             Self::LoadFile => ("shell-api", "Loading file via load()"),
             Self::LoadStartupFile => ("repl", "Loading .mongoshrc.js"),
             // The caller supplies the message.
@@ -247,10 +253,18 @@ pub(crate) fn path() -> Option<String> {
     log().as_ref().map(|log| log.path.to_string_lossy().into_owned())
 }
 
+fn is_open() -> bool {
+    log().is_some()
+}
+
 pub(crate) fn event(event: Event, attributes: Option<Document>) {
+    write_event(event, attributes.map(json));
+}
+
+/// Log an event with attributes in Extended JSON.
+fn write_event(event: Event, attributes: Option<String>) {
     if let Some(log) = log().as_mut() {
         let (context, message) = event.context_and_message();
-        let attributes = attributes.map(json);
         log.write(&Entry { severity: "I", component: "MONGOSH", id: event.id(), context, message, attributes });
     }
 }
@@ -263,7 +277,7 @@ pub(crate) fn input(source: &str) {
 
 /// Log what a statement or script threw.
 pub(crate) fn error(ctx: &Ctx<'_>, thrown: &Value<'_>, interactive: bool) {
-    if log().is_none() {
+    if !is_open() {
         return;
     }
     let Ok(Some((message, attributes))) = describe_error(thrown).catch(ctx) else { return };
@@ -292,7 +306,7 @@ fn describe_error(thrown: &Value<'_>) -> Result<Option<(String, Document)>> {
 
 /// Log a message of a script, with any value as its attributes.
 pub(crate) fn custom<'js>(ctx: &Ctx<'js>, severity: &str, message: &str, value: &Value<'js>) -> Result<()> {
-    if log().is_none() {
+    if !is_open() {
         return Ok(());
     }
     // Reading the value can run code of the script, so the log is not locked here.

@@ -156,6 +156,7 @@ pub(crate) fn method<'js, A, F>(
 where
     F: IntoJsFunc<'js, A> + 'js,
 {
+    let function = crate::session_log::Logged::new(name, function);
     let function = Function::new(prototype.ctx().clone(), function)?.with_name(name)?.with_length(length)?;
     prototype.prop(name, Property::from(function.clone()).writable().configurable())?;
     Ok(function)

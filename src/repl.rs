@@ -17,7 +17,7 @@ mod pipe;
 mod redaction;
 mod terminal;
 
-pub(crate) use redaction::is_sensitive;
+pub(crate) use redaction::{is_sensitive, redact};
 
 /// Prompt shown while a statement continues on the next line.
 const CONTINUATION_PROMPT: &str = "| ";
