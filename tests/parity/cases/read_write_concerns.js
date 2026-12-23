@@ -1,6 +1,6 @@
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({value: 1});
-d.setProfilingLevel(2);
+void d.setProfilingLevel(2);
 const received = comment => d.getCollection("system.profile").findOne({"command.comment": comment}).command.readConcern;
 db.getMongo().setReadConcern("majority");
 d.c.find().comment("find-default").toArray();
@@ -9,7 +9,7 @@ d.c.aggregate([], {comment: "aggregate-default"}).toArray();
 d.c.aggregate([], {readConcern: {level: "local"}, comment: "aggregate-override"}).toArray();
 db.getMongo().setReadConcern("local");
 for (const comment of ["find-default", "find-override", "aggregate-default", "aggregate-override"]) print(comment, received(comment));
-d.setProfilingLevel(0);
+void d.setProfilingLevel(0);
 ###
 // The server list and the data reads take the read concern of the URI differently.
 const uri = db.getMongo().getURI();

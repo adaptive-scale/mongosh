@@ -71,7 +71,7 @@ print("aborted", d.c.countDocuments());
 ###
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 0});
-d.setProfilingLevel(2);
+void d.setProfilingLevel(2);
 const concern = comment => {
     const {readConcern = {}} = d.getCollection("system.profile").findOne({"command.comment": comment}).command;
     return Object.keys(readConcern).sort();
@@ -85,7 +85,7 @@ for (const causalConsistency of [true, false]) {
     session.endSession();
     print(causalConsistency, concern("plain " + causalConsistency), concern("majority " + causalConsistency));
 }
-d.setProfilingLevel(0);
+void d.setProfilingLevel(0);
 ###
 const d = db.getSiblingDB("__DB__");
 d.c.insertOne({_id: 1}, {writeConcern: {w: "majority"}});

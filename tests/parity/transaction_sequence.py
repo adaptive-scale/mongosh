@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay Wave 4 transaction and shutdown cases on a disposable MongoDB 8.0 replica set.
+"""Replay transaction and shutdown cases on a disposable MongoDB 8.0 replica set.
 
 Start the server with enableTestCommands=true and pass a test administrator URI.
 The transaction case checks whether a code-50 commit leaves a lock that blocks
