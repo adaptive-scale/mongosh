@@ -19,7 +19,7 @@ use rquickjs::{function::Rest, Array, Coerced, Ctx, Exception, Function, Object,
 use writeable::Writeable;
 
 use super::{default_locale, digits, option};
-use crate::js::{object, text::code_units};
+use crate::js::{object, text::code_units, throw_range_error};
 
 pub(super) fn canonicalize(ctx: &Ctx<'_>, name: &str) -> Result<Locale> {
     let mut locale = name.parse().map_err(|_| Exception::throw_range(ctx, "Incorrect locale information provided"))?;
@@ -93,8 +93,7 @@ fn collator<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Re
             AlternateHandling::NonIgnorable
         });
     }
-    let collator =
-        Collator::try_new(prefs, settings).map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+    let collator = Collator::try_new(prefs, settings).map_err(|error| throw_range_error(&ctx, error))?;
     let resolved = collator.resolved_options();
     let compare = Function::new(ctx.clone(), move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
         let a = code_units(crate::js::argument(&ctx, &args, 0).get::<Coerced<rquickjs::String>>()?.0)?;
@@ -130,7 +129,7 @@ fn list_formatter<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>)
         "unit" => ListFormatter::try_new_unit(prefs, settings),
         _ => ListFormatter::try_new_and(prefs, settings),
     }
-    .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+    .map_err(|error| throw_range_error(&ctx, error))?;
     let format = Function::new(ctx.clone(), move |list: Array<'js>| {
         let values = list.iter::<String>().collect::<Result<Vec<_>>>()?;
         Ok::<_, rquickjs::Error>(formatter.format(values.iter()).write_to_string().into_owned())
@@ -162,7 +161,7 @@ fn plural_rules<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -
     let prefs = locale.clone().into();
     let rules =
         if kind == "ordinal" { PluralRules::try_new_ordinal(prefs) } else { PluralRules::try_new_cardinal(prefs) }
-            .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+            .map_err(|error| throw_range_error(&ctx, error))?;
     let categories = Array::new(ctx.clone())?;
     for (index, category) in rules.categories().enumerate() {
         categories.set(index, category_name(category))?;

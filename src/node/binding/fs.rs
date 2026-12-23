@@ -10,13 +10,12 @@ use super::functions;
 use crate::{js::object, node::bytes, scheduler::pending};
 
 mod arguments;
-pub(in crate::node) mod failure;
 pub(in crate::node) mod files;
 mod operations;
 mod output;
 
+use crate::system_error::During;
 use arguments::{Arguments, Position};
-use failure::During;
 use operations::{Operation, Outcome, OPERATIONS};
 use output::Output;
 
@@ -44,7 +43,7 @@ fn run<'js>(ctx: Ctx<'js>, index: usize, arguments: Vec<Value<'js>>) -> Result<O
         if operation.name == "read" { read_in_place(&mut input)? } else { (operation.prepare)(&mut input)?() };
     Ok(match outcome {
         Ok(output) => object!(ctx; "value" => output.into_value(&ctx, &arguments)?),
-        Err(failure) => object!(ctx; "error" => failure),
+        Err(error) => object!(ctx; "error" => error),
     })
 }
 
@@ -56,7 +55,7 @@ fn submit<'js>(ctx: Ctx<'js>, index: usize, arguments: Vec<Value<'js>>, callback
         pending::finish(move |ctx, arguments| {
             Ok(match outcome {
                 Ok(output) => vec![Value::new_null(ctx.clone()), output.into_value(ctx, arguments)?],
-                Err(failure) => vec![failure.into_js(ctx)?],
+                Err(error) => vec![error.into_js(ctx)?],
             })
         })
     });

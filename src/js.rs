@@ -10,13 +10,15 @@ use rquickjs::{
 };
 
 pub(crate) mod continuation;
+mod exceptions;
 pub(crate) mod number;
 pub(crate) mod properties;
 pub(crate) mod stack;
 mod state;
 pub(crate) mod text;
 
-pub(crate) use state::{install, js_state, state, try_state};
+pub(crate) use exceptions::{if_ok, throw_error, throw_range_error, thrown_value, unless_thrown};
+pub(crate) use state::{install, js_state, native_class, state, try_state};
 
 #[derive(Clone, Copy)]
 pub(crate) enum ShellSymbol {
@@ -55,6 +57,10 @@ impl Builtin {
     /// Read the captured object, usually as an `Object`, `Function` or `Constructor`.
     pub(crate) fn get<'js, T: FromJs<'js>>(self, ctx: &Ctx<'js>) -> Result<T> {
         Intrinsics::get(ctx).builtins[self as usize].get()
+    }
+
+    pub(crate) fn construct<'js, T: FromJs<'js>>(self, ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<T> {
+        self.get::<Constructor>(ctx)?.construct(args)
     }
 }
 
@@ -376,15 +382,9 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
     }
     let Some(object) = value.as_object() else { return Ok(value) };
     let ctx = value.ctx().clone();
-    let then = match object.get::<_, Value>("then") {
-        Ok(then) => then.into_function(),
-        Err(Error::Exception) if !callback => {
-            let _ = ctx.catch();
-            return Ok(value);
-        }
-        Err(error) => return Err(error),
-    };
-    let Some(then) = then else { return Ok(value) };
+    let then = object.get::<_, Value>("then");
+    let then = if callback { Some(then?) } else { unless_thrown(&ctx, then)? };
+    let Some(then) = then.and_then(Value::into_function) else { return Ok(value) };
     let thenable = if callback {
         let function: Object = Builtin::Function.get(&ctx)?;
         let prototype: Object = function.get("prototype")?;
@@ -395,17 +395,6 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
         value
     };
     call(&Builtin::Promise.get(&ctx)?, "resolve", (thenable,))
-}
-
-/// Take the pending exception off the context as a JS value.
-pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: Error) -> Value<'js> {
-    if err.is_exception() {
-        return ctx.catch();
-    }
-    match Exception::from_message(ctx.clone(), &err.to_string()) {
-        Ok(exception) => exception.into_object().into_value(),
-        Err(_) => Value::new_undefined(ctx.clone()),
-    }
 }
 
 #[cfg(test)]

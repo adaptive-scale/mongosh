@@ -4,17 +4,14 @@ use hdrhistogram::Histogram as Counts;
 use rquickjs::{
     class::{JsClass, Trace, Tracer, Writable},
     function::This,
-    Class, Constructor, Ctx, Exception, JsLifetime, Object, Result,
+    Class, Constructor, Ctx, Object, Result,
 };
 
-use crate::js::number::to_u64;
+use crate::{js::number::to_u64, js::throw_range_error};
 
 pub(super) struct Histogram(Counts<u64>);
 
-// SAFETY: the type has no reference to a context.
-unsafe impl<'js> JsLifetime<'js> for Histogram {
-    type Changed<'to> = Self;
-}
+crate::js::js_state!('static Histogram);
 
 impl<'js> Trace<'js> for Histogram {
     fn trace<'a>(&self, _: Tracer<'a, 'js>) {}
@@ -27,10 +24,7 @@ impl<'js> JsClass<'js> for Histogram {
     fn constructor(ctx: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
         Constructor::new_class::<Self, _, _>(ctx.clone(), |ctx: Ctx<'js>, lowest: f64, highest: f64, figures: u8| {
             let counts = Counts::new_with_bounds(to_u64(lowest), to_u64(highest), figures);
-            Class::instance(
-                ctx.clone(),
-                Self(counts.map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?),
-            )
+            Class::instance(ctx.clone(), Self(counts.map_err(|error| throw_range_error(&ctx, error))?))
         })
         .map(Some)
     }
@@ -53,7 +47,7 @@ impl<'js> JsClass<'js> for Histogram {
             "subtract" => |ctx: Ctx<'js>, this: Receiver<'js>, other: Class<'js, Self>| -> Result<()> {
                 let other = other.try_borrow()?.0.clone();
                 let subtracted = this.try_borrow_mut()?.0.subtract(&other);
-                subtracted.map_err(|error| Exception::throw_range(&ctx, &error.to_string()))
+                subtracted.map_err(|error| throw_range_error(&ctx, error))
             };
             "reset" => |this: Receiver<'js>| -> Result<()> {
                 this.try_borrow_mut()?.0.reset();

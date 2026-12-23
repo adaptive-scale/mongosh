@@ -45,6 +45,7 @@ mod snippets;
 mod source;
 mod state_file;
 mod streams;
+mod system_error;
 mod terminal_color;
 mod tls;
 mod updates;

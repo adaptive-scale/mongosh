@@ -22,7 +22,7 @@ use rquickjs::{
 use crate::{
     bson_bindings::{alias, binary, buffer, constructor, long, object_id_from_bytes, timestamp},
     errors::{validate_argument, ArgumentType},
-    js::{argument, nullish, property, stack::StackBudget, truthy, Builtin, Intrinsics},
+    js::{argument, nullish, property, stack::StackBudget, throw_error, truthy, Builtin, Intrinsics},
 };
 
 mod encode;
@@ -115,9 +115,7 @@ impl<'js> Conv<'js> {
     }
 
     pub(crate) fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
-        self.to_raw_document(value)?
-            .to_document()
-            .map_err(|error| Exception::throw_message(&self.ctx, &error.to_string()))
+        self.to_raw_document(value)?.to_document().map_err(|error| throw_error(&self.ctx, error))
     }
 
     pub(crate) fn measure_bulk_document(&self, value: &Value<'js>) -> JsResult<usize> {
@@ -133,9 +131,7 @@ impl<'js> Conv<'js> {
     }
 
     pub(crate) fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
-        self.to_raw_value(value)?
-            .try_into()
-            .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))
+        self.to_raw_value(value)?.try_into().map_err(|error: mongodb::bson::raw::Error| throw_error(&self.ctx, error))
     }
 
     // ----------------------------------------------------------------
@@ -194,8 +190,7 @@ impl<'js> Conv<'js> {
             Bson::Double(v) if !self.decoding.promote_values => constructor(ctx, "Double")?.construct((*v,))?,
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
             Bson::Document(doc) if self.decoding.raw => {
-                let bytes =
-                    RawDocumentBuf::try_from(doc).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+                let bytes = RawDocumentBuf::try_from(doc).map_err(|error| throw_error(ctx, error))?;
                 buffer::from_bytes(ctx, bytes.as_bytes())?.into_value()
             }
             Bson::Document(doc) => self.decode_document(doc)?,

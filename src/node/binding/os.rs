@@ -6,7 +6,8 @@ use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Networks, RefreshKind, System};
 use super::functions;
 use crate::{
     js::object,
-    node::{bytes, encoding::Encoding, errno},
+    node::{bytes, encoding::Encoding},
+    system_error::errno,
 };
 
 /// Read a figure about the memory in bytes. Node.js also reports 0 when the system has none.

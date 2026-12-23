@@ -40,6 +40,21 @@ fn is_null_device(_: &Metadata) -> bool {
     false
 }
 
+/// Let nobody else read a file that these options create.
+fn private(options: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+}
+
+/// Create a file that only the user can read.
+pub(crate) fn create_private(path: &Path) -> io::Result<File> {
+    private(OpenOptions::new().write(true).create_new(true)).open(path)
+}
+
 fn open_state_file(path: &Path, options: &mut OpenOptions, allow_null: bool) -> io::Result<File> {
     // Opening a FIFO can block before the handle is available for inspection.
     #[cfg(unix)]
@@ -65,18 +80,13 @@ pub(crate) fn open_read(path: &Path) -> io::Result<File> {
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     let mut contents = Vec::new();
     open_read(path)?.read_to_end(&mut contents)?;
-    Ok(String::from_utf8(contents).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+    Ok(crate::js::text::from_utf8_lossy(contents))
 }
 
 pub(crate) fn lock(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = open_state_file(path, &mut options, false)?;
+    let file = open_state_file(path, private(&mut options), false)?;
     file.lock()?;
     Ok(file)
 }
@@ -116,10 +126,8 @@ pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::
         let temporary = path.with_extension(format!("{}.{index}.tmp", std::process::id()));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         if policy == Permissions::Private {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            private(&mut options);
         }
         match options.open(&temporary) {
             Ok(file) => break (temporary, file),

@@ -5,11 +5,11 @@ use std::{
     fmt::Write,
 };
 
-use rquickjs::{function::Rest, Array, Coerced, Constructor, Ctx, Function, Object, Result, Value};
+use rquickjs::{function::Rest, Array, Coerced, Ctx, Function, Object, Result, Value};
 use unicode_width::UnicodeWidthStr;
 
 use super::{argument, call, inspect, print_formatted, print_options};
-use crate::js::{instance_of, typeof_name, Builtin, Intrinsics};
+use crate::js::{instance_of, Builtin, Intrinsics};
 
 type Row<'js> = (String, HashMap<String, Value<'js>>);
 
@@ -22,7 +22,8 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
     } else if let Some(properties) = properties.as_array() {
         Some(properties.iter::<Coerced<String>>().map(|value| value.map(|name| name.0)).collect::<Result<Vec<_>>>()?)
     } else {
-        return Err(invalid_properties(&ctx, properties, &opts)?);
+        let expected = "The \"properties\" argument must be an instance of Array";
+        return Err(crate::errors::invalid_argument_type(&ctx, expected, properties));
     };
     let Some(object) = data.as_object().filter(|_| !data.is_function()) else {
         return print_formatted(&ctx, vec![data], opts);
@@ -68,29 +69,6 @@ fn format_table<'js>(
         .collect::<Result<Vec<_>>>()?;
     let header = std::iter::once(index.to_owned()).chain(columns).collect();
     Ok(render_table(header, body))
-}
-
-fn invalid_properties<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<rquickjs::Error> {
-    let actual = if value.is_null() {
-        "null".to_owned()
-    } else if value.is_object() && !value.is_function() {
-        let name = value
-            .as_object()
-            .and_then(|object| object.get::<_, Object>("constructor").ok())
-            .and_then(|constructor| constructor.get::<_, String>("name").ok());
-        match name {
-            Some(name) => format!("an instance of {name}"),
-            None => "an object".to_owned(),
-        }
-    } else {
-        let kind = typeof_name(&value);
-        format!("type {kind} ({})", inspect(ctx, value, opts.clone())?)
-    };
-    let constructor: Constructor = Builtin::TypeError.get(ctx)?;
-    let error: Object = constructor
-        .construct((format!("The \"properties\" argument must be an instance of Array. Received {actual}"),))?;
-    error.set("code", "ERR_INVALID_ARG_TYPE")?;
-    Ok(ctx.throw(error.into_value()))
 }
 
 fn record_rows<'js>(

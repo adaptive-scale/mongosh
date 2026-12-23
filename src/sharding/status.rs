@@ -2,8 +2,7 @@
 
 use mongodb::bson::{doc, DateTime, Document};
 use rquickjs::{
-    function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol,
-    Value,
+    function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Symbol, Value,
 };
 
 use super::call;
@@ -11,7 +10,7 @@ use crate::{
     convert::Conv,
     errors::{self, ErrorClass, ErrorCode},
     handles::{Collection, Database},
-    js::{number::to_i64, object, Builtin, ShellSymbol},
+    js::{if_ok, number::to_i64, object, unless_thrown, Builtin, ShellSymbol},
 };
 use metadata::Chunks;
 
@@ -114,16 +113,9 @@ fn settings<'js>(db: &Database<'js>, report: &Object<'js>, version: &Object<'js>
         Some(doc) => !doc.get::<_, Coerced<bool>>("stopped")?.0,
         None => true,
     };
-    let running = match call::<Object>(db, "adminCommand", (object!(ctx; "balancerStatus" => 1),))
-        .and_then(|status| status.get::<_, Coerced<bool>>("inBalancerRound"))
-    {
-        Ok(running) => option_yes(running.0),
-        Err(Error::Exception) => {
-            let _ = ctx.catch();
-            "unknown"
-        }
-        Err(_) => "unknown",
-    };
+    let running = call::<Object>(db, "adminCommand", (object!(ctx; "balancerStatus" => 1),))
+        .and_then(|status| status.get::<_, Coerced<bool>>("inBalancerRound"));
+    let running = if_ok(ctx, running).map_or("unknown", |running| option_yes(running.0));
     let balancer = object!(ctx; "Currently enabled" => option_yes(enabled), "Currently running" => running);
     let protocol: Value = version.get("currentVersion")?;
     if protocol.is_undefined()
@@ -362,15 +354,7 @@ pub(crate) fn printable_status<'js>(
     settings(config, &result, &version)?;
     let admin = config.sibling("admin")?;
     let distribution = aggregate(&admin, vec![doc! { "$shardedDataDistribution": {} }]);
-    let distribution = match distribution {
-        Ok(rows) => rows.into_value(),
-        Err(Error::Exception) => {
-            ctx.catch();
-            Value::new_undefined(ctx.clone())
-        }
-        Err(error) => return Err(error),
-    };
-    result.set("shardedDataDistribution", distribution)?;
+    result.set("shardedDataDistribution", unless_thrown(ctx, distribution)?)?;
 
     result.set("databases", database_status(config, &chunks, verbose, batch_metadata)?)?;
     version.remove("currentVersion")?;

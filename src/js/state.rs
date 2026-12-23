@@ -25,6 +25,38 @@ macro_rules! js_state {
 }
 pub(crate) use js_state;
 
+/// Let JavaScript hold a Rust value of a type that scripts cannot construct. The type
+/// must trace its JavaScript values itself. The `'static` form is for types without any.
+macro_rules! native_class {
+    ('static $name:ident, $mutable:ident) => {
+        $crate::js::js_state!('static $name);
+
+        impl<'js> ::rquickjs::class::Trace<'js> for $name {
+            fn trace<'a>(&self, _: ::rquickjs::class::Tracer<'a, 'js>) {}
+        }
+
+        $crate::js::native_class!(@class $name, $mutable, stringify!($name));
+    };
+    ($name:ident, $mutable:ident) => {
+        $crate::js::native_class!($name as stringify!($name), $mutable);
+    };
+    ($name:ident as $js_name:expr, $mutable:ident) => {
+        $crate::js::js_state!($name);
+        $crate::js::native_class!(@class $name<'js>, $mutable, $js_name);
+    };
+    (@class $type:ty, $mutable:ident, $js_name:expr) => {
+        impl<'js> ::rquickjs::class::JsClass<'js> for $type {
+            const NAME: &'static str = $js_name;
+            type Mutable = ::rquickjs::class::$mutable;
+
+            fn constructor(_: &::rquickjs::Ctx<'js>) -> ::rquickjs::Result<Option<::rquickjs::Constructor<'js>>> {
+                Ok(None)
+            }
+        }
+    };
+}
+pub(crate) use native_class;
+
 /// Keep a value for the lifetime of the context.
 pub(crate) fn install<'js, T>(ctx: &Ctx<'js>, state: T) -> Result<()>
 where

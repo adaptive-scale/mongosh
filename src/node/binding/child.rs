@@ -13,16 +13,16 @@ use tokio::{
 use super::{
     functions,
     pipe::{ChildPipe, End, CHUNK},
-    plain_class,
 };
 use crate::{
     js::{
         number::{to_u64, to_usize},
         object,
     },
-    node::{bytes, errno, process},
+    node::{bytes, process},
     runtime,
     scheduler::pending,
+    system_error::errno,
 };
 
 mod program;
@@ -61,7 +61,7 @@ async fn supervise(mut child: Child, mut requests: mpsc::UnboundedReceiver<Kill>
 }
 
 struct RunningProcess(mpsc::UnboundedSender<Kill>);
-plain_class!(RunningProcess, Readable);
+crate::js::native_class!('static RunningProcess, Readable);
 
 /// Start a program. Returns libuv's number for the error, or its id and pipes.
 fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>, on_exit: Function<'js>) -> Result<Value<'js>> {

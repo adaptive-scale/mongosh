@@ -16,13 +16,13 @@ use futures_util::future::join_all;
 use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
 use read_preference::{parse_read_preference, selection_criteria};
 use registry::{Completion, Registry};
-use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
+use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 use tokio::task::JoinHandle;
 
 use crate::{
     convert::Conv,
     errors::{thrown, ErrorClass},
-    js::Builtin,
+    js::throw_error,
 };
 
 mod change_stream;
@@ -212,7 +212,7 @@ fn command_document<'js>(conv: &Conv<'js>, document: &Value<'js>) -> JsResult<bs
     }
     let mut without_db = bson::RawDocumentBuf::new();
     for field in &command {
-        let (key, value) = field.map_err(|error| Exception::throw_message(document.ctx(), &error.to_string()))?;
+        let (key, value) = field.map_err(|error| throw_error(document.ctx(), error))?;
         if key != "$db" {
             without_db.append_ref(key, value);
         }
@@ -246,10 +246,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         let message = format!(
             "The value of \"offset\" is out of range. It must be >= 0 && <= {INSERT_BUFFER_SIZE}. Received {overflow_offset}"
         );
-        let constructor: Constructor = Builtin::RangeError.get(ctx)?;
-        let error: Object = constructor.construct((message,))?;
-        error.set("code", "ERR_OUT_OF_RANGE")?;
-        return Err(ctx.throw(error.into_value()));
+        return Err(crate::errors::node_error(ctx, crate::js::Builtin::RangeError, "ERR_OUT_OF_RANGE", &message));
     }
     let mut action = db.run_raw_command(command);
     if retries_write {

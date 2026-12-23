@@ -6,9 +6,12 @@ use std::{
     sync::OnceLock,
 };
 
-use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult};
+use rquickjs::{Ctx, Exception, Result as JsResult};
 
-use crate::js::Builtin;
+use crate::{
+    js::{text, throw_error},
+    system_error,
+};
 
 static CLEANUP: OnceLock<fn()> = OnceLock::new();
 
@@ -59,40 +62,8 @@ pub(crate) use print_line;
 
 pub(crate) fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     let path = if path.is_empty() { "." } else { path };
-    let path = std::path::absolute(path).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) => return Err(ctx.throw(file_error(ctx, &path, error)?.into_value())),
-    };
-    Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
-}
-
-fn file_error<'js>(ctx: &Ctx<'js>, path: &std::path::Path, err: std::io::Error) -> JsResult<Object<'js>> {
-    use std::io::ErrorKind;
-    let (code, message, syscall) = match err.kind() {
-        ErrorKind::NotFound => ("ENOENT", "no such file or directory".to_owned(), "open"),
-        ErrorKind::PermissionDenied => ("EACCES", "permission denied".to_owned(), "open"),
-        ErrorKind::IsADirectory => ("EISDIR", "illegal operation on a directory".to_owned(), "read"),
-        ErrorKind::NotADirectory => ("ENOTDIR", "not a directory".to_owned(), "open"),
-        _ => ("EIO", err.to_string(), "open"),
-    };
-    let path = path.to_string_lossy();
-    let message = if syscall == "read" {
-        format!("{code}: {message}, {syscall}")
-    } else {
-        format!("{code}: {message}, {syscall} '{path}'")
-    };
-    let constructor: Constructor = Builtin::Error.get(ctx)?;
-    let error: Object = constructor.construct((message,))?;
-    if let Some(errno) = err.raw_os_error() {
-        error.set("errno", -errno.saturating_abs())?;
-    }
-    error.set("syscall", syscall)?;
-    error.set("code", code)?;
-    if syscall == "open" {
-        error.set("path", path.as_ref())?;
-    }
-    Ok(error)
+    let path = std::path::absolute(path).map_err(|error| throw_error(ctx, error))?;
+    system_error::read_file(&path).map(text::from_utf8_lossy).map_err(|error| error.throw(ctx))
 }
 
 pub(crate) fn cwd() -> String {

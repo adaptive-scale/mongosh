@@ -31,30 +31,6 @@ macro_rules! functions {
 }
 pub(super) use functions;
 
-/// Let JavaScript hold a value that itself holds no JavaScript values.
-macro_rules! plain_class {
-    ($name:ident, $mutable:ident) => {
-        // SAFETY: the type has no reference to a context.
-        unsafe impl<'js> ::rquickjs::JsLifetime<'js> for $name {
-            type Changed<'to> = Self;
-        }
-
-        impl<'js> ::rquickjs::class::Trace<'js> for $name {
-            fn trace<'a>(&self, _: ::rquickjs::class::Tracer<'a, 'js>) {}
-        }
-
-        impl<'js> ::rquickjs::class::JsClass<'js> for $name {
-            const NAME: &'static str = stringify!($name);
-            type Mutable = ::rquickjs::class::$mutable;
-
-            fn constructor(_: &Ctx<'js>) -> Result<Option<::rquickjs::Constructor<'js>>> {
-                Ok(None)
-            }
-        }
-    };
-}
-use plain_class;
-
 /// Create the native part of a binding. The bootstrap script asks for each one
 /// at most once and adds the parts that need no native code.
 pub(super) fn create<'js>(ctx: Ctx<'js>, name: String) -> Result<Object<'js>> {

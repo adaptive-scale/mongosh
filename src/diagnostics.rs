@@ -5,7 +5,7 @@ use std::{borrow::Cow, fmt::Write};
 use rquickjs::{
     function::This,
     object::{Accessor, Filter, Property},
-    Atom, CatchResultExt, Class, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
+    Atom, CatchResultExt, Class, Coerced, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::{
@@ -31,7 +31,7 @@ pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Objec
         let inspect: Function = crate::inspect::function(ctx);
         inspect.call((thrown, options))?
     };
-    Builtin::Error.get::<Constructor>(ctx)?.construct((text,))
+    Builtin::Error.construct(ctx, (text,))
 }
 
 fn coerced_text(value: &Value<'_>) -> Result<String> {

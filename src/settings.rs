@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
-use rquickjs::{object::Property, Atom, Ctx, Error, Object, Result, Value};
+use rquickjs::{object::Property, Atom, Ctx, Object, Result, Value};
 use DefaultValue::{Bool, Null, Number, Text, Undefined};
 use Shape::{
     AbsolutePath, Boolean, Compact, Hostnames, Nonnegative, NullableInteger, NullableString, OpenCommand,
@@ -12,9 +12,10 @@ use Shape::{
 mod global;
 
 use crate::{
-    js::{call, install, js_state, state, strict_equal, Builtin},
+    js::{call, install, js_state, state, strict_equal, unless_thrown, Builtin},
     native::EncryptionOptions,
     oidc::{self, Browser},
+    system_error::{During, SystemError},
 };
 
 #[derive(Clone, Copy)]
@@ -283,8 +284,10 @@ pub(crate) fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     }
     let json: Object = Builtin::JSON.get(ctx)?;
     let text: String = call(&json, "stringify", (delta,))?;
-    if let Err(error) = crate::state_file::replace(&path, text.as_bytes(), crate::state_file::Permissions::Preserve) {
-        warn_access(ctx, &path, "open", &error, true);
+    let saved = crate::state_file::replace(&path, text.as_bytes(), crate::state_file::Permissions::Preserve);
+    if let Err(error) = saved.on("open", &path) {
+        // mongosh leaves out the space as well.
+        warn_access(ctx, &format!("fileat {}", path.display()), &error);
     }
     Ok(())
 }
@@ -305,15 +308,8 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
         Err(_) => return Ok(()),
     };
     let json: Object = Builtin::JSON.get(ctx)?;
-    let saved: Value = match call(&json, "parse", (contents,)) {
-        Ok(saved) => saved,
-        Err(Error::Exception) => {
-            let _ = ctx.catch();
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
-    let Some(saved) = saved.as_object() else { return Ok(()) };
+    let saved = unless_thrown(ctx, call::<Value>(&json, "parse", (contents,)))?;
+    let Some(saved) = saved.and_then(Value::into_object) else { return Ok(()) };
     let user = user(ctx);
     for entry in saved.props::<Atom, Value>() {
         let (key, value) = entry?;
@@ -336,23 +332,14 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
 fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> bool {
     if let Err(error) = std::fs::create_dir_all(dir) {
         let failed = dir.ancestors().take_while(|path| !path.exists()).last().unwrap_or(dir);
-        warn_access(ctx, failed, "mkdir", &error, false);
+        warn_access(ctx, "file", &SystemError::new(&error, "mkdir", failed));
         return false;
     }
     true
 }
 
-fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, file: bool) {
-    let reason = match error.kind() {
-        io::ErrorKind::PermissionDenied => "EACCES: permission denied".to_owned(),
-        io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory".to_owned(),
-        io::ErrorKind::NotADirectory => "ENOTDIR: not a directory".to_owned(),
-        io::ErrorKind::AlreadyExists => "EEXIST: file already exists".to_owned(),
-        _ => error.to_string(),
-    };
-    let path = path.display();
-    let prefix = if file { format!("fileat {path}") } else { "file".to_owned() };
-    crate::warnings::once(ctx, format!("Warning: Could not access {prefix}: {reason}, {operation} '{path}'"));
+fn warn_access(ctx: &Ctx<'_>, subject: &str, error: &SystemError) {
+    crate::warnings::once(ctx, format!("Warning: Could not access {subject}: {error}"));
 }
 
 #[derive(Default)]

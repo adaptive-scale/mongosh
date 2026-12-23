@@ -6,13 +6,16 @@ use std::{
 };
 
 use rquickjs::{
-    class::{JsClass, Trace, Tracer, Writable},
+    class::{Trace, Tracer},
     function::{Opt, Rest, This},
     object::Property,
-    Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
+    Array, Class, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use crate::js::{continuation, install, js_state, number::to_u64, Builtin};
+use crate::{
+    errors,
+    js::{continuation, install, js_state, number::to_u64, Builtin},
+};
 
 #[derive(Clone)]
 struct Timer<'js> {
@@ -150,10 +153,7 @@ impl<'js> Timers<'js> {
     }
 }
 
-// SAFETY: each JS reference is traced, and the queue stays within the owning context.
-unsafe impl<'js> JsLifetime<'js> for Timers<'js> {
-    type Changed<'to> = Timers<'to>;
-}
+crate::js::native_class!(Timers, Writable);
 
 impl<'js> Trace<'js> for Timers<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
@@ -163,15 +163,6 @@ impl<'js> Trace<'js> for Timers<'js> {
             timer.receiver.trace(tracer);
             timer.continuation.trace(tracer);
         }
-    }
-}
-
-impl<'js> JsClass<'js> for Timers<'js> {
-    const NAME: &'static str = "ShellTimers";
-    type Mutable = Writable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
     }
 }
 
@@ -409,38 +400,10 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 }
 
 pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Function<'js>> {
-    if let Some(function) = value.as_function() {
-        return Ok(function.clone());
+    match value.as_function() {
+        Some(function) => Ok(function.clone()),
+        None => Err(errors::invalid_argument_type(ctx, "The \"callback\" argument must be of type function", value)),
     }
-
-    let actual = if value.is_null() {
-        "null".to_owned()
-    } else if value.is_undefined() {
-        "undefined".to_owned()
-    } else if let Some(object) = value.as_object() {
-        let ctor: Value = object.get("constructor")?;
-        let name = ctor.as_object().map(|ctor| ctor.get::<_, Value>("name")).transpose()?;
-        match name.and_then(Value::into_string) {
-            Some(name) => format!("an instance of {}", name.to_string()?),
-            None => "an object".to_owned(),
-        }
-    } else {
-        let kind = crate::js::typeof_name(&value);
-        let inspect: Function = crate::inspect::function(ctx);
-        let mut rendered: String = inspect.call((value,))?;
-        if kind == "string" && rendered.chars().count() > 28 {
-            let quote = rendered.chars().next().unwrap_or('\'');
-            rendered = rendered.chars().take(26).collect();
-            rendered.push_str("...");
-            rendered.push(quote);
-        }
-        format!("type {kind} ({rendered})")
-    };
-    let ctor: Constructor = Builtin::TypeError.get(ctx)?;
-    let error: Object =
-        ctor.construct((format!("The \"callback\" argument must be of type function. Received {actual}"),))?;
-    error.set("code", "ERR_INVALID_ARG_TYPE")?;
-    Err(ctx.throw(error.into_value()))
 }
 
 #[cfg(test)]

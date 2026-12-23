@@ -8,7 +8,7 @@ use rquickjs::{function::Rest, Array, Coerced, Ctx, Exception, Result, Value};
 
 use crate::{
     errors::{self, ErrorClass},
-    js::{js_state, object, state},
+    js::{js_state, object, state, throw_error},
     process, runtime, settings,
 };
 
@@ -99,7 +99,7 @@ fn repositories(ctx: &Ctx<'_>, refresh: bool) -> Result<Repositories> {
             return Ok(known);
         }
     }
-    std::fs::create_dir_all(directory(ctx)?).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+    std::fs::create_dir_all(directory(ctx)?).map_err(|error| throw_error(ctx, error))?;
     let fetched = runtime::block_on(index::fetch(&path, &sources)).map_err(|_| runtime::throw_interrupted(ctx))?;
     let fetched = Rc::new(fetched.map_err(|message| runtime_error(ctx, message))?);
     state::<Snippets>(ctx).repositories.replace(Some(fetched.clone()));
@@ -173,9 +173,7 @@ fn change(ctx: &Ctx<'_>, command: &str, names: &[&str]) -> Result<Vec<Snippet>> 
     let args: Vec<&str> = [command, "--save"].into_iter().chain(npm_names.iter().map(String::as_str)).collect();
     project.run(ctx, &registry(ctx)?, &args, false)?;
     // npm has written its version ranges. Later updates must not be limited by those.
-    project
-        .edit(&packages, command != "uninstall")
-        .map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+    project.edit(&packages, command != "uninstall").map_err(|error| throw_error(ctx, error))?;
     Ok(chosen)
 }
 
@@ -215,7 +213,7 @@ fn load(ctx: &Ctx<'_>, package: &str) -> Result<()> {
 
 fn load_all(ctx: &Ctx<'_>) -> Result<()> {
     let installed = project(ctx)?.installed();
-    for name in installed.map_err(|error| Exception::throw_message(ctx, &error.to_string()))? {
+    for name in installed.map_err(|error| throw_error(ctx, error))? {
         load(ctx, &name)?;
     }
     Ok(())

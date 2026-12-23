@@ -14,18 +14,7 @@ use rustls::pki_types::{
     PrivateSec1KeyDer,
 };
 
-/// Read a whole file, with the error text Node.js (and so mongosh) gives.
-pub(super) fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|err| {
-        let path = path.display();
-        match err.kind() {
-            std::io::ErrorKind::NotFound => format!("ENOENT: no such file or directory, open '{path}'"),
-            std::io::ErrorKind::PermissionDenied => format!("EACCES: permission denied, open '{path}'"),
-            std::io::ErrorKind::IsADirectory => format!("EISDIR: illegal operation on a directory, read '{path}'"),
-            _ => format!("{err}, open '{path}'"),
-        }
-    })
-}
+use crate::system_error::read_file;
 
 #[derive(Debug)]
 struct PemBlock {
@@ -114,7 +103,7 @@ pub(super) fn load_cert_key_file(
     path: &Path,
     password: Option<&[u8]>,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
-    let data = read_file(path)?;
+    let data = read_file(path).map_err(|error| error.to_string())?;
     let blocks = pem_blocks(&data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))?;
     let certs: Vec<CertificateDer<'static>> =
         blocks.iter().filter(|b| b.label == "CERTIFICATE").map(|b| CertificateDer::from(b.der.clone())).collect();
@@ -253,7 +242,7 @@ pub(super) fn hex_decode(text: &str) -> Option<Vec<u8>> {
 
 /// The certificates of a `--tlsCAFile`.
 pub(super) fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
-    let data = read_file(path)?;
+    let data = read_file(path).map_err(|error| error.to_string())?;
     let blocks = pem_blocks(&data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))?;
     let certs: Vec<CertificateDer<'static>> = blocks
         .into_iter()
@@ -269,7 +258,7 @@ pub(super) fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, 
 /// The revocation lists of a `--tlsCRLFile`: PEM (`X509 CRL` blocks), or a
 /// single DER-encoded list.
 pub(super) fn load_crl_file(path: &Path) -> Result<Vec<CertificateRevocationListDer<'static>>, String> {
-    let data = read_file(path)?;
+    let data = read_file(path).map_err(|error| error.to_string())?;
     if data.first() == Some(&0x30) {
         return Ok(vec![CertificateRevocationListDer::from(data)]);
     }
@@ -348,7 +337,7 @@ mod tests {
 
     #[test]
     fn missing_files_read_like_node() {
-        let err = read_file(Path::new("/nonexistent/key.pem")).unwrap_err();
+        let err = load_ca_file(Path::new("/nonexistent/key.pem")).unwrap_err();
         assert_eq!(err, "ENOENT: no such file or directory, open '/nonexistent/key.pem'");
     }
 

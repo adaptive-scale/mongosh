@@ -8,7 +8,9 @@ use rquickjs::{
     Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
 };
 
-use crate::js::{call, install, js_state, number::to_usize, text::with_code_units, Builtin, ShellSymbol};
+use crate::js::{
+    call, install, js_state, number::to_usize, text::with_code_units, unless_thrown, Builtin, ShellSymbol,
+};
 
 pub(crate) mod display;
 mod layout;
@@ -224,7 +226,7 @@ impl<'js> Inspector<'js> {
         };
         if self.settings.custom_inspect {
             let symbol = ShellSymbol::Inspect.get(&self.ctx);
-            let custom = quiet(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
+            let custom = unless_thrown(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
             if let Some(custom) = custom {
                 let constructor: Value = object.get("constructor")?;
                 let is_prototype = constructor
@@ -358,17 +360,6 @@ fn array_limit(options: &Object<'_>, key: &str) -> Result<f64> {
 
 fn js_text(value: Value<'_>) -> Result<String> {
     Ok(value.get::<Coerced<String>>()?.0)
-}
-
-fn quiet<T>(ctx: &Ctx<'_>, value: Result<T>) -> Result<Option<T>> {
-    match value {
-        Ok(value) => Ok(Some(value)),
-        Err(Error::Exception) => {
-            ctx.catch();
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
 }
 
 fn inspect<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>, options: Opt<Value<'js>>) -> Result<String> {

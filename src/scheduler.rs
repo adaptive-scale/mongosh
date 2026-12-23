@@ -7,8 +7,8 @@ use std::{
 };
 
 use rquickjs::{
-    class::{JsClass, Trace, Tracer, Writable},
-    qjs, Class, Constructor, Ctx, Exception, JsLifetime, Object, Promise, Result as JsResult, Value,
+    class::{Trace, Tracer},
+    qjs, Class, Ctx, Exception, Object, Promise, Result as JsResult, Value,
 };
 
 use crate::{
@@ -225,10 +225,7 @@ impl<'js> ScriptState<'js> {
     }
 }
 
-// SAFETY: each promise and its reason belong to the owning JS context and are traced.
-unsafe impl<'js> JsLifetime<'js> for ScriptState<'js> {
-    type Changed<'to> = ScriptState<'to>;
-}
+crate::js::native_class!(ScriptState, Writable);
 
 impl<'js> Trace<'js> for ScriptState<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
@@ -239,15 +236,6 @@ impl<'js> Trace<'js> for ScriptState<'js> {
         if let Some(ScriptTaskError::Rejection(value) | ScriptTaskError::Callback(value)) = &self.uncaught {
             value.trace(tracer);
         }
-    }
-}
-
-impl<'js> JsClass<'js> for ScriptState<'js> {
-    const NAME: &'static str = "ScriptTasks";
-    type Mutable = Writable;
-
-    fn constructor(_: &Ctx<'js>) -> rquickjs::Result<Option<Constructor<'js>>> {
-        Ok(None)
     }
 }
 

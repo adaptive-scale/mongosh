@@ -206,7 +206,7 @@ impl ConnectFailure {
             Self::UnknownHost => ("getaddrinfo", "ENOTFOUND", format!("getaddrinfo ENOTFOUND {host}")),
             Self::Tls(message) => ("", "", message.clone()),
         };
-        let cause: Object = Builtin::Error.get::<Constructor>(ctx)?.construct((message.as_str(),))?;
+        let cause: Object = Builtin::Error.construct(ctx, (message.as_str(),))?;
         if !code.is_empty() {
             cause.set("code", code)?;
             cause.set("syscall", syscall)?;

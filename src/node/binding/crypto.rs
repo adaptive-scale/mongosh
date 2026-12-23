@@ -6,7 +6,7 @@ use digest::{Digest, KeyInit, Mac};
 use hmac::SimpleHmac;
 use rquickjs::{Class, Ctx, Exception, Function, IntoJs, Object, Result, TypedArray, Value};
 
-use super::{functions, plain_class};
+use super::functions;
 use crate::{
     js::number::{to_u32, to_u64, to_usize},
     node::{bytes, encoding::Encoding},
@@ -104,7 +104,7 @@ macro_rules! with_hash {
 
 struct Hasher(Box<dyn Running>);
 
-plain_class!(Hasher, Writable);
+crate::js::native_class!('static Hasher, Writable);
 
 fn open_hash<'js>(ctx: Ctx<'js>, name: String) -> Result<Option<Class<'js, Hasher>>> {
     let running = with_hash!(name, D => Box::new(Plain(D::new())) as Box<dyn Running>);

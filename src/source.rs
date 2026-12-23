@@ -2,10 +2,7 @@
 
 use std::{cell::RefCell, collections::HashMap};
 
-use rquickjs::{
-    class::{JsClass, Trace, Tracer, Writable},
-    CatchResultExt, Class, Constructor, Ctx, Function, JsLifetime, Object, Result,
-};
+use rquickjs::{CatchResultExt, Class, Ctx, Function, Object, Result};
 
 use crate::{
     js::{js_state, state},
@@ -49,23 +46,7 @@ impl SourceFrame {
     }
 }
 
-// SAFETY: source frames own Rust strings and offsets only.
-unsafe impl<'js> JsLifetime<'js> for SourceFrame {
-    type Changed<'to> = Self;
-}
-
-impl<'js> Trace<'js> for SourceFrame {
-    fn trace<'a>(&self, _: Tracer<'a, 'js>) {}
-}
-
-impl<'js> JsClass<'js> for SourceFrame {
-    const NAME: &'static str = "SourceFrame";
-    type Mutable = Writable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
-    }
-}
+crate::js::native_class!('static SourceFrame, Writable);
 
 /// The sources that error locations refer to.
 struct Sources<'js> {

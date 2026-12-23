@@ -12,7 +12,7 @@ use crate::{
     classes::ShellClass,
     errors,
     handles::{Database, Helper},
-    js::{assign, call, constructor_prototype, hidden, object, truthy, ShellSymbol},
+    js::{assign, call, constructor_prototype, hidden, if_ok, object, truthy, ShellSymbol},
     runtime, scheduler,
 };
 
@@ -103,10 +103,8 @@ fn process<'js>(
     // Running a command replaces the error that ended the samples.
     let failure = sampled.is_err().then(|| ctx.catch());
     let removed = runtime::despite_interrupt(|| run(&streams, object!(ctx; "dropStreamProcessor" => name)));
-    if removed.is_err() {
-        // The server already removed it, or cannot be reached.
-        ctx.catch();
-    }
+    // The server may have removed it already, or cannot be reached.
+    if_ok(&ctx, removed);
     failure.map_or(Ok(()), |failure| Err(ctx.throw(failure)))
 }
 

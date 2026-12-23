@@ -15,12 +15,7 @@ use super::{
     functions,
     pipe::{ChildPipe, End},
 };
-use crate::{
-    js::number::to_u64,
-    node::{bytes, errno},
-    process, runtime,
-    scheduler::pending,
-};
+use crate::{js::number::to_u64, node::bytes, process, runtime, scheduler::pending, system_error::errno};
 
 #[cfg(unix)]
 #[path = "tty/unix.rs"]

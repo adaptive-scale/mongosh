@@ -5,18 +5,19 @@ use mongodb::bson::{spec::BinarySubtype, Binary, Uuid};
 use rquickjs::{
     function::{Rest, This},
     object::Accessor,
-    Coerced, Constructor, Ctx, Error, Function, Object, Result, TypedArray, Value,
+    Coerced, Ctx, Function, Object, Result, TypedArray, Value,
 };
 
 use super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
     tagged, typeof_name,
 };
+use crate::errors;
 use crate::js::{
     bytes,
     number::{to_byte, to_i32, to_usize},
     text::{code_units, from_base64, from_hex},
-    Builtin,
+    unless_thrown, Builtin,
 };
 use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
 
@@ -33,11 +34,8 @@ pub(super) fn as_view<'js>(ctx: &Ctx<'js>, input: &Object<'js>) -> Result<TypedA
     let length: Value = input.get("byteLength")?;
     // Uint8Array would turn a missing buffer and length into an empty view.
     if length.is_undefined() {
-        let error: Object = Builtin::RangeError.get::<Constructor>(ctx)?.construct((
-            "The value of \"size\" is out of range. It must be >= 0 && <= 9007199254740991. Received NaN",
-        ))?;
-        error.set("code", "ERR_OUT_OF_RANGE")?;
-        return Err(ctx.throw(error.into_value()));
+        let message = "The value of \"size\" is out of range. It must be >= 0 && <= 9007199254740991. Received NaN";
+        return Err(errors::node_error(ctx, Builtin::RangeError, "ERR_OUT_OF_RANGE", message));
     }
     ctor.construct((buffer, offset, length))
 }
@@ -189,7 +187,7 @@ fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         return Err(bson_error(ctx, "input cannot be string"));
     }
     if nullish(&sequence) {
-        return Err(crate::errors::nullish_property(&sequence, "length"));
+        return Err(errors::nullish_property(&sequence, "length"));
     }
     let input: Object = Builtin::Object.get::<Function>(ctx)?.call((sequence,))?;
     let input_length = input.get::<_, Coerced<f64>>("length")?.0;
@@ -301,24 +299,8 @@ fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedA
             }
         }
     }
-    let received = if nullish(&input) {
-        js_string(ctx, input)?
-    } else if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
-        let name = object
-            .get::<_, Option<Object>>("constructor")?
-            .map(|constructor| constructor.get::<_, Option<String>>("name"))
-            .transpose()?
-            .flatten()
-            .unwrap_or_else(|| "Object".to_owned());
-        format!("an instance of {name}")
-    } else {
-        format!("type {} ({})", typeof_name(&input), js_string(ctx, input)?)
-    };
-    let error = Builtin::TypeError.get::<Constructor>(ctx)?.construct::<_, Object>((format!(
-        "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received {received}"
-    ),))?;
-    error.set("code", "ERR_INVALID_ARG_TYPE")?;
-    Err(ctx.throw(error.into_value()))
+    let expected = "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object";
+    Err(errors::invalid_argument_type(ctx, expected, input))
 }
 
 pub(crate) fn decoded_binary<'js>(
@@ -464,14 +446,8 @@ fn uuid_equals<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     let other = if other.as_object().is_some_and(|object| object.is_instance_of(ctor.clone())) {
         other.get()?
     } else {
-        match ctor.construct::<_, Object>((other,)) {
-            Ok(other) => other,
-            Err(Error::Exception) => {
-                let _ = ctx.catch();
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        }
+        let Some(other) = unless_thrown(ctx, ctor.construct::<_, Object>((other,)))? else { return Ok(false) };
+        other
     };
     let left: TypedArray<u8> = uuid.get("buffer")?;
     let right: TypedArray<u8> = other.get("buffer")?;

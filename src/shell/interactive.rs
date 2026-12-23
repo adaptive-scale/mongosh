@@ -5,42 +5,25 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Value};
+use rquickjs::{object::Filter, Coerced, Ctx, Function, IntoJs, Object, Result, Value};
 
 use super::{call, output, require_mongo, DIRECT_COMMANDS};
 use crate::{
     active::{Active, NameCache},
     handles::{child_collection, Database, Mongo},
     js::{
+        if_ok,
         properties::{own_named_property, passive_property, proxy_target, PrototypeChain},
         state, Builtin, Intrinsics,
     },
     native::{direct_display, prompt_topology, ClientId, Topology},
+    pattern::regex,
 };
 
 /// How long completion reuses the names it read from the server.
 const NAME_LIFETIME: Duration = Duration::from_secs(5);
 
-macro_rules! regex {
-    ($pattern:literal) => {{
-        static REGEX: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new($pattern).expect("valid shell pattern"));
-        &*REGEX
-    }};
-}
-
 mod completion;
-
-fn ignored<'js, T>(ctx: &Ctx<'js>, result: Result<T>) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(Error::Exception) => {
-            let _ = ctx.catch();
-            None
-        }
-        Err(_) => None,
-    }
-}
 
 fn topology(client: ClientId, uri: &str) -> String {
     let Some(topology) = prompt_topology(client) else { return String::new() };
@@ -70,7 +53,7 @@ fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
 }
 
 pub(crate) fn prompt(ctx: &Ctx<'_>) -> String {
-    if let Some(custom) = ignored(ctx, custom_prompt(ctx)).flatten() {
+    if let Some(custom) = if_ok(ctx, custom_prompt(ctx)).flatten() {
         return custom;
     }
     let Some(db) = crate::active::database(ctx) else { return "> ".to_owned() };
@@ -156,7 +139,7 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
     let mongo = active.as_ref().map(Database::mongo);
     if let Some(mongo) = &mongo {
         rows.push(("Connecting to", mongo.redacted_uri()));
-        if let Some(server) = ignored(ctx, server_line(ctx, mongo)) {
+        if let Some(server) = if_ok(ctx, server_line(ctx, mongo)) {
             rows.push(("Using MongoDB", server));
         }
     }
@@ -182,7 +165,7 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
     }
     if !crate::settings::startup(ctx).skip_startup_warnings {
         if let Some(warnings) =
-            mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, &mongo))).filter(|warnings| !warnings.is_empty())
+            mongo.and_then(|mongo| if_ok(ctx, startup_warnings(ctx, &mongo))).filter(|warnings| !warnings.is_empty())
         {
             lines.push(String::new());
             lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
@@ -249,7 +232,7 @@ fn collection_names(db: &Database<'_>) -> Vec<String> {
         }
     }
     let at = Instant::now();
-    let Some(names) = ignored(ctx, call::<Vec<String>>(db, "getCollectionNames", ())) else {
+    let Some(names) = if_ok(ctx, call::<Vec<String>>(db, "getCollectionNames", ())) else {
         return Vec::new();
     };
     let cache = NameCache { owner: (**db).clone(), client: Some(client), names: names.clone(), at };
@@ -357,7 +340,7 @@ fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>>
 pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
     if let Some(entry) = regex!(r"^\s*use\s+(\S*)$").captures(line) {
         let mut names =
-            ignored(ctx, require_mongo(ctx.clone()).and_then(|mongo| call::<Vec<String>>(&mongo, "getDBNames", ())))
+            if_ok(ctx, require_mongo(ctx.clone()).and_then(|mongo| call::<Vec<String>>(&mongo, "getDBNames", ())))
                 .unwrap_or_default();
         names.retain(|name| name.starts_with(&entry[1]));
         names.sort();
@@ -377,9 +360,9 @@ pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)
         regex!(r"(?:([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)|(\)))?\.([A-Za-z0-9_$]*)$").captures(line)
     {
         let target = if let Some(paren) = entry.get(2) {
-            ignored(ctx, after_call(ctx, &line[..paren.end()])).flatten()
+            if_ok(ctx, after_call(ctx, &line[..paren.end()])).flatten()
         } else if let Some(chain) = entry.get(1) {
-            ignored(ctx, member_target(ctx, chain.as_str())).flatten().and_then(Value::into_object)
+            if_ok(ctx, member_target(ctx, chain.as_str())).flatten().and_then(Value::into_object)
         } else {
             None
         };

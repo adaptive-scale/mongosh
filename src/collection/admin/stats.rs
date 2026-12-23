@@ -1,13 +1,13 @@
 //! Collection statistics commands and reduction of per-shard results.
 
-use rquickjs::{function::This, Array, Coerced, Error, Exception, IntoJs, Object, Result, Value};
+use rquickjs::{function::This, Array, Coerced, Exception, IntoJs, Object, Result, Value};
 
 use super::{active_namespace, full_name_method, invalid, or_object, text};
 use crate::{
     collection::{array, reads, to_number},
     errors::{self, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{assign, call, object, truthy, typeof_name, Builtin},
+    js::{assign, call, object, truthy, typeof_name, unless_thrown, Builtin},
 };
 
 fn aggregate<'js>(collection: &Collection<'js>, stages: Array<'js>) -> Result<Array<'js>> {
@@ -130,14 +130,9 @@ fn scaled_shard<'js>(storage: &Object<'js>, factor: f64) -> Result<Object<'js>> 
 fn is_sharded(collection: &Collection<'_>, namespace: &str) -> Result<bool> {
     let ctx = collection.ctx();
     let command = object!(ctx; "count" => "collections", "query" => active_namespace(ctx, namespace)?);
-    match crate::command::run_named::<Object>(&collection.mongo(), "config", command, Default::default()) {
-        Ok(reply) => Ok(reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0),
-        Err(Error::Exception) => {
-            ctx.catch();
-            Ok(false)
-        }
-        Err(error) => Err(error),
-    }
+    let reply = crate::command::run_named::<Object>(&collection.mongo(), "config", command, Default::default());
+    let Some(reply) = unless_thrown(ctx, reply)? else { return Ok(false) };
+    Ok(reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0)
 }
 
 pub(in crate::collection) fn aggregated_stats<'js>(

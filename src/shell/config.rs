@@ -1,6 +1,6 @@
 //! The `config` and `DBQuery` globals.
 
-use rquickjs::{function::Rest, object::Accessor, Atom, Coerced, Constructor, Ctx, Object, Result, Value};
+use rquickjs::{function::Rest, object::Accessor, Atom, Coerced, Ctx, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
@@ -61,7 +61,7 @@ fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
 fn as_map(ctx: Ctx<'_>) -> Result<Object<'_>> {
     let object: Object = Builtin::Object.get(&ctx)?;
     let entries: Value = call(&object, "entries", (user(&ctx),))?;
-    let map: Object = Builtin::Map.get::<Constructor>(&ctx)?.construct((entries,))?;
+    let map: Object = Builtin::Map.construct(&ctx, (entries,))?;
     for name in settings::UNLISTED {
         call::<Value>(&map, "delete", (*name,))?;
     }

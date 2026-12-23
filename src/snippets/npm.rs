@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::{
     errors::{self, ErrorClass},
+    js::throw_error,
     runtime,
     state_file::{self, Permissions},
 };
@@ -65,7 +66,7 @@ impl Project {
     /// Run npm and return what it prints. With `lenient`, it can end with an error.
     pub(super) fn run(&self, ctx: &Ctx<'_>, registry: &str, args: &[&str], lenient: bool) -> Result<String> {
         self.require_npm(ctx)?;
-        self.edit(&[], true).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+        self.edit(&[], true).map_err(|error| throw_error(ctx, error))?;
         let registry = format!("--registry={registry}");
         // Installing a snippet must not run any of its code.
         let mut all = vec!["--no-package-lock", "--ignore-scripts", "--loglevel=notice", registry.as_str()];

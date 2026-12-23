@@ -21,7 +21,7 @@ use super::{
     parts::Formatted,
     text::{canonicalize, enum_option},
 };
-use crate::js::{number::to_u64, object};
+use crate::js::{number::to_u64, object, throw_range_error};
 
 fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result<Object<'js>> {
     let locale = canonicalize(&ctx, &selected)?;
@@ -78,8 +78,7 @@ fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> R
             let value: Decimal = value.to_string().parse().map_err(|_| {
                 Exception::throw_range(&ctx, "Value need to be finite number for Intl.RelativeTimeFormat")
             })?;
-            let formatter = constructors[index](prefs, settings)
-                .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+            let formatter = constructors[index](prefs, settings).map_err(|error| throw_range_error(&ctx, error))?;
             let formatted = Formatted::write(formatter.format(value), number::number_part);
             if parts {
                 let array = formatted.array(&ctx)?;
@@ -121,7 +120,7 @@ fn display_name(
     settings: DisplayNamesOptions,
 ) -> Result<(String, Option<String>)> {
     let invalid = || Exception::throw_range(ctx, "invalid_argument");
-    let failure = |error: DataError| Exception::throw_range(ctx, &error.to_string());
+    let failure = |error: DataError| throw_range_error(ctx, error);
     let is_calendar = |part: &str| (3..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric());
     match kind {
         "region" => {
@@ -196,10 +195,10 @@ fn duration<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result
         "digital" => BaseStyle::Digital,
         _ => BaseStyle::Short,
     };
-    let validated = ValidatedDurationFormatterOptions::validate(settings)
-        .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
-    let formatter = DurationFormatter::try_new(locale.clone().into(), validated)
-        .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+    let validated =
+        ValidatedDurationFormatterOptions::validate(settings).map_err(|error| throw_range_error(&ctx, error))?;
+    let formatter =
+        DurationFormatter::try_new(locale.clone().into(), validated).map_err(|error| throw_range_error(&ctx, error))?;
     let format = Function::new(ctx.clone(), move |ctx: Ctx<'js>, value: Value<'js>, parts: bool| {
         let mut sign = None;
         let mut any = false;

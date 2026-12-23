@@ -1,12 +1,12 @@
 //! The data displayed by the shell's `show` commands.
 
-use rquickjs::{Coerced, Ctx, Error, Object, Result, Value};
+use rquickjs::{Coerced, Ctx, Object, Result, Value};
 
 use crate::{
     classes::ShellClass,
     errors,
     handles::{Database, Mongo},
-    js::{call, object, Builtin},
+    js::{call, if_ok, object, Builtin},
 };
 
 fn result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {
@@ -49,14 +49,9 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Database<'js>) -> Result<Value<'js
             let message: Coerced<String> = entry.get("msg")?;
             Ok(format!("{}: {}", date.0, message.0))
         })();
-        let text = match parsed {
-            Ok(text) => text,
-            Err(error) => {
-                if matches!(error, Error::Exception) {
-                    let _ = ctx.catch();
-                }
-                line.get::<Coerced<String>>()?.0
-            }
+        let text = match if_ok(ctx, parsed) {
+            Some(text) => text,
+            None => line.get::<Coerced<String>>()?.0,
         };
         content.push(text);
     }

@@ -1,11 +1,12 @@
 //! `internalBinding('buffer')`.
 
 use rquickjs::{
-    function::Opt, ArrayBuffer, Coerced, Constructor, Ctx, Exception, IntoJs, Object, Result, String as JsString, Value,
+    function::Opt, ArrayBuffer, Coerced, Ctx, Exception, IntoJs, Object, Result, String as JsString, Value,
 };
 
 use super::functions;
 use crate::{
+    errors,
     js::{
         number::{to_i64, to_usize},
         text::{decode_base64, with_code_units},
@@ -50,10 +51,8 @@ fn write<'js>(
     length: Opt<Value<'js>>,
 ) -> Result<usize> {
     let Some(text) = text.as_string() else {
-        let error: Object =
-            Builtin::TypeError.get::<Constructor>(buffer.ctx())?.construct(("argument must be a string",))?;
-        error.set("code", "ERR_INVALID_ARG_TYPE")?;
-        return Err(buffer.ctx().throw(error.into_value()));
+        let message = "argument must be a string";
+        return Err(errors::node_error(buffer.ctx(), Builtin::TypeError, "ERR_INVALID_ARG_TYPE", message));
     };
     let len = bytes::read(&buffer, <[u8]>::len)?;
     let offset = index(&offset, 0)?;

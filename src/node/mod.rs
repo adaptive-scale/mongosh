@@ -13,7 +13,6 @@ use crate::js::{js_state, object, state};
 mod binding;
 mod bytes;
 mod encoding;
-mod errno;
 mod esm;
 mod globals;
 mod loader;

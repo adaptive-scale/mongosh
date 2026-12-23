@@ -9,7 +9,7 @@ use icu_locale_core::Locale;
 use rquickjs::{function::This, object::Property, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
-use crate::js::{install, js_state, method, number::to_i32, state, Builtin};
+use crate::js::{install, js_state, method, number::to_i32, state, throw_range_error, Builtin};
 
 mod date;
 mod extra;
@@ -157,17 +157,15 @@ fn date_string(date: Value<'_>, key: &str) -> Result<String> {
         let hour = date_part::<u8>(&intrinsics, &date, "getHours")?;
         let minute = date_part::<u8>(&intrinsics, &date, "getMinutes")?;
         let second = date_part::<u8>(&intrinsics, &date, "getSeconds")?;
-        let date =
-            Date::try_new_iso(year, month, day).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
-        let time =
-            Time::try_new(hour, minute, second, 0).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+        let date = Date::try_new_iso(year, month, day).map_err(|error| throw_range_error(ctx, error))?;
+        let time = Time::try_new(hour, minute, second, 0).map_err(|error| throw_range_error(ctx, error))?;
         Ok(DateTime { date, time })
     };
     let zone = TimeZone::from_iana_id(zone_name)
         .with_offset(UtcOffset::try_from_seconds(-offset * 60).ok())
         .at_date_time(parts()?);
     let formatter = NoCalendarFormatter::try_new("en".parse::<Locale>().expect("valid locale").into(), SpecificLong)
-        .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+        .map_err(|error| throw_range_error(ctx, error))?;
     Ok(format!("{text} ({})", formatter.format(&zone).write_to_string()))
 }
 

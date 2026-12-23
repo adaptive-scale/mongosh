@@ -1,7 +1,7 @@
 //! The log file of a session, in the format of the server's structured logs.
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -157,14 +157,7 @@ impl SessionLog {
     fn create(directory: &Path, prefix: &str, compress: bool) -> io::Result<Self> {
         let id = ObjectId::new().to_string();
         let path = directory.join(format!("{prefix}{id}_log{}", if compress { ".gz" } else { "" }));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&path)?;
+        let file = crate::state_file::create_private(&path)?;
         let target = if compress {
             Target::Gzip(Box::new(GzEncoder::new(file, Compression::best())))
         } else {

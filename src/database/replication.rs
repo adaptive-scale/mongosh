@@ -91,7 +91,7 @@ fn get_replication_info(This(db): This<Database<'_>>) -> Result<Object<'_>> {
         result.set("timeDiffHours", round(diff / 36.0) / 100.0)?;
         result.set("tFirst", date_string(ctx, first)?)?;
         result.set("tLast", date_string(ctx, last)?)?;
-        let now: Object = Builtin::Date.get::<Constructor>(ctx)?.construct(())?;
+        let now: Object = Builtin::Date.construct(ctx, ())?;
         result.set("now", call::<String>(&now, "toString", ())?)?;
     } else {
         result.set("errmsg", "ts element not found in oplog objects")?;

@@ -3,12 +3,12 @@ use std::{collections::HashSet, sync::LazyLock};
 use regex::Regex;
 use rquickjs::{function::This, Array, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Symbol, Value};
 
-use super::{js_text, layout, quiet, text, Compact, Inspector};
+use super::{js_text, layout, text, Compact, Inspector};
 use crate::js::{
     call, install, instance_of, js_state,
     properties::{own_named_property, own_property},
     stack::StackBudget,
-    Builtin, Intrinsics,
+    unless_thrown, Builtin, Intrinsics,
 };
 
 mod entries;
@@ -67,19 +67,19 @@ fn captured<'js>(obj: &Object<'js>, key: &str) -> Result<Function<'js>> {
 }
 
 fn brand<'js>(obj: &Object<'js>, name: &str) -> Result<Option<Value<'js>>> {
-    quiet(obj.ctx(), captured(obj, name)?.call((This(obj.clone()),)))
+    unless_thrown(obj.ctx(), captured(obj, name)?.call((This(obj.clone()),)))
 }
 
 fn weak_collection(obj: &Object<'_>, class: &str) -> Result<bool> {
     let candidate = Object::new(obj.ctx().clone())?;
     let result = method_on(obj, class, "has")?.call::<_, Value>((This(obj.clone()), candidate));
-    Ok(quiet(obj.ctx(), result)?.is_some())
+    Ok(unless_thrown(obj.ctx(), result)?.is_some())
 }
 
 fn boxed<'js>(obj: &Object<'js>) -> Result<Option<(&'static str, Value<'js>)>> {
     for class in ["Number", "String", "Boolean", "BigInt", "Symbol"] {
         let value = method_on(obj, class, "valueOf")?.call((This(obj.clone()),));
-        if let Some(value) = quiet(obj.ctx(), value)? {
+        if let Some(value) = unless_thrown(obj.ctx(), value)? {
             return Ok(Some((class, value)));
         }
     }
@@ -104,7 +104,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
                     .map(|name| name.to_string().map(|name| !name.is_empty()))
                     .transpose()?
                     .unwrap_or(true)
-                    && quiet(ctx, instance_of(obj, constructor))?.unwrap_or(false)
+                    && unless_thrown(ctx, instance_of(obj, constructor))?.unwrap_or(false)
                 {
                     return Ok(Some(js_text(name)?));
                 }
@@ -364,7 +364,7 @@ impl<'js> Inspector<'js> {
         }
         if value.as_value().is_error() {
             let mut keys = keys;
-            return Ok(match quiet(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? {
+            return Ok(match unless_thrown(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? {
                 Some(base) => with_base(base, keys),
                 None => Display::Complete("[object Error]".into()),
             });

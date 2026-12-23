@@ -9,12 +9,7 @@ use tokio::{
     sync::{watch, Mutex},
 };
 
-use super::plain_class;
-use crate::{
-    node::{bytes, errno},
-    runtime,
-    scheduler::pending,
-};
+use crate::{node::bytes, runtime, scheduler::pending, system_error::errno};
 
 /// How much to read from a pipe at once.
 pub(super) const CHUNK: usize = 64 * 1024;
@@ -29,7 +24,7 @@ pub(super) struct ChildPipe {
     end: Arc<Mutex<Option<End>>>,
     closed: watch::Sender<bool>,
 }
-plain_class!(ChildPipe, Readable);
+crate::js::native_class!('static ChildPipe, Readable);
 
 impl ChildPipe {
     pub(super) fn create<'js>(ctx: &Ctx<'js>, end: Option<End>) -> Result<Value<'js>> {

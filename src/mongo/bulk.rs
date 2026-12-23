@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Exception, Function, IntoJs, Object, Result, Value,
+    Array, Coerced, Ctx, Exception, Function, IntoJs, Object, Result, Value,
 };
 use write_batch::MAX_BSON_BYTES;
 
@@ -109,7 +109,7 @@ const COUNTS: [(&str, &str); 5] = [
 ];
 
 fn new_map<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    Builtin::Map.get::<Constructor>(ctx)?.construct(())
+    Builtin::Map.construct(ctx, ())
 }
 
 // Unlike document sequences, arrays are part of the BSON command body. Leave

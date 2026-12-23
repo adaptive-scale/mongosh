@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use mongodb::options::CursorType;
 use rquickjs::{
-    class::{JsClass, Readable, Trace, Tracer},
-    Constructor, Ctx, JsLifetime, Object, Result, Value,
+    class::{Trace, Tracer},
+    Object, Result, Value,
 };
 
 use crate::{
@@ -34,10 +34,7 @@ pub(super) struct CursorCommand<'js> {
     session_id: Option<native::SessionId>,
 }
 
-// SAFETY: the stored JS values belong to the batch's context and are all traced.
-unsafe impl<'js> JsLifetime<'js> for CursorCommand<'js> {
-    type Changed<'to> = CursorCommand<'to>;
-}
+crate::js::native_class!(CursorCommand, Readable);
 
 impl<'js> Trace<'js> for CursorCommand<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
@@ -51,15 +48,6 @@ impl<'js> Trace<'js> for CursorCommand<'js> {
             Source::Command(value) | Source::ChangeStream(value) => value.trace(tracer),
             Source::Aggregate { read_preference, .. } => read_preference.trace(tracer),
         }
-    }
-}
-
-impl<'js> JsClass<'js> for CursorCommand<'js> {
-    const NAME: &'static str = "CursorCommand";
-    type Mutable = Readable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
     }
 }
 

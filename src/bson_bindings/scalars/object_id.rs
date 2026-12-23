@@ -3,7 +3,7 @@ use mongodb::bson::oid::ObjectId;
 use rquickjs::{
     function::{Opt, Rest, This},
     object::Accessor,
-    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, TypedArray, Value,
+    Atom, Coerced, Ctx, Error, Exception, Function, IntoJs, Object, Result, TypedArray, Value,
 };
 
 use super::super::{
@@ -18,7 +18,7 @@ use crate::{
         number::{to_byte, to_index},
         state,
         text::{code_units, from_base64, from_hex, hex_digit, to_js_string},
-        Builtin,
+        unless_thrown, Builtin,
     },
 };
 
@@ -123,10 +123,7 @@ js_state!(HexCache);
 
 impl<'js> HexCache<'js> {
     pub(in crate::bson_bindings) fn new(ctx: &Ctx<'js>) -> Result<Self> {
-        Ok(Self {
-            texts: Builtin::WeakMap.get::<Constructor>(ctx)?.construct(())?,
-            add: ctx.eval("(offset, index) => offset + index")?,
-        })
+        Ok(Self { texts: Builtin::WeakMap.construct(ctx, ())?, add: ctx.eval("(offset, index) => offset + index")? })
     }
 
     fn texts(ctx: &Ctx<'js>) -> Object<'js> {
@@ -231,7 +228,7 @@ fn oid_timestamp<'js>(This(oid): This<Object<'js>>) -> Result<Object<'js>> {
     let len = data.len().min(4);
     bytes[..len].copy_from_slice(&data[..len]);
     let ms = f64::from(u32::from_be_bytes(bytes)) * 1000.0;
-    Builtin::Date.get::<Constructor>(oid.ctx())?.construct((ms,))
+    Builtin::Date.construct(oid.ctx(), (ms,))
 }
 
 fn oid_from_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -308,16 +305,10 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     static_method(&ctor, "isValid", 1, |ctx: Ctx<'js>, Rest(args)| {
         let id = argument(&ctx, &args, 0);
         if nullish(&id) || id.is_number() {
-            return Ok(false);
+            return Ok::<_, Error>(false);
         }
-        match constructor(&ctx, "ObjectId")?.construct::<_, Object>((id,)) {
-            Ok(_) => Ok(true),
-            Err(Error::Exception) => {
-                let _ = ctx.catch();
-                Ok(false)
-            }
-            Err(error) => Err(error),
-        }
+        let parsed = constructor(&ctx, "ObjectId")?.construct::<_, Object>((id,));
+        Ok(unless_thrown(&ctx, parsed)?.is_some())
     })?;
     Ok(())
 }

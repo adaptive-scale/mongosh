@@ -4,7 +4,7 @@ pub(crate) use lifecycle::reconnect;
 use lifecycle::{close, constructor_mongo};
 use rquickjs::{
     function::{Rest, This},
-    Array, Ctx, Error, Function, Object, Result, Value,
+    Array, Ctx, Function, Object, Result, Value,
 };
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     encryption,
     errors::{self, ErrorClass, ErrorCode},
     handles::{Collection, Database, Mongo, Session},
-    js::{argument, assign, call, object},
+    js::{argument, assign, call, if_ok, object},
 };
 
 pub(crate) mod bulk;
@@ -110,12 +110,8 @@ fn hashed<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> R
             };
             call::<Option<Object>>(&cursor, "next", ())
         })();
-        match found {
-            Ok(Some(result)) => return result.get("_id"),
-            Err(Error::Exception) => {
-                let _ = ctx.catch();
-            }
-            _ => {}
+        if let Some(result) = if_ok(ctx, found).flatten() {
+            return result.get("_id");
         }
     }
     Err(errors::coded(ctx, ErrorClass::MongoshRuntimeError, ErrorCode::CommandFailed, "Could not find a suitable way to run convertShardKeyToHashed() -- tried $documents and aggregating on admin.system.version and local.oplog.rs"))

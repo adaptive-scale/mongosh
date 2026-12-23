@@ -10,6 +10,7 @@ use crate::js::{argument as js_argument, install, js_state, state, Builtin};
 
 mod arguments;
 mod class;
+mod node;
 
 pub(crate) use arguments::{
     missing_argument, nullish_property, require_arguments, required_first, validate_argument, validate_arguments,
@@ -17,6 +18,7 @@ pub(crate) use arguments::{
 };
 
 pub(crate) use class::{ErrorClass, ErrorCode};
+pub(crate) use node::{invalid_argument_type, node_error};
 
 #[derive(Clone, Copy)]
 enum Fields {

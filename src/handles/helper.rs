@@ -3,13 +3,13 @@ use rquickjs::{
     Object, Result,
 };
 
-use super::{reveal, state_class, Database, Handle, Mongo, State};
+use super::{reveal, Database, Handle, Mongo, State};
 
 pub(crate) struct HelperState<'js> {
     database: Database<'js>,
 }
 
-state_class!(HelperState, "Helper");
+crate::js::native_class!(HelperState as "Helper", Readable);
 
 impl<'js> Trace<'js> for HelperState<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {

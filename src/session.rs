@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Ctx, Error, Object, Result, Value,
+    Ctx, Object, Result, Value,
 };
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     classes::ShellClass,
     errors::{self, ErrorClass},
     handles::{Database, Mongo, Session},
-    js::{argument, call, constructor_prototype, nullish, pick},
+    js::{argument, call, constructor_prototype, if_ok, nullish, pick},
     native,
 };
 
@@ -68,8 +68,8 @@ fn end_session(This(session): This<Session<'_>>) {
     if session.ended() {
         return;
     }
-    if session.in_transaction() && matches!(call::<()>(&session, "abortTransaction", ()), Err(Error::Exception)) {
-        ctx.catch();
+    if session.in_transaction() {
+        if_ok(ctx, call::<()>(&session, "abortTransaction", ()));
     }
     session.end(native::session_end(session.id()));
 }

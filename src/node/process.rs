@@ -5,18 +5,13 @@ use std::{sync::LazyLock, time::Instant};
 use rquickjs::{function::Opt, qjs, Ctx, Function, Object, Result, Value};
 
 use super::{
-    binding::{
-        fs::{
-            failure::{During, Failure},
-            files,
-        },
-        functions, tty,
-    },
-    builtin, errno, NodeState, PUBLIC_MODULES,
+    binding::{fs::files, functions, tty},
+    builtin, NodeState, PUBLIC_MODULES,
 };
 use crate::{
     js::{number::to_i32, state},
     process,
+    system_error::{errno, During, SystemError},
 };
 
 /// The version whose library files are in `vendor/node`.
@@ -84,7 +79,7 @@ fn environment(ctx: Ctx<'_>) -> Result<Object<'_>> {
 }
 
 /// Returns the error, if any. The script throws it.
-fn change_directory(directory: String) -> Option<Failure> {
+fn change_directory(directory: String) -> Option<SystemError> {
     std::env::set_current_dir(&directory).between("chdir", process::cwd().as_ref(), directory.as_ref()).err()
 }
 
