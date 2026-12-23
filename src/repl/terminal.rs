@@ -89,12 +89,9 @@ impl ConditionalEventHandler for CancelInput {
     }
 }
 
-pub(super) fn run(engine: &Engine) -> i32 {
-    // Install the handler before the editor saves and replaces it.
-    runtime::install_interrupt_handler();
-    #[cfg(unix)]
-    runtime::restore_terminal_on_termination();
+type LineEditor = Editor<ShellHelper, DefaultHistory>;
 
+fn line_editor(engine: &Engine) -> rustyline::Result<LineEditor> {
     let colors = engine.context().with(|ctx| crate::settings::startup(&ctx).colors);
     let config = match Config::builder()
         .color_mode(if colors { ColorMode::Forced } else { ColorMode::Disabled })
@@ -106,20 +103,84 @@ pub(super) fn run(engine: &Engine) -> i32 {
         Ok(builder) => builder.auto_add_history(false).build(),
         Err(_) => Config::default(),
     };
-    let mut editor: Editor<ShellHelper, DefaultHistory> = match Editor::with_config(config) {
+    let mut editor = Editor::with_config(config)?;
+    editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
+    editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
+    editor.bind_sequence(KeyEvent::ctrl('C'), EventHandler::Conditional(Box::new(CancelInput)));
+    Ok(editor)
+}
+
+/// What became of input that takes more than one line.
+enum Multiline<T> {
+    Complete(T),
+    /// Ctrl+C drops the input.
+    Cancelled,
+    /// The terminal can no longer be read.
+    Closed,
+}
+
+fn report(err: &ReadlineError) {
+    eprintln!("mongo-sh: {err}");
+}
+
+/// Read lines until Ctrl+D ends the `.editor` mode.
+fn read_editor_mode(editor: &mut LineEditor) -> Multiline<String> {
+    process::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
+    let mut source = String::new();
+    loop {
+        match editor.readline("") {
+            Ok(line) => {
+                source.push_str(&line);
+                source.push('\n');
+            }
+            Err(ReadlineError::Interrupted) => return Multiline::Cancelled,
+            Err(ReadlineError::Eof) => return Multiline::Complete(source),
+            Err(err) => {
+                report(&err);
+                return Multiline::Closed;
+            }
+        }
+    }
+}
+
+/// Keep reading while brackets, templates or comments are open.
+fn read_pending(editor: &mut LineEditor, line: String) -> Multiline<PendingInput> {
+    let mut input = PendingInput::from_line(line);
+    while input.incomplete() {
+        let eof = KeyEvent::ctrl('D');
+        editor.bind_sequence(eof, EventHandler::Conditional(Box::new(ContinuationEof)));
+        let continuation = editor.readline(CONTINUATION_PROMPT);
+        editor.unbind_sequence(eof);
+        match continuation {
+            Ok(more) => input.push_line(&more),
+            Err(ReadlineError::Interrupted) => return Multiline::Cancelled,
+            Err(ReadlineError::Eof) => return Multiline::Closed,
+            Err(err) => {
+                report(&err);
+                return Multiline::Closed;
+            }
+        }
+    }
+    Multiline::Complete(input)
+}
+
+pub(super) fn run(engine: &Engine) -> i32 {
+    // Install the handler before the editor saves and replaces it.
+    runtime::install_interrupt_handler();
+    #[cfg(unix)]
+    runtime::restore_terminal_on_termination();
+
+    let mut editor = match line_editor(engine) {
         Ok(editor) => editor,
         Err(err) => {
             eprintln!("mongo-sh: cannot start the line editor: {err}");
             return 1;
         }
     };
-    editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
-    editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
-    editor.bind_sequence(KeyEvent::ctrl('C'), EventHandler::Conditional(Box::new(CancelInput)));
     let mut history = TerminalHistory::load(editor.history_mut());
 
     let mut interrupted_once = false;
-    'repl: loop {
+    loop {
         engine.context().with(|ctx| {
             let _ = crate::scheduler::report_repl_rejections(&ctx).catch(&ctx);
         });
@@ -135,29 +196,19 @@ pub(super) fn run(engine: &Engine) -> i32 {
             }
             Err(ReadlineError::Eof) => break,
             Err(err) => {
-                eprintln!("mongo-sh: {err}");
+                report(&err);
                 break;
             }
         };
         interrupted_once = false;
         if line.trim() == ".editor" {
-            process::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
-            let mut source = String::new();
-            loop {
-                match editor.readline("") {
-                    Ok(line) => {
-                        source.push_str(&line);
-                        source.push('\n');
-                    }
-                    Err(ReadlineError::Interrupted) => continue 'repl,
-                    Err(ReadlineError::Eof) => break,
-                    Err(err) => {
-                        eprintln!("mongo-sh: {err}");
-                        break 'repl;
-                    }
+            match read_editor_mode(&mut editor) {
+                Multiline::Complete(source) => {
+                    eval_and_print(engine, &source, None);
                 }
+                Multiline::Cancelled => {}
+                Multiline::Closed => break,
             }
-            eval_and_print(engine, &source, None);
             continue;
         }
         if line.trim().is_empty() {
@@ -165,23 +216,11 @@ pub(super) fn run(engine: &Engine) -> i32 {
             continue;
         }
 
-        let mut input = PendingInput::from_line(line);
-        // Keep reading while brackets, templates or comments are open.
-        while input.incomplete() {
-            let eof = KeyEvent::ctrl('D');
-            editor.bind_sequence(eof, EventHandler::Conditional(Box::new(ContinuationEof)));
-            let continuation = editor.readline(CONTINUATION_PROMPT);
-            editor.unbind_sequence(eof);
-            match continuation {
-                Ok(more) => input.push_line(&more),
-                Err(ReadlineError::Interrupted) => continue 'repl,
-                Err(ReadlineError::Eof) => break 'repl,
-                Err(err) => {
-                    eprintln!("mongo-sh: {err}");
-                    break 'repl;
-                }
-            }
-        }
+        let mut input = match read_pending(&mut editor, line) {
+            Multiline::Complete(input) => input,
+            Multiline::Cancelled => continue,
+            Multiline::Closed => break,
+        };
 
         let redaction = Redaction::configured(engine);
         history.record(editor.history_mut(), input.source(), configured_history_length(engine), redaction);

@@ -10,7 +10,7 @@ use crate::{
     classes::ShellClass,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     help,
-    js::{argument, call, js_state, Builtin},
+    js::{argument, call, js_state, object, Builtin},
     process,
 };
 
@@ -216,37 +216,74 @@ fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     help::help_with_metadata(spec)
 }
 
+fn register_commands<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
+    macro_rules! commands {
+        ($($name:literal($length:literal) => $func:expr;)+) => {
+            $(commands.set($name, Function::new(ctx.clone(), $func)?.with_name($name)?.with_length($length)?)?;)+
+        };
+    }
+    commands! {
+        "use"(1) => use_database;
+        "show"(2) => show_current;
+        "it"(0) => iterate;
+        "exit"(1) => exit;
+        "cls"(0) => clear;
+        "load"(1) => load;
+        "sleep"(1) => |ctx: Ctx<'js>, Rest(args)| {
+            let number: Function = Builtin::Number.get(&ctx)?;
+            let ms: f64 = number.call((argument(&ctx, &args, 0),))?;
+            crate::scheduler::sleep(&ctx, ms)
+        };
+        "version"(0) => || env!("CARGO_PKG_VERSION");
+        "isInteractive"(0) => |ctx: Ctx<'js>| crate::settings::startup(&ctx).interactive;
+        "passwordPrompt"(0) => |ctx: Ctx<'js>| process::password_prompt(&ctx, Some("Enter password\n"));
+        "connect"(3) => connect;
+    }
+    commands.set("quit", commands.get::<_, Function>("exit")?)?;
+    help::attach_help(&commands.get("print")?, "print({ some: \"value\" })", None, Some(PRINT_HELP))?;
+    let page = format!("{}/connect", help::MANUAL);
+    help::attach_help(&commands.get("connect")?, "", Some(&page), Some(CONNECT_HELP))
+}
+
+fn unavailable(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    errors::coded(ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, message)
+}
+
+fn build_info(ctx: Ctx<'_>) -> Result<Object<'_>> {
+    Ok(object!(&ctx;
+        "version" => env!("CARGO_PKG_VERSION"),
+        "runtimeArch" => std::env::consts::ARCH,
+        "runtimePlatform" => std::env::consts::OS,
+        "runtime" => "QuickJS",
+        "driver" => "mongodb (Rust)",
+    ))
+}
+
+fn require<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let json: Object = Builtin::JSON.get(&ctx)?;
+    let name: Coerced<String> = call(&json, "stringify", (argument(&ctx, &args, 0),))?;
+    let message =
+        format!("require({}) is not available: mongo-sh does not embed Node.js. Use load() for local scripts.", name.0);
+    Err(unavailable(&ctx, message))
+}
+
+fn change_directory<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let string: Function = Builtin::String.get(&ctx)?;
+    let path: String = string.call((argument(&ctx, &args, 0),))?;
+    process::chdir(&ctx, &path)
+}
+
 fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object<'js>) -> Result<()> {
     let global = ctx.globals();
     let install = |name, value: Value<'js>, enumerable| {
         let prop = Property::from(value).writable().configurable();
         global.prop(name, if enumerable { prop.enumerable() } else { prop })
     };
-    commands.set(
-        "sleep",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            let number: Function = Builtin::Number.get(&ctx)?;
-            let ms: f64 = number.call((argument(&ctx, &args, 0),))?;
-            crate::scheduler::sleep(&ctx, ms)
-        })?
-        .with_name("sleep")?
-        .with_length(1)?,
-    )?;
-    commands.set("version", Function::new(ctx.clone(), || env!("CARGO_PKG_VERSION"))?.with_name("version")?)?;
-    commands.set(
-        "isInteractive",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| crate::settings::startup(&ctx).interactive)?
-            .with_name("isInteractive")?,
-    )?;
-    commands.set(
-        "passwordPrompt",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| process::password_prompt(&ctx, Some("Enter password\n")))?
-            .with_name("passwordPrompt")?,
-    )?;
-    commands.set("connect", Function::new(ctx.clone(), connect)?.with_name("connect")?.with_length(3)?)?;
-    help::attach_help(&commands.get("print")?, "print({ some: \"value\" })", None, Some(PRINT_HELP))?;
-    let docs = crate::help::MANUAL;
-    help::attach_help(&commands.get("connect")?, "", Some(&format!("{docs}/connect")), Some(CONNECT_HELP))?;
+    macro_rules! def {
+        ($($name:literal($length:literal, $enumerable:literal) => $func:expr;)+) => {
+            $(install($name, Function::new(ctx.clone(), $func)?.with_length($length)?.into_value(), $enumerable)?;)+
+        };
+    }
     for name in [
         "use",
         "show",
@@ -271,11 +308,6 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
     for (name, value) in config::register(ctx)? {
         install(name, value.into_value(), true)?;
     }
-    macro_rules! def {
-        ($($name:literal($length:literal, $enumerable:literal) => $func:expr;)+) => {
-            $(install($name, Function::new(ctx.clone(), $func)?.with_length($length)?.into_value(), $enumerable)?;)+
-        };
-    }
     def! {
         "enableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "enable");
         "disableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "disable");
@@ -283,38 +315,21 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
             let value = argument(&ctx, &args, 0);
             call::<Value>(&require_mongo(ctx)?, "convertShardKeyToHashed", (value,))
         };
-        "buildInfo"(0, true) => |ctx: Ctx<'js>| {
-            let info = Object::new(ctx.clone())?;
-            info.set("version", env!("CARGO_PKG_VERSION"))?;
-            info.set("runtimeArch", std::env::consts::ARCH)?;
-            info.set("runtimePlatform", std::env::consts::OS)?;
-            info.set("runtime", "QuickJS")?;
-            info.set("driver", "mongodb (Rust)")?;
-            Ok::<_, Error>(info)
-        };
+        "buildInfo"(0, true) => build_info;
         "edit"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "edit is not available in mongo-sh: there is no external editor integration"))
+            Err(unavailable(&ctx, "edit is not available in mongo-sh: there is no external editor integration"))
         };
         "snippet"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
+            Err(unavailable(&ctx, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
         };
-        "require"(1, true) => |ctx: Ctx<'js>, Rest(args)| -> Result<()> {
-            let name = argument(&ctx, &args, 0);
-            let json: Object = Builtin::JSON.get(&ctx)?;
-            let name: Coerced<String> = call(&json, "stringify", (name,))?;
-            Err(errors::coded(&ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, format!("require({}) is not available: mongo-sh does not embed Node.js. Use load() for local scripts.", name.0)))
-        };
+        "require"(1, true) => require;
     }
     install("tojson", commands.get("tojson")?, false)?;
     install("tojsononeline", commands.get("tojsononeline")?, false)?;
     def! {
         "hostname"(0, false) => crate::os_hostname;
         "pwd"(0, false) => process::cwd;
-        "cd"(1, false) => |ctx: Ctx<'js>, Rest(args)| {
-            let string: Function = Builtin::String.get(&ctx)?;
-            let path: String = string.call((argument(&ctx, &args, 0),))?;
-            process::chdir(&ctx, &path)
-        };
+        "cd"(1, false) => change_directory;
     }
     install("globalThis", global.clone().into_value(), false)
 }
@@ -348,15 +363,8 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     fs.set("readFileSync", Function::new(ctx.clone(), read_file_sync)?.with_name("readFileSync")?.with_length(2)?)?;
     global.set("fs", fs)?;
     let commands = Object::new(ctx.clone())?;
-    commands.set("use", Function::new(ctx.clone(), use_database)?.with_name("use")?.with_length(1)?)?;
-    commands.set("show", Function::new(ctx.clone(), show_current)?.with_name("show")?.with_length(2)?)?;
-    commands.set("it", Function::new(ctx.clone(), iterate)?.with_name("it")?)?;
-    let exit = Function::new(ctx.clone(), exit)?.with_name("exit")?.with_length(1)?;
-    commands.set("exit", exit.clone())?;
-    commands.set("quit", exit)?;
-    commands.set("cls", Function::new(ctx.clone(), clear)?.with_name("cls")?)?;
-    commands.set("load", Function::new(ctx.clone(), load)?.with_name("load")?.with_length(1)?)?;
     output::register_commands(ctx, &commands)?;
+    register_commands(ctx, &commands)?;
     let console = output::console::register(ctx)?;
     register_globals(ctx, &commands, console)?;
     crate::js::install(ctx, Commands(commands))

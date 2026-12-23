@@ -402,29 +402,23 @@ fn cast<'js>(value: Object<'js>, unsigned: bool) -> Result<Object<'js>> {
     }
 }
 
-pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
-    let ctx = bson.ctx();
-    let proto = Object::new(ctx.clone())?;
-    let ctor = class(bson, "Long", 0, proto.clone(), new_long)?;
-    describe(&proto, "Long", |This(value): This<Object<'js>>, Rest(args)| {
-        let ctx = value.ctx();
-        let text: Value = call(&value, "toString", ())?;
-        let text = show(ctx, text, &argument(ctx, &args, 1))?;
-        let unsigned = value.get::<_, Coerced<bool>>("unsigned")?.0;
-        Ok::<_, Error>(format!("Long({text}{})", if unsigned { ", true" } else { "" }))
-    })?;
-    proto.prop("__isLong__", Property::from(true))?;
-    static_method(&ctor, "isLong", 1, |ctx: Ctx<'js>, Rest(args)| is_long(&argument(&ctx, &args, 0)))?;
-    static_method(&ctor, "fromBits", 3, from_bits)?;
-    static_method(&ctor, "fromInt", 2, from_int)?;
-    static_method(&ctor, "fromNumber", 2, from_number)?;
-    static_method(&ctor, "fromBigInt", 2, from_bigint)?;
-    static_method(&ctor, "fromString", 3, from_string)?;
-    static_method(&ctor, "fromStringStrict", 3, from_string_strict)?;
-    static_method(&ctor, "fromValue", 2, from_value)?;
-    static_method(&ctor, "fromBytes", 3, from_bytes)?;
-    static_method(&ctor, "fromBytesLE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, true))?;
-    static_method(&ctor, "fromBytesBE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, false))?;
+fn register_constructors<'js>(ctor: &Object<'js>) -> Result<()> {
+    static_method(ctor, "isLong", 1, |ctx: Ctx<'js>, Rest(args)| is_long(&argument(&ctx, &args, 0)))?;
+    static_method(ctor, "fromBits", 3, from_bits)?;
+    static_method(ctor, "fromInt", 2, from_int)?;
+    static_method(ctor, "fromNumber", 2, from_number)?;
+    static_method(ctor, "fromBigInt", 2, from_bigint)?;
+    static_method(ctor, "fromString", 3, from_string)?;
+    static_method(ctor, "fromStringStrict", 3, from_string_strict)?;
+    static_method(ctor, "fromValue", 2, from_value)?;
+    static_method(ctor, "fromBytes", 3, from_bytes)?;
+    static_method(ctor, "fromBytesLE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, true))?;
+    static_method(ctor, "fromBytesBE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, false))?;
+    Ok(())
+}
+
+/// Arithmetic and bitwise operators.
+fn register_operators<'js>(proto: &Object<'js>) -> Result<()> {
     for (name, op) in [
         ("add", Operation::Add),
         ("subtract", Operation::Subtract),
@@ -435,55 +429,60 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
         ("or", Operation::Or),
         ("xor", Operation::Xor),
     ] {
-        method(&proto, name, 1, move |This(value), args| arithmetic(value, args, op))?;
+        method(proto, name, 1, move |This(value), args| arithmetic(value, args, op))?;
     }
-    method(&proto, "not", 0, |This(value): This<Object<'js>>| {
+    method(proto, "not", 0, |This(value): This<Object<'js>>| {
         let long = Long::read(&value)?;
         Long { bits: !long.bits, ..long }.object(value.ctx())
     })?;
-    method(&proto, "negate", 0, |This(value): This<Object<'js>>| {
+    method(proto, "negate", 0, |This(value): This<Object<'js>>| {
         let long = Long::read(&value)?;
         Long { bits: long.bits.wrapping_neg(), ..long }.object(value.ctx())
     })?;
     for (kind, name) in ["shiftLeft", "shiftRight", "shiftRightUnsigned"].into_iter().enumerate() {
-        method(&proto, name, 1, move |This(value), args| shift(value, args, kind as u8))?;
+        method(proto, name, 1, move |This(value), args| shift(value, args, kind as u8))?;
     }
-    method(&proto, "compare", 1, |This(value): This<Object<'js>>, Rest(args)| compare(&value, &args))?;
-    method(&proto, "equals", 1, equals)?;
-    method(&proto, "notEquals", 1, |This(value): This<Object<'js>>, Rest(args)| {
+    Ok(())
+}
+
+/// Comparisons and tests of the value.
+fn register_comparisons<'js>(proto: &Object<'js>) -> Result<()> {
+    method(proto, "compare", 1, |This(value): This<Object<'js>>, Rest(args)| compare(&value, &args))?;
+    method(proto, "equals", 1, equals)?;
+    method(proto, "notEquals", 1, |This(value): This<Object<'js>>, Rest(args)| {
         Ok::<_, Error>(!call::<bool>(&value, "equals", (argument(value.ctx(), &args, 0),))?)
     })?;
     for (name, cmp) in
         [("greaterThan", (1, 1)), ("greaterThanOrEqual", (0, 1)), ("lessThan", (-1, -1)), ("lessThanOrEqual", (-1, 0))]
     {
-        method(&proto, name, 1, move |This(value): This<Object<'js>>, Rest(args)| {
+        method(proto, name, 1, move |This(value): This<Object<'js>>, Rest(args)| {
             let order = compare(&value, &args)?;
             Ok::<_, Error>((cmp.0..=cmp.1).contains(&order))
         })?;
     }
-    let is_zero = |x: Long| x.bits == 0;
-    let is_negative = |x: Long| x.integer() < 0;
-    let is_positive = |x: Long| x.integer() >= 0;
-    let is_odd = |x: Long| x.bits & 1 == 1;
-    let is_even = |x: Long| x.bits & 1 == 0;
     type LongPredicate = fn(Long) -> bool;
     let checks: [(&str, LongPredicate); 5] = [
-        ("isZero", is_zero),
-        ("isNegative", is_negative),
-        ("isPositive", is_positive),
-        ("isOdd", is_odd),
-        ("isEven", is_even),
+        ("isZero", |long| long.bits == 0),
+        ("isNegative", |long| long.integer() < 0),
+        ("isPositive", |long| long.integer() >= 0),
+        ("isOdd", |long| long.bits & 1 == 1),
+        ("isEven", |long| long.bits & 1 == 0),
     ];
     for (name, check) in checks {
-        method(&proto, name, 0, move |This(value): This<Object<'js>>| Long::read(&value).map(check))?;
+        method(proto, name, 0, move |This(value): This<Object<'js>>| Long::read(&value).map(check))?;
     }
+    Ok(())
+}
+
+/// Reading the value in other forms.
+fn register_conversions<'js>(proto: &Object<'js>) -> Result<()> {
     for (name, field, unsigned) in [
         ("getHighBits", "high", false),
         ("getHighBitsUnsigned", "high", true),
         ("getLowBits", "low", false),
         ("getLowBitsUnsigned", "low", true),
     ] {
-        method(&proto, name, 0, move |This(value): This<Object<'js>>| -> Result<Value<'js>> {
+        method(proto, name, 0, move |This(value): This<Object<'js>>| -> Result<Value<'js>> {
             let field: Value = value.get(field)?;
             if unsigned {
                 Ok(Value::new_number(value.ctx().clone(), f64::from(field.get::<Coerced<i32>>()?.0 as u32)))
@@ -492,29 +491,32 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
             }
         })?;
     }
-    method(&proto, "getNumBitsAbs", 0, |This(value): This<Object<'js>>| {
+    method(proto, "getNumBitsAbs", 0, |This(value): This<Object<'js>>| {
         let bits = Long::read(&value)?.integer().unsigned_abs();
         Ok::<_, Error>((128 - bits.leading_zeros()).max(1))
     })?;
-    method(&proto, "toInt", 0, |This(value): This<Object<'js>>| {
+    method(proto, "toInt", 0, |This(value): This<Object<'js>>| {
         let long = Long::read(&value)?;
         let low = if long.unsigned { f64::from(long.bits as u32) } else { f64::from(long.bits as i32) };
         Ok::<_, Error>(low)
     })?;
-    method(&proto, "toNumber", 0, |This(value): This<Object<'js>>| {
-        Ok::<_, Error>(Long::read(&value)?.integer() as f64)
-    })?;
-    method(&proto, "toBigInt", 0, |This(value): This<Object<'js>>| Long::read(&value)?.bigint(value.ctx().clone()))?;
-    method(&proto, "toSigned", 0, |This(value)| cast(value, false))?;
-    method(&proto, "toUnsigned", 0, |This(value)| cast(value, true))?;
-    method(&proto, "toBytes", 1, |This(value): This<Object<'js>>, Rest(args)| {
+    method(
+        proto,
+        "toNumber",
+        0,
+        |This(value): This<Object<'js>>| Ok::<_, Error>(Long::read(&value)?.integer() as f64),
+    )?;
+    method(proto, "toBigInt", 0, |This(value): This<Object<'js>>| Long::read(&value)?.bigint(value.ctx().clone()))?;
+    method(proto, "toSigned", 0, |This(value)| cast(value, false))?;
+    method(proto, "toUnsigned", 0, |This(value)| cast(value, true))?;
+    method(proto, "toBytes", 1, |This(value): This<Object<'js>>, Rest(args)| {
         let little = argument(value.ctx(), &args, 0).get::<Coerced<bool>>()?.0;
         bytes(value, little)
     })?;
-    method(&proto, "toBytesLE", 0, |This(value): This<Object<'js>>| call::<Value>(&value, "toBytes", (true,)))?;
-    method(&proto, "toBytesBE", 0, |This(value): This<Object<'js>>| call::<Value>(&value, "toBytes", (false,)))?;
-    method(&proto, "toString", 1, long_string)?;
-    method(&proto, "toExtendedJSON", 1, |This(value): This<Object<'js>>, Rest(args)| {
+    method(proto, "toBytesLE", 0, |This(value): This<Object<'js>>| call::<Value>(&value, "toBytes", (true,)))?;
+    method(proto, "toBytesBE", 0, |This(value): This<Object<'js>>| call::<Value>(&value, "toBytes", (false,)))?;
+    method(proto, "toString", 1, long_string)?;
+    method(proto, "toExtendedJSON", 1, |This(value): This<Object<'js>>, Rest(args)| {
         let ctx = value.ctx();
         if option(&argument(ctx, &args, 0), "relaxed")? {
             return call::<Value>(&value, "toNumber", ());
@@ -522,6 +524,11 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
         let text: Value = call(&value, "toString", ())?;
         tagged(ctx, "$numberLong", text).map(Object::into_value)
     })?;
+    Ok(())
+}
+
+/// The short names of the methods above.
+fn register_aliases<'js>(proto: &Object<'js>) -> Result<()> {
     for (alias, target) in [
         ("sub", "subtract"),
         ("mul", "multiply"),
@@ -547,6 +554,11 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     ] {
         proto.prop(alias, Property::from(proto.get::<_, Function>(target)?).writable().configurable())?;
     }
+    Ok(())
+}
+
+fn register_constants<'js>(ctor: &Object<'js>) -> Result<()> {
+    let ctx = ctor.ctx();
     for (name, bits, unsigned) in [
         ("ZERO", 0, false),
         ("UZERO", 0, true),
@@ -560,6 +572,27 @@ pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     ] {
         ctor.set(name, Long { bits, unsigned }.object(ctx)?)?;
     }
+    Ok(())
+}
+
+pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
+    let ctx = bson.ctx();
+    let proto = Object::new(ctx.clone())?;
+    let ctor = class(bson, "Long", 0, proto.clone(), new_long)?;
+    describe(&proto, "Long", |This(value): This<Object<'js>>, Rest(args)| {
+        let ctx = value.ctx();
+        let text: Value = call(&value, "toString", ())?;
+        let text = show(ctx, text, &argument(ctx, &args, 1))?;
+        let unsigned = value.get::<_, Coerced<bool>>("unsigned")?.0;
+        Ok::<_, Error>(format!("Long({text}{})", if unsigned { ", true" } else { "" }))
+    })?;
+    proto.prop("__isLong__", Property::from(true))?;
+    register_constructors(&ctor)?;
+    register_operators(&proto)?;
+    register_comparisons(&proto)?;
+    register_conversions(&proto)?;
+    register_aliases(&proto)?;
+    register_constants(&ctor)?;
     Ok(ctor)
 }
 

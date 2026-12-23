@@ -119,19 +119,47 @@ fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     command_result.construct(("StatsResult", result))
 }
 
+/// A method that sends its arguments as one admin command.
 #[derive(Clone, Copy)]
 struct RawCommand {
     method: &'static str,
-    command: &'static str,
     signature: &'static Signature,
+    command: &'static str,
+    /// The command fields that take the arguments after the first.
     fields: &'static [&'static str],
-    constants: &'static [(&'static str, Constant)],
+    constant: Option<(&'static str, Constant)>,
 }
 
 #[derive(Clone, Copy)]
 enum Constant {
     Bool(bool),
     Null,
+}
+
+impl RawCommand {
+    /// A method that is named after its command.
+    const fn new(method: &'static str, signature: &'static Signature) -> Self {
+        Self { method, signature, command: method, fields: &[], constant: None }
+    }
+
+    const fn command(self, command: &'static str) -> Self {
+        Self { command, ..self }
+    }
+
+    const fn fields(self, fields: &'static [&'static str]) -> Self {
+        Self { fields, ..self }
+    }
+
+    const fn constant(self, field: &'static str, value: Constant) -> Self {
+        Self { constant: Some((field, value)), ..self }
+    }
+
+    fn register(self, class: &mut ClassBuilder<'_>, description: &'static str) -> Result<()> {
+        let length = if self.fields.is_empty() { self.signature.len() } else { self.fields.len() + 1 };
+        crate::js::method(&class.proto, self.method, length, move |This(shard), args| raw_command(shard, args, self))?;
+        class.describe(self.method, description);
+        Ok(())
+    }
 }
 
 /// Commands that use the config database, and so warn without a mongos.
@@ -166,11 +194,10 @@ fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand
             cmd.set(*key, value)?;
         }
     }
-    for (key, value) in spec.constants {
-        match value {
-            Constant::Bool(value) => cmd.set(*key, *value)?,
-            Constant::Null => cmd.set(*key, Value::new_null(ctx.clone()))?,
-        }
+    match spec.constant {
+        Some((key, Constant::Bool(value))) => cmd.set(key, value)?,
+        Some((key, Constant::Null)) => cmd.set(key, Value::new_null(ctx.clone()))?,
+        None => {}
     }
     let result = call(&shard, "_admin", (cmd,));
     if spec.command == "enableSharding" {
@@ -403,211 +430,155 @@ pub fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<S
     Ok(format!("{number}{unit}"))
 }
 
+/// Sharding databases and collections, and adding shards.
+fn register_setup(class: &mut ClassBuilder<'_>) -> Result<()> {
+    crate::js::methods! { in class;
+        "_admin"(1) => admin;
+        "_config"(0) => config;
+        "_setting"(2) => setting;
+        "_setBalancing"(2) => set_balancing;
+    }
+    RawCommand::new("enableSharding", &[&[Arg::String], &[Arg::Undefined, Arg::String]])
+        .fields(&["primaryShard"])
+        .register(class, "Creates a database in the cluster, optionally on a chosen primary shard.")?;
+    RawCommand::new("commitReshardCollection", NAMESPACE)
+        .register(class, "Forces a resharding operation to finish its commit phase.")?;
+    RawCommand::new("abortReshardCollection", NAMESPACE)
+        .register(class, "Aborts a resharding operation in progress.")?;
+    crate::js::methods! { in class;
+        "shardCollection"(4) => |This(shard), args| shard_collection(shard, args, "shardCollection"), "Shards a collection on the given shard key.";
+        "reshardCollection"(4) => |This(shard), args| shard_collection(shard, args, "reshardCollection"), "Changes the shard key of a sharded collection.";
+        "status"(2) => get_status, "Prints the sharding configuration, balancer state and chunk distribution. Pass true for more detail.";
+    }
+    RawCommand::new("addShard", NAMESPACE)
+        .fields(&["name"])
+        .register(class, "Adds a shard (replica set connection string) to the cluster.")?;
+    Ok(())
+}
+
+/// Zones and their older names, tags.
+fn register_zones(class: &mut ClassBuilder<'_>) -> Result<()> {
+    RawCommand::new("addShardToZone", NAMESPACE_AND_NAME)
+        .fields(&["zone"])
+        .register(class, "Assigns a shard to a zone.")?;
+    crate::js::methods! { in class;
+        "addShardTag"(2) => |This(shard), args| zone_alias(shard, args, "addShardTag", "addShardToZone", "addShardToZone", NAMESPACE_AND_NAME), "Alias of addShardToZone.";
+    }
+    RawCommand::new("updateZoneKeyRange", NAMED_ZONE_RANGE)
+        .fields(&["min", "max", "zone"])
+        .register(class, "Assigns a range of shard key values to a zone.")?;
+    crate::js::methods! { in class;
+        "addTagRange"(4) => |This(shard), args| zone_alias(shard, args, "addTagRange", "updateZoneKeyRange", "updateZoneKeyRange", NAMED_ZONE_RANGE), "Alias of updateZoneKeyRange.";
+    }
+    RawCommand::new("removeRangeFromZone", ZONE_RANGE)
+        .command("updateZoneKeyRange")
+        .fields(&["min", "max"])
+        .constant("zone", Constant::Null)
+        .register(class, "Removes the zone assignment of a range of shard key values.")?;
+    crate::js::methods! { in class;
+        "removeTagRange"(3) => |This(shard), args| zone_alias(shard, args, "removeTagRange", "removeRangeFromZone", "updateZoneKeyRange", ZONE_RANGE), "Alias of updateZoneKeyRange.";
+    }
+    RawCommand::new("removeShardFromZone", NAMESPACE_AND_NAME)
+        .fields(&["zone"])
+        .register(class, "Removes a shard from a zone.")?;
+    crate::js::methods! { in class;
+        "removeShardTag"(2) => |This(shard), args| zone_alias(shard, args, "removeShardTag", "removeShardFromZone", "removeShardFromZone", NAMESPACE_AND_NAME), "Alias of removeShardFromZone.";
+    }
+    Ok(())
+}
+
+/// Splitting and moving chunks.
+fn register_chunks(class: &mut ClassBuilder<'_>) -> Result<()> {
+    crate::js::methods! { in class;
+        "enableAutoSplit"(0) => |This(shard)| set_autosplit(shard, true), "Enables automatic chunk splitting (servers before 6.0.3).";
+        "disableAutoSplit"(0) => |This(shard)| set_autosplit(shard, false), "Disables automatic chunk splitting (servers before 6.0.3).";
+    }
+    RawCommand::new("splitAt", NAMESPACE_AND_QUERY)
+        .command("split")
+        .fields(&["middle"])
+        .register(class, "Splits a chunk at the given shard key value.")?;
+    RawCommand::new("splitFind", NAMESPACE_AND_QUERY)
+        .command("split")
+        .fields(&["find"])
+        .register(class, "Splits the chunk containing the matching document at its median.")?;
+    RawCommand::new("moveChunk", &[&[Arg::String], &[Arg::Object], &[Arg::String]])
+        .fields(&["find", "to"])
+        .register(class, "Moves the chunk containing the matching document to another shard.")?;
+    RawCommand::new(
+        "moveRange",
+        &[&[Arg::String], &[Arg::String], &[Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]],
+    )
+    .fields(&["toShard", "min", "max"])
+    .register(class, "Moves a range of shard key values to another shard.")?;
+    RawCommand::new("balancerCollectionStatus", NAMESPACE)
+        .register(class, "Reports whether the chunks of a collection are balanced.")?;
+    Ok(())
+}
+
+/// The balancer and the automatic merging of chunks.
+fn register_balancer(class: &mut ClassBuilder<'_>) -> Result<()> {
+    crate::js::methods! { in class;
+        "enableBalancing"(1) => |This(shard), args| balance_collection(shard, args, "enableBalancing", false), "Lets the balancer move chunks of a collection.";
+        "disableBalancing"(1) => |This(shard), args| balance_collection(shard, args, "disableBalancing", true), "Stops the balancer from moving chunks of a collection.";
+        "getBalancerState"(0) => get_balancer_state, "Returns true when the balancer is enabled.";
+    }
+    RawCommand::new("isBalancerRunning", &[])
+        .command("balancerStatus")
+        .register(class, "Returns the balancer status, including whether a round is in progress.")?;
+    crate::js::methods! { in class;
+        "startBalancer"(1) => |This(shard), args| balancer(shard, args, "startBalancer", "balancerStart"), "Enables the balancer.";
+        "stopBalancer"(1) => |This(shard), args| balancer(shard, args, "stopBalancer", "balancerStop"), "Disables the balancer and waits for the current round to end.";
+        "setBalancerState"(1) => set_balancer_state, "Enables or disables the balancer.";
+        "getShardedDataDistribution"(1) => data_distribution, "Returns a cursor over the data distribution of sharded collections.";
+        "startAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", true), "Enables automatic merging of chunks.";
+        "stopAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", false), "Disables automatic merging of chunks.";
+        "isAutoMergerEnabled"(0) => auto_merger_enabled, "Returns whether automatic chunk merging is enabled.";
+        "disableAutoMerger"(1) => |This(shard), args| auto_merge_collection(shard, args, "disableAutoMerger", false), "Disables automatic chunk merging for one collection.";
+        "enableAutoMerger"(1) => |This(shard), args| auto_merge_collection(shard, args, "enableAutoMerger", true), "Re-enables automatic chunk merging for one collection.";
+        "checkMetadataConsistency"(1) => check_metadata, "Returns a cursor over sharding metadata inconsistencies in the cluster.";
+        "shardAndDistributeCollection"(4) => shard_and_distribute, "Shards a collection and immediately redistributes its data.";
+    }
+    Ok(())
+}
+
+/// Moving unsharded collections, and draining shards.
+fn register_moves(class: &mut ClassBuilder<'_>) -> Result<()> {
+    RawCommand::new("moveCollection", NAMESPACE_AND_NAME)
+        .fields(&["toShard"])
+        .register(class, "Moves an unsharded collection to another shard.")?;
+    RawCommand::new("abortMoveCollection", NAMESPACE)
+        .register(class, "Aborts a moveCollection operation in progress.")?;
+    RawCommand::new("unshardCollection", NAMESPACE_AND_NAME)
+        .fields(&["toShard"])
+        .register(class, "Turns a sharded collection back into an unsharded one.")?;
+    RawCommand::new("abortUnshardCollection", NAMESPACE)
+        .register(class, "Aborts an unshardCollection operation in progress.")?;
+    crate::js::methods! { in class;
+        "listShards"(0) => list_shards, "Returns the shards of the cluster.";
+        "isConfigShardEnabled"(0) => config_shard_enabled, "Reports whether the config server also acts as a shard.";
+    }
+    RawCommand::new("enableMigrations", &[&[Arg::Any]])
+        .command("setAllowMigrations")
+        .constant("allowMigrations", Constant::Bool(true))
+        .register(class, "Allows chunk migrations for a collection.")?;
+    RawCommand::new("disableMigrations", &[&[Arg::Any]])
+        .command("setAllowMigrations")
+        .constant("allowMigrations", Constant::Bool(false))
+        .register(class, "Blocks chunk migrations for a collection.")?;
+    RawCommand::new("getTransitionToDedicatedConfigServerStatus", &[])
+        .register(class, "Reports progress of moving data off a config shard.")?;
+    RawCommand::new("shardDrainingStatus", &[&[Arg::Undefined, Arg::String]])
+        .register(class, "Reports progress of draining a shard that is being removed.")?;
+    Ok(())
+}
+
 pub fn register(ctx: &Ctx<'_>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Shard, "The Shard Class")?.manual("js-sharding");
     class.printable(printable)?;
-    macro_rules! def {
-        ($name:literal($length:literal) => $func:expr $(, $description:literal)?) => {{
-            crate::js::methods! { in class; $name($length) => $func $(, $description)?; }
-        }};
-    }
-    macro_rules! cmd {
-        ($name:literal($length:literal), $signature:expr, $wire:literal, $fields:expr, $constants:expr, $description:literal) => {{
-            let spec = RawCommand { method: $name, command: $wire, signature: $signature, fields: $fields, constants: $constants };
-            def!($name($length) => move |This(shard), args| raw_command(shard, args, spec), $description);
-        }};
-    }
-    def!("_admin"(1) => admin);
-    def!("_config"(0) => config);
-    def!("_setting"(2) => setting);
-    def!("_setBalancing"(2) => set_balancing);
-    cmd!(
-        "enableSharding"(2),
-        &[&[Arg::String], &[Arg::Undefined, Arg::String]],
-        "enableSharding",
-        &["primaryShard"],
-        &[],
-        "Creates a database in the cluster, optionally on a chosen primary shard."
-    );
-    cmd!(
-        "commitReshardCollection"(1),
-        NAMESPACE,
-        "commitReshardCollection",
-        &[],
-        &[],
-        "Forces a resharding operation to finish its commit phase."
-    );
-    cmd!(
-        "abortReshardCollection"(1),
-        NAMESPACE,
-        "abortReshardCollection",
-        &[],
-        &[],
-        "Aborts a resharding operation in progress."
-    );
-    def!("shardCollection"(4) => |This(shard), args| shard_collection(shard, args, "shardCollection"), "Shards a collection on the given shard key.");
-    def!("reshardCollection"(4) => |This(shard), args| shard_collection(shard, args, "reshardCollection"), "Changes the shard key of a sharded collection.");
-    def!("status"(2) => get_status, "Prints the sharding configuration, balancer state and chunk distribution. Pass true for more detail.");
-    cmd!(
-        "addShard"(2),
-        NAMESPACE,
-        "addShard",
-        &["name"],
-        &[],
-        "Adds a shard (replica set connection string) to the cluster."
-    );
-    cmd!("addShardToZone"(2), NAMESPACE_AND_NAME, "addShardToZone", &["zone"], &[], "Assigns a shard to a zone.");
-    def!("addShardTag"(2) => |This(shard), args| zone_alias(shard, args, "addShardTag", "addShardToZone", "addShardToZone", NAMESPACE_AND_NAME), "Alias of addShardToZone.");
-    cmd!(
-        "updateZoneKeyRange"(4),
-        NAMED_ZONE_RANGE,
-        "updateZoneKeyRange",
-        &["min", "max", "zone"],
-        &[],
-        "Assigns a range of shard key values to a zone."
-    );
-    def!("addTagRange"(4) => |This(shard), args| zone_alias(shard, args, "addTagRange", "updateZoneKeyRange", "updateZoneKeyRange", NAMED_ZONE_RANGE), "Alias of updateZoneKeyRange.");
-    cmd!(
-        "removeRangeFromZone"(3),
-        ZONE_RANGE,
-        "updateZoneKeyRange",
-        &["min", "max"],
-        &[("zone", Constant::Null)],
-        "Removes the zone assignment of a range of shard key values."
-    );
-    def!("removeTagRange"(3) => |This(shard), args| zone_alias(shard, args, "removeTagRange", "removeRangeFromZone", "updateZoneKeyRange", ZONE_RANGE), "Alias of updateZoneKeyRange.");
-    cmd!(
-        "removeShardFromZone"(2),
-        NAMESPACE_AND_NAME,
-        "removeShardFromZone",
-        &["zone"],
-        &[],
-        "Removes a shard from a zone."
-    );
-    def!("removeShardTag"(2) => |This(shard), args| zone_alias(shard, args, "removeShardTag", "removeShardFromZone", "removeShardFromZone", NAMESPACE_AND_NAME), "Alias of removeShardFromZone.");
-    def!("enableAutoSplit"(0) => |This(shard)| set_autosplit(shard, true), "Enables automatic chunk splitting (servers before 6.0.3).");
-    def!("disableAutoSplit"(0) => |This(shard)| set_autosplit(shard, false), "Disables automatic chunk splitting (servers before 6.0.3).");
-    cmd!("splitAt"(2), NAMESPACE_AND_QUERY, "split", &["middle"], &[], "Splits a chunk at the given shard key value.");
-    cmd!(
-        "splitFind"(2),
-        NAMESPACE_AND_QUERY,
-        "split",
-        &["find"],
-        &[],
-        "Splits the chunk containing the matching document at its median."
-    );
-    cmd!(
-        "moveChunk"(3),
-        &[&[Arg::String], &[Arg::Object], &[Arg::String]],
-        "moveChunk",
-        &["find", "to"],
-        &[],
-        "Moves the chunk containing the matching document to another shard."
-    );
-    cmd!(
-        "moveRange"(4),
-        &[&[Arg::String], &[Arg::String], &[Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]],
-        "moveRange",
-        &["toShard", "min", "max"],
-        &[],
-        "Moves a range of shard key values to another shard."
-    );
-    cmd!(
-        "balancerCollectionStatus"(1),
-        NAMESPACE,
-        "balancerCollectionStatus",
-        &[],
-        &[],
-        "Reports whether the chunks of a collection are balanced."
-    );
-    def!("enableBalancing"(1) => |This(shard), args| balance_collection(shard, args, "enableBalancing", false), "Lets the balancer move chunks of a collection.");
-    def!("disableBalancing"(1) => |This(shard), args| balance_collection(shard, args, "disableBalancing", true), "Stops the balancer from moving chunks of a collection.");
-    def!("getBalancerState"(0) => get_balancer_state, "Returns true when the balancer is enabled.");
-    cmd!(
-        "isBalancerRunning"(0),
-        &[],
-        "balancerStatus",
-        &[],
-        &[],
-        "Returns the balancer status, including whether a round is in progress."
-    );
-    def!("startBalancer"(1) => |This(shard), args| balancer(shard, args, "startBalancer", "balancerStart"), "Enables the balancer.");
-    def!("stopBalancer"(1) => |This(shard), args| balancer(shard, args, "stopBalancer", "balancerStop"), "Disables the balancer and waits for the current round to end.");
-    def!("setBalancerState"(1) => set_balancer_state, "Enables or disables the balancer.");
-    def!("getShardedDataDistribution"(1) => data_distribution, "Returns a cursor over the data distribution of sharded collections.");
-    def!("startAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", true), "Enables automatic merging of chunks.");
-    def!("stopAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", false), "Disables automatic merging of chunks.");
-    def!("isAutoMergerEnabled"(0) => auto_merger_enabled, "Returns whether automatic chunk merging is enabled.");
-    def!("disableAutoMerger"(1) => |This(shard), args| auto_merge_collection(shard, args, "disableAutoMerger", false), "Disables automatic chunk merging for one collection.");
-    def!("enableAutoMerger"(1) => |This(shard), args| auto_merge_collection(shard, args, "enableAutoMerger", true), "Re-enables automatic chunk merging for one collection.");
-    def!("checkMetadataConsistency"(1) => check_metadata, "Returns a cursor over sharding metadata inconsistencies in the cluster.");
-    def!("shardAndDistributeCollection"(4) => shard_and_distribute, "Shards a collection and immediately redistributes its data.");
-    cmd!(
-        "moveCollection"(2),
-        NAMESPACE_AND_NAME,
-        "moveCollection",
-        &["toShard"],
-        &[],
-        "Moves an unsharded collection to another shard."
-    );
-    cmd!(
-        "abortMoveCollection"(1),
-        NAMESPACE,
-        "abortMoveCollection",
-        &[],
-        &[],
-        "Aborts a moveCollection operation in progress."
-    );
-    cmd!(
-        "unshardCollection"(2),
-        NAMESPACE_AND_NAME,
-        "unshardCollection",
-        &["toShard"],
-        &[],
-        "Turns a sharded collection back into an unsharded one."
-    );
-    cmd!(
-        "abortUnshardCollection"(1),
-        NAMESPACE,
-        "abortUnshardCollection",
-        &[],
-        &[],
-        "Aborts an unshardCollection operation in progress."
-    );
-    def!("listShards"(0) => list_shards, "Returns the shards of the cluster.");
-    def!("isConfigShardEnabled"(0) => config_shard_enabled, "Reports whether the config server also acts as a shard.");
-    cmd!(
-        "enableMigrations"(1),
-        &[&[Arg::Any]],
-        "setAllowMigrations",
-        &[],
-        &[("allowMigrations", Constant::Bool(true))],
-        "Allows chunk migrations for a collection."
-    );
-    cmd!(
-        "disableMigrations"(1),
-        &[&[Arg::Any]],
-        "setAllowMigrations",
-        &[],
-        &[("allowMigrations", Constant::Bool(false))],
-        "Blocks chunk migrations for a collection."
-    );
-    cmd!(
-        "getTransitionToDedicatedConfigServerStatus"(0),
-        &[],
-        "getTransitionToDedicatedConfigServerStatus",
-        &[],
-        &[],
-        "Reports progress of moving data off a config shard."
-    );
-    cmd!(
-        "shardDrainingStatus"(1),
-        &[&[Arg::Undefined, Arg::String]],
-        "shardDrainingStatus",
-        &[],
-        &[],
-        "Reports progress of draining a shard that is being removed."
-    );
-
+    register_setup(&mut class)?;
+    register_zones(&mut class)?;
+    register_chunks(&mut class)?;
+    register_balancer(&mut class)?;
+    register_moves(&mut class)?;
     class.finish(1, new_shard).map(drop)
 }

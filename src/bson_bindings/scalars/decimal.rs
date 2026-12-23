@@ -11,16 +11,19 @@ use super::super::{
     argument, bson_error, buffer, call, class, constructor, describe, method, show, static_method, tagged,
 };
 
+const MIN_EXPONENT: i32 = -6176;
+const MAX_EXPONENT: i32 = 6111;
+const MIN_UNCLAMPED_EXPONENT: i32 = -(1 << 14);
+/// The BSON library refuses longer strings.
+const MAX_LENGTH: usize = 7000;
+
 fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
-    const MIN_EXPONENT: i32 = -6176;
-    const MAX_EXPONENT: i32 = 6111;
-    const MIN_UNCLAMPED_EXPONENT: i32 = -(1 << 14);
     static COEFFICIENT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$").unwrap());
     static POWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+$").unwrap());
-    let invalid = || bson_error(ctx, format!("{input} not a valid Decimal128 string"));
-    let reason = |reason| bson_error(ctx, format!("\"{input}\" is not a valid Decimal128 string - {reason}"));
-    if input.len() >= 7000 {
+    let invalid = || decimal_error(ctx, input, &DecimalError::Invalid);
+    let reason = |reason| decimal_error(ctx, input, &DecimalError::Reason(reason));
+    if input.len() >= MAX_LENGTH {
         return Err(invalid());
     }
     let (base, exponent) = match input.split_once(['e', 'E']) {
@@ -109,105 +112,141 @@ fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
     constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text)?,))
 }
 
-fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    const MIN_EXPONENT: i32 = -6176;
-    const MAX_EXPONENT: i32 = 6111;
-    const PRECISION: usize = 34;
-    static FINITE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^([+-]?)([0-9]+|[0-9]*\.[0-9]*)?([eE])?([+-]?)([0-9]*)$").unwrap());
+/// The parts of a finite decimal string.
+struct DecimalText<'a> {
+    text: &'a str,
+    sign: &'a str,
+    /// The digits, with the decimal point.
+    base: &'a str,
+    fractional_digits: usize,
+    /// The digits, without the decimal point.
+    coefficient: String,
+    power: i32,
+}
 
-    let text = decimal_string_input(&ctx, argument(&ctx, &args, 0))?;
-    let invalid = || bson_error(&ctx, format!("{text} not a valid Decimal128 string"));
-    let reason = |reason| bson_error(&ctx, format!("\"{text}\" is not a valid Decimal128 string - {reason}"));
-    let make = |normalized: &str| constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, normalized)?,));
-    if text.len() >= 7000 {
-        return Err(invalid());
-    }
-    if matches!(text.trim_start_matches(['+', '-']).to_ascii_lowercase().as_str(), "nan" | "inf" | "infinity") {
-        return make(&text);
-    }
-    let parts = FINITE.captures(&text).ok_or_else(invalid)?;
-    let sign = &parts[1];
-    let base = parts.get(2).map(|part| part.as_str()).unwrap_or_default();
-    let exponent_digits = &parts[5];
-    let has_exponent = parts.get(3).is_some();
-    if has_exponent && exponent_digits.is_empty() {
-        return Err(reason("missing exponent power"));
-    }
-    if has_exponent && base.is_empty() {
-        return Err(reason("missing exponent base"));
-    }
-    if !has_exponent && (!parts[4].is_empty() || !exponent_digits.is_empty()) {
-        return Err(reason("missing e before exponent"));
-    }
-    let (whole, fractional) = base.split_once('.').unwrap_or((base, ""));
-    if whole.is_empty() && fractional.is_empty() {
-        return Err(invalid());
-    }
-    let coefficient = format!("{whole}{fractional}");
-    let digits = coefficient.trim_start_matches('0');
-    let power = format!("{}{exponent_digits}", &parts[4]).parse::<i32>().unwrap_or_else(|_| {
-        if !has_exponent {
-            0
-        } else if &parts[4] == "-" {
-            i32::MIN
-        } else {
-            i32::MAX
+enum DecimalError {
+    Invalid,
+    Reason(&'static str),
+}
+
+impl<'a> DecimalText<'a> {
+    fn parse(text: &'a str) -> std::result::Result<Self, DecimalError> {
+        static FINITE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^([+-]?)([0-9]+|[0-9]*\.[0-9]*)?([eE])?([+-]?)([0-9]*)$").unwrap());
+        let parts = FINITE.captures(text).ok_or(DecimalError::Invalid)?;
+        let part = |index| parts.get(index).map(|part| part.as_str()).unwrap_or_default();
+        let (sign, base, exponent_sign, exponent) = (part(1), part(2), part(4), part(5));
+        let has_exponent = parts.get(3).is_some();
+        if has_exponent && exponent.is_empty() {
+            return Err(DecimalError::Reason("missing exponent power"));
         }
-    });
-    let mut exponent = power.saturating_sub(fractional.len() as i32);
-    // The BSON parser clamps extremely negative exponents before shifting the coefficient.
-    if exponent < -(1 << 14) {
-        exponent = MIN_EXPONENT;
-    }
-    if digits.is_empty() {
-        return make(&format!("{sign}0E{}", exponent.clamp(MIN_EXPONENT, MAX_EXPONENT)));
-    }
-    let stored = digits.len().min(PRECISION);
-    if exponent > MAX_EXPONENT {
-        if exponent > MAX_EXPONENT + (PRECISION - stored) as i32 {
-            return Err(reason("overflow"));
+        if has_exponent && base.is_empty() {
+            return Err(DecimalError::Reason("missing exponent base"));
         }
-        return make(&format!("{sign}{digits}E{exponent}"));
+        if !has_exponent && (!exponent_sign.is_empty() || !exponent.is_empty()) {
+            return Err(DecimalError::Reason("missing e before exponent"));
+        }
+        let (whole, fractional) = base.split_once('.').unwrap_or((base, ""));
+        if whole.is_empty() && fractional.is_empty() {
+            return Err(DecimalError::Invalid);
+        }
+        let out_of_range = if exponent_sign == "-" { i32::MIN } else { i32::MAX };
+        let power = if has_exponent { format!("{exponent_sign}{exponent}").parse().unwrap_or(out_of_range) } else { 0 };
+        Ok(Self {
+            text,
+            sign,
+            base,
+            fractional_digits: fractional.len(),
+            coefficient: format!("{whole}{fractional}"),
+            power,
+        })
     }
 
-    // The BSON parser uses offsets into the original text to find the digits
-    // it rounds away, including a radix-point offset even before the point.
-    let raw_digits = text.as_bytes();
-    let start = sign.len() + coefficient.len() - digits.len() + usize::from(base.contains('.'));
-    let mut significant = digits.len();
-    while significant > 1 && raw_digits.get(start + significant - 1) == Some(&b'0') {
-        significant -= 1;
-    }
-    exponent += (digits.len() - stored) as i32;
-    if exponent > MAX_EXPONENT {
-        return Err(reason("overflow"));
-    }
-    let shift = MIN_EXPONENT.saturating_sub(exponent).max(0) as usize;
-    let kept = stored.saturating_sub(shift);
-    exponent = exponent.max(MIN_EXPONENT);
-    if kept == 0 {
-        let coefficient = if significant < stored { "0" } else { &digits[..1] };
-        return make(&format!("{sign}{coefficient}E{exponent}"));
-    }
-    let mut coefficient: u128 = digits[..kept].parse().expect("at most 34 decimal digits");
-    if kept < significant {
-        let next = raw_digits.get(start + kept).copied().filter(u8::is_ascii_digit).unwrap_or(b'0');
-        let tail = raw_digits.get((start + kept + 1)..(sign.len() + base.len())).unwrap_or_default();
-        if next > b'5'
-            || (next == b'5' && (coefficient % 2 == 1 || tail.iter().any(|digit| (b'1'..=b'9').contains(digit))))
-        {
+    /// Round to the digits that a Decimal128 can hold.
+    fn rounded(&self) -> std::result::Result<String, DecimalError> {
+        const PRECISION: usize = 34;
+        let sign = self.sign;
+        let digits = self.coefficient.trim_start_matches('0');
+        let mut exponent = self.power.saturating_sub(self.fractional_digits as i32);
+        // The BSON parser clamps extremely negative exponents before shifting the coefficient.
+        if exponent < MIN_UNCLAMPED_EXPONENT {
+            exponent = MIN_EXPONENT;
+        }
+        if digits.is_empty() {
+            return Ok(format!("{sign}0E{}", exponent.clamp(MIN_EXPONENT, MAX_EXPONENT)));
+        }
+        let stored = digits.len().min(PRECISION);
+        if exponent > MAX_EXPONENT {
+            if exponent > MAX_EXPONENT + (PRECISION - stored) as i32 {
+                return Err(DecimalError::Reason("overflow"));
+            }
+            return Ok(format!("{sign}{digits}E{exponent}"));
+        }
+
+        // The BSON parser uses offsets into the original text to find the digits
+        // it rounds away, including a radix-point offset even before the point.
+        let raw_digits = self.text.as_bytes();
+        let start = sign.len() + self.coefficient.len() - digits.len() + usize::from(self.base.contains('.'));
+        let mut significant = digits.len();
+        while significant > 1 && raw_digits.get(start + significant - 1) == Some(&b'0') {
+            significant -= 1;
+        }
+        exponent += (digits.len() - stored) as i32;
+        if exponent > MAX_EXPONENT {
+            return Err(DecimalError::Reason("overflow"));
+        }
+        let shift = MIN_EXPONENT.saturating_sub(exponent).max(0) as usize;
+        let kept = stored.saturating_sub(shift);
+        exponent = exponent.max(MIN_EXPONENT);
+        if kept == 0 {
+            let coefficient = if significant < stored { "0" } else { &digits[..1] };
+            return Ok(format!("{sign}{coefficient}E{exponent}"));
+        }
+        let mut coefficient: u128 = digits[..kept].parse().expect("at most 34 decimal digits");
+        if kept < significant && self.rounds_up(start + kept, coefficient % 2 == 1) {
             coefficient += 1;
             if coefficient >= 10u128.pow(kept as u32) {
                 if exponent == MAX_EXPONENT {
-                    return make(&format!("{sign}Infinity"));
+                    return Ok(format!("{sign}Infinity"));
                 }
                 coefficient /= 10;
                 exponent += 1;
             }
         }
+        Ok(format!("{sign}{coefficient}E{exponent}"))
     }
-    make(&format!("{sign}{coefficient}E{exponent}"))
+
+    /// Whether dropping the digits from an offset on rounds away from zero.
+    /// A tie rounds to an even digit.
+    fn rounds_up(&self, dropped: usize, odd: bool) -> bool {
+        let raw_digits = self.text.as_bytes();
+        let next = raw_digits.get(dropped).copied().filter(u8::is_ascii_digit).unwrap_or(b'0');
+        let tail = raw_digits.get(dropped + 1..self.sign.len() + self.base.len()).unwrap_or_default();
+        next > b'5' || next == b'5' && (odd || tail.iter().any(|digit| (b'1'..=b'9').contains(digit)))
+    }
+}
+
+fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let text = decimal_string_input(&ctx, argument(&ctx, &args, 0))?;
+    let normalized = if text.len() >= MAX_LENGTH {
+        Err(DecimalError::Invalid)
+    } else if matches!(text.trim_start_matches(['+', '-']).to_ascii_lowercase().as_str(), "nan" | "inf" | "infinity") {
+        Ok(text.clone())
+    } else {
+        DecimalText::parse(&text).and_then(|decimal| decimal.rounded())
+    };
+    let normalized = normalized.map_err(|error| decimal_error(&ctx, &text, &error))?;
+    constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &normalized)?,))
+}
+
+fn decimal_error(ctx: &Ctx<'_>, text: &str, error: &DecimalError) -> Error {
+    bson_error(
+        ctx,
+        match error {
+            DecimalError::Invalid => format!("{text} not a valid Decimal128 string"),
+            DecimalError::Reason(reason) => format!("\"{text}\" is not a valid Decimal128 string - {reason}"),
+        },
+    )
 }
 
 fn decimal_string(This(object): This<Object<'_>>) -> Result<String> {

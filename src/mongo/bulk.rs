@@ -11,6 +11,7 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     command::{self, Operation, Session, WriteConcern},
+    convert::Conv,
     errors::{self, ErrorClass},
     js::{argument, assign, call, nullish, object, pick, truthy, typeof_name, Builtin},
     native, write_batch,
@@ -122,12 +123,13 @@ impl<'js> BulkBatch<'js> {
         Ok(Self { namespaces: new_map(ctx)?, nsinfo: Array::new(ctx.clone())?, ops: Array::new(ctx.clone())?, size })
     }
 
-    fn push(&mut self, namespace: Value<'js>, entry: Object<'js>, op: Object<'js>, size: usize) -> Result<()> {
+    fn push(&mut self, entry: BulkEntry<'js>) -> Result<()> {
+        let BulkEntry { namespace, info, op, size } = entry;
         let index = match call::<Option<u32>>(&self.namespaces, "get", (namespace.clone(),))? {
             Some(index) => index,
             None => {
                 let index = self.nsinfo.len();
-                self.nsinfo.set(index, entry)?;
+                self.nsinfo.set(index, info)?;
                 call::<Value>(&self.namespaces, "set", (namespace, index))?;
                 index as u32
             }
@@ -193,7 +195,58 @@ pub(crate) fn session_bulk_write<'js>(
     execute(&session.get("_mongo")?, Some(&session), args)
 }
 
+/// The combinations of options that need a reply from the server.
+fn check_unacknowledged(ctx: &Ctx<'_>, verbose: bool, ordered: bool, session: bool) -> Result<()> {
+    if verbose || ordered {
+        let incompatible = if verbose { "verbose results" } else { "ordered writes" };
+        return Err(errors::thrown(
+            ctx,
+            ErrorClass::MongoInvalidArgumentError,
+            format!("Cannot request unacknowledged write concern and {incompatible}"),
+        ));
+    }
+    if session {
+        return Err(errors::thrown(
+            ctx,
+            ErrorClass::MongoAPIError,
+            "Cannot have explicit session with unacknowledged writes",
+        ));
+    }
+    Ok(())
+}
+
+/// One write of the bulk, as the command describes it.
+struct BulkEntry<'js> {
+    namespace: Value<'js>,
+    info: Object<'js>,
+    op: Object<'js>,
+    size: usize,
+}
+
+impl<'js> BulkEntry<'js> {
+    fn new(sizing: &Conv<'js>, model: &Object<'js>) -> Result<Self> {
+        let ctx = model.ctx();
+        let namespace: Value = model.get("namespace")?;
+        let info = Object::new(ctx.clone())?;
+        if !nullish(&namespace) {
+            info.set("ns", namespace.clone())?;
+        }
+        let op = operation(model)?;
+        let op_size = sizing.measure_bulk_document(op.as_value())?;
+        if op_size > MAX_BSON_BYTES {
+            let name: Coerced<String> = model.get("name")?;
+            return Err(errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, format!(
+                "Client bulk write operation {} of length {op_size} exceeds the max bson object size of {MAX_BSON_BYTES}", name.0
+            )));
+        }
+        // Account for both array keys and the namespace, even if it is reused.
+        let size = op_size + sizing.measure_bulk_document(info.as_value())? + 16;
+        Ok(Self { namespace, info, op, size })
+    }
+}
+
 fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Value<'js>>) -> Result<Object<'js>> {
+    const WRITE_ERROR: &str = "Mongo client ordered bulk write encountered a write error.";
     let ctx = mongo.ctx();
     let models = properties(argument(ctx, &args, 0), "length")?;
     let length: Value = models.get("length")?;
@@ -204,12 +257,12 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
             "No client bulk write models were provided.",
         ));
     }
-    let length = length.get::<Coerced<f64>>()?.0.ceil() as usize;
-    let input_opts = argument(ctx, &args, 1);
-    let opts = assign(ctx, (Object::new(ctx.clone())?, input_opts))?;
+    let length = length.get::<Coerced<f64>>()?.0.ceil() as u32;
+    let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
     let verbose = opts.get::<_, Coerced<bool>>("verboseResults")?.0;
-    let ordered: Value = opts.get("ordered")?;
-    let ordered = if nullish(&ordered) { true.into_js(ctx)? } else { ordered };
+    let ordered_option: Value = opts.get("ordered")?;
+    let ordered_option = if nullish(&ordered_option) { true.into_js(ctx)? } else { ordered_option };
+    let ordered = truthy(&ordered_option)?;
     let concern = match opts.get::<_, Option<Object>>("writeConcern")? {
         some @ Some(_) => some,
         None => mongo.get("_writeConcern")?,
@@ -219,21 +272,7 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
         None => true,
     };
     if !acknowledged {
-        if verbose || truthy(&ordered)? {
-            let incompatible = if verbose { "verbose results" } else { "ordered writes" };
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                format!("Cannot request unacknowledged write concern and {incompatible}"),
-            ));
-        }
-        if session.is_some() {
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoAPIError,
-                "Cannot have explicit session with unacknowledged writes",
-            ));
-        }
+        check_unacknowledged(ctx, verbose, ordered, session.is_some())?;
     }
     let result = BulkResult::new(ctx, acknowledged, verbose)?;
     if length == 0 {
@@ -246,47 +285,31 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
     } else {
         Session::default()
     };
-    let command = object!(ctx; "bulkWrite" => 1, "errorsOnly" => !verbose, "ordered" => ordered.clone());
+    let command = object!(ctx; "bulkWrite" => 1, "errorsOnly" => !verbose, "ordered" => ordered_option);
     let command =
         assign(ctx, (command, pick(ctx, opts.into_value(), &["bypassDocumentValidation", "comment", "let"])?))?;
     if let Some(concern) = concern.filter(|_| !session.in_transaction) {
         command.set("writeConcern", WriteConcern::ClientBulk.normalize(&concern)?)?;
     }
-    let sizing = crate::convert::Conv::new(ctx)?;
+    let sizing = Conv::new(ctx)?;
     let base_size = sizing.measure_bulk_document(command.as_value())? + 32;
     let mut batch = BulkBatch::new(ctx, base_size)?;
     let mut offset = 0;
-    let ordered = truthy(&ordered)?;
-    for model_index in 0..length {
-        let model = properties(models.get(model_index as u32)?, "namespace")?;
-        let namespace: Value = model.get("namespace")?;
-        let entry = Object::new(ctx.clone())?;
-        if !nullish(&namespace) {
-            entry.set("ns", namespace.clone())?;
-        }
-        let op = operation(&model)?;
-        let op_size = sizing.measure_bulk_document(op.as_value())?;
-        if op_size > MAX_BSON_BYTES {
-            let name: Coerced<String> = model.get("name")?;
-            return Err(errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, format!(
-                "Client bulk write operation {} of length {op_size} exceeds the max bson object size of {MAX_BSON_BYTES}", name.0
-            )));
-        }
-        // Account for both array keys and the namespace, even if it is reused.
-        let size = op_size + sizing.measure_bulk_document(entry.as_value())? + 16;
-        if !batch.ops.is_empty() && !write_batch::fits(batch.ops.len(), batch.size, size, MAX_COMMAND_BYTES) {
+    for index in 0..length {
+        let entry = BulkEntry::new(&sizing, &properties(models.get(index)?, "namespace")?)?;
+        if !batch.ops.is_empty() && !write_batch::fits(batch.ops.len(), batch.size, entry.size, MAX_COMMAND_BYTES) {
             execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
             if ordered && result.has_write_errors()? {
-                return Err(result.error("Mongo client ordered bulk write encountered a write error.", None)?);
+                return Err(result.error(WRITE_ERROR, None)?);
             }
             offset += batch.ops.len();
             batch = BulkBatch::new(ctx, base_size)?;
         }
-        batch.push(namespace, entry, op, size)?;
+        batch.push(entry)?;
     }
     execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
     if ordered && result.has_write_errors()? {
-        return Err(result.error("Mongo client ordered bulk write encountered a write error.", None)?);
+        return Err(result.error(WRITE_ERROR, None)?);
     }
     if result.has_errors()? {
         return Err(result.error("Mongo client bulk write encountered errors during execution.", None)?);

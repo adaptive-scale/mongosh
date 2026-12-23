@@ -77,6 +77,91 @@ fn serialize_date<'js>(date: &Object<'js>, opts: &Object<'js>) -> Result<Value<'
     tagged(ctx, "$date", iso)
 }
 
+/// Serialize a number that JSON or the relaxed format cannot hold as it is.
+fn serialize_number<'js>(value: &Value<'js>, number: f64, opts: &Object<'js>) -> Result<Option<Value<'js>>> {
+    let ctx = value.ctx();
+    let negative_zero = number == 0.0 && number.is_sign_negative();
+    if !number.is_finite() || !opts.get::<_, Coerced<bool>>("relaxed")?.0 {
+        let text = if negative_zero { "-0.0".to_owned() } else { value.get::<Coerced<String>>()?.0 };
+        return tagged(ctx, ejson_number_tag(number), text).map(Some);
+    }
+    Ok(negative_zero.then(|| Value::new_int(ctx.clone(), 0)))
+}
+
+fn serialize_bigint<'js>(value: Value<'js>, opts: &Object<'js>) -> Result<Value<'js>> {
+    let ctx = opts.ctx();
+    let bigint: Object = Builtin::BigInt.get(ctx)?;
+    let signed: Value = call(&bigint, "asIntN", (64, value))?;
+    if opts.get::<_, Coerced<bool>>("relaxed")?.0 {
+        Builtin::Number.get::<Function>(ctx)?.call((signed,))
+    } else {
+        tagged(ctx, "$numberLong", signed.get::<Coerced<String>>()?.0)
+    }
+}
+
+fn serialize_array<'js>(array: &Object<'js>, opts: &Object<'js>, seen: &mut Ancestors<'js>) -> Result<Value<'js>> {
+    let ctx = array.ctx();
+    let out = Array::new(ctx.clone())?;
+    let length: u32 = array.get("length")?;
+    out.as_object().set("length", length)?;
+    for index in 0..length {
+        if array.contains_key(index)? {
+            let value = serialize_value(ctx, array.get(index)?, opts, seen, Location::Index(index))?;
+            out.set(index as usize, value)?;
+        }
+    }
+    Ok(out.into_value())
+}
+
+/// Serialize a BSON wrapper with its own `toExtendedJSON`, except for the
+/// kinds that hold other documents.
+fn serialize_wrapper<'js>(
+    object: &Object<'js>,
+    kind: Option<Kind>,
+    to_extended: &Function<'js>,
+    opts: &Object<'js>,
+    seen: &mut Ancestors<'js>,
+) -> Result<Value<'js>> {
+    let ctx = object.ctx();
+    match kind {
+        Some(Kind::Code) if object.get::<_, Coerced<bool>>("scope")?.0 => {
+            let out = Object::new(ctx.clone())?;
+            out.set("$code", object.get::<_, Value>("code")?)?;
+            let scope = serialize_value(ctx, object.get("scope")?, opts, seen, Location::Name("scope"))?;
+            out.set("$scope", scope)?;
+            Ok(out.into_value())
+        }
+        Some(Kind::DBRef) => serialize_dbref(object, opts, seen),
+        _ => to_extended.call((This(object.clone()), opts.clone())),
+    }
+}
+
+fn serialize_document<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Ancestors<'js>) -> Result<Value<'js>> {
+    let ctx = object.ctx();
+    let out = Object::new(ctx.clone())?;
+    let mut add = |key: Atom<'js>, value: Value<'js>| {
+        let value = serialize_value(ctx, value, opts, seen, Location::Property(key.clone()))?;
+        out.prop(key, Property::from(value).writable().enumerable().configurable())
+    };
+    if instance_of(object, &Builtin::Map.get(ctx)?)? {
+        let entries: Array = Intrinsics::get(ctx).map_entries.call((object.clone(),))?;
+        for pair in entries.iter::<Array>() {
+            let pair = pair?;
+            let key: Value = pair.get(0)?;
+            if !key.is_string() {
+                return Err(bson_error(ctx, "Can only serialize maps with string keys"));
+            }
+            add(Atom::from_value(ctx.clone(), &key)?, pair.get(1)?)?;
+        }
+    } else {
+        for key in object.keys::<Atom>() {
+            let key = key?;
+            add(key.clone(), object.get(key)?)?;
+        }
+    }
+    Ok(out.into_value())
+}
+
 fn serialize_value<'js>(
     ctx: &Ctx<'js>,
     value: Value<'js>,
@@ -92,47 +177,20 @@ fn serialize_value<'js>(
     if value.is_undefined() {
         return Ok(Value::new_null(ctx.clone()));
     }
-    if let Some(n) = value.as_number() {
-        if !n.is_finite() || !opts.get::<_, Coerced<bool>>("relaxed")?.0 {
-            let text =
-                if n == 0.0 && n.is_sign_negative() { "-0.0".to_owned() } else { value.get::<Coerced<String>>()?.0 };
-            return tagged(ctx, ejson_number_tag(n), text);
-        }
-        if n == 0.0 && n.is_sign_negative() {
-            return Ok(Value::new_int(ctx.clone(), 0));
-        }
+    if let Some(number) = value.as_number() {
+        return Ok(serialize_number(&value, number, opts)?.unwrap_or(value));
     }
     if value.is_big_int() {
-        let bigint: Object = Builtin::BigInt.get(ctx)?;
-        let signed: Value = call(&bigint, "asIntN", (64, value))?;
-        return if opts.get::<_, Coerced<bool>>("relaxed")?.0 {
-            Builtin::Number.get::<Function>(ctx)?.call((signed,))
-        } else {
-            tagged(ctx, "$numberLong", signed.get::<Coerced<String>>()?.0)
-        };
+        return serialize_bigint(value, opts);
     }
     let Some(object) = value.as_object().filter(|_| !value.is_function()) else { return Ok(value) };
     if object.is_array() {
-        return with_ancestor(ctx, seen, &value, key, |seen| {
-            let out = Array::new(ctx.clone())?;
-            let length: u32 = object.get("length")?;
-            out.as_object().set("length", length)?;
-            for index in 0..length {
-                if object.contains_key(index)? {
-                    out.set(
-                        index as usize,
-                        serialize_value(ctx, object.get(index)?, opts, seen, Location::Index(index))?,
-                    )?;
-                }
-            }
-            Ok(out.into_value())
-        });
+        return with_ancestor(ctx, seen, &value, key, |seen| serialize_array(object, opts, seen));
     }
-    let intrinsics = Intrinsics::get(ctx);
     if instance_of(object, &Builtin::Date.get(ctx)?)? {
         return serialize_date(object, opts);
     }
-    if instance_of(object, &Builtin::RegExp.get(ctx)?)? || instance_of(object, &intrinsics.server_regexp)? {
+    if instance_of(object, &Builtin::RegExp.get(ctx)?)? || instance_of(object, &Intrinsics::get(ctx).server_regexp)? {
         let flags: String = object.get("flags")?;
         let expression = construct(ctx, "BSONRegExp", (object.get::<_, Value>("source")?, flags))?;
         return call(expression.as_object().expect("BSONRegExp is an object"), "toExtendedJSON", (opts.clone(),));
@@ -140,45 +198,12 @@ fn serialize_value<'js>(
     if let Some(kind) = object.get::<_, Value>("_bsontype")?.as_string() {
         let to_extended: Value = object.get("toExtendedJSON")?;
         if let Some(to_extended) = to_extended.into_function() {
-            return with_ancestor(ctx, seen, &value, key, |seen| match Kind::from_tag(&kind.to_string()?) {
-                Some(Kind::Code) if object.get::<_, Coerced<bool>>("scope")?.0 => {
-                    let out = Object::new(ctx.clone())?;
-                    out.set("$code", object.get::<_, Value>("code")?)?;
-                    out.set(
-                        "$scope",
-                        serialize_value(ctx, object.get("scope")?, opts, seen, Location::Name("scope"))?,
-                    )?;
-                    Ok(out.into_value())
-                }
-                Some(Kind::DBRef) => serialize_dbref(object, opts, seen),
-                _ => to_extended.call((This(object.clone()), opts.clone())),
+            return with_ancestor(ctx, seen, &value, key, |seen| {
+                serialize_wrapper(object, Kind::from_tag(&kind.to_string()?), &to_extended, opts, seen)
             });
         }
     }
-    with_ancestor(ctx, seen, &value, key, |seen| {
-        let out = Object::new(ctx.clone())?;
-        if instance_of(object, &Builtin::Map.get(ctx)?)? {
-            let entries: Array = intrinsics.map_entries.call((object.clone(),))?;
-            for pair in entries.iter::<Array>() {
-                let pair = pair?;
-                let key: Value = pair.get(0)?;
-                if !key.is_string() {
-                    return Err(bson_error(ctx, "Can only serialize maps with string keys"));
-                }
-                let key = Atom::from_value(ctx.clone(), &key)?;
-                let value = serialize_value(ctx, pair.get(1)?, opts, seen, Location::Property(key.clone()))?;
-                out.prop(key, Property::from(value).writable().enumerable().configurable())?;
-            }
-        } else {
-            for key in object.keys::<Atom>() {
-                let key = key?;
-                let value =
-                    serialize_value(ctx, object.get(key.clone())?, opts, seen, Location::Property(key.clone()))?;
-                out.prop(key, Property::from(value).writable().enumerable().configurable())?;
-            }
-        }
-        Ok(out.into_value())
-    })
+    with_ancestor(ctx, seen, &value, key, |seen| serialize_document(object, opts, seen))
 }
 
 fn with_ancestor<'js, T>(

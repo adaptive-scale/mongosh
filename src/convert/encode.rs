@@ -152,19 +152,11 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             || instance_of(obj, self.conv.server_regexp_ctor.as_inner())?
         {
             let pattern: String = obj.get("source")?;
-            let flags: String = obj.get("flags")?;
             // Same mapping the Node driver uses: `g` is stored as `s`.
-            let mut options = String::new();
-            if flags.contains('i') {
-                options.push('i');
-            }
-            if flags.contains('m') {
-                options.push('m');
-            }
-            if flags.contains('g') {
-                options.push('s');
-            }
-            return self.regex(pattern, options).map(O::scalar);
+            let flags: String = obj.get("flags")?;
+            let options = [('i', 'i'), ('m', 'm'), ('g', 's')];
+            let options = options.into_iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, option)| option);
+            return self.regex(pattern, options.collect()).map(O::scalar);
         }
         if let Some(binary) = O::uint8(obj) {
             return Ok(binary);
@@ -197,34 +189,38 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             }
         }
 
-        let mut doc = O::Document::default();
         if instance_of(obj, &self.conv.map_ctor)? {
-            let entries: Array = self.conv.map_entries.call((obj.clone(),))?;
-            for i in 0..entries.len() {
-                let pair: Array = entries.get(i)?;
-                let key: Value = pair.get(0)?;
-                let Some(key_string) = key.as_string() else {
-                    if key.is_null() || key.is_undefined() {
-                        let name = if key.is_null() { "null" } else { "undefined" };
-                        return self.type_error(&format!("Cannot read properties of {name} (reading 'length')"));
-                    }
-                    return self.type_error("argument must be a string");
-                };
-                let key = bson_string(key_string)?;
-                super::output::check_key(&self.conv.ctx, &key)?;
-                let value: Value = pair.get(1)?;
-                if let Some(bson) = self.value(&value)? {
-                    O::append(&mut doc, &key, bson);
-                }
-            }
-            return Ok(O::document(doc));
+            return self.map_to_bson(obj);
         }
+        let mut doc = O::Document::default();
         for key in obj.keys::<Atom>() {
             let key = key?;
             // Read the original property before normalizing its name for BSON.
             let value: Value = obj.get(key.clone())?;
             if let Some(bson) = self.value(&value)? {
                 O::append_property(&mut doc, &key.to_js_string()?, bson)?;
+            }
+        }
+        Ok(O::document(doc))
+    }
+
+    fn map_to_bson(&mut self, map: &Object<'js>) -> JsResult<O::Value> {
+        let mut doc = O::Document::default();
+        let entries: Array = self.conv.map_entries.call((map.clone(),))?;
+        for pair in entries.iter::<Array>() {
+            let pair = pair?;
+            let key: Value = pair.get(0)?;
+            let Some(key_string) = key.as_string() else {
+                if key.is_null() || key.is_undefined() {
+                    let name = if key.is_null() { "null" } else { "undefined" };
+                    return self.type_error(&format!("Cannot read properties of {name} (reading 'length')"));
+                }
+                return self.type_error("argument must be a string");
+            };
+            let key = bson_string(key_string)?;
+            super::output::check_key(&self.conv.ctx, &key)?;
+            if let Some(bson) = self.value(&pair.get(1)?)? {
+                O::append(&mut doc, &key, bson);
             }
         }
         Ok(O::document(doc))

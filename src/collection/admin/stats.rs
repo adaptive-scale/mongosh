@@ -36,6 +36,105 @@ fn scale_index_sizes<'js>(sizes: &Object<'js>, scale: f64) -> Result<Object<'js>
     Ok(result)
 }
 
+/// The unscaled totals over the shards of a collection.
+struct Totals<'js> {
+    /// Fields that are taken from the first shard that has them.
+    fields: Object<'js>,
+    counts: Object<'js>,
+    index_sizes: Object<'js>,
+    size: f64,
+    max_size: f64,
+    indexes: f64,
+}
+
+impl<'js> Totals<'js> {
+    fn new(fields: Object<'js>) -> Result<Self> {
+        let ctx = fields.ctx().clone();
+        Ok(Self {
+            fields,
+            counts: Object::new(ctx.clone())?,
+            index_sizes: Object::new(ctx)?,
+            size: 0.0,
+            max_size: 0.0,
+            indexes: 0.0,
+        })
+    }
+
+    fn add(&mut self, storage: &Object<'js>) -> Result<()> {
+        let objects = to_number(storage.get("count")?)?;
+        for entry in storage.props::<String, Value>() {
+            let (field, value) = entry?;
+            match field.as_str() {
+                name if FIRST_SHARD.contains(&name) => {
+                    if self.fields.get::<_, Value>(name)?.is_undefined() {
+                        self.fields.set(name, value)?;
+                    }
+                }
+                name if ADDITIVE.contains(&name) => accumulate(&self.counts, name, to_number(value)?)?,
+                "avgObjSize" => self.size += to_number(value)? * objects,
+                "maxSize" => self.max_size = self.max_size.max(to_number(value)?),
+                "nindexes" => self.indexes = self.indexes.max(to_number(value)?),
+                "indexSizes" => {
+                    if let Some(sizes) = value.as_object() {
+                        for size in sizes.props::<String, Value>() {
+                            let (key, value) = size?;
+                            accumulate(&self.index_sizes, &key, to_number(value)?)?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn write_scaled(&self, factor: f64) -> Result<()> {
+        let result = &self.fields;
+        for entry in self.counts.props::<String, f64>() {
+            let (field, count) = entry?;
+            result.set(field.as_str(), if SCALED.contains(&field.as_str()) { count / factor } else { count })?;
+        }
+        result.set("indexSizes", scale_index_sizes(&self.index_sizes, factor)?)?;
+        let count = to_number(self.counts.get("count")?)?;
+        result.set("avgObjSize", if count > 0.0 { self.size / count } else { 0.0 })?;
+        if truthy(&result.get("capped")?)? {
+            result.set("maxSize", self.max_size / factor)?;
+        }
+        Ok(())
+    }
+}
+
+/// The statistics of one shard, with its sizes scaled.
+fn scaled_shard<'js>(storage: &Object<'js>, factor: f64) -> Result<Object<'js>> {
+    let ctx = storage.ctx();
+    let copy = assign(ctx, (Object::new(ctx.clone())?, storage.clone()))?;
+    for field in SCALED {
+        let value: Value = copy.get(*field)?;
+        if !value.is_undefined() {
+            copy.set(*field, to_number(value)? / factor)?;
+        }
+    }
+    if let Some(sizes) = copy.get::<_, Option<Object>>("indexSizes")? {
+        copy.set("indexSizes", scale_index_sizes(&sizes, factor)?)?;
+    }
+    Ok(copy)
+}
+
+/// Whether the cluster lists the collection as sharded. A user who may not
+/// read the config database gets false.
+fn is_sharded(collection: &Object<'_>, namespace: &str) -> Result<bool> {
+    let ctx = collection.ctx();
+    let command = object!(ctx; "count" => "collections", "query" => active_namespace(ctx, namespace)?);
+    match crate::command::run_named::<Object>(&mongo(collection)?, "config", command, Default::default()) {
+        Ok(reply) => Ok(reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0),
+        Err(Error::Exception) => {
+            ctx.catch();
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(in crate::collection) fn aggregated_stats<'js>(
     This(collection): This<Object<'js>>,
     scale: Value<'js>,
@@ -52,93 +151,27 @@ pub(in crate::collection) fn aggregated_stats<'js>(
     }
     let factor = scale.get::<Coerced<f64>>()?.0;
     let result = object!(ctx; "ok" => 1);
-    let counts = Object::new(ctx.clone())?;
-    let index_sizes = Object::new(ctx.clone())?;
     let shard_stats = Object::new(ctx.clone())?;
-    let mut max_size: f64 = 0.0;
-    let mut unscaled_size = 0.0;
-    let mut nindexes: Option<f64> = None;
     if truthy(&stats.get::<Object>(0)?.get("shard")?)? {
         result.set("shards", shard_stats.clone())?;
     }
-
+    let mut totals = Totals::new(result.clone())?;
     for shard in stats.iter::<Object>() {
         let shard = shard?;
         let storage = or_object(ctx, shard.get("storageStats")?)?;
         let storage = storage.as_object().ok_or_else(|| Exception::throw_type(ctx, "not an object"))?;
-        let objects = to_number(storage.get("count")?)?;
-        for entry in storage.props::<String, Value>() {
-            let (field, value) = entry?;
-            if FIRST_SHARD.contains(&field.as_str()) {
-                if result.get::<_, Value>(field.as_str())?.is_undefined() {
-                    result.set(field, value)?;
-                }
-            } else if ADDITIVE.contains(&field.as_str()) {
-                accumulate(&counts, &field, to_number(value)?)?;
-            } else {
-                match field.as_str() {
-                    "avgObjSize" => unscaled_size += to_number(value)? * objects,
-                    "maxSize" => max_size = max_size.max(to_number(value)?),
-                    "nindexes" => {
-                        let value = to_number(value)?;
-                        nindexes = Some(nindexes.map_or(value, |count| count.max(value)));
-                    }
-                    "indexSizes" => {
-                        if let Some(sizes) = value.as_object() {
-                            for size in sizes.props::<String, Value>() {
-                                let (key, value) = size?;
-                                accumulate(&index_sizes, &key, to_number(value)?)?;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        totals.add(storage)?;
         let shard_name: Value = shard.get("shard")?;
         if truthy(&shard_name)? {
-            let copy = assign(ctx, (Object::new(ctx.clone())?, storage.clone()))?;
-            for field in SCALED {
-                let value: Value = copy.get(*field)?;
-                if !value.is_undefined() {
-                    copy.set(*field, to_number(value)? / factor)?;
-                }
-            }
-            if let Some(sizes) = copy.get::<_, Option<Object>>("indexSizes")? {
-                copy.set("indexSizes", scale_index_sizes(&sizes, factor)?)?;
-            }
-            shard_stats.set(text(shard_name)?, copy)?;
+            shard_stats.set(text(shard_name)?, scaled_shard(storage, factor)?)?;
         }
     }
 
     let ns = full_name_method(&collection)?;
-    let sharded = crate::command::run_named::<Object>(
-        &mongo(&collection)?,
-        "config",
-        object!(ctx; "count" => "collections", "query" => active_namespace(ctx, &ns)?),
-        Default::default(),
-    );
-    let sharded = match sharded {
-        Ok(reply) => reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0,
-        Err(Error::Exception) => {
-            ctx.catch();
-            false
-        }
-        Err(error) => return Err(error),
-    };
-    result.set("sharded", sharded)?;
-    for entry in counts.props::<String, f64>() {
-        let (field, count) = entry?;
-        result.set(field.as_str(), if SCALED.contains(&field.as_str()) { count / factor } else { count })?;
-    }
-    result.set("indexSizes", scale_index_sizes(&index_sizes, factor)?)?;
-    let count = to_number(counts.get("count")?)?;
-    result.set("avgObjSize", if count > 0.0 { unscaled_size / count } else { 0.0 })?;
-    if truthy(&result.get("capped")?)? {
-        result.set("maxSize", max_size / factor)?;
-    }
+    result.set("sharded", is_sharded(&collection, &ns)?)?;
+    totals.write_scaled(factor)?;
     result.set("ns", ns)?;
-    result.set("nindexes", nindexes.unwrap_or(0.0))?;
+    result.set("nindexes", totals.indexes)?;
     result.set("scaleFactor", scale)?;
     Ok(result)
 }

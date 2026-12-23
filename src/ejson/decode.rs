@@ -44,6 +44,91 @@ fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> 
     date.construct((value,))
 }
 
+fn decode_binary<'js>(doc: &Object<'js>, value: Value<'js>, legacy: bool) -> Result<Value<'js>> {
+    let ctx = doc.ctx();
+    let (data, subtype) = if legacy && value.is_string() {
+        (value, doc.get::<_, Value>("$type")?)
+    } else if let Some(binary) = value.as_object() {
+        (binary.get("base64")?, binary.get("subType")?)
+    } else {
+        let text = ctx.json_stringify(doc.clone())?.expect("parsed object is JSON").to_string()?;
+        return Err(bson_error(ctx, format!("Unexpected Binary Extended JSON format {text}")));
+    };
+    let subtype = if truthy(&subtype)? {
+        ctx.globals().get::<_, Function>("parseInt")?.call((subtype, 16))?
+    } else {
+        Value::new_int(ctx.clone(), 0)
+    };
+    let binary = bson(ctx, "Binary")?;
+    let value: Object = binary.get::<_, Function>("createFromBase64")?.call((This(binary), data, subtype))?;
+    if value.get::<_, i32>("sub_type")? == 4 {
+        call(&value, "toUUID", ())
+    } else {
+        Ok(value.into_value())
+    }
+}
+
+fn decode_uuid<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
+    let valid = match value.as_string() {
+        Some(text) => bson_bindings::binary::valid_uuid(&text.to_string()?),
+        None => false,
+    };
+    if !valid {
+        return Err(bson_error(
+            ctx,
+            "UUID string representation must be 32 hex digits or canonical hyphenated representation",
+        ));
+    }
+    construct(ctx, "UUID", (value,))
+}
+
+fn decode_long<'js>(value: Value<'js>, relaxed: bool, opts: &Object<'js>) -> Result<Value<'js>> {
+    let ctx = opts.ctx();
+    if value.is_string() || value.is_bool() {
+        let text = value.get::<Coerced<String>>()?.0;
+        let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
+        let valid = (digits == "0" && !text.starts_with('-'))
+            || (!digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit()));
+        if !valid {
+            return Err(bson_error(ctx, format!("$numberLong string \"{text}\" is in an invalid format")));
+        }
+    }
+    let long: Object = call(&bson(ctx, "Long")?, "fromString", (value,))?;
+    if opts.get::<_, Coerced<bool>>("useBigInt64")?.0 {
+        call(&long, "toBigInt", ())
+    } else if relaxed {
+        call(&long, "toNumber", ())
+    } else {
+        Ok(long.into_value())
+    }
+}
+
+fn decode_regex<'js>(doc: &Object<'js>, pattern: Value<'js>) -> Result<Value<'js>> {
+    let ctx = doc.ctx();
+    let regex = bson(ctx, "BSONRegExp")?;
+    let options: Value = doc.get("$options")?;
+    let options = if regex.get::<_, Coerced<bool>>("parseOptions")?.0 {
+        call(&regex, "parseOptions", (options,))?
+    } else {
+        options
+    };
+    construct(ctx, "BSONRegExp", (pattern, options))
+}
+
+fn decode_timestamp<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<Value<'js>> {
+    // Canonical parsing has already turned large parts into Longs.
+    let part = |name| -> Result<Value<'js>> {
+        let part: Value = get_field(value, name)?;
+        if call::<bool>(&bson(ctx, "Long")?, "isLong", (part.clone(),))? {
+            call(&part.get()?, "getLowBitsUnsigned", ())
+        } else {
+            Ok(part)
+        }
+    };
+    bson_bindings::timestamp::from_parts(ctx, part("t")?, part("i")?)
+}
+
+/// Turn a document with a `$` key into the BSON value it stands for.
 fn codec<'js>(
     ctx: &Ctx<'js>,
     doc: &Object<'js>,
@@ -53,106 +138,36 @@ fn codec<'js>(
 ) -> Result<Option<Value<'js>>> {
     let relaxed = opts.get::<_, Coerced<bool>>("relaxed")?.0;
     let legacy = opts.get::<_, Coerced<bool>>("legacy")?.0;
+    let primitive = relaxed || legacy;
     let value = match key {
-        "$oid" => construct(ctx, "ObjectId", (value,))?,
-        "$binary" => {
-            let (data, subtype) = if legacy && value.is_string() {
-                (value, doc.get::<_, Value>("$type")?)
-            } else if let Some(binary) = value.as_object() {
-                (binary.get("base64")?, binary.get("subType")?)
-            } else {
-                let text = ctx.json_stringify(doc.clone())?.expect("parsed object is JSON").to_string()?;
-                return Err(bson_error(ctx, format!("Unexpected Binary Extended JSON format {text}")));
-            };
-            let subtype = if truthy(&subtype)? {
-                ctx.globals().get::<_, Function>("parseInt")?.call((subtype, 16))?
-            } else {
-                Value::new_int(ctx.clone(), 0)
-            };
-            let binary = bson(ctx, "Binary")?;
-            let value: Object = binary.get::<_, Function>("createFromBase64")?.call((This(binary), data, subtype))?;
-            if value.get::<_, i32>("sub_type")? == 4 {
-                call(&value, "toUUID", ())?
-            } else {
-                value.into_value()
-            }
-        }
-        "$uuid" => {
-            let valid = match value.as_string() {
-                Some(text) => bson_bindings::binary::valid_uuid(&text.to_string()?),
-                None => false,
-            };
-            if !valid {
-                return Err(bson_error(
-                    ctx,
-                    "UUID string representation must be 32 hex digits or canonical hyphenated representation",
-                ));
-            }
-            construct(ctx, "UUID", (value,))?
-        }
-        "$numberDecimal" => call(&bson(ctx, "Decimal128")?, "fromString", (value,))?,
+        "$oid" => construct(ctx, "ObjectId", (value,)),
+        "$binary" => decode_binary(doc, value, legacy),
+        "$uuid" => decode_uuid(ctx, value),
+        "$numberDecimal" => call(&bson(ctx, "Decimal128")?, "fromString", (value,)),
         "$numberDouble" => {
             let parsed: Value = ctx.globals().get::<_, Function>("parseFloat")?.call((value,))?;
-            if relaxed || legacy {
-                parsed
+            if primitive {
+                Ok(parsed)
             } else {
-                construct(ctx, "Double", (parsed,))?
+                construct(ctx, "Double", (parsed,))
             }
         }
-        "$numberInt" if relaxed || legacy => ctx.globals().get::<_, Function>("parseInt")?.call((value, 10))?,
-        "$numberInt" => construct(ctx, "Int32", (value,))?,
-        "$numberLong" => {
-            if value.is_string() || value.is_bool() {
-                let text = value.get::<Coerced<String>>()?.0;
-                let digits = text.strip_prefix(['+', '-']).unwrap_or(&text);
-                let valid = (digits == "0" && !text.starts_with('-'))
-                    || (!digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit()));
-                if !valid {
-                    return Err(bson_error(ctx, format!("$numberLong string \"{text}\" is in an invalid format")));
-                }
-            }
-            let long: Object = call(&bson(ctx, "Long")?, "fromString", (value,))?;
-            if opts.get::<_, Coerced<bool>>("useBigInt64")?.0 {
-                call(&long, "toBigInt", ())?
-            } else if relaxed {
-                call(&long, "toNumber", ())?
-            } else {
-                long.into_value()
-            }
+        "$numberInt" if primitive => ctx.globals().get::<_, Function>("parseInt")?.call((value, 10)),
+        "$numberInt" => construct(ctx, "Int32", (value,)),
+        "$numberLong" => decode_long(value, relaxed, opts),
+        "$minKey" => construct(ctx, "MinKey", ()),
+        "$maxKey" => construct(ctx, "MaxKey", ()),
+        "$regex" => decode_regex(doc, value),
+        "$regularExpression" => {
+            let pattern: Value = get_field(&value, "pattern")?;
+            let options: Value = get_field(&value, "options")?;
+            construct(ctx, "BSONRegExp", (pattern, options))
         }
-        "$minKey" => construct(ctx, "MinKey", ())?,
-        "$maxKey" => construct(ctx, "MaxKey", ())?,
-        "$regex" => {
-            let regex = bson(ctx, "BSONRegExp")?;
-            let options: Value = doc.get("$options")?;
-            let options = if regex.get::<_, Coerced<bool>>("parseOptions")?.0 {
-                call(&regex, "parseOptions", (options,))?
-            } else {
-                options
-            };
-            construct(ctx, "BSONRegExp", (value, options))?
-        }
-        "$regularExpression" => construct(
-            ctx,
-            "BSONRegExp",
-            (get_field::<Value>(&value, "pattern")?, get_field::<Value>(&value, "options")?),
-        )?,
-        "$symbol" => construct(ctx, "BSONSymbol", (value,))?,
-        "$timestamp" => {
-            // Canonical parsing has already turned large parts into Longs.
-            let part = |name| -> Result<Value<'js>> {
-                let part: Value = get_field(&value, name)?;
-                if call::<bool>(&bson(ctx, "Long")?, "isLong", (part.clone(),))? {
-                    call(&part.get()?, "getLowBitsUnsigned", ())
-                } else {
-                    Ok(part)
-                }
-            };
-            bson_bindings::timestamp::from_parts(ctx, part("t")?, part("i")?)?
-        }
+        "$symbol" => construct(ctx, "BSONSymbol", (value,)),
+        "$timestamp" => decode_timestamp(ctx, &value),
         _ => return Ok(None),
     };
-    Ok(Some(value))
+    value.map(Some)
 }
 
 fn dbref_like(object: &Object<'_>) -> Result<bool> {

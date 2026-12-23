@@ -4,7 +4,7 @@ use fixed_decimal::Decimal;
 use icu_experimental::{
     displaynames::{
         multi::{LocaleDisplayNamesFormatter, RegionDisplayNames, ScriptDisplayNames},
-        DisplayNamesOptions, Fallback, LanguageDisplay, Style,
+        DisplayNamesOptions, DisplayNamesPreferences, Fallback, LanguageDisplay, Style,
     },
     duration::{
         options::{BaseStyle, DurationFormatterOptions},
@@ -12,7 +12,9 @@ use icu_experimental::{
     },
     relativetime::{options::Numeric, RelativeTimeFormatter, RelativeTimeFormatterOptions},
 };
-use rquickjs::{Array, Coerced, Ctx, Exception, Function, Object, Result, Value};
+use icu_locale_core::subtags::{Region, Script};
+use icu_provider::DataError;
+use rquickjs::{Array, Coerced, Ctx, Error, Exception, Function, Object, Result, Value};
 
 use super::{
     number, option,
@@ -95,6 +97,58 @@ fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> R
     Ok(object!(&ctx; "resolved" => resolved, "format" => format))
 }
 
+const DATE_TIME_FIELDS: &[&str] = &[
+    "era",
+    "year",
+    "quarter",
+    "month",
+    "weekOfYear",
+    "weekday",
+    "day",
+    "dayPeriod",
+    "hour",
+    "minute",
+    "second",
+    "timeZoneName",
+];
+
+/// The canonical form of a code and, when ICU knows it, its name.
+fn display_name(
+    ctx: &Ctx<'_>,
+    kind: &str,
+    code: String,
+    prefs: DisplayNamesPreferences,
+    settings: DisplayNamesOptions,
+) -> Result<(String, Option<String>)> {
+    let invalid = || Exception::throw_range(ctx, "invalid_argument");
+    let failure = |error: DataError| Exception::throw_range(ctx, &error.to_string());
+    let is_calendar = |part: &str| (3..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric());
+    match kind {
+        "region" => {
+            let region = code.parse::<Region>().map_err(|_| invalid())?;
+            let formatter = RegionDisplayNames::try_new(prefs, settings).map_err(failure)?;
+            Ok((region.to_string(), formatter.of(region).map(str::to_owned)))
+        }
+        "script" => {
+            let script = code.parse::<Script>().map_err(|_| invalid())?;
+            let formatter = ScriptDisplayNames::try_new(prefs, settings).map_err(failure)?;
+            Ok((script.to_string(), formatter.of(script).map(str::to_owned)))
+        }
+        "language" => {
+            let locale = canonicalize(ctx, &code)?;
+            let formatter = LocaleDisplayNamesFormatter::try_new(prefs, settings).map_err(failure)?;
+            let name = formatter.of(&locale).into_owned();
+            Ok((locale.to_string(), (!name.is_empty()).then_some(name)))
+        }
+        "currency" if code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_alphabetic()) => {
+            Ok((code.to_ascii_uppercase(), None))
+        }
+        "calendar" if code.split('-').all(is_calendar) => Ok((code.to_ascii_lowercase(), None)),
+        "dateTimeField" if DATE_TIME_FIELDS.contains(&code.as_str()) => Ok((code, None)),
+        _ => Err(invalid()),
+    }
+}
+
 fn display_names<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result<Object<'js>> {
     let locale = canonicalize(&ctx, &selected)?;
     let kind = enum_option(
@@ -126,61 +180,8 @@ fn display_names<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> R
     }
     let prefs = locale.into();
     let of = Function::new(ctx.clone(), move |ctx: Ctx<'js>, code: String| {
-        let invalid = || Exception::throw_range(&ctx, "invalid_argument");
-        let failure = |error: String| Exception::throw_range(&ctx, &error);
-        let (canonical, result) = match kind.as_str() {
-            "region" => {
-                let region = code.parse::<icu_locale_core::subtags::Region>().map_err(|_| invalid())?;
-                let formatter =
-                    RegionDisplayNames::try_new(prefs, settings).map_err(|error| failure(error.to_string()))?;
-                (region.to_string(), formatter.of(region).map(str::to_owned))
-            }
-            "script" => {
-                let script = code.parse::<icu_locale_core::subtags::Script>().map_err(|_| invalid())?;
-                let formatter =
-                    ScriptDisplayNames::try_new(prefs, settings).map_err(|error| failure(error.to_string()))?;
-                (script.to_string(), formatter.of(script).map(str::to_owned))
-            }
-            "language" => {
-                let locale = canonicalize(&ctx, &code)?;
-                let canonical = locale.to_string();
-                let formatter = LocaleDisplayNamesFormatter::try_new(prefs, settings)
-                    .map_err(|error| failure(error.to_string()))?;
-                let rendered = formatter.of(&locale).into_owned();
-                (canonical, (!rendered.is_empty()).then_some(rendered))
-            }
-            "currency" if code.len() == 3 && code.bytes().all(|byte| byte.is_ascii_alphabetic()) => {
-                (code.to_ascii_uppercase(), None)
-            }
-            "calendar"
-                if code
-                    .split('-')
-                    .all(|part| (3..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())) =>
-            {
-                (code.to_ascii_lowercase(), None)
-            }
-            "dateTimeField"
-                if [
-                    "era",
-                    "year",
-                    "quarter",
-                    "month",
-                    "weekOfYear",
-                    "weekday",
-                    "day",
-                    "dayPeriod",
-                    "hour",
-                    "minute",
-                    "second",
-                    "timeZoneName",
-                ]
-                .contains(&code.as_str()) =>
-            {
-                (code, None)
-            }
-            _ => return Err(invalid()),
-        };
-        Ok::<_, rquickjs::Error>(result.or_else(|| (fallback == "code").then_some(canonical)))
+        let (canonical, name) = display_name(&ctx, &kind, code, prefs, settings)?;
+        Ok::<_, Error>(name.or_else(|| (fallback == "code").then_some(canonical)))
     })?;
     Ok(object!(&ctx; "resolved" => resolved, "of" => of))
 }

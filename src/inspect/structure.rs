@@ -263,6 +263,26 @@ fn error_base<'js>(
     Ok(text::line_indent(&stack, indentation))
 }
 
+fn opening(constructor: Option<&str>, tag: &str, fallback: &str) -> String {
+    format!("{}{{", prefix(constructor, tag, fallback, ""))
+}
+
+/// A value that is shown by its text, followed by any properties.
+fn with_base(base: String, keys: Vec<Value<'_>>) -> Display<'_> {
+    if keys.is_empty() {
+        return Display::Complete(base);
+    }
+    Display::Expand(Shape { keys, open: "{".into(), close: '}', base, contents: Contents::Properties })
+}
+
+/// A value that is shown by its properties alone.
+fn plain(open: String, keys: Vec<Value<'_>>) -> Display<'_> {
+    if keys.is_empty() {
+        return Display::Complete(format!("{open}}}"));
+    }
+    Display::Expand(Shape { keys, open, close: '}', base: String::new(), contents: Contents::Properties })
+}
+
 impl<'js> Inspector<'js> {
     fn iterable_shape(
         &self,
@@ -316,101 +336,128 @@ impl<'js> Inspector<'js> {
                 return Ok(shape);
             }
         }
-        let mut keys = keys(value, self.settings.show_hidden)?;
-        let mut base = String::new();
-        let mut open = "{".to_owned();
-        let mut contents = Contents::Properties;
-        let function = value.is_function();
-        if function {
-            base = function_base(value, constructor, tag)?;
-            if keys.is_empty() {
-                return Ok(Display::Complete(self.stylize(&base, "special")?));
-            }
-        } else if constructor == Some("Object") {
-            if object_tag(value)? == "[object Arguments]" {
-                open = "[Arguments] {".into();
-            } else if !tag.is_empty() {
-                open = format!("{}{{", prefix(constructor, tag, "Object", ""));
-            }
-            if keys.is_empty() {
-                return Ok(Display::Complete(format!("{open}}}")));
-            }
-        } else if value != &global_prototype(&self.ctx, "RegExp")? && brand(value, "regexpSource")?.is_some() {
-            base = captured(value, "regexpToString")?.call((This(value.clone()),))?;
-            let prefix = prefix(constructor, tag, "RegExp", "");
-            if prefix != "RegExp " {
-                base = prefix + &base;
-            }
-            if keys.is_empty() || self.over_depth(depth) {
-                return Ok(Display::Complete(self.stylize(&base, "regexp")?));
-            }
-        } else if let Some(time) = brand(value, "dateGetTime")? {
-            if time.as_number().is_some_and(f64::is_nan) {
-                return Ok(Display::Complete(self.stylize("Invalid Date", "date")?));
-            }
-            let date: Object = Builtin::Date.get(&self.ctx)?;
-            let date: String =
-                date.get::<_, Object>("prototype")?.get::<_, Function>("toISOString")?.call((This(value.clone()),))?;
-            if constructor.is_none() {
-                return Ok(Display::Complete(format!("[Date: null prototype] {date}")));
-            }
-            base = if self.settings.node_dates {
-                self.stylize(&date, "date")?
+        let keys = keys(value, self.settings.show_hidden)?;
+        if value.is_function() {
+            let base = function_base(value, constructor, tag)?;
+            return if keys.is_empty() {
+                Ok(Display::Complete(self.stylize(&base, "special")?))
             } else {
-                return Ok(Display::Complete(format!("ISODate('{date}')")));
+                Ok(with_base(base, keys))
             };
-            if keys.is_empty() {
-                return Ok(Display::Complete(base));
-            }
-        } else if value.as_value().is_error() {
-            let Some(error) = quiet(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? else {
-                return Ok(Display::Complete("[object Error]".into()));
-            };
-            base = error;
-            if keys.is_empty() {
-                return Ok(Display::Complete(base));
-            }
-        } else if brand(value, "bufferByteLength")?.is_some() {
-            contents = Contents::ArrayBuffer;
-            open = format!("{}{{", prefix(constructor, tag, "ArrayBuffer", ""));
-        } else if brand(value, "sharedBufferByteLength")?.is_some() {
-            contents = Contents::SharedArrayBuffer;
-            open = format!("{}{{", prefix(constructor, tag, "SharedArrayBuffer", ""));
-        } else if brand(value, "dataViewBuffer")?.is_some() {
-            contents = Contents::DataView;
-            open = format!("{}{{", prefix(constructor, tag, "DataView", ""));
-        } else if instance_of(value, &Builtin::Promise.get(&self.ctx)?)? {
-            contents = Contents::Promise;
-            open = format!("{}{{", prefix(constructor, tag, "Promise", ""));
-        } else if weak_collection(value, "WeakSet")? {
-            open = format!("{}{{", prefix(constructor, tag, "WeakSet", ""));
-            contents = Contents::Unknown;
-        } else if weak_collection(value, "WeakMap")? {
-            open = format!("{}{{", prefix(constructor, tag, "WeakMap", ""));
-            contents = Contents::Unknown;
-        } else if let Some((kind, primitive)) = boxed(value)? {
-            base = format!("[{kind}");
-            if Some(kind) != constructor {
-                base.push_str(&format!(" ({})", constructor.unwrap_or("null prototype")));
-            }
-            base.push_str(&format!(": {}]", self.primitive(primitive, false)?));
-            if !tag.is_empty() && Some(tag) != constructor {
-                base.push_str(&format!(" [{tag}]"));
-            }
-            base = self.stylize(&base, &kind.to_lowercase())?;
-            if kind == "String" {
-                keys.retain(|key| array_index(key).is_none());
-            }
-            if keys.is_empty() {
-                return Ok(Display::Complete(base));
-            }
-        } else {
-            open = format!("{}{{", prefix(constructor, tag, "Object", ""));
-            if keys.is_empty() {
-                return Ok(Display::Complete(format!("{open}}}")));
-            }
         }
-        Ok(Display::Expand(Shape { keys, open, close: '}', base, contents }))
+        if constructor == Some("Object") {
+            let open = if object_tag(value)? == "[object Arguments]" {
+                "[Arguments] {".to_owned()
+            } else if tag.is_empty() {
+                "{".to_owned()
+            } else {
+                opening(constructor, tag, "Object")
+            };
+            return Ok(plain(open, keys));
+        }
+        if value != &global_prototype(&self.ctx, "RegExp")? && brand(value, "regexpSource")?.is_some() {
+            return self.regexp_shape(value, constructor, tag, depth, keys);
+        }
+        if let Some(time) = brand(value, "dateGetTime")? {
+            return self.date_shape(value, constructor, &time, keys);
+        }
+        if value.as_value().is_error() {
+            let mut keys = keys;
+            return Ok(match quiet(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? {
+                Some(base) => with_base(base, keys),
+                None => Display::Complete("[object Error]".into()),
+            });
+        }
+        if let Some((contents, name)) = self.opaque_contents(value)? {
+            let open = opening(constructor, tag, name);
+            return Ok(Display::Expand(Shape { keys, open, close: '}', base: String::new(), contents }));
+        }
+        if let Some((kind, primitive)) = boxed(value)? {
+            return self.boxed_shape(kind, primitive, constructor, tag, keys);
+        }
+        Ok(plain(opening(constructor, tag, "Object"), keys))
+    }
+
+    fn regexp_shape(
+        &self,
+        value: &Object<'js>,
+        constructor: Option<&str>,
+        tag: &str,
+        depth: usize,
+        keys: Vec<Value<'js>>,
+    ) -> Result<Display<'js>> {
+        let mut base: String = captured(value, "regexpToString")?.call((This(value.clone()),))?;
+        let prefix = prefix(constructor, tag, "RegExp", "");
+        if prefix != "RegExp " {
+            base = prefix + &base;
+        }
+        if keys.is_empty() || self.over_depth(depth) {
+            return Ok(Display::Complete(self.stylize(&base, "regexp")?));
+        }
+        Ok(with_base(base, keys))
+    }
+
+    fn date_shape(
+        &self,
+        value: &Object<'js>,
+        constructor: Option<&str>,
+        time: &Value<'js>,
+        keys: Vec<Value<'js>>,
+    ) -> Result<Display<'js>> {
+        if time.as_number().is_some_and(f64::is_nan) {
+            return Ok(Display::Complete(self.stylize("Invalid Date", "date")?));
+        }
+        let date: Object = Builtin::Date.get(&self.ctx)?;
+        let date: String =
+            date.get::<_, Object>("prototype")?.get::<_, Function>("toISOString")?.call((This(value.clone()),))?;
+        if constructor.is_none() {
+            return Ok(Display::Complete(format!("[Date: null prototype] {date}")));
+        }
+        if !self.settings.node_dates {
+            return Ok(Display::Complete(format!("ISODate('{date}')")));
+        }
+        Ok(with_base(self.stylize(&date, "date")?, keys))
+    }
+
+    /// The objects whose contents are not properties, with the name of their class.
+    fn opaque_contents(&self, value: &Object<'js>) -> Result<Option<(Contents, &'static str)>> {
+        Ok(if brand(value, "bufferByteLength")?.is_some() {
+            Some((Contents::ArrayBuffer, "ArrayBuffer"))
+        } else if brand(value, "sharedBufferByteLength")?.is_some() {
+            Some((Contents::SharedArrayBuffer, "SharedArrayBuffer"))
+        } else if brand(value, "dataViewBuffer")?.is_some() {
+            Some((Contents::DataView, "DataView"))
+        } else if instance_of(value, &Builtin::Promise.get(&self.ctx)?)? {
+            Some((Contents::Promise, "Promise"))
+        } else if weak_collection(value, "WeakSet")? {
+            Some((Contents::Unknown, "WeakSet"))
+        } else if weak_collection(value, "WeakMap")? {
+            Some((Contents::Unknown, "WeakMap"))
+        } else {
+            None
+        })
+    }
+
+    fn boxed_shape(
+        &self,
+        kind: &str,
+        primitive: Value<'js>,
+        constructor: Option<&str>,
+        tag: &str,
+        mut keys: Vec<Value<'js>>,
+    ) -> Result<Display<'js>> {
+        let mut base = format!("[{kind}");
+        if Some(kind) != constructor {
+            base.push_str(&format!(" ({})", constructor.unwrap_or("null prototype")));
+        }
+        base.push_str(&format!(": {}]", self.primitive(primitive, false)?));
+        if !tag.is_empty() && Some(tag) != constructor {
+            base.push_str(&format!(" [{tag}]"));
+        }
+        if kind == "String" {
+            keys.retain(|key| array_index(key).is_none());
+        }
+        Ok(with_base(self.stylize(&base, &kind.to_lowercase())?, keys))
     }
 
     pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {

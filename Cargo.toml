@@ -66,6 +66,9 @@ security-framework = "3"
 [target.'cfg(windows)'.dependencies]
 rustls-cng = { version = "0.8", default-features = false }
 
+[lints.clippy]
+too_many_lines = "warn"
+
 [features]
 default = ["aws-auth"]
 aws-auth = ["mongodb/aws-auth"]
