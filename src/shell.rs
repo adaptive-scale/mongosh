@@ -1,7 +1,7 @@
 //! Shell commands, active database state, and script loading.
 
 use rquickjs::{
-    function::Rest,
+    function::{Opt, Rest},
     object::{Accessor, Property},
     Array, Ctx, Error, Function, Object, Result, Value,
 };
@@ -16,12 +16,13 @@ use crate::{
 };
 
 mod config;
+pub(crate) mod editor;
 pub(crate) mod evaluate;
 pub(crate) mod interactive;
 pub(crate) mod output;
 pub(crate) mod script;
 
-const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
+const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls", "edit"];
 
 fn no_database(ctx: &Ctx<'_>) -> Error {
     errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotConnected, "No connected database")
@@ -106,6 +107,10 @@ pub(crate) fn is_file_shell_command(source: &str) -> bool {
 
 pub(crate) fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
     let Some((name, args)) = direct_parts(source) else { return Ok(None) };
+    if name == "edit" {
+        // Its argument is code, not words.
+        return editor::edit(ctx, args.trim_matches(js_whitespace)).map(|()| Some(Value::new_undefined(ctx.clone())));
+    }
     let mut values: Vec<&str> = args.split(js_whitespace).filter(|word| !word.is_empty()).collect();
     if args.ends_with(js_whitespace) {
         values.push("");
@@ -298,9 +303,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
             call::<Value>(&mongo, "convertShardKeyToHashed", (value,))
         };
         "buildInfo"(0, true) => build_info;
-        "edit"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(unavailable(&ctx, "edit is not available in mongo-sh: there is no external editor integration"))
-        };
+        "edit"(1, true) => |ctx: Ctx<'js>, Opt(code): Opt<String>| editor::edit(&ctx, code.unwrap_or_default().trim());
         "snippet"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
             Err(unavailable(&ctx, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
         };
@@ -340,6 +343,7 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         )?;
     }
     global.set("cat", Function::new(ctx.clone(), cat)?.with_name("cat")?.with_length(1)?)?;
+    editor::register(ctx)?;
     let commands = Object::new(ctx.clone())?;
     output::register_commands(ctx, &commands)?;
     register_commands(ctx, &commands)?;

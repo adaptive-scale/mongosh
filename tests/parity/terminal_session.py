@@ -71,6 +71,22 @@ def editor_mode_evaluates_a_block(terminal):
     return terminal.read(rb"[\r\n]42[\r\n]", 8)[1]
 
 
+def edit_offers_the_code_at_the_prompt(terminal):
+    # The setting can hold a command with arguments. This one edits without a screen.
+    for line in (b"config.set('editor', \"sed -i 's/one/two/g'\")\n", b"var greet = function() { return 'one' }\n"):
+        terminal.send(line)
+        settle(terminal)
+    terminal.send(b"edit greet\n")
+    offered = settle(terminal, 1)
+    if b"Opening an editor" not in offered or b"greet = function() { return 'two' }" not in offered:
+        return False
+    # The edited code waits for Enter.
+    terminal.send(b"\n")
+    settle(terminal)
+    terminal.send(b"greet() + '!'\n")
+    return terminal.read(rb"[\r\n]two![\r\n]")[1]
+
+
 def completes(text, expected):
     def check(terminal):
         terminal.send(text)
@@ -121,6 +137,7 @@ CHECKS = [
     Check("async prompt", session(async_prompt_is_awaited)),
     Check("non-string prompt", session(non_string_prompt_falls_back)),
     Check("editor mode", session(editor_mode_evaluates_a_block)),
+    Check("edit command", session(edit_offers_the_code_at_the_prompt)),
     Check("rc syntax error", session(rc_syntax_error_is_reported, rc="let let")),
     Check("rc shell command", session(rc_runs_shell_commands, rc=f"use {RC_DATABASE}\n"), server=True),
     Check("complete a stage", session(completes(b"db.people.aggregate([{ $ma", b"$match")), server=True),

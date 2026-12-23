@@ -98,7 +98,7 @@ These parts of Node.js are not available. A module or `crypto` function that is 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
 - **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing. mongosh snippets are not available.
-- **Not included:** client-side field level encryption, OIDC authentication, the `edit` command and the `log` global. No telemetry is collected.
+- **Not included:** client-side field level encryption, OIDC authentication and the `log` global. No telemetry is collected.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
 - **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it.

@@ -24,6 +24,9 @@ pub(super) fn run(engine: &Engine) -> i32 {
             process::write_stdout(format_args!("\n"));
         }
         pending.clear();
+        if let Some(edited) = engine.context().with(|ctx| shell::editor::take_input(&ctx)) {
+            pipe.prepend(edited);
+        }
     }
     drop(pipe);
     if last_ending != Some(Ending::Eof) || pending.incomplete() {
@@ -52,18 +55,30 @@ enum Ending {
 
 struct Lines<R> {
     input: R,
+    /// Input to read first.
+    ahead: Vec<u8>,
     line: Vec<u8>,
     skip_lf: bool,
 }
 
 impl<R: BufRead> Lines<R> {
     fn new(input: R) -> Self {
-        Self { input, line: Vec::new(), skip_lf: false }
+        Self { input, ahead: Vec::new(), line: Vec::new(), skip_lf: false }
+    }
+
+    fn prepend(&mut self, text: String) {
+        self.ahead.splice(..0, text.into_bytes());
     }
 
     /// Read one LF, CRLF or CR-delimited line and report whether it had a delimiter.
     fn read_line(&mut self) -> io::Result<Option<Ending>> {
         self.line.clear();
+        if let Some(end) = self.ahead.iter().position(|byte| *byte == b'\n') {
+            self.line.extend(self.ahead.drain(..=end));
+            self.line.pop();
+            return Ok(Some(Ending::Delimiter));
+        }
+        self.line.append(&mut self.ahead);
         loop {
             let buffer = self.input.fill_buf()?;
             if buffer.is_empty() {

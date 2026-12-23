@@ -184,7 +184,8 @@ pub(super) fn run(engine: &Engine) -> i32 {
         engine.context().with(|ctx| {
             let _ = crate::scheduler::report_repl_rejections(&ctx).catch(&ctx);
         });
-        let line = match editor.readline(&prompt(engine)) {
+        let edited = engine.context().with(|ctx| shell::editor::take_input(&ctx)).unwrap_or_default();
+        let line = match editor.readline_with_initial(&prompt(engine), (&edited, "")) {
             Ok(line) => line,
             Err(ReadlineError::Interrupted) => {
                 if interrupted_once {
