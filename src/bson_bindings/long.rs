@@ -1,19 +1,15 @@
 //! BSON Long construction and arithmetic.
 
 use rquickjs::{
-    function::{Rest, This},
-    object::Property,
-    BigInt, Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
+    function::This, object::Property, BigInt, Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
-use super::{
-    argument, bson_error, call, class, constructor, describe, method, nullish, option, show, static_method, tagged,
-};
+use super::{bson_error, call, class, constructor, describe, method, nullish, option, show, static_method, tagged};
 use crate::{
     errors::{nullish_property, unreadable},
     js::{
         number::{to_i64, to_index, to_u32, to_u64},
-        Builtin,
+        Builtin, Param,
     },
 };
 
@@ -86,10 +82,12 @@ pub(super) fn is_long(value: &Value<'_>) -> Result<bool> {
     }
 }
 
-fn new_long<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let low = argument(&ctx, &args, 0);
-    let high = argument(&ctx, &args, 1);
-    let unsigned = argument(&ctx, &args, 2);
+fn new_long<'js>(
+    ctx: Ctx<'js>,
+    Param(low): Param<'js>,
+    Param(high): Param<'js>,
+    Param(unsigned): Param<'js>,
+) -> Result<Object<'js>> {
     if low.is_big_int() || low.is_string() {
         let ctor = constructor(&ctx, "Long")?.into_inner().into_inner();
         let method = if low.is_big_int() { "fromBigInt" } else { "fromString" };
@@ -100,21 +98,25 @@ fn new_long<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
         .properties(ctx)
 }
 
-fn from_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    constructor(&ctx, "Long")?.construct((argument(&ctx, &args, 0), argument(&ctx, &args, 1), argument(&ctx, &args, 2)))
+fn from_bits<'js>(
+    ctx: Ctx<'js>,
+    Param(value): Param<'js>,
+    Param(input): Param<'js>,
+    Param(first): Param<'js>,
+) -> Result<Object<'js>> {
+    constructor(&ctx, "Long")?.construct((value, input, first))
 }
 
-fn from_int<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0).get::<Coerced<i32>>()?.0;
-    let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
+fn from_int<'js>(ctx: Ctx<'js>, Param(value): Param<'js>, Param(unsigned): Param<'js>) -> Result<Object<'js>> {
+    let value = value.get::<Coerced<i32>>()?.0;
+    let unsigned = unsigned.get::<Coerced<bool>>()?.0;
     Long { bits: i64::from(value).cast_unsigned(), unsigned }.object(&ctx)
 }
 
-fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn from_number<'js>(ctx: Ctx<'js>, Param(value): Param<'js>, Param(unsigned): Param<'js>) -> Result<Object<'js>> {
     const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0;
     const U64_LIMIT: f64 = 18_446_744_073_709_551_616.0;
-    let value = argument(&ctx, &args, 0);
-    let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
+    let unsigned = unsigned.get::<Coerced<bool>>()?.0;
     let n = value.get::<Coerced<f64>>()?.0;
     let static_value = if n.is_nan() {
         Some(if unsigned { "UZERO" } else { "ZERO" })
@@ -136,9 +138,8 @@ fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     Long { bits, unsigned }.object(&ctx)
 }
 
-fn from_bigint<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
-    let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
+fn from_bigint<'js>(ctx: Ctx<'js>, Param(value): Param<'js>, Param(unsigned): Param<'js>) -> Result<Object<'js>> {
+    let unsigned = unsigned.get::<Coerced<bool>>()?.0;
     let Some(value) = value.as_big_int() else {
         return Err(Exception::throw_type(&ctx, "Cannot mix BigInt and other types, use explicit conversions"));
     };
@@ -147,19 +148,19 @@ fn from_bigint<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
 
 /// The arguments after the text: whether the number is unsigned, which can be
 /// left out, and its radix.
-fn parse_options<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> Result<(bool, f64)> {
-    let unsigned = argument(ctx, args, 1);
-    let (unsigned, radix) = if unsigned.is_number() {
-        (false, unsigned)
-    } else {
-        (unsigned.get::<Coerced<bool>>()?.0, argument(ctx, args, 2))
-    };
+fn parse_options<'js>(unsigned: Value<'js>, radix: Value<'js>) -> Result<(bool, f64)> {
+    let (unsigned, radix) =
+        if unsigned.is_number() { (false, unsigned) } else { (unsigned.get::<Coerced<bool>>()?.0, radix) };
     Ok((unsigned, if nullish(&radix) { 10.0 } else { radix.get::<Coerced<f64>>()?.0 }))
 }
 
-fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let text = argument(&ctx, &args, 0);
-    let (unsigned, radix) = parse_options(&ctx, &args)?;
+fn from_string<'js>(
+    ctx: Ctx<'js>,
+    Param(text): Param<'js>,
+    Param(unsigned): Param<'js>,
+    Param(radix): Param<'js>,
+) -> Result<Object<'js>> {
+    let (unsigned, radix) = parse_options(unsigned, radix)?;
     if radix < 2.0 || radix > 36.0 {
         return Err(bson_error(&ctx, "radix"));
     }
@@ -199,9 +200,7 @@ fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     Long { bits: if first_digit % 2 != 0 { bits.wrapping_neg() } else { bits }, unsigned }.object(&ctx)
 }
 
-fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
-    let unsigned = argument(&ctx, &args, 1);
+fn from_value<'js>(ctx: Ctx<'js>, Param(value): Param<'js>, Param(unsigned): Param<'js>) -> Result<Object<'js>> {
     let ctor = constructor(&ctx, "Long")?;
     if value.is_number() || value.is_string() {
         let method = if value.is_number() { "fromNumber" } else { "fromString" };
@@ -215,13 +214,17 @@ fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
     ctor.construct((object.get::<_, Value>("low")?, object.get::<_, Value>("high")?, unsigned))
 }
 
-fn from_string_strict<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+fn from_string_strict<'js>(
+    ctx: Ctx<'js>,
+    Param(input): Param<'js>,
+    Param(unsigned): Param<'js>,
+    Param(radix): Param<'js>,
+) -> Result<Object<'js>> {
     let Some(text) = input.as_string() else {
         return Err(unreadable(&input, "trim", "e.trim is not a function"));
     };
     let text = text.to_string()?;
-    let (unsigned, radix) = parse_options(&ctx, &args)?;
+    let (unsigned, radix) = parse_options(unsigned, radix)?;
     if text.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}') != text {
         return Err(bson_error(&ctx, format!("Input: '{text}' contains leading and/or trailing whitespace")));
     }
@@ -247,18 +250,27 @@ fn from_string_strict<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resul
     Long { bits, unsigned }.object(&ctx)
 }
 
-fn from_bytes<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let little_endian = argument(&ctx, &args, 2).get::<Coerced<bool>>()?.0;
-    from_ordered_bytes(ctx, args, little_endian)
+fn from_bytes<'js>(
+    ctx: Ctx<'js>,
+    Param(bytes): Param<'js>,
+    Param(unsigned): Param<'js>,
+    Param(little_endian): Param<'js>,
+) -> Result<Object<'js>> {
+    let little_endian = little_endian.get::<Coerced<bool>>()?.0;
+    from_ordered_bytes(&ctx, &bytes, &unsigned, little_endian)
 }
 
-fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: bool) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
-    if nullish(&input) {
-        return Err(nullish_property(&input, if little_endian { "0" } else { "4" }));
+fn from_ordered_bytes<'js>(
+    ctx: &Ctx<'js>,
+    input: &Value<'js>,
+    unsigned: &Value<'js>,
+    little_endian: bool,
+) -> Result<Object<'js>> {
+    if nullish(input) {
+        return Err(nullish_property(input, if little_endian { "0" } else { "4" }));
     }
-    let bytes: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
-    let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
+    let bytes: Object = Builtin::Object.get::<Function>(ctx)?.call((input,))?;
+    let unsigned = unsigned.get::<Coerced<bool>>()?.0;
     // Each half uses JS's signed 32-bit bitwise operators independently.
     let mut words = [0; 2];
     for (word, bits) in words.iter_mut().enumerate() {
@@ -268,12 +280,11 @@ fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: 
             *bits |= value << (if little_endian { byte } else { 3 - byte } * 8);
         }
     }
-    Long::new(words[0], words[1], unsigned).object(&ctx)
+    Long::new(words[0], words[1], unsigned).object(ctx)
 }
 
-fn long_string<'js>(This(value): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+fn long_string<'js>(This(value): This<Object<'js>>, Param(radix): Param<'js>) -> Result<String> {
     let ctx = value.ctx();
-    let radix = argument(ctx, &args, 0);
     let radix = if radix.get::<Coerced<bool>>()?.0 { radix.get::<Coerced<f64>>()?.0 } else { 10.0 };
     if radix < 2.0 || radix > 36.0 {
         return Err(bson_error(ctx, "radix"));
@@ -336,20 +347,19 @@ enum Operation {
     Xor,
 }
 
-fn operand<'js>(value: &Object<'js>, args: &[Value<'js>], left: Long) -> Result<Long> {
-    let ctx = value.ctx();
-    let ctor = constructor(ctx, "Long")?;
-    let right: Object = call(ctor.as_inner().as_inner(), "fromValue", (argument(ctx, args, 0), left.unsigned))?;
+fn operand<'js>(value: &Object<'js>, input: Value<'js>, left: Long) -> Result<Long> {
+    let ctor = constructor(value.ctx(), "Long")?;
+    let right: Object = call(ctor.as_inner().as_inner(), "fromValue", (input, left.unsigned))?;
     Long::read(&right)
 }
 
-fn arithmetic<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, op: Operation) -> Result<Object<'js>> {
+fn arithmetic<'js>(value: Object<'js>, Param(input): Param<'js>, op: Operation) -> Result<Object<'js>> {
     let left = Long::read(&value)?;
     if matches!(op, Operation::Multiply) && left.bits == 0 {
         return constructor(value.ctx(), "Long")?.get(if left.unsigned { "UZERO" } else { "ZERO" });
     }
     let ctor = constructor(value.ctx(), "Long")?;
-    let right: Object = call(ctor.as_inner().as_inner(), "fromValue", (argument(value.ctx(), &args, 0),))?;
+    let right: Object = call(ctor.as_inner().as_inner(), "fromValue", (input,))?;
     let mut right = Long::read(&right)?;
     if left.unsigned && matches!(op, Operation::Divide | Operation::Modulo) {
         right.unsigned = true;
@@ -380,8 +390,7 @@ enum Shift {
     RightUnsigned,
 }
 
-fn shift<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, kind: Shift) -> Result<Object<'js>> {
-    let mut distance = argument(value.ctx(), &args, 0);
+fn shift<'js>(value: Object<'js>, Param(mut distance): Param<'js>, kind: Shift) -> Result<Object<'js>> {
     if is_long(&distance)? {
         distance = call(distance.as_object().expect("Long is an object"), "toInt", ())?;
     }
@@ -395,15 +404,15 @@ fn shift<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, kind: Shift) -> 
     Long { bits, ..value_bits }.object(value.ctx())
 }
 
-fn compare<'js>(value: &Object<'js>, args: &[Value<'js>]) -> Result<i32> {
+fn compare<'js>(value: &Object<'js>, input: Value<'js>) -> Result<i32> {
     let left = Long::read(value)?;
-    let right = operand(value, args, left)?;
+    let right = operand(value, input, left)?;
     Ok(left.integer().cmp(&right.integer()) as i32)
 }
 
-fn equals<'js>(This(value): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
+fn equals<'js>(This(value): This<Object<'js>>, Param(input): Param<'js>) -> Result<bool> {
     let left = Long::read(&value)?;
-    let right = operand(&value, &args, left)?;
+    let right = operand(&value, input, left)?;
     Ok(left.bits == right.bits && (left.unsigned == right.unsigned || left.bits >> 63 == 0))
 }
 
@@ -417,7 +426,7 @@ fn cast<'js>(value: Object<'js>, unsigned: bool) -> Result<Object<'js>> {
 }
 
 fn register_constructors<'js>(ctor: &Object<'js>) -> Result<()> {
-    static_method(ctor, "isLong", 1, |ctx: Ctx<'js>, Rest(args)| is_long(&argument(&ctx, &args, 0)))?;
+    static_method(ctor, "isLong", 1, |Param(value): Param<'js>| is_long(&value))?;
     static_method(ctor, "fromBits", 3, from_bits)?;
     static_method(ctor, "fromInt", 2, from_int)?;
     static_method(ctor, "fromNumber", 2, from_number)?;
@@ -426,8 +435,12 @@ fn register_constructors<'js>(ctor: &Object<'js>) -> Result<()> {
     static_method(ctor, "fromStringStrict", 3, from_string_strict)?;
     static_method(ctor, "fromValue", 2, from_value)?;
     static_method(ctor, "fromBytes", 3, from_bytes)?;
-    static_method(ctor, "fromBytesLE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, true))?;
-    static_method(ctor, "fromBytesBE", 2, |ctx, Rest(args)| from_ordered_bytes(ctx, args, false))?;
+    static_method(ctor, "fromBytesLE", 2, |ctx: Ctx<'js>, Param(bytes): Param<'js>, Param(unsigned): Param<'js>| {
+        from_ordered_bytes(&ctx, &bytes, &unsigned, true)
+    })?;
+    static_method(ctor, "fromBytesBE", 2, |ctx: Ctx<'js>, Param(bytes): Param<'js>, Param(unsigned): Param<'js>| {
+        from_ordered_bytes(&ctx, &bytes, &unsigned, false)
+    })?;
     Ok(())
 }
 
@@ -463,16 +476,16 @@ fn register_operators<'js>(proto: &Object<'js>) -> Result<()> {
 
 /// Comparisons and tests of the value.
 fn register_comparisons<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "compare", 1, |This(value): This<Object<'js>>, Rest(args)| compare(&value, &args))?;
+    method(proto, "compare", 1, |This(value): This<Object<'js>>, Param(input): Param<'js>| compare(&value, input))?;
     method(proto, "equals", 1, equals)?;
-    method(proto, "notEquals", 1, |This(value): This<Object<'js>>, Rest(args)| {
-        Ok::<_, Error>(!call::<bool>(&value, "equals", (argument(value.ctx(), &args, 0),))?)
+    method(proto, "notEquals", 1, |This(value): This<Object<'js>>, Param(input): Param<'js>| {
+        Ok::<_, Error>(!call::<bool>(&value, "equals", (input,))?)
     })?;
     for (name, cmp) in
         [("greaterThan", (1, 1)), ("greaterThanOrEqual", (0, 1)), ("lessThan", (-1, -1)), ("lessThanOrEqual", (-1, 0))]
     {
-        method(proto, name, 1, move |This(value): This<Object<'js>>, Rest(args)| {
-            let order = compare(&value, &args)?;
+        method(proto, name, 1, move |This(value): This<Object<'js>>, Param(input): Param<'js>| {
+            let order = compare(&value, input)?;
             Ok::<_, Error>((cmp.0..=cmp.1).contains(&order))
         })?;
     }
@@ -525,16 +538,16 @@ fn register_conversions<'js>(proto: &Object<'js>) -> Result<()> {
     method(proto, "toBigInt", 0, |This(value): This<Object<'js>>| Long::read(&value)?.bigint(value.ctx().clone()))?;
     method(proto, "toSigned", 0, |This(value)| cast(value, false))?;
     method(proto, "toUnsigned", 0, |This(value)| cast(value, true))?;
-    method(proto, "toBytes", 1, |This(value): This<Object<'js>>, Rest(args)| {
-        let little = argument(value.ctx(), &args, 0).get::<Coerced<bool>>()?.0;
+    method(proto, "toBytes", 1, |This(value): This<Object<'js>>, Param(little): Param<'js>| {
+        let little = little.get::<Coerced<bool>>()?.0;
         bytes(value, little)
     })?;
     method(proto, "toBytesLE", 0, |This(value): This<Object<'js>>| call::<Value>(&value, "toBytes", (true,)))?;
     method(proto, "toBytesBE", 0, |This(value): This<Object<'js>>| call::<Value>(&value, "toBytes", (false,)))?;
     method(proto, "toString", 1, long_string)?;
-    method(proto, "toExtendedJSON", 1, |This(value): This<Object<'js>>, Rest(args)| {
+    method(proto, "toExtendedJSON", 1, |This(value): This<Object<'js>>, Param(input): Param<'js>| {
         let ctx = value.ctx();
-        if option(&argument(ctx, &args, 0), "relaxed")? {
+        if option(&input, "relaxed")? {
             return call::<Value>(&value, "toNumber", ());
         }
         let text: Value = call(&value, "toString", ())?;
@@ -595,10 +608,10 @@ pub(crate) fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     let ctx = bson.ctx();
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "Long", 0, proto.clone(), new_long)?;
-    describe(&proto, "Long", |This(value): This<Object<'js>>, Rest(args)| {
+    describe(&proto, "Long", |This(value): This<Object<'js>>, _: Param<'js>, Param(input): Param<'js>| {
         let ctx = value.ctx();
         let text: Value = call(&value, "toString", ())?;
-        let text = show(ctx, text, &argument(ctx, &args, 1))?;
+        let text = show(ctx, text, &input)?;
         let unsigned = value.get::<_, Coerced<bool>>("unsigned")?.0;
         Ok::<_, Error>(format!("Long({text}{})", if unsigned { ", true" } else { "" }))
     })?;

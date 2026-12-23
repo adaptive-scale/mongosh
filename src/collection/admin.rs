@@ -1,12 +1,13 @@
 use rquickjs::{function::This, Array, Ctx, Exception, Object, Result, Value};
 
-use super::{indexes, required, run, string_equals, text};
+use super::{indexes, run, string_equals, text};
 use crate::{
     command::{run_on, Target},
-    errors::{self, invalid, ArgumentType as Arg, ErrorClass},
+    errors::{self, invalid, required, ArgumentType as Arg, ErrorClass},
     handles::Collection,
     js::{
-        assign, call, method, object, object_or_empty as or_object, pick, property as get, recover, truthy, typeof_name,
+        assign, call, method, object, object_or_empty as or_object, pick, property as get, recover, truthy,
+        typeof_name, Param,
     },
 };
 use shards::{admin_run, shard_distribution, shard_location};
@@ -19,7 +20,7 @@ fn active_namespace<'js>(ctx: &Ctx<'js>, ns: &str) -> Result<Object<'js>> {
     Ok(object!(ctx; "_id" => ns, "dropped" => object!(ctx; "$ne" => true)))
 }
 
-fn drop_collection<'js>(This(collection): This<Collection<'js>>, options: Value<'js>) -> Result<bool> {
+fn drop_collection<'js>(This(collection): This<Collection<'js>>, Param(options): Param<'js>) -> Result<bool> {
     let ctx = collection.ctx();
     if options.is_null() {
         return Err(errors::nullish_property(&options, "encryptedFields"));
@@ -57,8 +58,8 @@ fn is_capped<'js>(This(collection): This<Collection<'js>>) -> Result<bool> {
 
 fn rename<'js>(
     This(collection): This<Collection<'js>>,
-    new_name: Value<'js>,
-    drop_target: Value<'js>,
+    Param(new_name): Param<'js>,
+    Param(drop_target): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     errors::validate_argument(&new_name, &[Arg::String], 0, "Collection.renameCollection")?;
@@ -88,8 +89,8 @@ fn rename<'js>(
 
 fn run_command<'js>(
     This(collection): This<Collection<'js>>,
-    command: Value<'js>,
-    options: Value<'js>,
+    Param(command): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, "Collection.runCommand")?;
@@ -116,7 +117,7 @@ fn run_command<'js>(
     run_on(&collection.database(), command, Default::default(), Target::Database)
 }
 
-fn validate<'js>(This(collection): This<Collection<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+fn validate<'js>(This(collection): This<Collection<'js>>, Param(options): Param<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let options =
         if options.is_bool() { object!(ctx; "full" => options).into_value() } else { or_object(ctx, options)? };
@@ -161,13 +162,13 @@ pub(super) fn map_reduce_command<'js>(
 
 fn map_reduce<'js>(
     This(collection): This<Collection<'js>>,
-    map: Value<'js>,
-    reduce: Value<'js>,
-    options: Value<'js>,
+    Param(map): Param<'js>,
+    Param(reduce): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     warn_map_reduce(ctx);
-    required(ctx, "mapReduce", &[map.clone(), reduce.clone(), options.clone()], 3)?;
+    required("Collection.mapReduce", &[&map, &reduce, &options])?;
     let command = map_reduce_command(&collection, map, reduce, options)?;
     let finalize: Value = command.get("finalize")?;
     if !finalize.is_undefined() && typeof_name(&finalize) != "object" {
@@ -178,8 +179,8 @@ fn map_reduce<'js>(
 
 fn watch<'js>(
     This(collection): This<Collection<'js>>,
-    pipeline: Value<'js>,
-    options: Value<'js>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     use crate::cursor::{WatchArguments, WatchTarget};
 
@@ -191,38 +192,33 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
     method(proto, "getMongo", 0, |This(c): This<Collection<'js>>| c.mongo())?;
     method(proto, "getName", 0, |This(c): This<Collection<'js>>| c.name())?;
     method(proto, "getFullName", 0, |This(c): This<Collection<'js>>| c.full_name())?;
-    method(proto, "drop", 1, positional!(drop_collection; 0))?;
+    method(proto, "drop", 1, drop_collection)?;
     method(proto, "exists", 0, exists)?;
     method(proto, "isCapped", 0, is_capped)?;
-    method(proto, "renameCollection", 2, positional!(rename; 0, 1))?;
-    method(
-        proto,
-        "convertToCapped",
-        1,
-        positional!(|This(c): This<Collection<'js>>, size: Value<'js>| {
+    method(proto, "renameCollection", 2, rename)?;
+    method(proto, "convertToCapped", 1, move |This(c): This<Collection<'js>>, Param(size): Param<'js>| {
         let command = object!(c.ctx(); "convertToCapped" => c.name());
         if !size.is_undefined() {
             command.set("size", size)?;
         }
         run::<Value>(&c, command, false)
-    }; 0),
-    )?;
-    method(proto, "runCommand", 2, positional!(run_command; 0, 1))?;
-    method(proto, "validate", 1, positional!(validate; 0))?;
+    })?;
+    method(proto, "runCommand", 2, run_command)?;
+    method(proto, "validate", 1, validate)?;
     method(proto, "compactStructuredEncryptionData", 0, |ctx: Ctx<'js>| -> Result<Value<'js>> {
         Err(invalid(
             &ctx,
             "The \"compactStructuredEncryptionData\" command requires Mongo instance configured with auto encryption.",
         ))
     })?;
-    method(proto, "_aggregatedStats", 1, positional!(aggregated_stats; 0))?;
-    method(proto, "stats", 1, positional!(stats::stats; 0))?;
+    method(proto, "_aggregatedStats", 1, aggregated_stats)?;
+    method(proto, "stats", 1, stats::stats)?;
     for (method_name, key) in [("dataSize", "size"), ("storageSize", "storageSize"), ("totalSize", "totalSize")] {
         method(proto, method_name, 0, move |This(c): This<Collection<'js>>| size_stat(&c, key))?;
     }
-    method(proto, "latencyStats", 1, positional!(latency_stats; 0))?;
-    method(proto, "mapReduce", 3, positional!(map_reduce; 0, 1, 2))?;
-    method(proto, "watch", 2, positional!(watch; 0, 1))?;
+    method(proto, "latencyStats", 1, latency_stats)?;
+    method(proto, "mapReduce", 3, map_reduce)?;
+    method(proto, "watch", 2, watch)?;
     method(proto, "getShardVersion", 0, |This(c): This<Collection<'js>>| {
         admin_run(&c, object!(c.ctx(); "getShardVersion" => full_name_method(&c)?))
     })?;
@@ -232,29 +228,22 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         proto,
         "analyzeShardKey",
         2,
-        positional!(|This(c): This<Collection<'js>>, key: Value<'js>, options: Value<'js>| {
-        let ctx = c.ctx();
-        required(ctx, "analyzeShardKey", std::slice::from_ref(&key), 1)?;
-        admin_run(&c, assign(ctx,(object!(ctx; "analyzeShardKey" => full_name_method(&c)?, "key" => key), options))?)
-    }; 0, 1),
+        move |This(c): This<Collection<'js>>, Param(key): Param<'js>, Param(options): Param<'js>| {
+            let ctx = c.ctx();
+            required("Collection.analyzeShardKey", &[&key])?;
+            admin_run(
+                &c,
+                assign(ctx, (object!(ctx; "analyzeShardKey" => full_name_method(&c)?, "key" => key), options))?,
+            )
+        },
     )?;
-    method(
-        proto,
-        "configureQueryAnalyzer",
-        1,
-        positional!(|This(c): This<Collection<'js>>, options: Value<'js>| {
+    method(proto, "configureQueryAnalyzer", 1, move |This(c): This<Collection<'js>>, Param(options): Param<'js>| {
         let ctx = c.ctx();
-        required(ctx, "configureQueryAnalyzer", std::slice::from_ref(&options), 1)?;
-        admin_run(&c, assign(ctx,(object!(ctx; "configureQueryAnalyzer" => full_name_method(&c)?), options))?)
-    }; 0),
-    )?;
-    method(
-        proto,
-        "checkMetadataConsistency",
-        1,
-        positional!(|This(c): This<Collection<'js>>, options: Value<'js>| {
-            indexes::command_cursor(&c, crate::database::metadata_command(c.ctx(), c.name(), options)?)
-    }; 0),
-    )
+        required("Collection.configureQueryAnalyzer", &[&options])?;
+        admin_run(&c, assign(ctx, (object!(ctx; "configureQueryAnalyzer" => full_name_method(&c)?), options))?)
+    })?;
+    method(proto, "checkMetadataConsistency", 1, move |This(c): This<Collection<'js>>, Param(options): Param<'js>| {
+        indexes::command_cursor(&c, crate::database::metadata_command(c.ctx(), c.name(), options)?)
+    })
     .map(drop)
 }

@@ -1,17 +1,14 @@
 //! Aggregation and raw command cursors.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Ctx, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Ctx, Object, Result, Value};
 
-use super::{argument, call, cursor_class, find, new_abstract, open_batch, set_defined, truthy};
+use super::{call, cursor_class, find, new_abstract, open_batch, set_defined, truthy};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
     errors::{self},
     handles::Database,
-    js::{assign, nullish, object, Builtin},
+    js::{assign, nullish, object, Builtin, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -25,19 +22,25 @@ const FIELDS: &Fields = &[
     ("maxTimeMS", Accept::Number),
 ];
 
-fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let pipeline: Array = argument(&ctx, &args, 3).get()?;
+fn aggregation<'js>(
+    ctx: Ctx<'js>,
+    Param(mongo): Param<'js>,
+    Param(database): Param<'js>,
+    Param(collection): Param<'js>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
+    let cursor = new_abstract(ctx.clone(), mongo)?;
+    let pipeline: Array = pipeline.get()?;
     for stage in pipeline.iter::<Value>() {
         if nullish(&stage?) {
             return Err(rquickjs::Exception::throw_type(&ctx, "Cannot convert undefined or null to object"));
         }
     }
     crate::convert::prepare_query(&pipeline.clone().into_value())?;
-    let options = argument(&ctx, &args, 4);
     let resolved = OperationOptions::resolve(&options)?;
-    cursor.set("_database", argument(&ctx, &args, 1))?;
-    cursor.set("_collectionName", argument(&ctx, &args, 2))?;
+    cursor.set("_database", database)?;
+    cursor.set("_collectionName", collection)?;
     cursor.set("_pipeline", call::<Value>(pipeline.as_object(), "slice", ())?)?;
     let options: Object = call(&Builtin::Object.get(&ctx)?, "assign", (Object::new(ctx.clone())?, options))?;
     if options.contains_key("background")? {
@@ -50,11 +53,16 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     Ok(cursor)
 }
 
-fn run_command<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let options = argument(&ctx, &args, 3);
-    cursor.set("_database", argument(&ctx, &args, 1))?;
-    cursor.set("_commandDoc", argument(&ctx, &args, 2))?;
+fn run_command<'js>(
+    ctx: Ctx<'js>,
+    Param(mongo): Param<'js>,
+    Param(database): Param<'js>,
+    Param(command): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
+    let cursor = new_abstract(ctx.clone(), mongo)?;
+    cursor.set("_database", database)?;
+    cursor.set("_commandDoc", command)?;
     cursor.set("_options", if truthy(&options)? { options } else { Object::new(ctx)?.into_value() })?;
     Ok(cursor)
 }
@@ -129,32 +137,30 @@ fn add_stage<'js>(This(cursor): This<Object<'js>>, stage: Object<'js>) -> Result
     Ok(cursor)
 }
 
-fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn explain<'js>(This(cursor): This<Object<'js>>, Param(verbosity): Param<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
     let cmd: Object = call(&cursor, "_command", ())?;
     cmd.remove("writeConcern")?;
-    let verbosity = crate::command::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
+    let verbosity = crate::command::explain_verbosity(ctx.clone(), verbosity)?;
     let command = object!(ctx; "explain" => cmd, "verbosity" => verbosity);
     let options = crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() };
     crate::command::run_on(&cursor.get("_database")?, command.into_value(), options, crate::command::Target::Database)
 }
 
-fn projection<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    call(&cursor, "_addStage", (object!(cursor.ctx(); "$project" => argument(cursor.ctx(), &args, 0)),))
+fn projection<'js>(This(cursor): This<Object<'js>>, Param(fields): Param<'js>) -> Result<Object<'js>> {
+    call(&cursor, "_addStage", (object!(cursor.ctx(); "$project" => fields),))
 }
 
-fn skip<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn skip<'js>(This(cursor): This<Object<'js>>, Param(count): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let value = argument(ctx, &args, 0);
-    let value = if value.is_undefined() { Value::new_null(ctx.clone()) } else { value };
-    call(&cursor, "_addStage", (object!(cursor.ctx(); "$skip" => value),))
+    let count = if count.is_undefined() { Value::new_null(ctx.clone()) } else { count };
+    call(&cursor, "_addStage", (object!(cursor.ctx(); "$skip" => count),))
 }
 
-fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn sort<'js>(This(cursor): This<Object<'js>>, Param(order): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let value = argument(ctx, &args, 0);
-    let value = if value.is_undefined() { Value::new_null(ctx.clone()) } else { value };
-    call(&cursor, "_addStage", (object!(ctx; "$sort" => value),))
+    let order = if order.is_undefined() { Value::new_null(ctx.clone()) } else { order };
+    call(&cursor, "_addStage", (object!(ctx; "$sort" => order),))
 }
 
 fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {

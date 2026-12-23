@@ -1,9 +1,6 @@
 //! Read preference and concern settings for a Mongo connection.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Constructor, Ctx, Function, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Constructor, Ctx, Function, IntoJs, Object, Result, Value};
 
 use super::lifecycle::end_sessions;
 use crate::{
@@ -12,7 +9,7 @@ use crate::{
     connection_string::ReadOptions,
     errors,
     handles::Mongo,
-    js::{argument, array, call, nullish, object, truthy, typeof_name, Builtin},
+    js::{array, call, nullish, object, truthy, typeof_name, Builtin, Param},
     process,
 };
 
@@ -88,12 +85,14 @@ fn write_concern<'js>(ctx: Ctx<'js>, concern: Object<'js>) -> Result<Object<'js>
     Ok(out)
 }
 
-fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn set_write_concern<'js>(
+    This(mongo): This<Mongo<'js>>,
+    Param(concern_or_w): Param<'js>,
+    Param(timeout): Param<'js>,
+    Param(journal): Param<'js>,
+) -> Result<()> {
     let ctx = mongo.ctx();
-    let value = argument(ctx, &args, 0);
-    let timeout = argument(ctx, &args, 1);
-    let journal = argument(ctx, &args, 2);
-    let update = if let Some(concern) = value.as_object().filter(|_| !value.is_function()) {
+    let update = if let Some(concern) = concern_or_w.as_object().filter(|_| !concern_or_w.is_function()) {
         if !timeout.is_undefined() || !journal.is_undefined() {
             return Err(errors::invalid(ctx, "If concern is given as an object no other arguments must be specified"));
         }
@@ -113,9 +112,13 @@ fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<
             }
             None => Ok(()),
         };
-        expect(value.is_number() || value.is_string(), &value, "w value must be a number or string")?;
-        expect_positive(&value, "w value")?;
-        let concern = object!(ctx; "w" => value);
+        expect(
+            concern_or_w.is_number() || concern_or_w.is_string(),
+            &concern_or_w,
+            "w value must be a number or string",
+        )?;
+        expect_positive(&concern_or_w, "w value")?;
+        let concern = object!(ctx; "w" => concern_or_w);
         if !timeout.is_undefined() {
             expect(timeout.is_number(), &timeout, "wtimeoutMS value must be a number")?;
             expect_positive(&timeout, "wtimeoutMS")?;
@@ -191,10 +194,10 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
             let pref = if let Some(pref) = mongo.read_preference() { pref } else { object!(ctx; "mode" => "primary") };
             ShellClass::ReadPreference.construct::<Object>(ctx, (pref,))
         }, "Returns the read preference of the connection.";
-        "setReadPref"(3) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
+        "setReadPref"(3) => |This(mongo): This<Mongo<'js>>, mode: Param<'js>, tags: Param<'js>, hedge: Param<'js>| {
             let ctx = mongo.ctx();
-            errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
-            let preference = crate::command::normalize_read_preference(ctx.clone(), Rest(args))?;
+            errors::required("Mongo.setReadPref", &[&mode.0])?;
+            let preference = crate::command::normalize_read_preference(ctx.clone(), mode, tags, hedge)?;
             crate::native::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
             mongo.set_read_preference(Some(preference));
@@ -203,9 +206,9 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
         "getReadConcern"(0) => |This(mongo): This<Mongo<'js>>| {
             mongo.read_concern().map(|concern| concern.get::<_, Value>("level")).transpose()
         }, "Returns the read concern level of the connection.";
-        "setReadConcern"(1) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
+        "setReadConcern"(1) => |This(mongo): This<Mongo<'js>>, Param(level): Param<'js>| {
             let ctx = mongo.ctx();
-            let level = errors::required_first(ctx, &args, "Mongo", "setReadConcern")?;
+            errors::required("Mongo.setReadConcern", &[&level])?;
             mongo.set_read_concern(if level.is_null() { None } else { Some(object!(ctx; "level" => level)) });
             Ok::<_, rquickjs::Error>(())
         }, "Sets the read concern level used for reads on this connection.";

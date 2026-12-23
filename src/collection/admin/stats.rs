@@ -7,7 +7,7 @@ use crate::{
     collection::{reads, to_number},
     errors::{self},
     handles::Collection,
-    js::{array, assign, call, object, truthy, typeof_name, unless_thrown, Builtin},
+    js::{array, assign, call, object, truthy, typeof_name, unless_thrown, Builtin, Param},
 };
 
 fn aggregate<'js>(collection: &Collection<'js>, stages: Array<'js>) -> Result<Array<'js>> {
@@ -137,7 +137,7 @@ fn is_sharded(collection: &Collection<'_>, namespace: &str) -> Result<bool> {
 
 pub(in crate::collection) fn aggregated_stats<'js>(
     This(collection): This<Collection<'js>>,
-    scale: Value<'js>,
+    Param(scale): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let stats = storage_stats(&collection, object!(ctx; "scale" => 1))?;
@@ -176,7 +176,7 @@ pub(in crate::collection) fn aggregated_stats<'js>(
 
 pub(in crate::collection) fn stats<'js>(
     This(collection): This<Collection<'js>>,
-    options: Value<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let options = if options.is_number() {
@@ -242,7 +242,7 @@ pub(in crate::collection) fn size_stat<'js>(collection: &Collection<'js>, key: &
 
 pub(in crate::collection) fn latency_stats<'js>(
     This(collection): This<Collection<'js>>,
-    options: Value<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Array<'js>> {
     let ctx = collection.ctx();
     aggregate(

@@ -3,7 +3,7 @@
 use batch::{open_batch, Batch};
 use lifecycle::Lifecycle;
 use rquickjs::{
-    function::{FuncArg, Rest, This},
+    function::{FuncArg, This},
     object::Property,
     Array, Atom, CatchResultExt, Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
 };
@@ -14,7 +14,7 @@ use crate::{
     errors::{self, ErrorClass},
     js::{
         argument, array, assign, call, callback_value, define, hidden, json_string, object, set_defined, thrown_value,
-        truthy, Builtin, ShellSymbol,
+        truthy, Builtin, Param, ShellSymbol,
     },
 };
 
@@ -75,10 +75,6 @@ fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
         _ => return Err(errors::argument(ctx, format!("Invalid sort direction: {}", json_string(ctx, value)?))),
     };
     Ok(Value::new_int(ctx.clone(), order))
-}
-
-pub(crate) fn format_sort<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    sort_document(argument(&ctx, &args, 0), args.get(1).cloned())
 }
 
 pub(crate) fn sort_document<'js>(sort: Value<'js>, direction: Option<Value<'js>>) -> Result<Value<'js>> {
@@ -273,8 +269,7 @@ fn format_nested(This(cursor): This<Object<'_>>) -> Result<String> {
     Ok(format!("[{kind}]"))
 }
 
-fn batch_size<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let size = argument(cursor.ctx(), &args, 0);
+fn batch_size<'js>(This(cursor): This<Object<'js>>, Param(size): Param<'js>) -> Result<Object<'js>> {
     assert_number(&size, "batchSize")?;
     call::<Value>(&cursor, "_setBatchSize", (size,))?;
     Ok(cursor)
@@ -284,9 +279,9 @@ fn close(This(cursor): This<Object<'_>>) -> Result<()> {
     batch_cursor(This(cursor))?.borrow().close()
 }
 
-fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn for_each<'js>(This(cursor): This<Object<'js>>, Param(callback): Param<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
-    let callback = argument(ctx, &args, 0).into_function();
+    let callback = callback.into_function();
     let documents = iterator::make(ctx, cursor.clone(), true)?;
     let visit = |doc: Value<'js>| -> Result<bool> {
         let callback = callback.as_ref().ok_or_else(|| Exception::throw_type(ctx, "e is not a function"))?;
@@ -365,9 +360,8 @@ fn call_transform<'js>(chain: &Function<'js>, callback: Value<'js>, doc: Value<'
     callback.call((doc,))
 }
 
-fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn map<'js>(This(cursor): This<Object<'js>>, Param(next): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let next = argument(ctx, &args, 0);
     let previous: Value = cursor.get("_transform")?;
     if previous.is_null() {
         cursor.set("_transform", next)?;
@@ -380,8 +374,7 @@ fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
     Ok(cursor)
 }
 
-fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let ms = argument(cursor.ctx(), &args, 0);
+fn max_time<'js>(This(cursor): This<Object<'js>>, Param(ms): Param<'js>) -> Result<Object<'js>> {
     if !ms.is_number() {
         return Err(errors::argument(cursor.ctx(), "Argument for maxTimeMS must be a number"));
     }

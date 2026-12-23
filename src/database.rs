@@ -16,18 +16,14 @@ use crate::{
     handles::{Collection, Database, Mongo, Session},
     help,
     js::{
-        argument, array, assign, call, constructor_prototype, define, nullish, object,
-        object_or_empty as object_default, pick, recover, truthy, without, ShellSymbol,
+        array, assign, call, constructor_prototype, define, nullish, object, object_or_empty as object_default, pick,
+        recover, truthy, without, Param, ShellSymbol,
     },
 };
 
 mod admin;
 mod replication;
 mod users_roles;
-
-fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize) -> Result<()> {
-    errors::require_arguments(ctx, args, "Database", method, count)
-}
 
 fn command_result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Value<'js>> {
     ShellClass::CommandResult.construct(ctx, (kind, value))
@@ -100,13 +96,16 @@ fn new_command_cursor<'js>(
     }
 }
 
-fn list_collections<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
+fn list_collections<'js>(
+    This(db): This<Database<'js>>,
+    Param(filter): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Array<'js>> {
     let ctx = db.ctx();
-    let filter = argument(ctx, &args, 0);
     let filter = if nullish(&filter) { Object::new(ctx.clone())?.into_value() } else { filter };
     let batch = Object::new(ctx.clone())?;
     let command = object!(ctx; "listCollections" => 1, "filter" => filter, "cursor" => batch.clone());
-    let options = pick(ctx, argument(ctx, &args, 1), &["nameOnly", "authorizedCollections", "comment"])?;
+    let options = pick(ctx, options, &["nameOnly", "authorizedCollections", "comment"])?;
     // Both name-listing helpers drain the cursor and get compact replies.
     // Keep the initial batch and the driver's getMore batch size in sync.
     let batch_options = if options.get::<_, Value>("nameOnly")?.as_bool() == Some(true) {
@@ -125,10 +124,13 @@ fn collection_names<'js>(This(db): This<Database<'js>>) -> Result<Array<'js>> {
     array(ctx, reply.iter::<Object>().map(|item| item?.get::<_, Value>("name")))
 }
 
-fn collection_infos<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
+fn collection_infos<'js>(
+    This(db): This<Database<'js>>,
+    Param(filter): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Array<'js>> {
     let ctx = db.ctx();
-    let filter = argument(ctx, &args, 0);
-    let options = object_default(ctx, argument(ctx, &args, 1))?;
+    let options = object_default(ctx, options)?;
     call(&db, "_listCollections", (filter, options))
 }
 
@@ -154,10 +156,14 @@ fn collection_names_with_types<'js>(This(db): This<Database<'js>>) -> Result<Arr
     array(ctx, collections.into_iter().map(with_badge))
 }
 
-fn run_command<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Result<Value<'js>> {
+fn run_command<'js>(
+    db: Database<'js>,
+    Param(command): Param<'js>,
+    Param(options): Param<'js>,
+    admin: bool,
+) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let method = if admin { "adminCommand" } else { "runCommand" };
-    let command = argument(ctx, &args, 0);
     errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, &format!("Database.{method}"))?;
     if command.is_null() {
         return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
@@ -184,7 +190,7 @@ fn run_command<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, admin: bool
     if admin {
         return run_on(&db, command, Options::default(), Target::Admin);
     }
-    let read_preference = ReadPreference::from_options(&argument(ctx, &args, 1))?.for_command(ctx)?;
+    let read_preference = ReadPreference::from_options(&options)?.for_command(ctx)?;
     let options = Options { read_preference, ..Default::default() };
     run_on(&db, command, options, Target::Database)
 }
@@ -198,9 +204,8 @@ fn aggregate<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -
     crate::cursor::finish_aggregation(cursor, &options)
 }
 
-fn drop_database<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn drop_database<'js>(This(db): This<Database<'js>>, Param(concern): Param<'js>) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    let concern = argument(ctx, &args, 0);
     let concern =
         if concern.is_object() && !concern.is_function() { concern } else { Value::new_undefined(ctx.clone()) };
     let command = object!(ctx; "dropDatabase" => 1);
@@ -234,11 +239,13 @@ const CREATE_DRIVER_OPTIONS: &[&str] = &[
     "enableUtf8Validation",
 ];
 
-fn create_collection<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn create_collection<'js>(
+    This(db): This<Database<'js>>,
+    Param(name): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    let name = argument(ctx, &args, 0);
     errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
-    let options = argument(ctx, &args, 1);
     let command = assign(ctx, (object!(ctx; "create" => name.clone()), options.clone()))?;
     for key in command.keys::<Atom>().collect::<Result<Vec<_>>>()? {
         let value: Value = command.get(key.clone())?;
@@ -255,26 +262,30 @@ fn create_collection<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<
 
 fn create_encrypted_collection<'js>(
     This(db): This<Database<'js>>,
-    Rest(args): Rest<Value<'js>>,
+    Param(collection): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let client = encryption::client_encryption(&db.mongo())?;
     let name = rquickjs::String::from_str(ctx.clone(), &db.name())?.into_value();
-    encryption::create_encrypted_collection(&client, name, argument(ctx, &args, 0), argument(ctx, &args, 1))
+    encryption::create_encrypted_collection(&client, name, collection, options)
 }
 
-fn create_view<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn create_view<'js>(
+    This(db): This<Database<'js>>,
+    Param(name): Param<'js>,
+    Param(source): Param<'js>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
     let ctx = db.ctx();
-    let name = argument(ctx, &args, 0);
-    let source = argument(ctx, &args, 1);
-    let pipeline = argument(ctx, &args, 2);
     errors::validate_argument(&name, &[Arg::String], 0, "Database.createView")?;
     errors::validate_argument(&source, &[Arg::String], 1, "Database.createView")?;
     if pipeline.is_undefined() {
         return Err(errors::invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
     }
     let cmd = object!(ctx; "create" => name, "viewOn" => source, "pipeline" => pipeline);
-    if let Some(options) = argument(ctx, &args, 3).as_object() {
+    if let Some(options) = options.as_object() {
         let collation: Value = options.get("collation")?;
         if truthy(&collation)? {
             cmd.set("collation", collation)?;
@@ -285,22 +296,30 @@ fn create_view<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>)
     Ok(object!(ctx; "ok" => 1))
 }
 
-fn watch<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn watch<'js>(
+    This(db): This<Database<'js>>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
     use crate::cursor::{WatchArguments, WatchTarget};
 
-    let ctx = db.ctx();
     let target = WatchTarget::Database(db.name());
-    WatchArguments::parse(argument(ctx, &args, 0), argument(ctx, &args, 1))?.open(&db, target)
+    WatchArguments::parse(pipeline, options)?.open(&db, target)
 }
 
-fn sql<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn sql<'js>(
+    This(db): This<Database<'js>>,
+    Param(statement): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
     let ctx = db.ctx();
     crate::process::write_text(
         "Note: this is an experimental feature that may be subject to change in future releases.\n",
         false,
     );
     let pipeline = Array::new(ctx.clone())?;
-    let stage = object!(ctx; "statement" => argument(ctx, &args, 0), "format" => "jdbc", "dialect" => "mongosql", "formatVersion" => 1);
+    let stage =
+        object!(ctx; "statement" => statement, "format" => "jdbc", "dialect" => "mongosql", "formatVersion" => 1);
     pipeline.set(0, object!(ctx; "$sql" => stage))?;
     let ctor = ShellClass::AggregationCursor.constructor(ctx);
     let cursor: Object = ctor.construct((
@@ -308,7 +327,7 @@ fn sql<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
         db.clone(),
         Value::new_null(ctx.clone()),
         pipeline,
-        object_default(ctx, argument(ctx, &args, 1))?,
+        object_default(ctx, options)?,
     ))?;
     recover(ctx, call::<Value>(&cursor, "hasNext", ()), |error| {
         if errors::has_code(error, errors::UNRECOGNIZED_STAGE).unwrap_or(false) {
@@ -340,8 +359,8 @@ pub(crate) fn metadata_command<'js>(
     Ok(cmd)
 }
 
-fn metadata_cursor<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    new_command_cursor(&db, metadata_command(db.ctx(), 1, argument(db.ctx(), &args, 0))?, None)
+fn metadata_cursor<'js>(This(db): This<Database<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
+    new_command_cursor(&db, metadata_command(db.ctx(), 1, value)?, None)
 }
 
 fn new_database<'js>(
@@ -354,14 +373,12 @@ fn new_database<'js>(
     Database::new(&constructor_prototype(&ctx, &receiver)?, mongo, name, session.0.flatten())
 }
 
-fn sibling<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
-    let name = argument(db.ctx(), &args, 0);
+fn sibling<'js>(This(db): This<Database<'js>>, Param(name): Param<'js>) -> Result<Database<'js>> {
     errors::validate_argument(&name, &[Arg::String], 0, "Database.getSiblingDB")?;
     db.sibling(&name.get::<String>()?)
 }
 
-fn collection<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Collection<'js>> {
-    let name = argument(db.ctx(), &args, 0);
+fn collection<'js>(This(db): This<Database<'js>>, Param(name): Param<'js>) -> Result<Collection<'js>> {
     errors::validate_argument(&name, &[Arg::String], 0, "Database.getColl")?;
     db.collection(&name.get::<String>()?)
 }
@@ -378,8 +395,8 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "getName"(0) => |This(db): This<Database<'js>>| db.name(), "Returns the name of the database.";
         "getCollectionNames"(0) => collection_names, "Returns the names of the collections and views in the database.";
         "getCollectionInfos"(2) => collection_infos, "Returns name, type and options for the collections matching a filter.";
-        "runCommand"(2) => |This(db), args| run_command(db, args, false), "Runs a command against this database and returns the reply.";
-        "adminCommand"(1) => |This(db), args| run_command(db, args, true), "Runs a command against the admin database and returns the reply.";
+        "runCommand"(2) => |This(db), command, options| run_command(db, command, options, false), "Runs a command against this database and returns the reply.";
+        "adminCommand"(1) => |This(db), command, options| run_command(db, command, options, true), "Runs a command against the admin database and returns the reply.";
         "aggregate"(1) => aggregate, "Runs a database-level aggregation pipeline, such as one starting with $currentOp.";
         "getSiblingDB"(1) => sibling, "Returns another database on the same connection without switching to it.";
         "getCollection"(1) => collection, "Returns a collection by name. Needed for names that are not valid identifiers.";

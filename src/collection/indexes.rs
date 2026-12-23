@@ -3,13 +3,16 @@ use rquickjs::{
     Array, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
-use super::{admin, reads, required, run, string_equals, text};
+use super::{admin, reads, run, string_equals, text};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, invalid},
+    errors::{self, invalid, required},
     handles::Collection,
-    js::{array, assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, truthy, Builtin},
+    js::{
+        array, assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, truthy, Builtin,
+        Param,
+    },
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -83,12 +86,12 @@ fn index_specification<'js>(key: Value<'js>, options: &Value<'js>) -> Result<Obj
 
 fn create_indexes<'js>(
     This(collection): This<Collection<'js>>,
-    keys: Value<'js>,
-    options: Value<'js>,
-    quorum: Value<'js>,
+    Param(keys): Param<'js>,
+    Param(options): Param<'js>,
+    Param(quorum): Param<'js>,
 ) -> Result<Array<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "createIndexes", std::slice::from_ref(&keys), 1)?;
+    required("Collection.createIndexes", &[&keys])?;
     validate_options(&options)?;
     let Some(keys) = keys.as_array() else {
         return Err(invalid(ctx, "The \"keyPatterns\" argument must be an array."));
@@ -113,7 +116,7 @@ fn create_index<'js>(
     legacy: bool,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    required(ctx, if legacy { "ensureIndex" } else { "createIndex" }, std::slice::from_ref(&keys), 1)?;
+    required(&format!("Collection.{}", if legacy { "ensureIndex" } else { "createIndex" }), &[&keys])?;
     validate_options(&options)?;
     let results: Array = call(&collection, "createIndexes", (array(ctx, [keys])?, options, quorum))?;
     if legacy {
@@ -140,15 +143,15 @@ fn project<'js>(entries: &Array<'js>, key: &str) -> Result<Array<'js>> {
     array(entries.ctx(), entries.iter::<Object>().map(|entry| entry?.get::<_, Value>(key)).collect::<Result<Vec<_>>>()?)
 }
 
-fn drop_indexes<'js>(This(collection): This<Collection<'js>>, indexes: Value<'js>) -> Result<Value<'js>> {
+fn drop_indexes<'js>(This(collection): This<Collection<'js>>, Param(indexes): Param<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let indexes = if indexes.is_undefined() { "*".into_js(ctx)? } else { indexes };
     run(&collection, object!(ctx; "dropIndexes" => collection.name(), "index" => indexes), false)
 }
 
-fn drop_index<'js>(This(collection): This<Collection<'js>>, index: Value<'js>) -> Result<Value<'js>> {
+fn drop_index<'js>(This(collection): This<Collection<'js>>, Param(index): Param<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "dropIndex", std::slice::from_ref(&index), 1)?;
+    required("Collection.dropIndex", &[&index])?;
     if string_equals(&index, "*")? {
         return Err(invalid(ctx, "To drop indexes in the collection using '*', use db.collection.dropIndexes()."));
     }
@@ -163,8 +166,8 @@ fn drop_index<'js>(This(collection): This<Collection<'js>>, index: Value<'js>) -
 
 fn set_hidden<'js>(
     This(collection): This<Collection<'js>>,
-    index: Value<'js>,
-    hidden: Value<'js>,
+    Param(index): Param<'js>,
+    Param(hidden): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let options = object!(ctx; "hidden" => hidden);
@@ -187,8 +190,8 @@ fn total_index_size<'js>(This(collection): This<Collection<'js>>, Rest(args): Re
 
 fn search_indexes<'js>(
     This(collection): This<Collection<'js>>,
-    mut name: Value<'js>,
-    mut options: Value<'js>,
+    Param(mut name): Param<'js>,
+    Param(mut options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     if name.is_object() && !name.is_function() {
@@ -209,9 +212,9 @@ fn search_indexes<'js>(
 
 fn create_search_index<'js>(
     This(collection): This<Collection<'js>>,
-    name: Value<'js>,
-    kind: Value<'js>,
-    definition: Value<'js>,
+    Param(name): Param<'js>,
+    Param(kind): Param<'js>,
+    Param(definition): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let spec = if name.is_object() && !name.is_function() {
@@ -231,9 +234,9 @@ fn create_search_index<'js>(
     call::<Array>(&collection, "createSearchIndexes", (array(ctx, [spec])?,))?.get(0)
 }
 
-fn create_search_indexes<'js>(This(collection): This<Collection<'js>>, specs: Value<'js>) -> Result<Array<'js>> {
+fn create_search_indexes<'js>(This(collection): This<Collection<'js>>, Param(specs): Param<'js>) -> Result<Array<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "createSearchIndexes", std::slice::from_ref(&specs), 1)?;
+    required("Collection.createSearchIndexes", &[&specs])?;
     let reply: Object =
         run(&collection, object!(ctx; "createSearchIndexes" => collection.name(), "indexes" => specs), false)?;
     let indexes: Value = reply.get("indexesCreated")?;
@@ -271,7 +274,7 @@ fn clear_plans<'js>(
     run(&collection, command, false)
 }
 
-fn plan_list<'js>(This(plan): This<Object<'js>>, pipeline: Value<'js>) -> Result<Value<'js>> {
+fn plan_list<'js>(This(plan): This<Object<'js>>, Param(pipeline): Param<'js>) -> Result<Value<'js>> {
     let collection = plan_collection(&plan)?;
     let ctx = collection.ctx();
     let stages = array(ctx, [object!(ctx; "$planCacheStats" => Object::new(ctx.clone())?)])?;
@@ -310,11 +313,12 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
         proto,
         "clearPlansByQuery",
         3,
-        positional!(|This(plan): This<Object<'js>>, query, projection, sort| {
-        clear_plans(&plan, Some(query), projection, sort)
-    }; 0, 1, 2),
+        move |This(plan): This<Object<'js>>,
+              Param(query): Param<'js>,
+              Param(projection): Param<'js>,
+              Param(sort): Param<'js>| { clear_plans(&plan, Some(query), projection, sort) },
     )?;
-    method(proto, "list", 1, positional!(plan_list; 0))?;
+    method(proto, "list", 1, plan_list)?;
     for (method_name, removed) in [("planCacheQueryShapes", "listQueryShapes"), ("getPlansByQuery", "getPlansByQuery")]
     {
         method(proto, method_name, 0, move |ctx: Ctx<'js>| -> Result<Value<'js>> {
@@ -338,13 +342,15 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "createIndexes", 3, positional!(create_indexes; 0, 1, 2))?;
+    method(proto, "createIndexes", 3, create_indexes)?;
     for (key, legacy) in [("createIndex", false), ("ensureIndex", true)] {
         method(
             proto,
             key,
             3,
-            positional!(|This(c), keys, options, quorum| create_index(c, keys, options, quorum, legacy); 0, 1, 2),
+            move |This(c), Param(keys): Param<'js>, Param(options): Param<'js>, Param(quorum): Param<'js>| {
+                create_index(c, keys, options, quorum, legacy)
+            },
         )?;
     }
     method(proto, "getIndexes", 0, get_indexes)?;
@@ -352,42 +358,38 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         proto.set(alias, proto.get::<_, Function>("getIndexes")?)?;
     }
     method(proto, "getIndexKeys", 0, |This(c): This<Collection<'js>>| project(&call(&c, "getIndexes", ())?, "key"))?;
-    method(proto, "dropIndexes", 1, positional!(drop_indexes; 0))?;
-    method(proto, "dropIndex", 1, positional!(drop_index; 0))?;
-    method(proto, "_setIndexHidden", 2, positional!(set_hidden; 0, 1))?;
+    method(proto, "dropIndexes", 1, drop_indexes)?;
+    method(proto, "dropIndex", 1, drop_index)?;
+    method(proto, "_setIndexHidden", 2, set_hidden)?;
     for (key, hidden) in [("hideIndex", true), ("unhideIndex", false)] {
-        method(
-            proto,
-            key,
-            1,
-            positional!(|This(c): This<Collection<'js>>, index| call::<Value>(&c, "_setIndexHidden", (index, hidden)); 0),
-        )?;
+        method(proto, key, 1, move |This(c): This<Collection<'js>>, Param(index): Param<'js>| {
+            call::<Value>(&c, "_setIndexHidden", (index, hidden))
+        })?;
     }
     method(proto, "totalIndexSize", 0, total_index_size)?;
     method(proto, "reIndex", 0, |This(c): This<Collection<'js>>| {
         run::<Value>(&c, object!(c.ctx(); "reIndex" => c.name()), false)
     })?;
-    method(proto, "getSearchIndexes", 2, positional!(search_indexes; 0, 1))?;
-    method(proto, "createSearchIndex", 3, positional!(create_search_index; 0, 1, 2))?;
-    method(proto, "createSearchIndexes", 1, positional!(create_search_indexes; 0))?;
-    method(
-        proto,
-        "dropSearchIndex",
-        1,
-        positional!(|This(c): This<Collection<'js>>, index| {
-        required(c.ctx(), "dropSearchIndex", std::slice::from_ref(&index), 1)?;
+    method(proto, "getSearchIndexes", 2, search_indexes)?;
+    method(proto, "createSearchIndex", 3, create_search_index)?;
+    method(proto, "createSearchIndexes", 1, create_search_indexes)?;
+    method(proto, "dropSearchIndex", 1, move |This(c): This<Collection<'js>>, Param(index): Param<'js>| {
+        required("Collection.dropSearchIndex", &[&index])?;
         run::<Value>(&c, object!(c.ctx(); "dropSearchIndex" => c.name(), "name" => index), false)?;
         Ok::<_, Error>(())
-    }; 0),
-    )?;
+    })?;
     method(
         proto,
         "updateSearchIndex",
         2,
-        positional!(|This(c): This<Collection<'js>>, index: Value<'js>, definition: Value<'js>| {
-        run::<Value>(&c, object!(c.ctx(); "updateSearchIndex" => c.name(), "name" => index, "definition" => definition), false)?;
-        Ok::<_, Error>(())
-    }; 0, 1),
+        move |This(c): This<Collection<'js>>, Param(index): Param<'js>, Param(definition): Param<'js>| {
+            run::<Value>(
+                &c,
+                object!(c.ctx(); "updateSearchIndex" => c.name(), "name" => index, "definition" => definition),
+                false,
+            )?;
+            Ok::<_, Error>(())
+        },
     )?;
     plan_cache(proto.ctx(), proto)
 }

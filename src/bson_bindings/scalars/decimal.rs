@@ -2,14 +2,11 @@ use std::{str::FromStr, sync::LazyLock};
 
 use mongodb::bson::{decimal128::ParseError, Decimal128};
 use regex::Regex;
-use rquickjs::{
-    function::{Rest, This},
-    Ctx, Error, Object, Result, TypedArray, Value,
-};
+use rquickjs::{function::This, Ctx, Error, Object, Result, TypedArray, Value};
 
-use super::super::{
-    argument, bson_error, buffer, call, class, constructor, describe, method, show, static_method, tagged,
-};
+use crate::js::Param;
+
+use super::super::{bson_error, buffer, call, class, constructor, describe, method, show, static_method, tagged};
 
 const MIN_EXPONENT: i32 = -6176;
 const MAX_EXPONENT: i32 = 6111;
@@ -86,8 +83,7 @@ fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>
     buffer::from_bytes(ctx, &parsed.bytes())
 }
 
-fn decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+fn decimal<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
     let bytes = if let Some(input) = input.as_string() {
         decimal_bytes(&ctx, &input.to_string()?)?
     } else if let Some(bytes) = input.as_object().and_then(Object::as_typed_array::<u8>) {
@@ -108,8 +104,8 @@ fn decimal_string_input(input: Value<'_>) -> Result<String> {
     text.to_string()
 }
 
-fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let text = decimal_string_input(argument(&ctx, &args, 0))?;
+fn decimal_from_string<'js>(ctx: Ctx<'js>, Param(value): Param<'js>) -> Result<Object<'js>> {
+    let text = decimal_string_input(value)?;
     constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text)?,))
 }
 
@@ -226,8 +222,8 @@ impl<'a> DecimalText<'a> {
     }
 }
 
-fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let text = decimal_string_input(argument(&ctx, &args, 0))?;
+fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Param(value): Param<'js>) -> Result<Object<'js>> {
+    let text = decimal_string_input(value)?;
     let normalized = if text.len() >= MAX_LENGTH {
         Err(DecimalError::Invalid)
     } else if matches!(text.trim_start_matches(['+', '-']).to_ascii_lowercase().as_str(), "nan" | "inf" | "infinity") {
@@ -263,10 +259,10 @@ fn decimal_json(This(object): This<Object<'_>>) -> Result<Object<'_>> {
 pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     let prototype = Object::new(bson.ctx().clone())?;
     let ctor = class(bson, "Decimal128", 1, prototype.clone(), decimal)?;
-    describe(&prototype, "Decimal128", |This(object): This<Object<'js>>, Rest(args)| {
+    describe(&prototype, "Decimal128", |This(object): This<Object<'js>>, _: Param<'js>, Param(value): Param<'js>| {
         let ctx = object.ctx();
         let text: Value = call(&object, "toString", ())?;
-        Ok::<_, Error>(format!("Decimal128({})", show(ctx, text, &argument(ctx, &args, 1))?))
+        Ok::<_, Error>(format!("Decimal128({})", show(ctx, text, &value)?))
     })?;
     method(&prototype, "toString", 0, decimal_string)?;
     method(&prototype, "toJSON", 0, decimal_json)?;

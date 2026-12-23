@@ -1,17 +1,14 @@
 //! Find cursors and their query options.
 
-use rquickjs::{
-    function::{Rest, This},
-    Coerced, Ctx, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Coerced, Ctx, Function, Object, Result, Value};
 
-use super::{argument, assert_number, call, format_sort, new_abstract, open_batch, set_defined, truthy};
+use super::{assert_number, call, new_abstract, open_batch, set_defined, sort_document, truthy};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
     errors::{self, ErrorClass},
     handles::Collection,
-    js::{assign, define, instance_of, nullish, object},
+    js::{assign, define, instance_of, nullish, object, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -45,18 +42,21 @@ const COUNT_FIELDS: &Fields = &[
     ("collation", Accept::Object),
 ];
 
-fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let collection = argument(&ctx, &args, 1);
-    let filter = argument(&ctx, &args, 2);
+fn new_find<'js>(
+    ctx: Ctx<'js>,
+    Param(mongo): Param<'js>,
+    Param(collection): Param<'js>,
+    Param(filter): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
+    let cursor = new_abstract(ctx.clone(), mongo)?;
     let filter = if filter.is_undefined() { Object::new(ctx.clone())?.into_value() } else { filter };
     crate::convert::prepare_query(&filter)?;
-    let input = argument(&ctx, &args, 3);
-    let resolved = OperationOptions::resolve(&input)?;
-    let options = assign(&ctx, (Object::new(ctx.clone())?, input))?;
+    let resolved = OperationOptions::resolve(&options)?;
+    let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
     let sort: Value = options.get("sort")?;
     if !nullish(&sort) {
-        options.set("sort", format_sort(ctx.clone(), Rest(vec![sort]))?)?;
+        options.set("sort", sort_document(sort, None)?)?;
     }
     options.set("readConcern", resolved.read_concern)?;
     super::initial_max_time(&cursor, &options)?;
@@ -165,9 +165,9 @@ fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     open_batch(&cursor, database, options, super::request::Source::Find { read_preference, explain })
 }
 
-fn set<'js>(This(cursor): This<Object<'js>>, key: String, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn set<'js>(This(cursor): This<Object<'js>>, key: String, Param(value): Param<'js>) -> Result<Object<'js>> {
     call::<()>(&cursor, "_assertNotStarted", ())?;
-    cursor.get::<_, Object>("_options")?.set(key, argument(cursor.ctx(), &args, 0))?;
+    cursor.get::<_, Object>("_options")?.set(key, value)?;
     Ok(cursor)
 }
 
@@ -183,9 +183,8 @@ pub(super) fn set_max_time<'js>(This(cursor): This<Object<'js>>, value: Value<'j
     Ok(())
 }
 
-fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn add_option<'js>(This(cursor): This<Object<'js>>, Param(number): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let number = argument(ctx, &args, 0);
     if number.as_number() == Some(4.0) {
         return Err(errors::unimplemented(ctx, "the slaveOk option is not supported."));
     }
@@ -202,13 +201,12 @@ fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     flag(cursor, name)
 }
 
-fn allow_disk_use<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn allow_disk_use<'js>(This(cursor): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
     let options: Object = cursor.get("_options")?;
     if options.get::<_, Value>("sort")?.is_undefined() {
         return Err(errors::argument(ctx, "Option \"allowDiskUse\" requires a sort specification"));
     }
-    let value = argument(ctx, &args, 0);
     call(&cursor, "_set", ("allowDiskUse", value.is_undefined() || truthy(&value)?))
 }
 
@@ -239,17 +237,17 @@ fn run_read<'js>(cursor: &Object<'js>, command: Object<'js>) -> Result<Value<'js
     crate::command::run_on(&collection.database(), command.into_value(), options, crate::command::Target::Database)
 }
 
-fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn explain<'js>(This(cursor): This<Object<'js>>, Param(verbosity): Param<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
     let command: Value = call(&cursor, "_command", ())?;
-    let verbosity = crate::command::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
+    let verbosity = crate::command::explain_verbosity(ctx.clone(), verbosity)?;
     let command = object!(ctx; "explain" => command, "verbosity" => verbosity);
     run_read(&cursor, command)
 }
 
 /// Set a query option to the first argument.
-fn option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, name: &str) -> Result<Object<'js>> {
-    call(&cursor, "_set", (name, argument(cursor.ctx(), &args, 0)))
+fn option<'js>(cursor: Object<'js>, Param(value): Param<'js>, name: &str) -> Result<Object<'js>> {
+    call(&cursor, "_set", (name, value))
 }
 
 fn flag<'js>(cursor: Object<'js>, name: &str) -> Result<Object<'js>> {
@@ -260,9 +258,9 @@ fn is_tailable(This(cursor): This<Object<'_>>) -> Result<bool> {
     truthy(&cursor.get::<_, Object>("_options")?.get("tailable")?)
 }
 
-fn read_concern<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn read_concern<'js>(This(cursor): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let concern = object!(ctx; "level" => argument(ctx, &args, 0));
+    let concern = object!(ctx; "level" => value);
     call(&cursor, "_set", ("readConcern", concern))
 }
 
@@ -279,15 +277,13 @@ fn reject_tailable(cursor: &Object<'_>, operation: &str) -> Result<()> {
     Ok(())
 }
 
-fn integer_option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, operation: &str) -> Result<Object<'js>> {
+fn integer_option<'js>(cursor: Object<'js>, Param(value): Param<'js>, operation: &str) -> Result<Object<'js>> {
     reject_tailable(&cursor, operation)?;
-    let value = argument(cursor.ctx(), &args, 0);
     assert_number(&value, operation)?;
     call(&cursor, "_set", (operation, value))
 }
 
-fn max_await<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(cursor.ctx(), &args, 0);
+fn max_await<'js>(This(cursor): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     if !value.is_number() {
         return Err(errors::argument(cursor.ctx(), "Argument for maxAwaitTimeMS must be a number"));
     }
@@ -296,10 +292,15 @@ fn max_await<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     Ok(cursor)
 }
 
-fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Result<Object<'js>> {
+fn set_pref<'js>(
+    This(cursor): This<Object<'js>>,
+    mode: Param<'js>,
+    tags: Param<'js>,
+    hedge: Param<'js>,
+) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
     call::<()>(&cursor, "_assertNotStarted", ())?;
-    let pref = argument(ctx, &args, 0);
+    let pref = &mode.0;
     if !pref.is_string() {
         let constructor: Object = ShellClass::ReadPreference.constructor(ctx).into_inner().into_inner();
         let valid = match pref.as_object() {
@@ -311,20 +312,18 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
             return Err(errors::argument(ctx, format!("Invalid read preference: {pref}")));
         }
     }
-    let pref = crate::command::normalize_read_preference(ctx.clone(), args)?;
+    let pref = crate::command::normalize_read_preference(ctx.clone(), mode, tags, hedge)?;
     cursor.set("_readPref", pref)?;
     Ok(cursor)
 }
 
-fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let ctx = cursor.ctx();
+fn sort<'js>(This(cursor): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     reject_tailable(&cursor, "sorting")?;
-    let spec = format_sort(ctx.clone(), Rest(vec![argument(ctx, &args, 0)]))?;
+    let spec = sort_document(value, None)?;
     call(&cursor, "_set", ("sort", spec))
 }
 
-fn tailable<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let options = argument(cursor.ctx(), &args, 0);
+fn tailable<'js>(This(cursor): This<Object<'js>>, Param(options): Param<'js>) -> Result<Object<'js>> {
     if options.is_null() {
         return Err(errors::nullish_property(&options, "awaitData"));
     }

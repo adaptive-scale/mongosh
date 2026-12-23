@@ -1,12 +1,14 @@
 use rquickjs::{function::This, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use super::{require_document, required, run_write, text, writes};
+use super::{require_document, run_write, text, writes};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Execution, Fields, OperationOptions},
-    errors::{self, raise as throw, ErrorClass},
+    errors::{self, raise as throw, required, ErrorClass},
     handles::Collection,
-    js::{array, assign, hidden as hide, nullish, number::to_index, object, property as get, truthy, typeof_name},
+    js::{
+        array, assign, hidden as hide, nullish, number::to_index, object, property as get, truthy, typeof_name, Param,
+    },
 };
 use plan::build_batches;
 use reply::Outcome;
@@ -154,7 +156,7 @@ fn insert_many<'js>(
     if legacy {
         crate::warnings::deprecated(ctx, "Collection.insert() is deprecated. Use insertOne, insertMany, or bulkWrite.");
     }
-    required(ctx, method, std::slice::from_ref(&docs), 1)?;
+    required(&format!("Collection.{method}"), &[&docs])?;
     let docs = match docs.as_array() {
         Some(docs) => docs.clone(),
         None if legacy => array(ctx, [docs])?,
@@ -252,11 +254,11 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
 
 fn bulk_write<'js>(
     This(collection): This<Collection<'js>>,
-    operations: Value<'js>,
-    options: Value<'js>,
+    Param(operations): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "bulkWrite", std::slice::from_ref(&operations), 1)?;
+    required("Collection.bulkWrite", &[&operations])?;
     let Some(operations) = operations.as_array() else {
         return Err(errors::argument(ctx, "Argument \"operations\" must be an array of documents"));
     };

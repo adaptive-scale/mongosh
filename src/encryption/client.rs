@@ -7,20 +7,16 @@ use mongodb::{
         ctx::{Algorithm, CtxBuilder},
     },
 };
-use rquickjs::{
-    function::{Rest, This},
-    object::Property,
-    Array, Coerced, Ctx, Error, Object, Result, Value,
-};
+use rquickjs::{function::This, object::Property, Array, Coerced, Ctx, Error, Object, Result, Value};
 
-use super::{crypt_error, invalid_argument, majority, mongo_of, required};
+use super::{configured, crypt_error, invalid_argument, majority, mongo_of};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     convert::{Conv, Decoding},
     errors::{self, ArgumentType as Arg, ErrorClass},
     handles::Mongo,
-    js::{argument, assign, call, hidden, nullish, object, property, thrown_value, truthy, typeof_name},
+    js::{assign, call, hidden, nullish, object, property, thrown_value, truthy, typeof_name, Param},
     native,
 };
 
@@ -135,40 +131,49 @@ fn run<'js>(
     build: impl FnOnce(CtxBuilder) -> mongocrypt::error::Result<mongocrypt::ctx::Ctx>,
 ) -> Result<Value<'js>> {
     let mongo = mongo_of(client)?;
-    let result = native::encryption_run(client.ctx(), mongo.client(), &required(&mongo)?.options, build)?;
+    let result = native::encryption_run(client.ctx(), mongo.client(), &configured(&mongo)?.options, build)?;
     conv.to_js(result.get("v").unwrap_or(&Bson::Null))
 }
 
-fn encrypt<'js>(This(client): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn encrypt<'js>(
+    This(client): This<Object<'js>>,
+    Param(key): Param<'js>,
+    Param(value): Param<'js>,
+    Param(given): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = client.ctx();
-    let given = argument(ctx, &args, 2);
-    let options = object!(ctx; "keyId" => argument(ctx, &args, 0));
+    let options = object!(ctx; "keyId" => key.clone());
     let options = if given.is_object() && !given.is_function() {
         assign(ctx, (options, given))?
     } else {
         options.set("algorithm", given)?;
         options
     };
-    errors::require_arguments(ctx, &args, "ClientEncryption", "encrypt", 2)?;
+    errors::required("ClientEncryption.encrypt", &[&key, &value])?;
     let conv = Conv::new(ctx)?;
-    let value = conv.to_raw_value(&argument(ctx, &args, 1))?;
+    let value = conv.to_raw_value(&value)?;
     let settings = Settings::from_js(&conv, &options)?;
     run(&client, &conv, |builder| settings.apply(builder)?.build_explicit_encrypt(value))
 }
 
-fn encrypt_expression<'js>(This(client): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn encrypt_expression<'js>(
+    This(client): This<Object<'js>>,
+    Param(key): Param<'js>,
+    Param(expression): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = client.ctx();
-    errors::require_arguments(ctx, &args, "ClientEncryption", "encryptExpression", 3)?;
+    errors::required("ClientEncryption.encryptExpression", &[&key, &expression, &options])?;
     let conv = Conv::new(ctx)?;
-    let expression = conv.to_raw_document(&argument(ctx, &args, 1))?;
-    let options = assign(ctx, (object!(ctx; "keyId" => argument(ctx, &args, 0)), argument(ctx, &args, 2)))?;
+    let expression = conv.to_raw_document(&expression)?;
+    let options = assign(ctx, (object!(ctx; "keyId" => key), options))?;
     let settings = Settings::from_js(&conv, &options)?;
     run(&client, &conv, |builder| settings.apply(builder)?.build_explicit_encrypt_expression(expression))
 }
 
-fn decrypt<'js>(This(client): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn decrypt<'js>(This(client): This<Object<'js>>, Param(value): Param<'js>) -> Result<Value<'js>> {
     let ctx = client.ctx();
-    let value = errors::required_first(ctx, &args, "ClientEncryption", "decrypt")?;
+    errors::required("ClientEncryption.decrypt", &[&value])?;
     let conv = Conv::new(ctx)?;
     let Bson::Binary(encrypted) = conv.to_bson_value(&value)? else {
         return Err(crypt_error(ctx, "invalid msg, 'v' must contain a binary"));
@@ -224,7 +229,7 @@ pub(super) fn create_data_key<'js>(
         conv.to_document(assign(ctx, (object!(ctx; "provider" => provider), master_key))?.as_value())?;
 
     let mongo = mongo_of(client)?;
-    let encryption = required(&mongo)?;
+    let encryption = configured(&mongo)?;
     if let Some(endpoint) = &encryption.options.aws_endpoint {
         if master_key.get_str("provider") == Ok("aws") && !master_key.contains_key("endpoint") {
             master_key.insert("endpoint", endpoint);
@@ -342,14 +347,13 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "encrypt"(3) => encrypt, "Encrypts a value with the given data key and algorithm.";
         "decrypt"(1) => decrypt, "Decrypts a value that was encrypted with a key from the key vault.";
         "encryptExpression"(3) => encrypt_expression, "Encrypts a query for a range of values.";
-        "createEncryptedCollection"(3) => |This(client): This<Object<'js>>, Rest(args): Rest<Value<'js>>| {
-            let ctx = client.ctx();
-            create_encrypted_collection(&client, argument(ctx, &args, 0), argument(ctx, &args, 1), argument(ctx, &args, 2))
+        "createEncryptedCollection"(3) => |This(client): This<Object<'js>>, Param(database): Param<'js>, Param(collection): Param<'js>, Param(options): Param<'js>| {
+            create_encrypted_collection(&client, database, collection, options)
         }, "Creates a collection with encrypted fields, and a data key for each field without one.";
     }
     class
         .finish(1, |ctx: Ctx<'js>, mongo: Mongo<'js>| -> Result<Object<'js>> {
-            let encryption = required(&mongo)?;
+            let encryption = configured(&mongo)?;
             if encryption.options.key_vault_namespace.is_none() {
                 return Err(invalid_argument(&ctx, "Missing required option `keyVaultNamespace`"));
             }

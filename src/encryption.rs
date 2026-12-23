@@ -66,7 +66,7 @@ impl<'js> Encryption<'js> {
 }
 
 /// The encryption of a connection that a `ClientEncryption` belongs to.
-fn required<'js>(mongo: &Mongo<'js>) -> Result<std::rc::Rc<Encryption<'js>>> {
+fn configured<'js>(mongo: &Mongo<'js>) -> Result<std::rc::Rc<Encryption<'js>>> {
     mongo.encryption().ok_or_else(|| {
         errors::coded(
             mongo.ctx(),
@@ -91,12 +91,12 @@ fn cached<'js>(
 }
 
 pub(crate) fn client_encryption<'js>(mongo: &Mongo<'js>) -> Result<Object<'js>> {
-    let encryption = required(mongo)?;
+    let encryption = configured(mongo)?;
     cached(&encryption.client, || ShellClass::ClientEncryption.construct(mongo.ctx(), (mongo.clone(),)))
 }
 
 pub(crate) fn key_vault<'js>(mongo: &Mongo<'js>) -> Result<Object<'js>> {
-    let encryption = required(mongo)?;
+    let encryption = configured(mongo)?;
     cached(&encryption.key_vault, || {
         let client = client_encryption(mongo)?;
         let vault = ShellClass::KeyVault.construct(mongo.ctx(), (client,))?;
@@ -126,7 +126,7 @@ fn majority<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 fn update_key<'js>(vault: &Object<'js>, id: Value<'js>, update: Value<'js>) -> Result<Value<'js>> {
     let ctx = vault.ctx();
     let mongo = mongo_of(vault)?;
-    let keys = required(&mongo)?.data_keys(&mongo)?;
+    let keys = configured(&mongo)?.data_keys(&mongo)?;
     call(&keys, "findOneAndUpdate", (object!(ctx; "_id" => id), update, majority(ctx)?))
 }
 

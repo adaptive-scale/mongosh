@@ -13,8 +13,7 @@ mod class;
 mod node;
 
 pub(crate) use arguments::{
-    missing_argument, nullish_property, require_arguments, required_first, unreadable, validate_argument,
-    validate_arguments, ArgumentType, Signature,
+    nullish_property, required, unreadable, validate_argument, validate_arguments, ArgumentType, Signature,
 };
 
 pub(crate) use class::{ErrorClass, ErrorCode};

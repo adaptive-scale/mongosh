@@ -1,17 +1,14 @@
 //! Change stream cursor behavior.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Coerced, Ctx, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Coerced, Ctx, IntoJs, Object, Result, Value};
 
-use super::{argument, batch_cursor, block_warning, call, new_abstract, open_batch, opened_batch, set_defined};
+use super::{batch_cursor, block_warning, call, new_abstract, open_batch, opened_batch, set_defined};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields},
     errors::{self, ErrorClass},
     handles::Database,
-    js::{assign, define, object},
+    js::{assign, define, object, Param},
 };
 
 const AGGREGATE_OPTIONS: &Fields = &[
@@ -104,17 +101,25 @@ impl<'js> WatchArguments<'js> {
     }
 }
 
-fn new_change_stream<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let options = match argument(&ctx, &args, 4).into_object() {
+fn new_change_stream<'js>(
+    ctx: Ctx<'js>,
+    Param(mongo): Param<'js>,
+    Param(database): Param<'js>,
+    Param(collection): Param<'js>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
+    Param(description): Param<'js>,
+) -> Result<Object<'js>> {
+    let cursor = new_abstract(ctx.clone(), mongo)?;
+    let options = match options.into_object() {
         Some(options) => options,
         None => Object::new(ctx.clone())?,
     };
-    cursor.set("_database", argument(&ctx, &args, 1))?;
-    cursor.set("_collectionName", argument(&ctx, &args, 2))?;
-    cursor.set("_pipeline", argument(&ctx, &args, 3))?;
+    cursor.set("_database", database)?;
+    cursor.set("_collectionName", collection)?;
+    cursor.set("_pipeline", pipeline)?;
     cursor.set("_options", options)?;
-    cursor.set("_description", argument(&ctx, &args, 5))?;
+    cursor.set("_description", description)?;
     Ok(cursor)
 }
 

@@ -1,20 +1,14 @@
 //! The `config` and `DBQuery` globals.
 
-use rquickjs::{function::Rest, object::Accessor, Atom, Coerced, Ctx, Object, Result, Value};
+use rquickjs::{object::Accessor, Atom, Coerced, Ctx, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{validate_argument, ArgumentType},
-    js::{argument, call, Builtin},
+    js::{call, Builtin, Param},
     settings::{self, defaults, legacy_batch_size, user},
 };
-
-fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
-    let key = argument(ctx, args, 0);
-    validate_argument(&key, &[ArgumentType::String], 0, &format!("config.{name}"))?;
-    Ok(key)
-}
 
 /// Save the settings, and let the ones about logging take effect.
 fn changed(ctx: &Ctx<'_>) -> Result<()> {
@@ -22,15 +16,14 @@ fn changed(ctx: &Ctx<'_>) -> Result<()> {
     crate::session_log::configure(ctx)
 }
 
-fn get<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let key = setting_key(&ctx, &args, "get")?;
+fn get<'js>(ctx: Ctx<'js>, Param(key): Param<'js>) -> Result<Value<'js>> {
+    validate_argument(&key, &[ArgumentType::String], 0, "config.get")?;
     user(&ctx).get(Atom::from_value(ctx, &key)?)
 }
 
-fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let input = setting_key(&ctx, &args, "set")?;
+fn set<'js>(ctx: Ctx<'js>, Param(input): Param<'js>, Param(value): Param<'js>) -> Result<String> {
+    validate_argument(&input, &[ArgumentType::String], 0, "config.set")?;
     let name = input.as_string().map(rquickjs::String::to_string).transpose()?;
-    let value = argument(&ctx, &args, 1);
     let user = user(&ctx);
     let key = Atom::from_value(ctx.clone(), &input)?;
     if !defaults(&ctx).contains_key(key.clone())? {
@@ -46,8 +39,8 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     Ok(format!("Setting \"{key}\" has been changed"))
 }
 
-fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let input = setting_key(&ctx, &args, "reset")?;
+fn reset<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<String> {
+    validate_argument(&input, &[ArgumentType::String], 0, "config.reset")?;
     let key = Atom::from_value(ctx.clone(), &input)?;
     let defaults = defaults(&ctx);
     if defaults.contains_key(key.clone())? {

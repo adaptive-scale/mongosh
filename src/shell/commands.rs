@@ -9,7 +9,7 @@ use crate::{
     connection_string::ConnString,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     handles::{Database, Mongo},
-    js::{argument, call, install, js_state, number::to_i32, object, state, Builtin},
+    js::{call, install, js_state, number::to_i32, object, state, Builtin, Param},
     process, session_log,
 };
 
@@ -33,8 +33,7 @@ pub(crate) fn require_mongo(ctx: Ctx<'_>) -> Result<Mongo<'_>> {
     Ok(get_db(ctx)?.mongo())
 }
 
-fn use_database<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let db = argument(&ctx, &args, 0);
+fn use_database<'js>(ctx: Ctx<'js>, Param(db): Param<'js>) -> Result<Value<'js>> {
     if db.is_undefined() {
         return Err(errors::invalid(&ctx, "Missing required argument at position 0 (Mongo.use)"));
     }
@@ -42,9 +41,7 @@ fn use_database<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Valu
     call(&mongo, "use", (db,))
 }
 
-fn show_current<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let command = argument(&ctx, &args, 0);
-    let arg = argument(&ctx, &args, 1);
+fn show_current<'js>(ctx: Ctx<'js>, Param(command): Param<'js>, Param(arg): Param<'js>) -> Result<Value<'js>> {
     let mongo = require_mongo(ctx.clone())?;
     crate::mongo::show::for_mongo(&ctx, &mongo, command, arg)
 }
@@ -57,8 +54,7 @@ fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
     }
 }
 
-fn exit<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let code = argument(&ctx, &args, 0);
+fn exit<'js>(ctx: Ctx<'js>, Param(code): Param<'js>) -> Result<()> {
     errors::validate_argument(&code, &[Arg::Number, Arg::Undefined], 0, "exit")?;
     let code = to_i32(code.as_number().unwrap_or_default());
     crate::node::emit_exit(&ctx, code)?;
@@ -112,8 +108,7 @@ pub(crate) fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
     Ok(true)
 }
 
-fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
-    let filename = argument(&ctx, &args, 0);
+fn load<'js>(ctx: Ctx<'js>, Param(filename): Param<'js>) -> Result<bool> {
     errors::validate_argument(&filename, &[Arg::String], 0, "load")?;
     load_file(&ctx, &filename.get::<String>()?)
 }
@@ -146,12 +141,14 @@ fn suggest_device_flow(ctx: &Ctx<'_>, error: Error) -> Error {
     ctx.throw(thrown)
 }
 
-fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
-    let uri = argument(&ctx, &args, 0);
+fn connect<'js>(
+    ctx: Ctx<'js>,
+    Param(uri): Param<'js>,
+    Param(username): Param<'js>,
+    Param(password): Param<'js>,
+) -> Result<Database<'js>> {
     errors::validate_argument(&uri, &[Arg::String], 0, "connect")?;
     let mongo: Mongo = ShellClass::Mongo.construct(&ctx, (uri,))?;
-    let username = argument(&ctx, &args, 1);
-    let password = argument(&ctx, &args, 2);
     if !username.is_undefined() || !password.is_undefined() {
         let credentials = object!(&ctx; "username" => username, "password" => password);
         crate::mongo::reconnect(&mongo, &credentials)?;
@@ -159,9 +156,9 @@ fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Database<
     mongo.default_database()
 }
 
-pub(super) fn change_directory<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+pub(super) fn change_directory<'js>(ctx: Ctx<'js>, Param(value): Param<'js>) -> Result<()> {
     let string: Function = Builtin::String.get(&ctx)?;
-    let path: String = string.call((argument(&ctx, &args, 0),))?;
+    let path: String = string.call((value,))?;
     process::chdir(&ctx, &path)
 }
 
@@ -179,9 +176,9 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, commands: Object<'js>) -> Result<()>
         "exit"(1) => exit;
         "cls"(0) => clear;
         "load"(1) => load;
-        "sleep"(1) => |ctx: Ctx<'js>, Rest(args)| {
+        "sleep"(1) => |ctx: Ctx<'js>, Param(value): Param<'js>| {
             let number: Function = Builtin::Number.get(&ctx)?;
-            let ms: f64 = number.call((argument(&ctx, &args, 0),))?;
+            let ms: f64 = number.call((value,))?;
             crate::scheduler::sleep(&ctx, ms)
         };
         "version"(0) => || env!("CARGO_PKG_VERSION");

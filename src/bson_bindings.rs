@@ -8,7 +8,7 @@ use rquickjs::{
 
 use crate::{
     bson_kind::Kind,
-    js::{argument, call, install, js_state, method, nullish, object, state, typeof_name, Builtin, ShellSymbol},
+    js::{call, install, js_state, method, nullish, object, state, typeof_name, Builtin, ShellSymbol},
 };
 
 mod aliases;

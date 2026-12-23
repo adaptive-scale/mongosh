@@ -1,7 +1,7 @@
 //! The globals of the shell.
 
 use rquickjs::{
-    function::{Opt, Rest},
+    function::Opt,
     object::{Accessor, Property},
     Ctx, Function, Object, Result, Value,
 };
@@ -11,7 +11,7 @@ use crate::{
     classes::ShellClass,
     errors::{self, ErrorClass, ErrorCode},
     handles::Database,
-    js::{argument, call, object},
+    js::{call, object, Param},
     process,
 };
 
@@ -94,8 +94,7 @@ fn register_values<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object<
     def! {
         "enableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "enable");
         "disableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "disable");
-        "convertShardKeyToHashed"(1, true) => |ctx: Ctx<'js>, Rest(args)| {
-            let value = argument(&ctx, &args, 0);
+        "convertShardKeyToHashed"(1, true) => |ctx: Ctx<'js>, Param(value): Param<'js>| {
             let mongo = commands::require_mongo(ctx)?;
             call::<Value>(&mongo, "convertShardKeyToHashed", (value,))
         };

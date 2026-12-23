@@ -2,10 +2,7 @@
 
 pub(crate) use lifecycle::reconnect;
 use lifecycle::{close, constructor_mongo};
-use rquickjs::{
-    function::{Rest, This},
-    Array, Ctx, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Ctx, Function, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
@@ -13,7 +10,7 @@ use crate::{
     encryption,
     errors::{self},
     handles::{Collection, Database, Mongo, Session},
-    js::{argument, array, assign, call, if_ok, object},
+    js::{array, assign, call, if_ok, object, Param},
 };
 
 pub(crate) mod bulk;
@@ -21,21 +18,19 @@ mod lifecycle;
 pub(crate) mod preferences;
 pub(crate) mod show;
 
-fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], api: &str) -> Result<String> {
-    let name = argument(ctx, args, 0);
+fn required_name(name: Value<'_>, api: &str) -> Result<String> {
     errors::validate_argument(&name, &[errors::ArgumentType::String], 0, api)?;
     name.get()
 }
 
-fn get_db<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
-    let ctx = mongo.ctx();
-    let db = required_name(ctx, &args, "Mongo.getDB")?;
+fn get_db<'js>(This(mongo): This<Mongo<'js>>, Param(name): Param<'js>) -> Result<Database<'js>> {
+    let db = required_name(name, "Mongo.getDB")?;
     mongo.database(&db)
 }
 
-fn get_collection<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Collection<'js>> {
+fn get_collection<'js>(This(mongo): This<Mongo<'js>>, Param(name): Param<'js>) -> Result<Collection<'js>> {
     let ctx = mongo.ctx();
-    let name = required_name(ctx, &args, "")?;
+    let name = required_name(name, "")?;
     let Some((database, collection)) = name.split_once('.').filter(|(db, coll)| !db.is_empty() && !coll.is_empty())
     else {
         return Err(errors::invalid(ctx, "Collection must be of the format <db>.<collection>"));
@@ -43,18 +38,18 @@ fn get_collection<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js
     mongo.database(database)?.collection(collection)
 }
 
-fn use_database<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+fn use_database<'js>(This(mongo): This<Mongo<'js>>, Param(name): Param<'js>) -> Result<String> {
     let ctx = mongo.ctx();
-    let name = required_name(ctx, &args, "Mongo.use")?;
+    let name = required_name(name, "Mongo.use")?;
     let previous = crate::active::database(ctx);
     crate::active::set_database(ctx, mongo.database(&name)?)?;
     let unchanged = previous.is_some_and(|db| db.name() == name && db.mongo() == mongo);
     Ok(format!("{} db {name}", if unchanged { "already on" } else { "switched to" }))
 }
 
-fn get_dbs<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn get_dbs<'js>(This(mongo): This<Mongo<'js>>, Param(options): Param<'js>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
-    let command = assign(ctx, (object!(ctx; "listDatabases" => 1), argument(ctx, &args, 0)))?;
+    let command = assign(ctx, (object!(ctx; "listDatabases" => 1), options))?;
     crate::command::run_named(
         &mongo,
         "admin",
@@ -63,24 +58,26 @@ fn get_dbs<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> 
     )
 }
 
-fn get_db_names<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
+fn get_db_names<'js>(This(mongo): This<Mongo<'js>>, Param(options): Param<'js>) -> Result<Array<'js>> {
     let ctx = mongo.ctx();
-    let result: Object = call(&mongo, "getDBs", (argument(ctx, &args, 0),))?;
+    let result: Object = call(&mongo, "getDBs", (options,))?;
     let databases: Array = result.get("databases")?;
     array(ctx, databases.iter::<Object>().map(|database| database?.get::<_, Value>("name")))
 }
 
-fn watch<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn watch<'js>(
+    This(mongo): This<Mongo<'js>>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
     use crate::cursor::{WatchArguments, WatchTarget};
 
-    let ctx = mongo.ctx();
-    let arguments = WatchArguments::parse(argument(ctx, &args, 0), argument(ctx, &args, 1))?;
+    let arguments = WatchArguments::parse(pipeline, options)?;
     arguments.open(&mongo.database("admin")?, WatchTarget::Deployment(mongo.redacted_uri()))
 }
 
-fn hashed<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn hashed<'js>(This(mongo): This<Mongo<'js>>, Param(value): Param<'js>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
-    let value = argument(ctx, &args, 0);
     let limit = object!(ctx; "$limit" => 1);
     let literal = object!(ctx; "$literal" => value);
     let project = object!(ctx; "$project" => object!(ctx; "_id" => object!(ctx; "$toHashedIndexKey" => literal)));
@@ -133,9 +130,8 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     preferences::register_methods(&mut class)?;
     crate::js::methods! { in class;
-        "startSession"(1) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
+        "startSession"(1) => |This(mongo): This<Mongo<'js>>, Param(options): Param<'js>| {
             let ctx = mongo.ctx();
-            let options = argument(ctx, &args, 0);
             ShellClass::Session.construct::<Session>(ctx, (mongo.clone(), options))
         }, "Starts a session, the entry point for transactions.";
         "setCausalConsistency"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> {
@@ -149,9 +145,9 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "watch"(2) => watch, "Opens a change stream on the whole deployment.";
         "convertShardKeyToHashed"(1) => hashed, "Returns the hash a hashed index would store for a value.";
         "use"(1) => use_database, "Switches the current database, like the `use` command.";
-        "show"(2) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
+        "show"(2) => |This(mongo): This<Mongo<'js>>, Param(subject): Param<'js>, Param(argument): Param<'js>| {
             let ctx = mongo.ctx();
-            show::for_mongo(ctx, &mongo, argument(ctx, &args, 0), argument(ctx, &args, 1))
+            show::for_mongo(ctx, &mongo, subject, argument)
         }, "Runs a `show` command and returns its result.";
         "getKeyVault"(0) => |This(mongo): This<Mongo<'js>>| encryption::key_vault(&mongo), "Returns the KeyVault object, which manages the data keys for client-side field level encryption.";
         "getClientEncryption"(0) => |This(mongo): This<Mongo<'js>>| encryption::client_encryption(&mongo), "Returns the ClientEncryption object, which encrypts and decrypts values explicitly.";

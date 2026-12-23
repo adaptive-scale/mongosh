@@ -1,7 +1,7 @@
 //! Parse JSON and reconstruct BSON values from Extended JSON tags.
 
 use rquickjs::{
-    function::{FuncArg, Rest, This},
+    function::{FuncArg, This},
     object::Property,
     Coerced, Constructor, Ctx, Function, Object, Result, Value,
 };
@@ -10,7 +10,7 @@ use super::{construct, ejson_number_tag, OptionMode};
 use crate::{
     bson_bindings::{self, bson_error},
     js::{
-        argument, call, define, instance_of, nullish, property as get_field, stack::StackBudget, state, truthy, Builtin,
+        call, define, instance_of, nullish, property as get_field, stack::StackBudget, state, truthy, Builtin, Param,
     },
 };
 
@@ -266,13 +266,16 @@ fn parse_value<'js>(ctx: &Ctx<'js>, text: Value<'js>, options: Value<'js>) -> Re
     parse.call((text, callback))
 }
 
-pub(super) fn parse<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    parse_value(&ctx, argument(&ctx, &args, 0), argument(&ctx, &args, 1))
+pub(super) fn parse<'js>(ctx: Ctx<'js>, Param(text): Param<'js>, Param(options): Param<'js>) -> Result<Value<'js>> {
+    parse_value(&ctx, text, options)
 }
 
-pub(super) fn deserialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let text = ctx
-        .json_stringify(argument(&ctx, &args, 0))?
-        .map_or_else(|| Value::new_undefined(ctx.clone()), rquickjs::String::into_value);
-    parse_value(&ctx, text, argument(&ctx, &args, 1))
+pub(super) fn deserialize<'js>(
+    ctx: Ctx<'js>,
+    Param(value): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
+    let text =
+        ctx.json_stringify(value)?.map_or_else(|| Value::new_undefined(ctx.clone()), rquickjs::String::into_value);
+    parse_value(&ctx, text, options)
 }

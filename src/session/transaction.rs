@@ -2,21 +2,18 @@
 
 use std::time::{Duration, Instant};
 
-use rquickjs::{
-    function::{Rest, This},
-    Coerced, Error, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Coerced, Error, Function, Object, Result, Value};
 
 use crate::{
     errors::{self, ErrorClass},
     handles::Session,
-    js::{argument, assign, call, callback_value, nullish},
+    js::{assign, call, callback_value, nullish, Param},
     native::{self, EndedTransaction},
 };
 
 const RETRY_WINDOW: Duration = Duration::from_secs(120);
 
-pub(super) fn start<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+pub(super) fn start<'js>(This(session): This<Session<'js>>, Param(opts): Param<'js>) -> Result<()> {
     let ctx = session.ctx();
     if session.in_transaction() {
         return Err(errors::thrown(ctx, ErrorClass::MongoTransactionError, "Transaction already in progress"));
@@ -35,7 +32,6 @@ pub(super) fn start<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Val
         session.set_in_transaction(true);
         return Ok(());
     }
-    let opts = argument(ctx, &args, 0);
     let options = Object::new(ctx.clone())?;
     let options = if opts.is_object() { assign(ctx, (options, opts))? } else { options };
     inherit_options(&session, &options)?;
@@ -206,13 +202,12 @@ impl<'js> Transaction<'js> {
 
 pub(super) fn with_transaction<'js>(
     This(session): This<Session<'js>>,
-    Rest(args): Rest<Value<'js>>,
+    Param(callback): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
-    let ctx = session.ctx();
-    let callback = argument(ctx, &args, 0);
     errors::validate_argument(&callback, &[errors::ArgumentType::Function], 0, "")?;
     let callback: Function = callback.get()?;
-    Transaction { callback, options: argument(ctx, &args, 1), deadline: Instant::now() + RETRY_WINDOW, session }.run()
+    Transaction { callback, options, deadline: Instant::now() + RETRY_WINDOW, session }.run()
 }
 
 #[cfg(test)]

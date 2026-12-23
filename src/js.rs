@@ -1,7 +1,7 @@
 //! Operations shared by the shell bindings at the QuickJS boundary.
 
 use rquickjs::{
-    function::{Args, Flat, IntoArgs, IntoJsFunc, This},
+    function::{Args, Flat, FromParam, IntoArgs, IntoJsFunc, ParamRequirement, ParamsAccessor, This},
     object::Property,
     qjs,
     runtime::UserDataGuard,
@@ -218,6 +218,25 @@ pub(crate) fn call_array<'js>(
 
 pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -> Value<'js> {
     args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
+}
+
+/// A parameter that is `undefined` when a script leaves it out.
+pub(crate) struct Param<'js>(pub Value<'js>);
+
+impl<'js> Param<'js> {
+    pub(crate) fn missing(ctx: &Ctx<'js>) -> Self {
+        Self(Value::new_undefined(ctx.clone()))
+    }
+}
+
+impl<'js> FromParam<'js> for Param<'js> {
+    fn param_requirement() -> ParamRequirement {
+        ParamRequirement::optional()
+    }
+
+    fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> Result<Self> {
+        Ok(if params.is_empty() { Self::missing(params.ctx()) } else { Self(params.arg()) })
+    }
 }
 
 /// Read a property from a shell document. Primitive arguments contribute no fields.

@@ -1,17 +1,19 @@
 //! Read preferences as shell methods accept them.
 
-use rquickjs::{function::Rest, Ctx, Object, Result, Value};
+use rquickjs::{Ctx, Object, Result, Value};
 
 use crate::{
     errors::{self},
-    js::{argument, json_string, nullish, object, truthy},
+    js::{json_string, nullish, object, truthy, Param},
     native::ReadPreferenceMode as Mode,
 };
 
-pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
-    let mut tag = argument(&ctx, &args, 1);
-    let mut hedge = argument(&ctx, &args, 2);
+pub(crate) fn normalize_read_preference<'js>(
+    ctx: Ctx<'js>,
+    Param(input): Param<'js>,
+    Param(mut tag): Param<'js>,
+    Param(mut hedge): Param<'js>,
+) -> Result<Object<'js>> {
     let mut stale = Value::new_undefined(ctx.clone());
     let mode = if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
         let mode: Value = object.get("mode")?;

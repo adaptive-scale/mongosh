@@ -2,18 +2,18 @@
 
 use mongodb::bson::Bson;
 use rquickjs::{
-    function::{Opt, Rest, This},
+    function::{Opt, This},
     Array, Ctx, Object, Result, Value,
 };
 
-use super::{majority, mongo_of, required, update_key};
+use super::{configured, majority, mongo_of, update_key};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     convert::Conv,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{argument, array, assign, call, hidden, object, property, thrown_value, truthy},
+    js::{array, assign, call, hidden, object, property, thrown_value, truthy, Param},
     native,
 };
 
@@ -25,7 +25,7 @@ fn key_collection<'js>(vault: &Object<'js>) -> Result<Collection<'js>> {
 /// The collection that data keys are written to.
 fn data_keys<'js>(vault: &Object<'js>) -> Result<Collection<'js>> {
     let mongo = mongo_of(vault)?;
-    required(&mongo)?.data_keys(&mongo)
+    configured(&mongo)?.data_keys(&mongo)
 }
 
 fn has_name_index(keys: &Collection<'_>) -> Result<bool> {
@@ -70,11 +70,14 @@ fn is_plain_object(value: &Value<'_>) -> bool {
     value.is_object() && !value.is_array() && !value.is_function()
 }
 
-fn create_key<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn create_key<'js>(
+    This(vault): This<Object<'js>>,
+    Param(provider): Param<'js>,
+    Param(second): Param<'js>,
+    Param(names): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = vault.ctx();
-    let provider = errors::required_first(ctx, &args, "KeyVault", "createKey")?;
-    let second = argument(ctx, &args, 1);
-    let names = argument(ctx, &args, 2);
+    errors::required("KeyVault.createKey", &[&provider])?;
     let is_local = provider.as_string().is_some_and(|name| name.to_string().is_ok_and(|name| name == "local"));
     let options = Object::new(ctx.clone())?;
     if is_plain_object(&second) {
@@ -124,16 +127,16 @@ fn find_key<'js>(vault: &Object<'js>, filter: Object<'js>) -> Result<Value<'js>>
     call(&call::<Object>(&cursor, "limit", (1,))?, "next", ())
 }
 
-fn get_key<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn get_key<'js>(This(vault): This<Object<'js>>, Param(id): Param<'js>) -> Result<Value<'js>> {
     let ctx = vault.ctx();
-    let id = errors::required_first(ctx, &args, "KeyVault", "getKey")?;
+    errors::required("KeyVault.getKey", &[&id])?;
     find_key(&vault, object!(ctx; "_id" => id))
 }
 
-fn get_key_by_name<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn get_key_by_name<'js>(This(vault): This<Object<'js>>, Param(name): Param<'js>) -> Result<Value<'js>> {
     let ctx = vault.ctx();
-    errors::validate_arguments(ctx, &args, &[&[Arg::String]], "KeyVault.getKeyByAltName")?;
-    find_key(&vault, object!(ctx; "keyAltNames" => argument(ctx, &args, 0)))
+    errors::validate_argument(&name, &[Arg::String], 0, "KeyVault.getKeyByAltName")?;
+    find_key(&vault, object!(ctx; "keyAltNames" => name))
 }
 
 fn get_keys<'js>(This(vault): This<Object<'js>>) -> Result<Object<'js>> {
@@ -143,24 +146,32 @@ fn get_keys<'js>(This(vault): This<Object<'js>>) -> Result<Object<'js>> {
     call(&keys, "find", (Object::new(ctx.clone())?, Value::new_undefined(ctx.clone()), options))
 }
 
-fn delete_key<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn delete_key<'js>(This(vault): This<Object<'js>>, Param(id): Param<'js>) -> Result<Object<'js>> {
     let ctx = vault.ctx();
-    let id = errors::required_first(ctx, &args, "KeyVault", "deleteKey")?;
+    errors::required("KeyVault.deleteKey", &[&id])?;
     let keys = data_keys(&vault)?;
     call(&keys, "deleteOne", (object!(ctx; "_id" => id), majority(ctx)?))
 }
 
-fn add_name<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = vault.ctx();
-    errors::validate_arguments(ctx, &args, &[&[Arg::Any], &[Arg::String]], "KeyVault.addKeyAlternateName")?;
-    let update = object!(ctx; "$addToSet" => object!(ctx; "keyAltNames" => argument(ctx, &args, 1)));
-    update_key(&vault, argument(ctx, &args, 0), update.into_value())
+fn check_id_and_name(id: &Value<'_>, name: &Value<'_>, api: &str) -> Result<()> {
+    errors::required(api, &[id])?;
+    errors::validate_argument(name, &[Arg::String], 1, api)
 }
 
-fn remove_name<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn add_name<'js>(This(vault): This<Object<'js>>, Param(id): Param<'js>, Param(name): Param<'js>) -> Result<Value<'js>> {
     let ctx = vault.ctx();
-    errors::validate_arguments(ctx, &args, &[&[Arg::Any], &[Arg::String]], "KeyVault.removeKeyAlternateName")?;
-    let name = argument(ctx, &args, 1);
+    check_id_and_name(&id, &name, "KeyVault.addKeyAlternateName")?;
+    let update = object!(ctx; "$addToSet" => object!(ctx; "keyAltNames" => name));
+    update_key(&vault, id, update.into_value())
+}
+
+fn remove_name<'js>(
+    This(vault): This<Object<'js>>,
+    Param(id): Param<'js>,
+    Param(name): Param<'js>,
+) -> Result<Value<'js>> {
+    let ctx = vault.ctx();
+    check_id_and_name(&id, &name, "KeyVault.removeKeyAlternateName")?;
     let text = |text: &str| rquickjs::String::from_str(ctx.clone(), text).map(rquickjs::String::into_value);
     // The unique index does not allow an empty list, so the last name takes the field with it.
     let only_name =
@@ -169,7 +180,7 @@ fn remove_name<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>
         "cond" => object!(ctx; "$ne" => array(ctx, [text("$$this")?, name])?)));
     let names = object!(ctx; "$cond" => array(ctx, [only_name.into_value(), text("$$REMOVE")?, others.into_value()])?);
     let stage = object!(ctx; "$set" => object!(ctx; "keyAltNames" => names));
-    update_key(&vault, argument(ctx, &args, 0), array(ctx, [stage.into_value()])?.into_value())
+    update_key(&vault, id, array(ctx, [stage.into_value()])?.into_value())
 }
 
 fn rewrap_keys<'js>(
@@ -189,7 +200,7 @@ fn rewrap_keys<'js>(
         _ => None,
     };
     let mongo = mongo_of(&vault)?;
-    let result = native::encryption_run(ctx, mongo.client(), &required(&mongo)?.options, |mut builder| {
+    let result = native::encryption_run(ctx, mongo.client(), &configured(&mongo)?.options, |mut builder| {
         if let Some(provider) = &provider {
             builder = builder.key_encryption_key(provider)?;
         }
@@ -235,7 +246,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     class
         .finish(1, |ctx: Ctx<'js>, client: Object<'js>| -> Result<Object<'js>> {
             let mongo = mongo_of(&client)?;
-            let encryption = required(&mongo)?;
+            let encryption = configured(&mongo)?;
             let namespace = encryption.options.key_vault_namespace.as_deref().unwrap_or_default();
             let Some((db, collection)) =
                 namespace.split_once('.').filter(|(db, name)| !db.is_empty() && !name.is_empty())

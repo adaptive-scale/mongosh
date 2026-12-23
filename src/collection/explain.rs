@@ -11,7 +11,7 @@ use crate::{
     handles::Collection,
     js::{
         assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, property as get, truthy,
-        without, ShellSymbol,
+        without, Param, ShellSymbol,
     },
 };
 
@@ -23,21 +23,21 @@ fn verbosity<'js>(explain: &Object<'js>) -> Result<Value<'js>> {
     explain.get("_verbosity")
 }
 
-fn explain<'js>(This(collection): This<Collection<'js>>, verbosity: Value<'js>) -> Result<Object<'js>> {
+fn explain<'js>(This(collection): This<Collection<'js>>, Param(verbosity): Param<'js>) -> Result<Object<'js>> {
     ShellClass::Explainable
         .construct(collection.ctx(), (collection.mongo(), collection.clone(), explain_verbosity_value(verbosity)?))
 }
 
-fn explain_command<'js>(This(explain): This<Object<'js>>, command: Value<'js>) -> Result<Value<'js>> {
+fn explain_command<'js>(This(explain): This<Object<'js>>, Param(command): Param<'js>) -> Result<Value<'js>> {
     let ctx = explain.ctx();
     run(&owner(&explain)?, object!(ctx; "explain" => command, "verbosity" => verbosity(&explain)?), true)
 }
 
 fn find<'js>(
     This(explain): This<Object<'js>>,
-    query: Value<'js>,
-    projection: Value<'js>,
-    options: Value<'js>,
+    Param(query): Param<'js>,
+    Param(projection): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = explain.ctx();
     let options = reads::find_options(ctx, projection, options)?;
@@ -61,7 +61,11 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     call(&cursor, "explain", (verbosity(&explain)?,))
 }
 
-fn count<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+fn count<'js>(
+    This(explain): This<Object<'js>>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let command =
         reads::query_command(&owner(&explain)?, reads::QueryCommand::Count, query, options, CommandMode::Explain)?;
     call(&explain, "_explain", (command,))
@@ -69,9 +73,9 @@ fn count<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Valu
 
 fn distinct<'js>(
     This(explain): This<Object<'js>>,
-    key: Value<'js>,
-    query: Value<'js>,
-    options: Value<'js>,
+    Param(key): Param<'js>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let command = reads::query_command(
         &owner(&explain)?,
@@ -88,7 +92,11 @@ fn modify_options<'js>(explain: &Object<'js>, options: Value<'js>) -> Result<Obj
     assign(ctx, (Object::new(ctx.clone())?, options, object!(ctx; "explain" => verbosity(explain)?)))
 }
 
-fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+fn remove<'js>(
+    This(explain): This<Object<'js>>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = explain.ctx();
     writes::check_legacy_remove(ctx, &query)?;
     let options = writes::remove_options(options)?;
@@ -99,9 +107,9 @@ fn remove<'js>(This(explain): This<Object<'js>>, query: Value<'js>, options: Val
 
 fn update<'js>(
     This(explain): This<Object<'js>>,
-    filter: Value<'js>,
-    update: Value<'js>,
-    options: Value<'js>,
+    Param(filter): Param<'js>,
+    Param(update): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = explain.ctx();
     writes::check_legacy_update(ctx, &filter, &update)?;
@@ -117,9 +125,9 @@ fn update<'js>(
 
 fn map_reduce<'js>(
     This(explain): This<Object<'js>>,
-    map: Value<'js>,
-    reduce: Value<'js>,
-    options: Value<'js>,
+    Param(map): Param<'js>,
+    Param(reduce): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     if nullish(&options) {
         return Err(errors::nullish_property(&options, "out"));
@@ -175,53 +183,46 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
         Ok::<_, Error>(format!("Explainable({name})"))
     })?;
     let proto = &class.proto;
-    method(proto, "_explain", 1, positional!(explain_command; 0))?;
+    method(proto, "_explain", 1, explain_command)?;
     method(proto, "getCollection", 0, |This(explain): This<Object<'js>>| owner(&explain))?;
     method(proto, "getVerbosity", 0, |This(explain): This<Object<'js>>| verbosity(&explain))?;
-    method(
-        proto,
-        "setVerbosity",
-        1,
-        positional!(|This(explain): This<Object<'js>>, value| {
+    method(proto, "setVerbosity", 1, move |This(explain): This<Object<'js>>, Param(value): Param<'js>| {
         explain.set("_verbosity", explain_verbosity_value(value)?)
-    }; 0),
-    )?;
-    method(proto, "find", 3, positional!(find; 0, 1, 2))?;
+    })?;
+    method(proto, "find", 3, find)?;
     method(proto, "aggregate", 0, aggregate)?;
-    method(proto, "count", 2, positional!(count; 0, 1))?;
-    method(proto, "distinct", 3, positional!(distinct; 0, 1, 2))?;
-    method(
-        proto,
-        "findAndModify",
-        1,
-        positional!(|This(e): This<Object<'js>>, opts| {
+    method(proto, "count", 2, count)?;
+    method(proto, "distinct", 3, distinct)?;
+    method(proto, "findAndModify", 1, move |This(e): This<Object<'js>>, Param(opts): Param<'js>| {
         let collection = owner(&e)?;
         call::<Value>(&collection, "findAndModify", (modify_options(&e, opts)?,))
-    }; 0),
-    )?;
+    })?;
     method(
         proto,
         "findOneAndDelete",
         2,
-        positional!(|This(e): This<Object<'js>>, filter: Value<'js>, opts| {
-        let collection = owner(&e)?;
-        call::<Value>(&collection, "findOneAndDelete", (filter, modify_options(&e, opts)?))
-    }; 0, 1),
+        move |This(e): This<Object<'js>>, Param(filter): Param<'js>, Param(opts): Param<'js>| {
+            let collection = owner(&e)?;
+            call::<Value>(&collection, "findOneAndDelete", (filter, modify_options(&e, opts)?))
+        },
     )?;
     for key in ["findOneAndReplace", "findOneAndUpdate"] {
         method(
             proto,
             key,
             3,
-            positional!(|This(e): This<Object<'js>>, filter: Value<'js>, update: Value<'js>, opts| {
-            let collection = owner(&e)?;
-            call::<Value>(&collection, key, (filter, update, modify_options(&e, opts)?))
-        }; 0, 1, 2),
+            move |This(e): This<Object<'js>>,
+                  Param(filter): Param<'js>,
+                  Param(update): Param<'js>,
+                  Param(opts): Param<'js>| {
+                let collection = owner(&e)?;
+                call::<Value>(&collection, key, (filter, update, modify_options(&e, opts)?))
+            },
         )?;
     }
-    method(proto, "remove", 2, positional!(remove; 0, 1))?;
-    method(proto, "update", 3, positional!(update; 0, 1, 2))?;
-    method(proto, "mapReduce", 3, positional!(map_reduce; 0, 1, 2))?;
+    method(proto, "remove", 2, remove)?;
+    method(proto, "update", 3, update)?;
+    method(proto, "mapReduce", 3, map_reduce)?;
     class.describe_all(METHODS);
     class.finish(
         3,
@@ -233,7 +234,7 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
             Ok(explain)
         },
     )?;
-    method(collection, "explain", 1, positional!(explain; 0)).map(drop)
+    method(collection, "explain", 1, explain).map(drop)
 }
 
 const METHODS: &[(&str, &str)] = &[

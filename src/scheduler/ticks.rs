@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::VecDeque};
 
 use rquickjs::{function::Rest, Ctx, Function, Result, Value};
 
-use crate::js::{continuation, install, js_state, state};
+use crate::js::{continuation, install, js_state, state, Param};
 
 /// A callback, its arguments and its continuation data.
 type Tick<'js> = (Function<'js>, Vec<Value<'js>>, Value<'js>);
@@ -18,9 +18,8 @@ pub(super) fn register(ctx: &Ctx<'_>) -> Result<()> {
     install(ctx, NextTicks::default())
 }
 
-pub(crate) fn next_tick<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let callback = super::timers::callback(&ctx, crate::js::argument(&ctx, &args, 0))?;
-    let args = args.into_iter().skip(1).collect();
+pub(crate) fn next_tick<'js>(ctx: Ctx<'js>, Param(callback): Param<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let callback = super::timers::callback(&ctx, callback)?;
     state::<NextTicks>(&ctx).0.borrow_mut().push_back((callback, args, continuation::get(&ctx)));
     Ok(())
 }

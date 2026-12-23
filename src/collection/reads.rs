@@ -10,7 +10,7 @@ use crate::{
     handles::Collection,
     js::{
         array, assign, call, method, nullish, object, object_or_empty as or_object, pick, property as get, truthy,
-        typeof_name, without,
+        typeof_name, without, Param,
     },
 };
 
@@ -68,9 +68,9 @@ fn make_find<'js>(
 
 fn find<'js>(
     This(collection): This<Collection<'js>>,
-    query: Value<'js>,
-    projection: Value<'js>,
-    options: Value<'js>,
+    Param(query): Param<'js>,
+    Param(projection): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let (cursor, explain) = make_find(&collection, query, projection, options)?;
     if truthy(&explain)? {
@@ -82,9 +82,9 @@ fn find<'js>(
 
 fn find_one<'js>(
     This(collection): This<Collection<'js>>,
-    query: Value<'js>,
-    projection: Value<'js>,
-    options: Value<'js>,
+    Param(query): Param<'js>,
+    Param(projection): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let (cursor, _) = make_find(&collection, query, projection, options)?;
     call::<Value>(&cursor, "limit", (1,))?;
@@ -146,7 +146,11 @@ pub(super) fn query_command<'js>(
     assign(ctx, (command, options))
 }
 
-fn count<'js>(This(collection): This<Collection<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+fn count<'js>(
+    This(collection): This<Collection<'js>>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     crate::warnings::deprecated(
         collection.ctx(),
         "Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",
@@ -158,8 +162,8 @@ fn count<'js>(This(collection): This<Collection<'js>>, query: Value<'js>, option
 
 fn count_documents<'js>(
     This(collection): This<Collection<'js>>,
-    query: Value<'js>,
-    options: Value<'js>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let query = if query.is_undefined() { Object::new(ctx.clone())?.into_value() } else { query };
@@ -192,7 +196,7 @@ fn count_documents<'js>(
     }
 }
 
-fn estimated_count<'js>(This(collection): This<Collection<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+fn estimated_count<'js>(This(collection): This<Collection<'js>>, Param(options): Param<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let command = object!(ctx; "count" => collection.name());
@@ -202,9 +206,9 @@ fn estimated_count<'js>(This(collection): This<Collection<'js>>, options: Value<
 
 fn distinct<'js>(
     This(collection): This<Collection<'js>>,
-    field: Value<'js>,
-    query: Value<'js>,
-    options: Value<'js>,
+    Param(field): Param<'js>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let resolved = OperationOptions::resolve(&options)?;
@@ -218,11 +222,11 @@ fn distinct<'js>(
 }
 
 pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "find", 3, positional!(find; 0, 1, 2))?;
-    method(proto, "findOne", 3, positional!(find_one; 0, 1, 2))?;
+    method(proto, "find", 3, find)?;
+    method(proto, "findOne", 3, find_one)?;
     method(proto, "aggregate", 0, aggregate)?;
-    method(proto, "count", 2, positional!(count; 0, 1))?;
-    method(proto, "countDocuments", 2, positional!(count_documents; 0, 1))?;
-    method(proto, "estimatedDocumentCount", 1, positional!(estimated_count; 0))?;
-    method(proto, "distinct", 3, positional!(distinct; 0, 1, 2)).map(drop)
+    method(proto, "count", 2, count)?;
+    method(proto, "countDocuments", 2, count_documents)?;
+    method(proto, "estimatedDocumentCount", 1, estimated_count)?;
+    method(proto, "distinct", 3, distinct).map(drop)
 }

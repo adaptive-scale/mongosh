@@ -1,16 +1,13 @@
 //! Database-level replication and sharding reports.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Error, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Coerced, Constructor, Ctx, Error, Object, Result, Value};
 
-use super::{argument, assign, call, command_result, run_raw, truthy, Database, Target};
+use super::{assign, call, command_result, run_raw, truthy, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
     command::warn_if_not_mongos,
     errors::{self, ErrorClass, ErrorCode},
-    js::{nullish, object, Builtin},
+    js::{nullish, object, Builtin, Param},
     sharding,
 };
 
@@ -188,11 +185,11 @@ fn print_secondary_replication(This(db): This<Database<'_>>) -> Result<Value<'_>
     command_result(ctx, "StatsResult", report)
 }
 
-fn print_sharding<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn print_sharding<'js>(This(db): This<Database<'js>>, Param(verbose): Param<'js>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     warn_if_not_mongos(&db.mongo());
     let config = db.sibling("config")?;
-    let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
+    let verbose = verbose.get::<Coerced<bool>>()?.0;
     let report = sharding::status::printable_status(&config, verbose, false)?;
     command_result(ctx, "StatsResult", report)
 }

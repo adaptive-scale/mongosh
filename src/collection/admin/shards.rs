@@ -1,9 +1,6 @@
 //! Collection location and distribution from sharded-cluster metadata.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Ctx, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Ctx, IntoJs, Object, Result, Value};
 
 use super::{active_namespace, full_name_method, get, stats::storage_stats, text};
 use crate::{
@@ -11,7 +8,7 @@ use crate::{
     collection::to_number,
     errors::{self, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{array, assign, call, nullish, object, truthy},
+    js::{array, assign, call, nullish, object, truthy, Param},
 };
 
 fn config_collection<'js>(config: &Object<'js>, name: &str) -> Result<Object<'js>> {
@@ -96,7 +93,7 @@ fn shard_storage(storage: &Value<'_>) -> Result<(f64, f64, f64)> {
 }
 
 fn data_format<'js>(ctx: &Ctx<'js>, size: f64) -> Result<String> {
-    crate::sharding::data_format(ctx.clone(), Rest(vec![size.into_js(ctx)?]))
+    crate::sharding::data_format(ctx.clone(), Param(size.into_js(ctx)?))
 }
 
 fn percentage(value: f64, total: f64) -> f64 {

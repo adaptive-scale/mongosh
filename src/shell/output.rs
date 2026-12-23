@@ -5,14 +5,14 @@ use rquickjs::{
     Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, call, commands::js_whitespace};
+use super::{call, commands::js_whitespace};
 use crate::{
     classes::ShellClass,
     diagnostics,
     errors::ErrorClass,
     help,
     inspect::display::{inspect, options, unlimited_options},
-    js::{number::to_usize, object, text::display_text, thrown_value, Builtin},
+    js::{number::to_usize, object, text::display_text, thrown_value, Builtin, Param},
     process,
     settings::startup,
 };
@@ -369,17 +369,20 @@ pub(super) fn register_commands<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> 
     )?;
     commands.set(
         "tojson",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            let oneline = argument(&ctx, &args, 2).get::<Coerced<bool>>()?.0;
-            inspect(&ctx, argument(&ctx, &args, 0), json_options(&ctx, oneline)?)
-        })?
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, Param(value): Param<'js>, _: Param<'js>, Param(oneline): Param<'js>| {
+                let oneline = oneline.get::<Coerced<bool>>()?.0;
+                inspect(&ctx, value, json_options(&ctx, oneline)?)
+            },
+        )?
         .with_name("tojson")?
         .with_length(3)?,
     )?;
     commands.set(
         "tojsononeline",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            inspect(&ctx, argument(&ctx, &args, 0), json_options(&ctx, true)?)
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, Param(value): Param<'js>| {
+            inspect(&ctx, value, json_options(&ctx, true)?)
         })?
         .with_name("tojsononeline")?
         .with_length(1)?,

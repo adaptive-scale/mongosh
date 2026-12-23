@@ -2,9 +2,9 @@
 
 use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Function, Object, Result, Value};
 
-use super::{argument, call, inspect, print_values, simple};
+use super::{call, inspect, print_values, simple};
 use crate::{
-    js::{install, js_state, object, state, Builtin},
+    js::{install, js_state, object, state, Builtin, Param},
     process,
 };
 
@@ -103,10 +103,11 @@ fn debug_substitution<'js>(ctx: &Ctx<'js>, token: char, value: Value<'js>, opts:
         _ => inspect(ctx, value, opts.clone()),
     }
 }
-fn label<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> Result<Value<'js>> {
-    let label = argument(ctx, args, 0);
+
+/// The label that the timers and counters use when a script gives none.
+fn label_or_default<'js>(label: Value<'js>) -> Result<Value<'js>> {
     if label.is_undefined() {
-        Ok(rquickjs::String::from_str(ctx.clone(), "default")?.into_value())
+        Ok(rquickjs::String::from_str(label.ctx().clone(), "default")?.into_value())
     } else {
         Ok(label)
     }
@@ -116,44 +117,44 @@ fn now(ctx: &Ctx<'_>) -> Result<f64> {
     call(&Builtin::Date.get(ctx)?, "now", ())
 }
 
-fn console_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn console_time<'js>(ctx: Ctx<'js>, Param(label): Param<'js>) -> Result<()> {
     let map: Object = state::<ConsoleState>(&ctx).timers.clone();
-    call::<Value>(&map, "set", (label(&ctx, &args)?, now(&ctx)?))?;
+    call::<Value>(&map, "set", (label_or_default(label)?, now(&ctx)?))?;
     Ok(())
 }
 
-fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn console_time_log<'js>(ctx: Ctx<'js>, Param(label): Param<'js>, Rest(data): Rest<Value<'js>>) -> Result<()> {
     let map: Object = state::<ConsoleState>(&ctx).timers.clone();
-    let label = label(&ctx, &args)?;
+    let label = label_or_default(label)?;
     if call::<bool>(&map, "has", (label.clone(),))? {
         let at: f64 = call(&map, "get", (label.clone(),))?;
         let label: Coerced<String> = label.get()?;
         let message = rquickjs::String::from_str(ctx.clone(), &format!("{}: {}ms", label.0, now(&ctx)? - at))?;
-        let values = std::iter::once(message.into_value()).chain(args.into_iter().skip(1)).collect();
+        let values = std::iter::once(message.into_value()).chain(data).collect();
         print_values(&ctx, values, false)?;
     }
     Ok(())
 }
 
-fn console_time_end<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let label = label(&ctx, &args)?;
+fn console_time_end<'js>(ctx: Ctx<'js>, Param(label): Param<'js>) -> Result<()> {
+    let label = label_or_default(label)?;
     let console = state::<ConsoleState>(&ctx).console.clone();
     call::<Value>(&console, "timeLog", (label.clone(),))?;
     call::<bool>(&state::<ConsoleState>(&ctx).timers, "delete", (label,))?;
     Ok(())
 }
 
-fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn console_count<'js>(ctx: Ctx<'js>, Param(label): Param<'js>) -> Result<()> {
     let counts: Object = state::<ConsoleState>(&ctx).counts.clone();
-    let label = label(&ctx, &args)?;
+    let label = label_or_default(label)?;
     let count = call::<Option<f64>>(&counts, "get", (label.clone(),))?.unwrap_or_default() + 1.0;
     call::<Value>(&counts, "set", (label.clone(), count))?;
     process::write_text(&format!("{}: {count}\n", label.get::<Coerced<String>>()?.0), false);
     Ok(())
 }
 
-fn console_count_reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    call::<bool>(&state::<ConsoleState>(&ctx).counts, "delete", (label(&ctx, &args)?,))?;
+fn console_count_reset<'js>(ctx: Ctx<'js>, Param(label): Param<'js>) -> Result<()> {
+    call::<bool>(&state::<ConsoleState>(&ctx).counts, "delete", (label_or_default(label)?,))?;
     Ok(())
 }
 
@@ -180,19 +181,18 @@ pub(in crate::shell) fn register<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     }
     def! {
         "debug"(0) => console_debug;
-        "dir"(2) => |ctx: Ctx<'js>, Rest(args)| {
+        "dir"(2) => |ctx: Ctx<'js>, Param(value): Param<'js>, Param(options): Param<'js>| {
             let opts = node_inspect_options(&ctx)?;
             opts.set("customInspect", false)?;
             let object: Object = Builtin::Object.get(&ctx)?;
-            call::<Value>(&object, "assign", (opts.clone(), argument(&ctx, &args, 1)))?;
-            let text = inspect(&ctx, argument(&ctx, &args, 0), opts)?;
+            call::<Value>(&object, "assign", (opts.clone(), options))?;
+            let text = inspect(&ctx, value, opts)?;
             process::write_text(&format!("{text}\n"), false);
             Ok::<_, rquickjs::Error>(())
         };
         "table"(1) => super::table::console_table;
-        "assert"(1) => |ctx: Ctx<'js>, Rest(args)| {
-            if !argument(&ctx, &args, 0).get::<Coerced<bool>>()?.0 {
-                let mut values = args.into_iter().skip(1).collect::<Vec<_>>();
+        "assert"(1) => |ctx: Ctx<'js>, Param(condition): Param<'js>, Rest(mut values): Rest<Value<'js>>| {
+            if !condition.get::<Coerced<bool>>()?.0 {
                 let prefix = if values.first().is_some_and(Value::is_string) { "Assertion failed:" } else { "Assertion failed" };
                 values.insert(0, rquickjs::String::from_str(ctx.clone(), prefix)?.into_value());
                 print_values(&ctx, values, false)?;

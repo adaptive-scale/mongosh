@@ -11,15 +11,6 @@ use crate::{
     js::{call, constructor_prototype, truthy},
 };
 
-// JavaScript methods receive undefined for omitted positional arguments.
-macro_rules! positional {
-    ($function:expr; $($index:expr),+) => {
-        move |ctx: ::rquickjs::Ctx<'js>, receiver: This<_>, ::rquickjs::function::Rest(args): ::rquickjs::function::Rest<Value<'js>>| {
-            ($function)(receiver, $(crate::js::argument(&ctx, &args, $index)),+)
-        }
-    };
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CommandMode {
     Execute,
@@ -38,10 +29,6 @@ fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
         return Err(errors::argument(value.ctx(), message));
     }
     Ok(())
-}
-
-fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize) -> Result<()> {
-    errors::require_arguments(ctx, args, "Collection", method, count)
 }
 
 fn text<'js>(value: Value<'js>) -> Result<String> {

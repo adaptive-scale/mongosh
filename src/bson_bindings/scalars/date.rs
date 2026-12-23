@@ -1,12 +1,15 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use rquickjs::{function::Rest, Constructor, Ctx, Object, Result, Value};
+use rquickjs::{Constructor, Ctx, Object, Result, Value};
 
-use super::super::{argument, call};
-use crate::{errors::invalid as invalid_input, js::Builtin};
+use super::super::call;
+use crate::{
+    errors::invalid as invalid_input,
+    js::{Builtin, Param},
+};
 
-pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
     static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^(?<Y>[0-9]{4})-?(?<M>[0-9]{2})-?(?<D>[0-9]{2})",
@@ -16,7 +19,6 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
         .unwrap()
     });
     static OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([+-])([0-9]{2}):?([0-9]{2})$").unwrap());
-    let input = argument(&ctx, &args, 0);
     let date: Constructor = Builtin::Date.get(&ctx)?;
     if input.is_undefined() {
         return date.construct(());

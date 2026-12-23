@@ -14,7 +14,7 @@ use rquickjs::{
 
 use crate::{
     errors,
-    js::{array, continuation, install, js_state, number::to_u64, state, Builtin},
+    js::{array, continuation, install, js_state, number::to_u64, state, Builtin, Param},
 };
 
 #[derive(Clone)]
@@ -189,22 +189,20 @@ enum TimerKind {
     Immediate,
 }
 
-fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Result<Object<'js>> {
-    let mut args = args.0.into_iter();
-    let value = args.next().unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-    let callback = callback(&ctx, value)?;
+fn schedule<'js>(
+    ctx: Ctx<'js>,
+    callback: Value<'js>,
+    delay: Option<Value<'js>>,
+    arguments: Vec<Value<'js>>,
+    kind: TimerKind,
+) -> Result<Object<'js>> {
+    let callback = self::callback(&ctx, callback)?;
     let immediate = matches!(kind, TimerKind::Immediate);
-    let milliseconds = if immediate {
-        0.0
-    } else if let Some(value) = args.next() {
-        value.get::<Coerced<f64>>()?.0
-    } else {
-        0.0
-    };
+    let milliseconds = delay.map(|delay| delay.get::<Coerced<f64>>()).transpose()?.map_or(0.0, |delay| delay.0);
     let delay = timer_delay(milliseconds);
     let interval = matches!(kind, TimerKind::Interval).then(|| delay.max(Duration::from_millis(1)));
     let deadline = Instant::now() + delay;
-    let arguments = array(&ctx, args)?;
+    let arguments = array(&ctx, arguments)?;
     let queue = queue(&ctx);
     let id = {
         let mut timers = queue.try_borrow_mut()?;
@@ -384,7 +382,15 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         ("setInterval", 2, TimerKind::Interval),
         ("setImmediate", 1, TimerKind::Immediate),
     ] {
-        let func = Function::new(ctx.clone(), move |ctx, args| schedule(ctx, args, kind))?;
+        let func = if matches!(kind, TimerKind::Immediate) {
+            Function::new(ctx.clone(), move |ctx, Param(callback), Rest(arguments)| {
+                schedule(ctx, callback, None, arguments, kind)
+            })
+        } else {
+            Function::new(ctx.clone(), move |ctx, Param(callback), Param(delay), Rest(arguments)| {
+                schedule(ctx, callback, Some(delay), arguments, kind)
+            })
+        }?;
         global.set(name, func.with_name(name)?.with_length(length)?)?;
     }
     for (name, immediate) in [("clearTimeout", false), ("clearInterval", false), ("clearImmediate", true)] {

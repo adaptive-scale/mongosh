@@ -11,7 +11,7 @@ use crate::{
     command::warn_if_not_mongos,
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
     handles::{Collection, Database, Helper},
-    js::{argument, call, constructor_prototype, nullish, object, recover, truthy, Builtin},
+    js::{argument, call, constructor_prototype, nullish, object, recover, truthy, Builtin, Param},
 };
 
 pub(crate) mod status;
@@ -85,10 +85,13 @@ fn set_autosplit<'js>(shard: &Helper<'js>, enabled: bool) -> Result<Value<'js>> 
     set_setting(shard, "autosplit", enabled)
 }
 
-fn get_status<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn get_status<'js>(
+    This(shard): This<Helper<'js>>,
+    Param(verbose): Param<'js>,
+    Param(db): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
-    let db = argument(ctx, &args, 1);
+    let verbose = verbose.get::<Coerced<bool>>()?.0;
     let supplied_database = db.get::<Coerced<bool>>()?.0;
     let config = if supplied_database { db.get()? } else { config(&shard)? };
     let result = status::printable_status(&config, verbose, !supplied_database)?;
@@ -105,6 +108,8 @@ struct RawCommand {
     /// The command fields that take the arguments after the first.
     fields: &'static [&'static str],
     constant: Option<(&'static str, Constant)>,
+    /// Whether the command changes the config database, and so warns without a mongos.
+    uses_config: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -116,7 +121,7 @@ enum Constant {
 impl RawCommand {
     /// A method that is named after its command.
     const fn new(method: &'static str, signature: &'static Signature) -> Self {
-        Self { method, signature, command: method, fields: &[], constant: None }
+        Self { method, signature, command: method, fields: &[], constant: None, uses_config: false }
     }
 
     const fn command(self, command: &'static str) -> Self {
@@ -131,6 +136,10 @@ impl RawCommand {
         Self { constant: Some((field, value)), ..self }
     }
 
+    const fn uses_config(self) -> Self {
+        Self { uses_config: true, ..self }
+    }
+
     fn register(self, class: &mut ClassBuilder<'_>, description: &'static str) -> Result<()> {
         let length = if self.fields.is_empty() { self.signature.len() } else { self.fields.len() + 1 };
         crate::js::method(&class.proto, self.method, length, move |This(shard), args| raw_command(shard, args, self))?;
@@ -139,23 +148,10 @@ impl RawCommand {
     }
 }
 
-/// Commands that use the config database, and so warn without a mongos.
-const CONFIG_COMMANDS: &[&str] = &[
-    "addShard",
-    "addShardToZone",
-    "getTransitionToDedicatedConfigServerStatus",
-    "isBalancerRunning",
-    "moveRange",
-    "removeRangeFromZone",
-    "removeShardFromZone",
-    "shardDrainingStatus",
-    "updateZoneKeyRange",
-];
-
 fn raw_command<'js>(shard: Helper<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     validate(ctx, &args.0, spec.signature, spec.method)?;
-    if CONFIG_COMMANDS.contains(&spec.method) {
+    if spec.uses_config {
         config(&shard)?;
     }
     let primary = argument(ctx, &args.0, 0);
@@ -180,12 +176,11 @@ fn raw_command<'js>(shard: Helper<'js>, args: Rest<Value<'js>>, spec: RawCommand
     }
 }
 
-fn list_shards<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn list_shards<'js>(This(shard): This<Helper<'js>>, Param(filter): Param<'js>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    validate(ctx, &args, &[&[Arg::Undefined, Arg::Object]], "listShards")?;
+    validate_argument(&filter, &[Arg::Undefined, Arg::Object], 0, "Shard.listShards")?;
     config(&shard)?;
     let cmd = object!(ctx; "listShards" => 1);
-    let filter = argument(ctx, &args, 0);
     if truthy(&filter)? {
         cmd.set("filter", filter)?;
     }
@@ -267,13 +262,13 @@ fn shard_and_distribute<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Va
 
 fn balance_collection<'js>(
     shard: Helper<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(namespace): Param<'js>,
     method: &str,
     disabled: bool,
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    validate(ctx, &args, NAMESPACE, method)?;
-    let filter = object!(ctx; "_id" => argument(ctx, &args, 0));
+    validate_argument(&namespace, &[Arg::String], 0, &format!("Shard.{method}"))?;
+    let filter = object!(ctx; "_id" => namespace);
     let update = object!(ctx; "$set" => object!(ctx; "noBalance" => disabled));
     let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
     let collection = config_collection(&shard, "collections")?;
@@ -288,25 +283,22 @@ fn get_balancer_state(This(shard): This<Helper<'_>>) -> Result<bool> {
     }
 }
 
-fn balancer<'js>(shard: Helper<'js>, Rest(args): Rest<Value<'js>>, method: &str, command: &str) -> Result<Value<'js>> {
+fn balancer<'js>(shard: Helper<'js>, Param(timeout): Param<'js>, method: &str, command: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    validate(ctx, &args, &[&[Arg::Undefined, Arg::Number]], method)?;
-    let timeout = argument(ctx, &args, 0);
+    validate_argument(&timeout, &[Arg::Undefined, Arg::Number], 0, &format!("Shard.{method}"))?;
     let timeout = if timeout.is_undefined() { Value::new_int(ctx.clone(), 60000) } else { timeout };
     admin(&shard, object!(ctx; command => 1, "maxTimeMS" => timeout))
 }
 
-fn set_balancer_state<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let enabled = argument(shard.ctx(), &args, 0);
+fn set_balancer_state<'js>(This(shard): This<Helper<'js>>, Param(enabled): Param<'js>) -> Result<Value<'js>> {
     validate_argument(&enabled, &[Arg::Boolean], 0, "Shard.setBalancerState")?;
     let enabled = enabled.get::<bool>()?;
     call(&shard, if enabled { "startBalancer" } else { "stopBalancer" }, ())
 }
 
-fn data_distribution<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn data_distribution<'js>(This(shard): This<Helper<'js>>, Param(options): Param<'js>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     let db = shard.database().sibling("admin")?;
-    let options = argument(ctx, &args, 0);
     let options = if options.is_undefined() { Object::new(ctx.clone())?.into_value() } else { options };
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, object!(ctx; "$shardedDataDistribution" => options))?;
@@ -333,13 +325,13 @@ fn auto_merger_enabled<'js>(This(shard): This<Helper<'js>>) -> Result<Value<'js>
 
 fn auto_merge_collection<'js>(
     shard: Helper<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(namespace): Param<'js>,
     method: &str,
     enabled: bool,
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    validate(ctx, &args, NAMESPACE, method)?;
-    let filter = object!(ctx; "_id" => argument(ctx, &args, 0));
+    validate_argument(&namespace, &[Arg::String], 0, &format!("Shard.{method}"))?;
+    let filter = object!(ctx; "_id" => namespace);
     let update = if enabled {
         object!(ctx; "$unset" => object!(ctx; "enableAutoMerge" => 1))
     } else {
@@ -374,8 +366,7 @@ fn config_shard_enabled<'js>(This(shard): This<Helper<'js>>) -> Result<Object<'j
     Ok(object!(ctx; "enabled" => false))
 }
 
-pub(crate) fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let bytes = argument(&ctx, &args, 0);
+pub(crate) fn data_format<'js>(ctx: Ctx<'js>, Param(bytes): Param<'js>) -> Result<String> {
     if bytes.is_undefined() || bytes.is_null() {
         return Ok("0B".to_owned());
     }
@@ -412,6 +403,7 @@ fn register_setup(class: &mut ClassBuilder<'_>) -> Result<()> {
     }
     RawCommand::new("addShard", NAMESPACE)
         .fields(&["name"])
+        .uses_config()
         .register(class, "Adds a shard (replica set connection string) to the cluster.")?;
     Ok(())
 }
@@ -420,12 +412,14 @@ fn register_setup(class: &mut ClassBuilder<'_>) -> Result<()> {
 fn register_zones(class: &mut ClassBuilder<'_>) -> Result<()> {
     RawCommand::new("addShardToZone", NAMESPACE_AND_NAME)
         .fields(&["zone"])
+        .uses_config()
         .register(class, "Assigns a shard to a zone.")?;
     crate::js::methods! { in class;
         "addShardTag"(2) => |This(shard), args| zone_alias(shard, args, "addShardTag", "addShardToZone", "addShardToZone", NAMESPACE_AND_NAME), "Alias of addShardToZone.";
     }
     RawCommand::new("updateZoneKeyRange", NAMED_ZONE_RANGE)
         .fields(&["min", "max", "zone"])
+        .uses_config()
         .register(class, "Assigns a range of shard key values to a zone.")?;
     crate::js::methods! { in class;
         "addTagRange"(4) => |This(shard), args| zone_alias(shard, args, "addTagRange", "updateZoneKeyRange", "updateZoneKeyRange", NAMED_ZONE_RANGE), "Alias of updateZoneKeyRange.";
@@ -434,12 +428,14 @@ fn register_zones(class: &mut ClassBuilder<'_>) -> Result<()> {
         .command("updateZoneKeyRange")
         .fields(&["min", "max"])
         .constant("zone", Constant::Null)
+        .uses_config()
         .register(class, "Removes the zone assignment of a range of shard key values.")?;
     crate::js::methods! { in class;
         "removeTagRange"(3) => |This(shard), args| zone_alias(shard, args, "removeTagRange", "removeRangeFromZone", "updateZoneKeyRange", ZONE_RANGE), "Alias of updateZoneKeyRange.";
     }
     RawCommand::new("removeShardFromZone", NAMESPACE_AND_NAME)
         .fields(&["zone"])
+        .uses_config()
         .register(class, "Removes a shard from a zone.")?;
     crate::js::methods! { in class;
         "removeShardTag"(2) => |This(shard), args| zone_alias(shard, args, "removeShardTag", "removeShardFromZone", "removeShardFromZone", NAMESPACE_AND_NAME), "Alias of removeShardFromZone.";
@@ -469,6 +465,7 @@ fn register_chunks(class: &mut ClassBuilder<'_>) -> Result<()> {
         &[&[Arg::String], &[Arg::String], &[Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]],
     )
     .fields(&["toShard", "min", "max"])
+    .uses_config()
     .register(class, "Moves a range of shard key values to another shard.")?;
     RawCommand::new("balancerCollectionStatus", NAMESPACE)
         .register(class, "Reports whether the chunks of a collection are balanced.")?;
@@ -484,6 +481,7 @@ fn register_balancer(class: &mut ClassBuilder<'_>) -> Result<()> {
     }
     RawCommand::new("isBalancerRunning", &[])
         .command("balancerStatus")
+        .uses_config()
         .register(class, "Returns the balancer status, including whether a round is in progress.")?;
     crate::js::methods! { in class;
         "startBalancer"(1) => |This(shard), args| balancer(shard, args, "startBalancer", "balancerStart"), "Enables the balancer.";
@@ -526,8 +524,10 @@ fn register_moves(class: &mut ClassBuilder<'_>) -> Result<()> {
         .constant("allowMigrations", Constant::Bool(false))
         .register(class, "Blocks chunk migrations for a collection.")?;
     RawCommand::new("getTransitionToDedicatedConfigServerStatus", &[])
+        .uses_config()
         .register(class, "Reports progress of moving data off a config shard.")?;
     RawCommand::new("shardDrainingStatus", &[&[Arg::Undefined, Arg::String]])
+        .uses_config()
         .register(class, "Reports progress of draining a shard that is being removed.")?;
     Ok(())
 }

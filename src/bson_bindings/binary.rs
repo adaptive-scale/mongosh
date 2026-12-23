@@ -2,22 +2,18 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mongodb::bson::{spec::BinarySubtype, Binary, Uuid};
-use rquickjs::{
-    function::{Rest, This},
-    object::Accessor,
-    Coerced, Ctx, Function, Object, Result, TypedArray, Value,
-};
+use rquickjs::{function::This, object::Accessor, Coerced, Ctx, Function, Object, Result, TypedArray, Value};
 
 use super::{
-    argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
-    tagged, typeof_name,
+    bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method, tagged,
+    typeof_name,
 };
 use crate::errors;
 use crate::js::{
     bytes,
     number::{to_byte, to_i32, to_usize},
     text::{code_units, from_base64, from_hex},
-    unless_thrown, Builtin,
+    unless_thrown, Builtin, Param,
 };
 use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
 
@@ -65,9 +61,7 @@ fn to_buffer<'js>(ctx: &Ctx<'js>, input: Value<'js>) -> Result<TypedArray<'js, u
     Err(bson_error(ctx, message))
 }
 
-fn binary<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
-    let subtype = argument(&ctx, &args, 1);
+fn binary<'js>(ctx: Ctx<'js>, Param(input): Param<'js>, Param(subtype): Param<'js>) -> Result<Object<'js>> {
     let ctor = constructor(&ctx, "Binary")?;
     let empty = nullish(&input);
     let data: TypedArray<u8> = if empty {
@@ -99,9 +93,8 @@ fn subtype(binary: &Object<'_>) -> Result<Option<i32>> {
         .map(to_i32))
 }
 
-fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+fn binary_render<'js>(This(binary): This<Object<'js>>, _: Param<'js>, Param(opts): Param<'js>) -> Result<String> {
     let ctx = binary.ctx();
-    let opts = argument(ctx, &args, 1);
     let data = bytes(&content(&binary)?);
     match subtype(&binary)? {
         Some(VECTOR) => {
@@ -147,9 +140,8 @@ fn grow<'js>(binary: &Object<'js>, amount: usize) -> Result<Object<'js>> {
     Ok(grown)
 }
 
-fn put<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn put<'js>(This(binary): This<Object<'js>>, Param(mut value): Param<'js>) -> Result<()> {
     let ctx = binary.ctx();
-    let mut value = argument(ctx, &args, 0);
     if let Some(text) = value.as_string() {
         let units = code_units(text.clone())?;
         if units.len() != 1 {
@@ -178,11 +170,10 @@ fn put<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
     buffer.set(rquickjs::Atom::from_f64(ctx.clone(), position)?, value)
 }
 
-fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn write<'js>(This(binary): This<Object<'js>>, Param(sequence): Param<'js>, Param(offset): Param<'js>) -> Result<()> {
     let ctx = binary.ctx();
-    let sequence = argument(ctx, &args, 0);
     let position = binary.get::<_, Coerced<f64>>("position")?.0;
-    let offset = argument(ctx, &args, 1).as_number().unwrap_or(position);
+    let offset = offset.as_number().unwrap_or(position);
     if sequence.is_string() {
         return Err(bson_error(ctx, "input cannot be string"));
     }
@@ -207,10 +198,12 @@ fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     Ok(())
 }
 
-fn read<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = binary.ctx();
-    let start = argument(ctx, &args, 0);
-    let length = argument(ctx, &args, 1).get::<Coerced<f64>>()?.0;
+fn read<'js>(
+    This(binary): This<Object<'js>>,
+    Param(start): Param<'js>,
+    Param(length): Param<'js>,
+) -> Result<Value<'js>> {
+    let length = length.get::<Coerced<f64>>()?.0;
     let position = binary.get::<_, Coerced<f64>>("position")?.0;
     let length = if length > 0.0 { length } else { position };
     let end = start.get::<Coerced<f64>>()?.0 + length;
@@ -228,9 +221,8 @@ fn value<'js>(This(binary): This<Object<'js>>) -> Result<Value<'js>> {
     }
 }
 
-fn binary_string<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+fn binary_string<'js>(This(binary): This<Object<'js>>, Param(encoding): Param<'js>) -> Result<String> {
     let data = bytes(&content(&binary)?);
-    let encoding = argument(binary.ctx(), &args, 0);
     let encoding = encoding.as_string().map(rquickjs::String::to_string).transpose()?;
     Ok(match encoding.as_deref() {
         Some("hex") => hex::encode(data),
@@ -254,9 +246,8 @@ fn binary_to_uuid(This(binary): This<Object<'_>>) -> Result<Object<'_>> {
     constructor(ctx, "UUID")?.construct((content(&binary)?,))
 }
 
-fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn binary_ejson<'js>(This(binary): This<Object<'js>>, Param(opts): Param<'js>) -> Result<Object<'js>> {
     let ctx = binary.ctx();
-    let opts = argument(ctx, &args, 0);
     let base64 = STANDARD.encode(bytes(&binary.get("buffer")?));
     let number: Function = Builtin::Number.get(ctx)?;
     let value: f64 = number.call((binary.get::<_, Value>("sub_type")?,))?;
@@ -353,12 +344,12 @@ pub(crate) fn register_binary<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     }
     method(&proto, "toBits", 0, unpack_bits)?;
     for (name, base64) in [("createFromHexString", false), ("createFromBase64", true)] {
-        static_method(&ctor, name, 2, move |ctx: Ctx<'js>, Rest(args)| {
-            decoded_binary(&ctx, argument(&ctx, &args, 0), argument(&ctx, &args, 1), base64)
+        static_method(&ctor, name, 2, move |ctx: Ctx<'js>, Param(text): Param<'js>, Param(subtype): Param<'js>| {
+            decoded_binary(&ctx, text, subtype, base64)
         })?;
     }
     for (name, kind) in [("fromInt8Array", INT8), ("fromFloat32Array", FLOAT32), ("fromPackedBits", PACKED)] {
-        static_method(&ctor, name, 1, move |ctx, args| vector_from_array(ctx, args, kind))?;
+        static_method(&ctor, name, 1, move |ctx, input, padding| vector_from_array(ctx, input, padding, kind))?;
     }
     static_method(&ctor, "fromBits", 1, pack_bits)?;
     Ok(ctor)
@@ -387,8 +378,7 @@ pub(crate) fn uuid_bytes(ctx: Ctx<'_>) -> Result<TypedArray<'_, u8>> {
     TypedArray::new_copy(ctx, Uuid::new().bytes())
 }
 
-fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+fn uuid<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
     let data = if nullish(&input) {
         Some(uuid_bytes(ctx.clone())?)
     } else if let Some(input) = input.as_string() {
@@ -418,15 +408,13 @@ fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>>
     Ok(value)
 }
 
-fn uuid_hex<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let option = argument(uuid.ctx(), &args, 0);
+fn uuid_hex<'js>(This(uuid): This<Object<'js>>, Param(option): Param<'js>) -> Result<String> {
     let buffer: TypedArray<u8> = uuid.get("buffer")?;
     let hex = hex::encode(bytes(&buffer));
     Ok(if option.is_undefined() || option.get::<Coerced<bool>>()?.0 { dashed(&hex) } else { hex })
 }
 
-fn uuid_string<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let encoding = argument(uuid.ctx(), &args, 0);
+fn uuid_string<'js>(This(uuid): This<Object<'js>>, Param(encoding): Param<'js>) -> Result<String> {
     let encoding = encoding.as_string().map(rquickjs::String::to_string).transpose()?;
     let buffer: TypedArray<u8> = uuid.get("buffer")?;
     match encoding.as_deref() {
@@ -436,9 +424,8 @@ fn uuid_string<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     }
 }
 
-fn uuid_equals<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
+fn uuid_equals<'js>(This(uuid): This<Object<'js>>, Param(other): Param<'js>) -> Result<bool> {
     let ctx = uuid.ctx();
-    let other = argument(ctx, &args, 0);
     if !other.get::<Coerced<bool>>()?.0 {
         return Ok(false);
     }
@@ -454,8 +441,7 @@ fn uuid_equals<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     Ok(bytes(&left) == bytes(&right))
 }
 
-fn uuid_is_valid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
-    let input = argument(&ctx, &args, 0);
+fn uuid_is_valid(Param(input): Param<'_>) -> Result<bool> {
     if let Some(text) = input.as_string() {
         return Ok(valid_uuid(&text.to_string()?));
     }
@@ -490,13 +476,13 @@ pub(crate) fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Re
     })?;
     static_method(&ctor, "generate", 0, uuid_bytes)?;
     static_method(&ctor, "isValid", 1, uuid_is_valid)?;
-    static_method(&ctor, "createFromHexString", 1, |ctx: Ctx<'js>, Rest(args)| {
-        let text = js_string(&ctx, argument(&ctx, &args, 0))?.replace('-', "");
+    static_method(&ctor, "createFromHexString", 1, |ctx: Ctx<'js>, Param(value): Param<'js>| {
+        let text = js_string(&ctx, value)?.replace('-', "");
         let text = rquickjs::String::from_str(ctx.clone(), &text)?;
         constructor(&ctx, "UUID")?.construct::<_, Object>((TypedArray::new(ctx.clone(), from_hex(&text)?)?,))
     })?;
-    static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Rest(args)| {
-        constructor(&ctx, "UUID")?.construct::<_, Object>((decode(&ctx, argument(&ctx, &args, 0), true)?,))
+    static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Param(value): Param<'js>| {
+        constructor(&ctx, "UUID")?.construct::<_, Object>((decode(&ctx, value, true)?,))
     })?;
     Ok(())
 }

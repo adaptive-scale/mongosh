@@ -5,17 +5,15 @@ use std::{
     fmt::Write,
 };
 
-use rquickjs::{function::Rest, Array, Coerced, Ctx, Function, Object, Result, Value};
+use rquickjs::{Array, Coerced, Ctx, Function, Object, Result, Value};
 use unicode_width::UnicodeWidthStr;
 
-use super::{argument, call, inspect, print_formatted, print_options};
-use crate::js::{instance_of, Builtin, Intrinsics};
+use super::{call, inspect, print_formatted, print_options};
+use crate::js::{instance_of, Builtin, Intrinsics, Param};
 
 type Row<'js> = (String, HashMap<String, Value<'js>>);
 
-pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let data = argument(&ctx, &args, 0);
-    let properties = argument(&ctx, &args, 1);
+pub(super) fn console_table<'js>(ctx: Ctx<'js>, Param(data): Param<'js>, Param(properties): Param<'js>) -> Result<()> {
     let opts = print_options(&ctx, false)?;
     let explicit = if properties.is_undefined() {
         None

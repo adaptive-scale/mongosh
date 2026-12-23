@@ -3,14 +3,15 @@
 use rquickjs::{function::This, Object, Result, Value};
 
 use super::{
-    acknowledged, atomic, check_update, get, invalid, or_object, replacement_document, require_document, required,
-    run_write, run_write_explain,
+    acknowledged, atomic, check_update, get, invalid, or_object, replacement_document, require_document, run_write,
+    run_write_explain,
 };
 use crate::{
     collection::string_equals,
     command::{session_of, wire_fields, write_concern, Accept, Fields, OperationOptions},
+    errors::required,
     handles::Collection,
-    js::{assign, call, method, nullish, object, set_defined, truthy},
+    js::{assign, call, method, nullish, object, set_defined, truthy, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -128,7 +129,7 @@ fn modify_method<'js>(
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let replacement = method == "findOneAndReplace";
-    required(ctx, method, std::slice::from_ref(&filter), 1)?;
+    required(&format!("Collection.{method}"), &[&filter])?;
     require_document(&filter, "Argument \"filter\" must be an object")?;
     let update =
         if replacement { update.map(|value| replacement_document(value, method)).transpose()? } else { update };
@@ -156,9 +157,9 @@ fn modify_method<'js>(
     modify(&collection, filter, change, &options)
 }
 
-fn legacy_modify<'js>(This(collection): This<Collection<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+fn legacy_modify<'js>(This(collection): This<Collection<'js>>, Param(options): Param<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "findAndModify", std::slice::from_ref(&options), 1)?;
+    required("Collection.findAndModify", &[&options])?;
     let query: Value = get(&options, "query")?;
     if options.is_function() || query.is_undefined() {
         return Err(invalid(ctx, "Missing required property: \"query\""));
@@ -189,15 +190,22 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         proto,
         "findOneAndDelete",
         2,
-        positional!(|This(collection), filter, options| modify_method(collection, filter, None, options, "findOneAndDelete"); 0, 1),
+        move |This(collection), Param(filter): Param<'js>, Param(options): Param<'js>| {
+            modify_method(collection, filter, None, options, "findOneAndDelete")
+        },
     )?;
     for method_name in ["findOneAndReplace", "findOneAndUpdate"] {
         method(
             proto,
             method_name,
             3,
-            positional!(|This(collection), filter, update, options| modify_method(collection, filter, Some(update), options, method_name); 0, 1, 2),
+            move |This(collection),
+                  Param(filter): Param<'js>,
+                  Param(update): Param<'js>,
+                  Param(options): Param<'js>| {
+                modify_method(collection, filter, Some(update), options, method_name)
+            },
         )?;
     }
-    method(proto, "findAndModify", 1, positional!(legacy_modify; 0)).map(drop)
+    method(proto, "findAndModify", 1, legacy_modify).map(drop)
 }

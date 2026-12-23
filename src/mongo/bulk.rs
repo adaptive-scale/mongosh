@@ -1,9 +1,6 @@
 //! Cross-namespace bulk writes shared by Mongo and Session.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Coerced, Ctx, Exception, Function, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Coerced, Ctx, Exception, Function, IntoJs, Object, Result, Value};
 use write_batch::MAX_BSON_BYTES;
 
 use crate::{
@@ -14,9 +11,9 @@ use crate::{
     errors::{self, ErrorClass},
     handles::Mongo,
     js::{
-        argument, assign, call, nullish,
+        assign, call, nullish,
         number::{to_index, to_u32},
-        object, pick, truthy, typeof_name, Builtin,
+        object, pick, truthy, typeof_name, Builtin, Param,
     },
     native, write_batch,
 };
@@ -87,7 +84,7 @@ fn update_operation<'js>(model: &Object<'js>, name: &str) -> Result<Object<'js>>
     let operation = filter_and_options(operation, model, options)?;
     let sort: Value = if multi { Value::new_undefined(ctx.clone()) } else { model.get("sort")? };
     if !nullish(&sort) {
-        operation.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
+        operation.set("sort", crate::cursor::sort_document(sort, None)?)?;
     }
     Ok(operation)
 }
@@ -203,15 +200,20 @@ impl<'js> Sending<'_, 'js> {
     }
 }
 
-pub(super) fn bulk_write<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    execute(&mongo, None, args)
+pub(super) fn bulk_write<'js>(
+    This(mongo): This<Mongo<'js>>,
+    Param(models): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Object<'js>> {
+    execute(&mongo, None, models, options)
 }
 
 pub(crate) fn session_bulk_write<'js>(
     This(session): This<crate::handles::Session<'js>>,
-    Rest(args): Rest<Value<'js>>,
+    Param(models): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
-    execute(&session.mongo(), Some(&session), args)
+    execute(&session.mongo(), Some(&session), models, options)
 }
 
 /// The combinations of options that need a reply from the server.
@@ -263,10 +265,11 @@ impl<'js> BulkEntry<'js> {
 fn execute<'js>(
     mongo: &Mongo<'js>,
     session: Option<&crate::handles::Session<'js>>,
-    args: Vec<Value<'js>>,
+    models: Value<'js>,
+    options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
-    let models = properties(argument(ctx, &args, 0), "length")?;
+    let models = properties(models, "length")?;
     let length: Value = models.get("length")?;
     if length.as_number() == Some(0.0) {
         return Err(errors::thrown(
@@ -276,7 +279,7 @@ fn execute<'js>(
         ));
     }
     let length = to_u32(length.get::<Coerced<f64>>()?.0.ceil());
-    let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
+    let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
     let verbose = opts.get::<_, Coerced<bool>>("verboseResults")?.0;
     let ordered_option: Value = opts.get("ordered")?;
     let ordered_option = if nullish(&ordered_option) { true.into_js(ctx)? } else { ordered_option };

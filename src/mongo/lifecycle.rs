@@ -1,16 +1,13 @@
 //! Construct, connect, replace, and close shell-owned Mongo connections.
 
 use mongodb::bson::doc;
-use rquickjs::{
-    function::{Rest, This},
-    Coerced, Ctx, Function, Object, Promise, Result, Value,
-};
+use rquickjs::{function::This, Coerced, Ctx, Function, Object, Promise, Result, Value};
 
 use crate::{
     connection_string::ReadOptions,
     encryption::Encryption,
     handles::{Address, Mongo},
-    js::{argument, call, constructor_prototype, install, js_state, object, state, thrown_value, truthy, Builtin},
+    js::{call, constructor_prototype, install, js_state, object, state, thrown_value, truthy, Builtin, Param},
     native, session_log,
 };
 
@@ -37,11 +34,10 @@ pub(super) fn register_close_promise<'js>(ctx: &Ctx<'js>) -> Result<()> {
 pub(super) fn constructor_mongo<'js>(
     ctx: Ctx<'js>,
     This(receiver): This<Value<'js>>,
-    Rest(args): Rest<Value<'js>>,
+    Param(uri): Param<'js>,
+    Param(fle): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Mongo<'js>> {
-    let uri = argument(&ctx, &args, 0);
-    let fle = argument(&ctx, &args, 1);
-    let options = argument(&ctx, &args, 2);
     let normalized =
         if uri.as_object().is_some_and(|obj| obj.get::<_, Coerced<bool>>("__normalized").is_ok_and(|value| value.0)) {
             uri.get::<Object>()?

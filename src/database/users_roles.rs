@@ -6,22 +6,22 @@ use rquickjs::{
     Coerced, Ctx, Exception, Object, Result, Value,
 };
 
-use super::{argument, assign, required, run_raw, truthy, without, write, Database, Target};
+use super::{assign, run_raw, truthy, without, write, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
-    errors::{self, validate_argument, ArgumentType as Arg},
-    js::{object, strict_equal, typeof_name},
+    errors::{self, required, validate_argument, ArgumentType as Arg},
+    js::{object, strict_equal, typeof_name, Param},
 };
 
 fn create_principal<'js>(
     db: Database<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(principal): Param<'js>,
+    Param(write_concern): Param<'js>,
     method: &str,
     kind: &str,
     fields: &[&str],
 ) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let principal = argument(ctx, &args, 0);
     validate_argument(&principal, &[Arg::Object], 0, &format!("Database.{method}"))?;
     let principal: Object = principal
         .into_object()
@@ -48,19 +48,24 @@ fn create_principal<'js>(
     if kind == "user" {
         apply_password_digestor(&command, principal.get(kind)?)?;
     }
-    write(&db, command, argument(ctx, &args, 1))
+    write(&db, command, write_concern)
 }
 
-fn update_principal<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn update_principal<'js>(
+    db: Database<'js>,
+    Param(name): Param<'js>,
+    Param(changes): Param<'js>,
+    Param(write_concern): Param<'js>,
+    method: &str,
+) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let user = argument(ctx, &args, 0);
-    validate_argument(&user, &[Arg::String], 0, &format!("Database.{method}"))?;
-    required(ctx, &args, method, 2)?;
-    let command = assign(ctx, (object!(ctx; method => user.clone()), argument(ctx, &args, 1)))?;
+    validate_argument(&name, &[Arg::String], 0, &format!("Database.{method}"))?;
+    required(&format!("Database.{method}"), &[&name, &changes])?;
+    let command = assign(ctx, (object!(ctx; method => name.clone()), changes))?;
     if method == "updateUser" {
-        apply_password_digestor(&command, user)?;
+        apply_password_digestor(&command, name)?;
     }
-    write(&db, command, argument(ctx, &args, 2))
+    write(&db, command, write_concern)
 }
 
 fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Result<()> {
@@ -100,11 +105,15 @@ fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Resu
     }
 }
 
-fn change_password<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn change_password<'js>(
+    This(db): This<Database<'js>>,
+    Param(name): Param<'js>,
+    Param(password): Param<'js>,
+    Param(write_concern): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    required(ctx, &args, "changeUserPassword", 2)?;
-    let cmd = object!(ctx; "updateUser" => argument(ctx, &args, 0), "pwd" => argument(ctx, &args, 1));
-    write(&db, cmd, argument(ctx, &args, 2))
+    required("Database.changeUserPassword", &[&name, &password])?;
+    write(&db, object!(ctx; "updateUser" => name, "pwd" => password), write_concern)
 }
 
 fn logout(This(db): This<Database<'_>>) -> Result<Object<'_>> {
@@ -163,17 +172,20 @@ fn auth<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Res
     Ok(object!(ctx; "ok" => 1))
 }
 
-fn drop_principal<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn drop_principal<'js>(
+    db: Database<'js>,
+    Param(name): Param<'js>,
+    Param(write_concern): Param<'js>,
+    method: &str,
+) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let name = argument(ctx, &args, 0);
     validate_argument(&name, &[Arg::String], 0, &format!("Database.{method}"))?;
     let cmd = object!(ctx; method => name);
-    write(&db, cmd, argument(ctx, &args, 1))
+    write(&db, cmd, write_concern)
 }
 
-fn drop_all<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn drop_all<'js>(db: Database<'js>, Param(concern): Param<'js>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let concern = argument(ctx, &args, 0);
     let cmd = object!(ctx; method => 1);
     if truthy(&concern)? {
         cmd.set("writeConcern", concern)?;
@@ -183,31 +195,31 @@ fn drop_all<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) 
 
 fn permission_change<'js>(
     db: Database<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(name): Param<'js>,
+    Param(granted): Param<'js>,
+    Param(write_concern): Param<'js>,
     method: &str,
     field: &str,
 ) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let name = argument(ctx, &args, 0);
     validate_argument(&name, &[Arg::String], 0, &format!("Database.{method}"))?;
-    required(ctx, &args, method, 2)?;
-    let cmd = object!(ctx; method => name, field => argument(ctx, &args, 1));
-    write(&db, cmd, argument(ctx, &args, 2))
+    required(&format!("Database.{method}"), &[&name, &granted])?;
+    write(&db, object!(ctx; method => name, field => granted), write_concern)
 }
 
 fn get_principal<'js>(
     db: Database<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(name): Param<'js>,
+    Param(options): Param<'js>,
     method: &str,
     kind: &str,
     command: &str,
     field: &str,
 ) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let name = argument(ctx, &args, 0);
     validate_argument(&name, &[Arg::String], 0, &format!("Database.{method}"))?;
     let selector = object!(ctx; kind => name.clone(), "db" => db.name());
-    let cmd = assign(ctx, (object!(ctx; command => selector), argument(ctx, &args, 1)))?;
+    let cmd = assign(ctx, (object!(ctx; command => selector), options))?;
     let reply: Object = run_raw(&db, cmd, Target::Database)?;
     if let Some(entries) = reply.get::<_, Value>(field)?.as_array() {
         for entry in entries.iter::<Object>() {
@@ -220,41 +232,41 @@ fn get_principal<'js>(
     Ok(Value::new_null(ctx.clone()))
 }
 
-fn get_all<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, command: &str) -> Result<Value<'js>> {
+fn get_all<'js>(db: Database<'js>, Param(options): Param<'js>, command: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    let cmd = assign(ctx, (object!(ctx; command => 1), argument(ctx, &args, 0)))?;
+    let cmd = assign(ctx, (object!(ctx; command => 1), options))?;
     run_raw(&db, cmd, Target::Database)
 }
 
 pub(super) fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
-        "createUser"(2) => |This(db), args| create_principal(db, args, "createUser", "user", &["user", "roles"]), "Creates a user in this database.";
-        "updateUser"(3) => |This(db), args| update_principal(db, args, "updateUser"), "Replaces fields of a user's definition, such as roles or password.";
+        "createUser"(2) => |This(db), principal, write_concern| create_principal(db, principal, write_concern, "createUser", "user", &["user", "roles"]), "Creates a user in this database.";
+        "updateUser"(3) => |This(db), name, changes, write_concern| update_principal(db, name, changes, write_concern, "updateUser"), "Replaces fields of a user's definition, such as roles or password.";
         "changeUserPassword"(3) => change_password, "Changes a user's password.";
         "logout"(0) => logout, "Drops the credentials of the current connection.";
-        "dropUser"(2) => |This(db), args| drop_principal(db, args, "dropUser"), "Removes a user from this database.";
-        "dropAllUsers"(1) => |This(db), args| drop_all(db, args, "dropAllUsersFromDatabase"), "Removes every user defined in this database.";
+        "dropUser"(2) => |This(db), name, write_concern| drop_principal(db, name, write_concern, "dropUser"), "Removes a user from this database.";
+        "dropAllUsers"(1) => |This(db), concern| drop_all(db, concern, "dropAllUsersFromDatabase"), "Removes every user defined in this database.";
         "auth"(0) => auth, "Authenticates the connection as the given user.";
-        "grantRolesToUser"(3) => |This(db), args| permission_change(db, args, "grantRolesToUser", "roles"), "Adds roles to a user.";
-        "revokeRolesFromUser"(3) => |This(db), args| permission_change(db, args, "revokeRolesFromUser", "roles"), "Removes roles from a user.";
-        "getUser"(2) => |This(db), args| get_principal(db, args, "getUser", "user", "usersInfo", "users"), "Returns the definition of one user, or null.";
-        "getUsers"(1) => |This(db), args| get_all(db, args, "usersInfo"), "Returns the definitions of all users in this database.";
+        "grantRolesToUser"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "grantRolesToUser", "roles"), "Adds roles to a user.";
+        "revokeRolesFromUser"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "revokeRolesFromUser", "roles"), "Removes roles from a user.";
+        "getUser"(2) => |This(db), name, options| get_principal(db, name, options, "getUser", "user", "usersInfo", "users"), "Returns the definition of one user, or null.";
+        "getUsers"(1) => |This(db), options| get_all(db, options, "usersInfo"), "Returns the definitions of all users in this database.";
     }
     Ok(())
 }
 
 pub(super) fn register_roles<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
-        "createRole"(2) => |This(db), args| create_principal(db, args, "createRole", "role", &["role", "privileges", "roles"]), "Creates a role with the given privileges and inherited roles.";
-        "updateRole"(3) => |This(db), args| update_principal(db, args, "updateRole"), "Replaces fields of a role's definition.";
-        "dropRole"(2) => |This(db), args| drop_principal(db, args, "dropRole"), "Removes a user-defined role.";
-        "dropAllRoles"(1) => |This(db), args| drop_all(db, args, "dropAllRolesFromDatabase"), "Removes every user-defined role in this database.";
-        "grantRolesToRole"(3) => |This(db), args| permission_change(db, args, "grantRolesToRole", "roles"), "Makes a role inherit from additional roles.";
-        "revokeRolesFromRole"(3) => |This(db), args| permission_change(db, args, "revokeRolesFromRole", "roles"), "Removes inherited roles from a role.";
-        "grantPrivilegesToRole"(3) => |This(db), args| permission_change(db, args, "grantPrivilegesToRole", "privileges"), "Adds privileges to a role.";
-        "revokePrivilegesFromRole"(3) => |This(db), args| permission_change(db, args, "revokePrivilegesFromRole", "privileges"), "Removes privileges from a role.";
-        "getRole"(2) => |This(db), args| get_principal(db, args, "getRole", "role", "rolesInfo", "roles"), "Returns the definition of one role, or null.";
-        "getRoles"(1) => |This(db), args| get_all(db, args, "rolesInfo"), "Returns the definitions of the roles in this database.";
+        "createRole"(2) => |This(db), principal, write_concern| create_principal(db, principal, write_concern, "createRole", "role", &["role", "privileges", "roles"]), "Creates a role with the given privileges and inherited roles.";
+        "updateRole"(3) => |This(db), name, changes, write_concern| update_principal(db, name, changes, write_concern, "updateRole"), "Replaces fields of a role's definition.";
+        "dropRole"(2) => |This(db), name, write_concern| drop_principal(db, name, write_concern, "dropRole"), "Removes a user-defined role.";
+        "dropAllRoles"(1) => |This(db), concern| drop_all(db, concern, "dropAllRolesFromDatabase"), "Removes every user-defined role in this database.";
+        "grantRolesToRole"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "grantRolesToRole", "roles"), "Makes a role inherit from additional roles.";
+        "revokeRolesFromRole"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "revokeRolesFromRole", "roles"), "Removes inherited roles from a role.";
+        "grantPrivilegesToRole"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "grantPrivilegesToRole", "privileges"), "Adds privileges to a role.";
+        "revokePrivilegesFromRole"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "revokePrivilegesFromRole", "privileges"), "Removes privileges from a role.";
+        "getRole"(2) => |This(db), name, options| get_principal(db, name, options, "getRole", "role", "rolesInfo", "roles"), "Returns the definition of one role, or null.";
+        "getRoles"(1) => |This(db), options| get_all(db, options, "rolesInfo"), "Returns the definitions of the roles in this database.";
     }
     Ok(())
 }

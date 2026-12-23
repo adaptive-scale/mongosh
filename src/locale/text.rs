@@ -15,11 +15,11 @@ use icu_locale::{LocaleCanonicalizer, LocaleExpander};
 use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
 use icu_segmenter::{GraphemeClusterSegmenter, SentenceSegmenter, WordSegmenter};
-use rquickjs::{function::Rest, Array, Coerced, Ctx, Exception, Function, Object, Result, Value};
+use rquickjs::{Array, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
 use super::{default_locale, digits, option};
-use crate::js::{array, object, text::code_units, throw_range_error};
+use crate::js::{array, object, text::code_units, throw_range_error, Param};
 
 pub(super) fn canonicalize(ctx: &Ctx<'_>, name: &str) -> Result<Locale> {
     let mut locale = name.parse().map_err(|_| Exception::throw_range(ctx, "Incorrect locale information provided"))?;
@@ -95,9 +95,9 @@ fn collator<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Re
     }
     let collator = Collator::try_new(prefs, settings).map_err(|error| throw_range_error(&ctx, error))?;
     let resolved = collator.resolved_options();
-    let compare = Function::new(ctx.clone(), move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
-        let a = code_units(crate::js::argument(&ctx, &args, 0).get::<Coerced<rquickjs::String>>()?.0)?;
-        let b = code_units(crate::js::argument(&ctx, &args, 1).get::<Coerced<rquickjs::String>>()?.0)?;
+    let compare = Function::new(ctx.clone(), move |Param(left): Param<'js>, Param(right): Param<'js>| {
+        let a = code_units(left.get::<Coerced<rquickjs::String>>()?.0)?;
+        let b = code_units(right.get::<Coerced<rquickjs::String>>()?.0)?;
         Ok::<i32, rquickjs::Error>(collator.compare_utf16(&a, &b) as i32)
     })?
     .with_name("")?
