@@ -10,7 +10,7 @@ use mongodb::bson::{doc, Bson, Document};
 use rquickjs::{CatchResultExt, Coerced, Ctx, Object, Result, Value};
 
 use crate::{
-    js::{call, object},
+    js::{call, object, truthy},
     settings,
 };
 
@@ -174,7 +174,7 @@ pub(crate) fn custom<'js>(ctx: &Ctx<'js>, severity: &str, message: &str, value: 
         return Ok(());
     }
     // Reading the value can run code of the script, so the log is not locked here.
-    let attributes = if crate::js::truthy(value)? { Some(attributes(ctx, value)?) } else { None };
+    let attributes = if truthy(value)? { Some(attributes(ctx, value)?) } else { None };
     write(&Entry {
         severity,
         component: "MONGOSH-SCRIPTS",

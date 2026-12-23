@@ -9,7 +9,7 @@ use crate::{
     connection_string::ConnString,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     handles::{Database, Mongo},
-    js::{argument, call, js_state, number::to_i32, object, state, Builtin},
+    js::{argument, call, install, js_state, number::to_i32, object, state, Builtin},
     process, session_log,
 };
 
@@ -191,5 +191,5 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, commands: Object<'js>) -> Result<()>
         "snippet"(0) => crate::snippets::command;
     }
     commands.set("quit", commands.get::<_, Function>("exit")?)?;
-    crate::js::install(ctx, Commands(commands))
+    install(ctx, Commands(commands))
 }

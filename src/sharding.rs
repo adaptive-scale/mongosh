@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Ctx, Error, Object, Result, Value,
+    Array, Coerced, Ctx, Object, Result, Value,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     command::warn_if_not_mongos,
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
     handles::{Collection, Database, Helper},
-    js::{argument, call, constructor_prototype, object, truthy, Builtin},
+    js::{argument, call, constructor_prototype, nullish, object, recover, truthy, Builtin},
 };
 
 pub(crate) mod status;
@@ -159,11 +159,7 @@ fn raw_command<'js>(shard: Helper<'js>, args: Rest<Value<'js>>, spec: RawCommand
         config(&shard)?;
     }
     let primary = argument(ctx, &args.0, 0);
-    let primary = if spec.signature.is_empty() || crate::js::nullish(&primary) {
-        Value::new_int(ctx.clone(), 1)
-    } else {
-        primary
-    };
+    let primary = if spec.signature.is_empty() || nullish(&primary) { Value::new_int(ctx.clone(), 1) } else { primary };
     let cmd = object!(ctx; spec.command => primary);
     for (index, key) in spec.fields.iter().enumerate() {
         let value = argument(ctx, &args.0, index + 1);
@@ -211,19 +207,19 @@ fn zone_alias<'js>(
 }
 
 fn command_not_found<'js>(ctx: &Ctx<'js>, result: Result<Value<'js>>, suffix: &str) -> Result<Value<'js>> {
-    match result {
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if let Some(object) = error.as_object() {
-                if errors::has_code_name(&error, "CommandNotFound")? {
-                    let message: Coerced<String> = object.get("message")?;
-                    object.set("message", format!("{}{suffix}", message.0))?;
-                }
-            }
-            Err(ctx.throw(error))
+    recover(ctx, result, |error| {
+        if errors::has_code_name(error, "CommandNotFound")? {
+            amend_message(error, |message| format!("{message}{suffix}"))?;
         }
-        result => result,
-    }
+        Ok(None)
+    })
+}
+
+/// Change the message of a caught error.
+fn amend_message(error: &Value<'_>, change: impl FnOnce(&str) -> String) -> Result<()> {
+    let Some(error) = error.as_object() else { return Ok(()) };
+    let message: Coerced<String> = error.get("message")?;
+    error.set("message", change(&message.0))
 }
 
 fn collection_args<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> (Value<'js>, Value<'js>) {
@@ -315,20 +311,15 @@ fn data_distribution<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, object!(ctx; "$shardedDataDistribution" => options))?;
     let cursor: Object = call(&db, "aggregate", (pipeline,))?;
-    match call::<bool>(&cursor, "hasNext", ()) {
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if let Some(object) = error.as_object() {
-                if object.get::<_, Value>("code")?.as_int() == Some(40324) {
-                    let message: Coerced<String> = object.get("message")?;
-                    object.set("message", format!("sh.getShardedDataDistribution only works on mongos and MongoDB server versions greater than 6.0.3 [Original Error: {}]", message.0))?;
-                }
-            }
-            Err(ctx.throw(error))
+    recover(ctx, call::<bool>(&cursor, "hasNext", ()), |error| {
+        if errors::has_code(error, errors::UNRECOGNIZED_STAGE)? {
+            amend_message(error, |message| {
+                format!("sh.getShardedDataDistribution only works on mongos and MongoDB server versions greater than 6.0.3 [Original Error: {message}]")
+            })?;
         }
-        Err(error) => Err(error),
-        Ok(_) => Ok(cursor.into_value()),
-    }
+        Ok(None)
+    })?;
+    Ok(cursor.into_value())
 }
 
 fn auto_merger_enabled<'js>(This(shard): This<Helper<'js>>) -> Result<Value<'js>> {

@@ -8,9 +8,9 @@ use rquickjs::{
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    errors::{self, ArgumentType as Arg},
     handles::{Database, Helper},
-    js::{argument, call, constructor_prototype, json_string, strict_equal, Builtin},
+    js::{argument, call, constructor_prototype, json_string, object, strict_equal, unless_thrown, Builtin},
     process,
 };
 
@@ -50,10 +50,8 @@ fn get_config<'js>(receiver: &Helper<'js>) -> Result<Value<'js>> {
         Ok(reply) => {
             let config: Value = reply.get("config")?;
             if config.is_undefined() {
-                return Err(errors::coded(
+                return Err(errors::failed(
                     ctx,
-                    ErrorClass::MongoshRuntimeError,
-                    ErrorCode::CommandFailed,
                     "Documented returned from command replSetGetConfig does not contain 'config'",
                 ));
             }
@@ -68,12 +66,7 @@ fn get_config<'js>(receiver: &Helper<'js>) -> Result<Value<'js>> {
                     let collection = receiver.database().sibling("local")?.collection("system.replset")?;
                     let doc: Value = call(&collection, "findOne", ())?;
                     if doc.is_null() {
-                        return Err(errors::coded(
-                            ctx,
-                            ErrorClass::MongoshRuntimeError,
-                            ErrorCode::CommandFailed,
-                            "No documents in local.system.replset",
-                        ));
+                        return Err(errors::failed(ctx, "No documents in local.system.replset"));
                     }
                     return Ok(doc);
                 }
@@ -133,17 +126,36 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Helper<'js>>, Rest(args): Rest
         .transpose()?
         .and_then(Value::into_object)
         .ok_or_else(|| errors::invalid(ctx, format!("Node at index {index} does not exist in the new config")))?;
+    check_votes(ctx, &receiver, &index, &member)?;
+    let priority: Value = member.get("priority")?;
+    member.set("priority", 0)?;
+    process::print_line!("Running first reconfig to give member at index {index} {{ votes: 1, priority: 0 }}");
+    call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()))?;
+    let text = priority.get::<Coerced<String>>()?.0;
+    process::print_line!("Running second reconfig to give member at index {index} {{ priority: {text} }}");
+    member.set("priority", priority)?;
+    let reconfig = || call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()));
+    for attempt in 1..12 {
+        if let Some(result) = unless_thrown(ctx, reconfig())? {
+            return Ok(result);
+        }
+        process::print_line!("Reconfig did not succeed yet, starting new attempt...");
+        crate::scheduler::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
+    }
+    reconfig()
+}
+
+/// A member may get a vote in this way when it had none.
+fn check_votes<'js>(ctx: &Ctx<'js>, receiver: &Helper<'js>, index: &str, member: &Object<'js>) -> Result<()> {
     let votes: Value = member.get("votes")?;
     if votes.as_number() != Some(1.0) {
+        let votes = votes.get::<Coerced<String>>()?.0;
         return Err(errors::invalid(
             ctx,
-            format!(
-                "Node at index {index} must have {{ votes: 1 }} in the new config (actual: {{ votes: {} }})",
-                votes.get::<Coerced<String>>()?.0,
-            ),
+            format!("Node at index {index} must have {{ votes: 1 }} in the new config (actual: {{ votes: {votes} }})"),
         ));
     }
-    let current: Object = get_config(&receiver)?.get()?;
+    let current: Object = get_config(receiver)?.get()?;
     let id: Value = member.get("_id")?;
     let mut old = None;
     for candidate in current.get::<_, Array>("members")?.iter::<Object>() {
@@ -156,37 +168,13 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Helper<'js>>, Rest(args): Rest
     let id = id.get::<Coerced<String>>()?.0;
     let old =
         old.ok_or_else(|| errors::invalid(ctx, format!("Node with _id {id} does not exist in the old config")))?;
-    let votes: Value = old.get("votes")?;
-    if votes.as_number() == Some(1.0) {
+    if old.get::<_, Value>("votes")?.as_number() == Some(1.0) {
         return Err(errors::invalid(
             ctx,
             format!("Node with _id {id} must have {{ votes: 0 }} in the old config (actual: {{ votes: 1 }})"),
         ));
     }
-    let priority: Value = member.get("priority")?;
-    member.set("priority", 0)?;
-    process::write_text(
-        &format!("Running first reconfig to give member at index {index} {{ votes: 1, priority: 0 }}\n"),
-        false,
-    );
-    call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()))?;
-    let text = priority.get::<Coerced<String>>()?.0;
-    process::write_text(
-        &format!("Running second reconfig to give member at index {index} {{ priority: {text} }}\n"),
-        false,
-    );
-    member.set("priority", priority)?;
-    for attempt in 1..=12 {
-        match call(&receiver, "reconfig", (config.clone(), options.clone())) {
-            Err(Error::Exception) if attempt < 12 => {
-                let _ = ctx.catch();
-                process::write_text("Reconfig did not succeed yet, starting new attempt...\n", false);
-                crate::scheduler::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
-            }
-            result => return result,
-        }
-    }
-    unreachable!("the last reconfig result is returned");
+    Ok(())
 }
 
 fn status<'js>(This(receiver): This<Helper<'js>>) -> Result<Value<'js>> {
@@ -199,10 +187,8 @@ fn admin_method<'js>(receiver: &Helper<'js>, name: &str) -> Result<Value<'js>> {
 }
 
 fn print_slave_info(This(receiver): This<Helper<'_>>) -> Result<()> {
-    Err(errors::coded(
+    Err(errors::deprecated(
         receiver.ctx(),
-        ErrorClass::MongoshDeprecatedError,
-        ErrorCode::Deprecated,
         "printSlaveReplicationInfo has been deprecated. Use printSecondaryReplicationInfo instead",
     ))
 }
@@ -230,9 +216,7 @@ fn add<'js>(This(receiver): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> 
         max = if n.is_nan() || max.is_nan() { f64::NAN } else { max.max(n) };
     }
     let member = if input.is_string() {
-        let member = Object::new(ctx.clone())?;
-        member.set("_id", max + 1.0)?;
-        member.set("host", input)?;
+        let member = object!(ctx; "_id" => max + 1.0, "host" => input);
         if arbiter.get::<Coerced<bool>>()?.0 {
             member.set("arbiterOnly", true)?;
         }

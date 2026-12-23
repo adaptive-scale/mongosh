@@ -40,64 +40,71 @@ fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
     Builtin::Object.get::<Function>(&ctx)?.call((value,))
 }
 
+/// The part of the command that inserts, updates or deletes for one model.
 fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
     let ctx = model.ctx();
     let name = model.get::<_, Value>("name")?.as_string().map(rquickjs::String::to_string).transpose()?;
-    let Some(name) = name.as_deref() else { return Object::new(ctx.clone()) };
-    let (cmd, fields, has_sort) = match name {
-        "insertOne" => {
-            let document: Value = model.get("document")?;
-            let doc = properties(document.clone(), "_id")?;
-            if !document.is_object() {
-                let text = document.get::<Coerced<String>>()?.0;
-                let kind = typeof_name(&document);
-                return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
-            }
-            write_batch::assign_id(&doc)?;
-            return Ok(object!(ctx; "insert" => 0, "document" => doc));
-        }
-        "updateOne" | "updateMany" | "replaceOne" => {
-            let replace = name == "replaceOne";
-            let update: Value = model.get(if replace { "replacement" } else { "update" })?;
-            if write_batch::has_atomic_operators(&update, write_batch::UpdateInput::ClientBulk)? == replace {
-                let message = if replace {
-                    "Client bulk write replace models must not contain atomic modifiers (start with $) and must not be empty."
-                } else {
-                    "Client bulk write update models must only contain atomic modifiers (start with $) and must not be empty."
-                };
-                return Err(errors::thrown(ctx, ErrorClass::MongoAPIError, message));
-            }
-            let cmd = object!(ctx; "update" => 0, "multi" => name == "updateMany", "updateMods" => update);
-            let fields: &[_] = if replace {
-                &["hint", "upsert", "collation"]
-            } else {
-                &["hint", "upsert", "arrayFilters", "collation"]
-            };
-            (cmd, fields, name != "updateMany")
-        }
-        "deleteOne" | "deleteMany" => {
-            (object!(ctx; "delete" => 0, "multi" => name == "deleteMany"), &["hint", "collation"][..], false)
+    match name.as_deref() {
+        Some("insertOne") => insert_operation(model),
+        Some(name @ ("updateOne" | "updateMany" | "replaceOne")) => update_operation(model, name),
+        Some(name @ ("deleteOne" | "deleteMany")) => {
+            let operation = object!(ctx; "delete" => 0, "multi" => name == "deleteMany");
+            filter_and_options(operation, model, &["hint", "collation"])
         }
         // An unknown model yields an empty operation in the reference command.
-        _ => return Object::new(ctx.clone()),
-    };
+        _ => Object::new(ctx.clone()),
+    }
+}
+
+fn insert_operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
+    let ctx = model.ctx();
+    let document: Value = model.get("document")?;
+    let doc = properties(document.clone(), "_id")?;
+    if !document.is_object() {
+        let text = document.get::<Coerced<String>>()?.0;
+        let kind = typeof_name(&document);
+        return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
+    }
+    write_batch::assign_id(&doc)?;
+    Ok(object!(ctx; "insert" => 0, "document" => doc))
+}
+
+fn update_operation<'js>(model: &Object<'js>, name: &str) -> Result<Object<'js>> {
+    let ctx = model.ctx();
+    let (replace, multi) = (name == "replaceOne", name == "updateMany");
+    let update: Value = model.get(if replace { "replacement" } else { "update" })?;
+    if write_batch::has_atomic_operators(&update, write_batch::UpdateInput::ClientBulk)? == replace {
+        let message = if replace {
+            "Client bulk write replace models must not contain atomic modifiers (start with $) and must not be empty."
+        } else {
+            "Client bulk write update models must only contain atomic modifiers (start with $) and must not be empty."
+        };
+        return Err(errors::thrown(ctx, ErrorClass::MongoAPIError, message));
+    }
+    let options: &[_] =
+        if replace { &["hint", "upsert", "collation"] } else { &["hint", "upsert", "arrayFilters", "collation"] };
+    let operation = object!(ctx; "update" => 0, "multi" => multi, "updateMods" => update);
+    let operation = filter_and_options(operation, model, options)?;
+    let sort: Value = if multi { Value::new_undefined(ctx.clone()) } else { model.get("sort")? };
+    if !nullish(&sort) {
+        operation.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
+    }
+    Ok(operation)
+}
+
+/// Add the filter and the given options of a model to its operation.
+fn filter_and_options<'js>(operation: Object<'js>, model: &Object<'js>, options: &[&str]) -> Result<Object<'js>> {
     let filter: Value = model.get("filter")?;
     if !nullish(&filter) {
-        cmd.set("filter", filter)?;
+        operation.set("filter", filter)?;
     }
-    for &field in fields {
-        let value: Value = model.get(field)?;
+    for &option in options {
+        let value: Value = model.get(option)?;
         if truthy(&value)? {
-            cmd.set(field, value)?;
+            operation.set(option, value)?;
         }
     }
-    if has_sort {
-        let sort: Value = model.get("sort")?;
-        if !nullish(&sort) {
-            cmd.set("sort", crate::cursor::format_sort(ctx.clone(), Rest(vec![sort]))?)?;
-        }
-    }
-    Ok(cmd)
+    Ok(operation)
 }
 
 const COUNTS: [(&str, &str); 5] = [
@@ -150,43 +157,50 @@ impl<'js> BulkBatch<'js> {
 
 mod reply;
 
-fn execute_batch<'js>(
-    mongo: &Mongo<'js>,
-    command: &Object<'js>,
-    batch: &BulkBatch<'js>,
-    offset: usize,
+/// A bulk write that is being sent.
+struct Sending<'a, 'js> {
+    mongo: &'a Mongo<'js>,
+    command: Object<'js>,
     session: Session,
+    ordered: bool,
     acknowledged: bool,
-    result: &BulkResult<'js>,
-) -> Result<()> {
-    let ctx = mongo.ctx();
-    command.set("ops", batch.ops.clone())?;
-    command.set("nsInfo", batch.nsinfo.clone())?;
-    let request = command::prepare(
-        mongo,
-        "admin",
-        command.clone().into_value(),
-        command::Options { operation: Operation::ClientBulkWrite, session, ..Default::default() },
-    )?;
-    if !acknowledged {
-        native::run_command(request).map_err(|error| command_error(result, error))?;
-        return Ok(());
-    }
+    /// The number of operations that were sent before.
+    offset: usize,
+    result: BulkResult<'js>,
+}
 
-    let opened =
-        native::cursor_open(request, native::CursorOptions::default()).map_err(|error| command_error(result, error))?;
-    if let Some(first) = opened.first_batch {
-        let first = first.get()?;
-        result.record_reply(&first)?;
-        result.record_batch(&first, &batch.ops, offset)?;
+impl<'js> Sending<'_, 'js> {
+    fn send(&mut self, batch: &BulkBatch<'js>) -> Result<()> {
+        let Self { mongo, command, session, acknowledged, offset, result, .. } = self;
+        command.set("ops", batch.ops.clone())?;
+        command.set("nsInfo", batch.nsinfo.clone())?;
+        let options =
+            command::Options { operation: Operation::ClientBulkWrite, session: *session, ..Default::default() };
+        let request = command::prepare(mongo, "admin", command.clone().into_value(), options)?;
+        if !*acknowledged {
+            native::run_command(request).map_err(|error| command_error(result, error))?;
+            return Ok(());
+        }
+        let opened = native::cursor_open(request, native::CursorOptions::default())
+            .map_err(|error| command_error(result, error))?;
+        if let Some(first) = opened.first_batch {
+            let first = first.get()?;
+            result.record_reply(&first)?;
+            result.record_batch(&first, &batch.ops, *offset)?;
+        }
+        // The local guard owns this cursor for the entire bulk reply.
+        while let Some(reply) =
+            native::cursor_more(mongo.ctx(), opened.handle.id(), Value::new_undefined(mongo.ctx().clone()))
+                .map_err(|error| command_error(result, error))?
+        {
+            result.record_batch(&reply.get()?, &batch.ops, *offset)?;
+        }
+        *offset += batch.ops.len();
+        if self.ordered && result.has_write_errors()? {
+            return Err(result.error("Mongo client ordered bulk write encountered a write error.", None)?);
+        }
+        Ok(())
     }
-    // The local guard owns this cursor for the entire bulk reply.
-    while let Some(reply) = native::cursor_more(ctx, opened.handle.id(), Value::new_undefined(ctx.clone()))
-        .map_err(|error| command_error(result, error))?
-    {
-        result.record_batch(&reply.get()?, &batch.ops, offset)?;
-    }
-    Ok(())
 }
 
 pub(super) fn bulk_write<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -204,11 +218,7 @@ pub(crate) fn session_bulk_write<'js>(
 fn check_unacknowledged(ctx: &Ctx<'_>, verbose: bool, ordered: bool, session: bool) -> Result<()> {
     if verbose || ordered {
         let incompatible = if verbose { "verbose results" } else { "ordered writes" };
-        return Err(errors::thrown(
-            ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            format!("Cannot request unacknowledged write concern and {incompatible}"),
-        ));
+        return Err(errors::argument(ctx, format!("Cannot request unacknowledged write concern and {incompatible}")));
     }
     if session {
         return Err(errors::thrown(
@@ -240,7 +250,7 @@ impl<'js> BulkEntry<'js> {
         let op_size = sizing.measure_bulk_document(op.as_value())?;
         if op_size > MAX_BSON_BYTES {
             let name: Coerced<String> = model.get("name")?;
-            return Err(errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, format!(
+            return Err(errors::argument(ctx, format!(
                 "Client bulk write operation {} of length {op_size} exceeds the max bson object size of {MAX_BSON_BYTES}", name.0
             )));
         }
@@ -255,7 +265,6 @@ fn execute<'js>(
     session: Option<&crate::handles::Session<'js>>,
     args: Vec<Value<'js>>,
 ) -> Result<Object<'js>> {
-    const WRITE_ERROR: &str = "Mongo client ordered bulk write encountered a write error.";
     let ctx = mongo.ctx();
     let models = properties(argument(ctx, &args, 0), "length")?;
     let length: Value = models.get("length")?;
@@ -302,23 +311,17 @@ fn execute<'js>(
     let sizing = Conv::new(ctx)?;
     let base_size = sizing.measure_bulk_document(command.as_value())? + 32;
     let mut batch = BulkBatch::new(ctx, base_size)?;
-    let mut offset = 0;
+    let mut sending = Sending { mongo, command, session, ordered, acknowledged, offset: 0, result };
     for index in 0..length {
         let entry = BulkEntry::new(&sizing, &properties(models.get(index)?, "namespace")?)?;
         if !batch.ops.is_empty() && !write_batch::fits(batch.ops.len(), batch.size, entry.size, MAX_COMMAND_BYTES) {
-            execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
-            if ordered && result.has_write_errors()? {
-                return Err(result.error(WRITE_ERROR, None)?);
-            }
-            offset += batch.ops.len();
+            sending.send(&batch)?;
             batch = BulkBatch::new(ctx, base_size)?;
         }
         batch.push(entry)?;
     }
-    execute_batch(mongo, &command, &batch, offset, session, acknowledged, &result)?;
-    if ordered && result.has_write_errors()? {
-        return Err(result.error(WRITE_ERROR, None)?);
-    }
+    sending.send(&batch)?;
+    let result = sending.result;
     if result.has_errors()? {
         return Err(result.error("Mongo client bulk write encountered errors during execution.", None)?);
     }

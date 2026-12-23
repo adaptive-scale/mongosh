@@ -4,14 +4,12 @@ use rquickjs::{function::Rest, Coerced, Constructor, Ctx, Function, Object, Resu
 
 use super::{argument, call, inspect, print_values, simple};
 use crate::{
-    js::{install, js_state, Builtin},
+    js::{install, js_state, object, state, Builtin},
     process,
 };
 
 fn node_inspect_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    let opts = Object::new(ctx.clone())?;
-    opts.set("depth", 2)?;
-    opts.set("nodeDates", true)?;
+    let opts = object!(ctx; "depth" => 2, "nodeDates" => true);
     Ok(opts)
 }
 
@@ -119,13 +117,13 @@ fn now(ctx: &Ctx<'_>) -> Result<f64> {
 }
 
 fn console_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let map: Object = crate::js::state::<ConsoleState>(&ctx).timers.clone();
+    let map: Object = state::<ConsoleState>(&ctx).timers.clone();
     call::<Value>(&map, "set", (label(&ctx, &args)?, now(&ctx)?))?;
     Ok(())
 }
 
 fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let map: Object = crate::js::state::<ConsoleState>(&ctx).timers.clone();
+    let map: Object = state::<ConsoleState>(&ctx).timers.clone();
     let label = label(&ctx, &args)?;
     if call::<bool>(&map, "has", (label.clone(),))? {
         let at: f64 = call(&map, "get", (label.clone(),))?;
@@ -139,14 +137,14 @@ fn console_time_log<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<
 
 fn console_time_end<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let label = label(&ctx, &args)?;
-    let console = crate::js::state::<ConsoleState>(&ctx).console.clone();
+    let console = state::<ConsoleState>(&ctx).console.clone();
     call::<Value>(&console, "timeLog", (label.clone(),))?;
-    call::<bool>(&crate::js::state::<ConsoleState>(&ctx).timers, "delete", (label,))?;
+    call::<bool>(&state::<ConsoleState>(&ctx).timers, "delete", (label,))?;
     Ok(())
 }
 
 fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let counts: Object = crate::js::state::<ConsoleState>(&ctx).counts.clone();
+    let counts: Object = state::<ConsoleState>(&ctx).counts.clone();
     let label = label(&ctx, &args)?;
     let count = call::<Option<f64>>(&counts, "get", (label.clone(),))?.unwrap_or_default() + 1.0;
     call::<Value>(&counts, "set", (label.clone(), count))?;
@@ -155,7 +153,7 @@ fn console_count<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()>
 }
 
 fn console_count_reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    call::<bool>(&crate::js::state::<ConsoleState>(&ctx).counts, "delete", (label(&ctx, &args)?,))?;
+    call::<bool>(&state::<ConsoleState>(&ctx).counts, "delete", (label(&ctx, &args)?,))?;
     Ok(())
 }
 
@@ -232,7 +230,7 @@ mod tests {
     #[test]
     fn time_registers_a_label_until_time_end() {
         crate::engine::Engine::new().unwrap().context().with(|ctx| {
-            let state = crate::js::state::<ConsoleState>(&ctx);
+            let state = state::<ConsoleState>(&ctx);
             let (console, timers) = (state.console.clone(), state.timers.clone());
             let result: Value = call(&console, "time", ("trial",)).unwrap();
             assert!(result.is_undefined());

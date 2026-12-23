@@ -2,7 +2,7 @@
 
 use rquickjs::{Array, Exception, Object, Result, Value};
 
-use crate::js::Builtin;
+use crate::js::{nullish, Builtin};
 
 pub(crate) const MAX_BSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BATCH_OPERATIONS: usize = 100_000;
@@ -13,7 +13,7 @@ pub(crate) fn fits(operations: usize, bytes: usize, next_bytes: usize, limit: us
 
 pub(crate) fn assign_id(document: &Object<'_>) -> Result<()> {
     let id: Value = document.get("_id")?;
-    if crate::js::nullish(&id) {
+    if nullish(&id) {
         let id: Value = crate::bson_bindings::constructor(document.ctx(), "ObjectId")?.construct(())?;
         document.set("_id", id)?;
     }
@@ -30,7 +30,7 @@ pub(crate) fn has_atomic_operators(update: &Value<'_>, input: UpdateInput) -> Re
     if let Some(pipeline) = update.as_array() {
         for stage in pipeline.iter::<Value>() {
             let stage = stage?;
-            if crate::js::nullish(&stage) {
+            if nullish(&stage) {
                 return Err(Exception::throw_type(update.ctx(), "Cannot convert undefined or null to object"));
             }
             if atomic_document(&stage, input)? {
@@ -51,7 +51,7 @@ fn atomic_document(update: &Value<'_>, input: UpdateInput) -> Result<bool> {
         }
         UpdateInput::ClientBulk => {
             let ctx = update.ctx();
-            if crate::js::nullish(update) {
+            if nullish(update) {
                 return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
             }
             let keys: Array = crate::js::call(&Builtin::Object.get(ctx)?, "keys", (update.clone(),))?;

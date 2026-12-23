@@ -5,8 +5,8 @@ use rquickjs::{
     object::Property,
     qjs,
     runtime::UserDataGuard,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol,
-    TypedArray, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoAtom, IntoJs, Object, Result,
+    Symbol, TypedArray, Value,
 };
 
 pub(crate) mod continuation;
@@ -17,7 +17,7 @@ pub(crate) mod stack;
 mod state;
 pub(crate) mod text;
 
-pub(crate) use exceptions::{if_ok, throw_error, throw_range_error, thrown_value, unless_thrown};
+pub(crate) use exceptions::{if_ok, recover, throw_error, throw_range_error, thrown_value, unless_thrown};
 pub(crate) use state::{install, js_state, native_class, state, try_state};
 
 #[derive(Clone, Copy)]
@@ -233,6 +233,20 @@ pub(crate) fn hidden<'js>(object: &Object<'js>, name: &str, value: impl IntoJs<'
     object.prop(name, Property::from(value).writable().configurable())
 }
 
+/// Give an object a property, also where its prototype has a setter or a
+/// read-only property of that name.
+pub(crate) fn define<'js>(object: &Object<'js>, key: impl IntoAtom<'js>, value: impl IntoJs<'js>) -> Result<()> {
+    object.prop(key, Property::from(value).writable().enumerable().configurable())
+}
+
+pub(crate) fn array<'js>(ctx: &Ctx<'js>, values: impl IntoIterator<Item = impl IntoJs<'js>>) -> Result<Array<'js>> {
+    let array = Array::new(ctx.clone())?;
+    for (index, value) in values.into_iter().enumerate() {
+        array.set(index, value)?;
+    }
+    Ok(array)
+}
+
 pub(crate) fn constructor_prototype<'js>(ctx: &Ctx<'js>, receiver: &Value<'js>) -> Result<Object<'js>> {
     receiver
         .as_function()
@@ -358,7 +372,7 @@ pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object
         if properties::own_property(input, &key)?.is_some_and(|property| property.enumerable) {
             let atom = Atom::from_value(ctx.clone(), &key)?;
             let value = input.get::<_, Value>(atom.clone())?;
-            output.prop(atom, Property::from(value).writable().enumerable().configurable())?;
+            define(&output, atom, value)?;
         }
     }
     Ok(output)

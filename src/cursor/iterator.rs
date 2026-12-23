@@ -7,12 +7,10 @@ use rquickjs::{
 };
 
 use super::{argument, call};
-use crate::js::{install, js_state, state, Builtin};
+use crate::js::{install, js_state, object, state, thrown_value, Builtin};
 
 fn result<'js>(ctx: &Ctx<'js>, value: Value<'js>, done: bool) -> Result<Object<'js>> {
-    let result = Object::new(ctx.clone())?;
-    result.set("value", value)?;
-    result.set("done", done)?;
+    let result = object!(ctx; "value" => value, "done" => done);
     Ok(result)
 }
 
@@ -102,7 +100,7 @@ fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'
     let outcome = match outcome {
         Ok(outcome) => outcome,
         Err(error) => {
-            let value = crate::js::thrown_value(ctx, error);
+            let value = thrown_value(ctx, error);
             let (promise, _, reject) = ctx.promise()?;
             reject.call::<_, ()>((value,))?;
             return Ok(promise.into_value());

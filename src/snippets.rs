@@ -4,11 +4,11 @@
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
-use rquickjs::{function::Rest, Array, Coerced, Ctx, Exception, Result, Value};
+use rquickjs::{function::Rest, Coerced, Ctx, Exception, Result, Value};
 
 use crate::{
     errors::{self, ErrorClass},
-    js::{js_state, object, state, throw_error},
+    js::{array, js_state, object, state, throw_error},
     process, runtime, settings,
 };
 
@@ -147,11 +147,11 @@ fn describe(ctx: &Ctx<'_>, name: &str) -> Result<String> {
 }
 
 fn search(ctx: &Ctx<'_>) -> Result<String> {
-    let rows = Array::new(ctx.clone())?;
-    for (row, snippet) in snippets(&repositories(ctx, false)?).enumerate() {
+    let row = |snippet: &Snippet| -> Result<_> {
         let Snippet { snippet_name, version, description, .. } = snippet;
-        rows.set(row, object!(ctx; "name" => snippet_name, "version" => version, "description" => description))?;
-    }
+        Ok(object!(ctx; "name" => snippet_name, "version" => version, "description" => description))
+    };
+    let rows = array(ctx, snippets(&repositories(ctx, false)?).map(row))?;
     crate::shell::output::table::render(ctx, rows.as_object())
 }
 

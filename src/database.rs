@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Opt, Rest, This},
     object::{Accessor, Property},
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::{
@@ -12,12 +12,12 @@ use crate::{
     classes::ShellClass,
     command::{apply_default_write_concern, run_on, write_concern, Options, ReadPreference, Target},
     encryption,
-    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    errors::{self, ArgumentType as Arg},
     handles::{Collection, Database, Mongo, Session},
     help,
     js::{
-        argument, assign, call, constructor_prototype, object, object_or_empty as object_default, pick, truthy,
-        without, ShellSymbol,
+        argument, array, assign, call, constructor_prototype, define, nullish, object,
+        object_or_empty as object_default, pick, recover, truthy, without, ShellSymbol,
     },
 };
 
@@ -103,7 +103,7 @@ fn new_command_cursor<'js>(
 fn list_collections<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
     let filter = argument(ctx, &args, 0);
-    let filter = if crate::js::nullish(&filter) { Object::new(ctx.clone())?.into_value() } else { filter };
+    let filter = if nullish(&filter) { Object::new(ctx.clone())?.into_value() } else { filter };
     let batch = Object::new(ctx.clone())?;
     let command = object!(ctx; "listCollections" => 1, "filter" => filter, "cursor" => batch.clone());
     let options = pick(ctx, argument(ctx, &args, 1), &["nameOnly", "authorizedCollections", "comment"])?;
@@ -122,11 +122,7 @@ fn list_collections<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'
 fn collection_names<'js>(This(db): This<Database<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
     let reply: Array = call(&db, "_listCollections", (Object::new(ctx.clone())?, object!(ctx; "nameOnly" => true)))?;
-    let names = Array::new(ctx.clone())?;
-    for (index, item) in reply.iter::<Object>().enumerate() {
-        names.set(index, item?.get::<_, Value>("name")?)?;
-    }
-    Ok(names)
+    array(ctx, reply.iter::<Object>().map(|item| item?.get::<_, Value>("name")))
 }
 
 fn collection_infos<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
@@ -147,16 +143,15 @@ fn collection_names_with_types<'js>(This(db): This<Database<'js>>) -> Result<Arr
         })
         .collect::<Result<Vec<_>>>()?;
     collections.sort_by(|(left, _), (right, _)| crate::locale::order::locale_compare(left, right));
-    let names = Array::new(ctx.clone())?;
-    for (index, (_, item)) in collections.into_iter().enumerate() {
+    let with_badge = |(_, item): (String, Object<'js>)| -> Result<_> {
         let badge = match item.get::<_, Option<String>>("type")?.as_deref() {
             Some("timeseries") => "[time-series]",
             Some("view") => "[view]",
             _ => "",
         };
-        names.set(index, object!(ctx; "name" => item.get::<_, Value>("name")?, "badge" => badge))?;
-    }
-    Ok(names)
+        Ok(object!(ctx; "name" => item.get::<_, Value>("name")?, "badge" => badge))
+    };
+    array(ctx, collections.into_iter().map(with_badge))
 }
 
 fn run_command<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, admin: bool) -> Result<Value<'js>> {
@@ -170,7 +165,7 @@ fn run_command<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, admin: bool
     let command = if command.is_string() {
         let key = Atom::from_value(ctx.clone(), &command)?;
         let cmd = Object::new(ctx.clone())?;
-        cmd.prop(key, Property::from(1).writable().enumerable().configurable())?;
+        define(&cmd, key, 1)?;
         cmd.into_value()
     } else {
         command
@@ -247,10 +242,7 @@ fn create_collection<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<
     let command = assign(ctx, (object!(ctx; "create" => name.clone()), options.clone()))?;
     for key in command.keys::<Atom>().collect::<Result<Vec<_>>>()? {
         let value: Value = command.get(key.clone())?;
-        if crate::js::nullish(&value)
-            || value.is_function()
-            || CREATE_DRIVER_OPTIONS.contains(&key.to_string()?.as_str())
-        {
+        if nullish(&value) || value.is_function() || CREATE_DRIVER_OPTIONS.contains(&key.to_string()?.as_str()) {
             command.remove(key)?;
         }
     }
@@ -318,25 +310,13 @@ fn sql<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
         pipeline,
         object_default(ctx, argument(ctx, &args, 1))?,
     ))?;
-    match call::<Value>(&cursor, "hasNext", ()) {
-        Ok(_) => Ok(cursor),
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if error
-                .as_object()
-                .is_some_and(|error| error.get::<_, Value>("code").is_ok_and(|code| code.as_number() == Some(40324.0)))
-            {
-                return Err(errors::coded(
-                    ctx,
-                    ErrorClass::MongoshRuntimeError,
-                    ErrorCode::CommandFailed,
-                    "db.sql currently only works when connected to a Data Lake",
-                ));
-            }
-            Err(ctx.throw(error))
+    recover(ctx, call::<Value>(&cursor, "hasNext", ()), |error| {
+        if errors::has_code(error, errors::UNRECOGNIZED_STAGE).unwrap_or(false) {
+            return Err(errors::failed(ctx, "db.sql currently only works when connected to a Data Lake"));
         }
-        Err(error) => Err(error),
-    }
+        Ok(None)
+    })?;
+    Ok(cursor)
 }
 
 pub(crate) fn metadata_command<'js>(
@@ -424,10 +404,8 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             name,
             Property::from(
                 Function::new(ctx.clone(), move |This(db): This<Database<'js>>| -> Result<()> {
-                    Err(errors::coded(
+                    Err(errors::deprecated(
                         db.ctx(),
-                        ErrorClass::MongoshDeprecatedError,
-                        ErrorCode::Deprecated,
                         format!("`{name}()` was removed because it was deprecated in MongoDB 4.0"),
                     ))
                 })?

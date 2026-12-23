@@ -9,9 +9,9 @@ use super::{argument, call, cursor_class, find, new_abstract, open_batch, set_de
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
-    errors::{self, ErrorClass},
+    errors::{self},
     handles::Database,
-    js::{assign, object, Builtin},
+    js::{assign, nullish, object, Builtin},
 };
 
 const FIELDS: &Fields = &[
@@ -29,7 +29,7 @@ fn aggregation<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
     let pipeline: Array = argument(&ctx, &args, 3).get()?;
     for stage in pipeline.iter::<Value>() {
-        if crate::js::nullish(&stage?) {
+        if nullish(&stage?) {
             return Err(rquickjs::Exception::throw_type(&ctx, "Cannot convert undefined or null to object"));
         }
     }
@@ -76,12 +76,10 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let name = if name.is_null() { Value::new_int(ctx.clone(), 1) } else { name };
     let opts: Object = cursor.get("_options")?;
     let nested: Value = opts.get("cursor")?;
-    let batch = if crate::js::nullish(&nested) {
+    let batch = if nullish(&nested) {
         Object::new(ctx.clone())?
     } else {
-        nested.into_object().ok_or_else(|| {
-            errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, "Cursor options must be an object")
-        })?
+        nested.into_object().ok_or_else(|| errors::argument(ctx, "Cursor options must be an object"))?
     };
     let size: Value = opts.get("batchSize")?;
     if truthy(&size)? && !call::<bool>(&cursor, "_hasWriteStage", ())? {

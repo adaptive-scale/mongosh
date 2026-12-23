@@ -91,38 +91,28 @@ pub(crate) fn lock(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-// Replace a complete snapshot while retaining the existing last-writer-wins policy.
-pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
-        Ok(metadata) => Some(metadata),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    if metadata.as_ref().is_some_and(Metadata::is_symlink) {
-        // Honor symlinks to regular files or to the null device. Validate
-        // the open handle before truncating a regular destination.
-        let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;
-        if file.metadata()?.is_file() {
-            #[cfg(unix)]
-            if policy == Permissions::Private {
-                use std::os::unix::fs::PermissionsExt;
-                file.set_permissions(fs::Permissions::from_mode(0o600))?;
-            }
-            file.set_len(0)?;
+/// Write through a symlink to a regular file or to the null device.
+fn write_through_link(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
+    // Validate the open handle before truncating a regular destination.
+    let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;
+    if file.metadata()?.is_file() {
+        #[cfg(unix)]
+        if policy == Permissions::Private {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
-        return file.write_all(contents);
+        file.set_len(0)?;
     }
-    let permissions = if metadata.is_some() {
-        Some(open_state_file(path, OpenOptions::new().write(true), false)?.metadata()?.permissions())
-    } else {
-        None
-    };
-    let (temporary, mut file) = loop {
-        let index = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    file.write_all(contents)
+}
+
+/// Create a new file next to `path`.
+fn create_temporary(path: &Path, policy: Permissions) -> io::Result<(PathBuf, File)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    loop {
+        let index = NEXT.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_extension(format!("{}.{index}.tmp", std::process::id()));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -130,11 +120,22 @@ pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::
             private(&mut options);
         }
         match options.open(&temporary) {
-            Ok(file) => break (temporary, file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            result => return result.map(|file| (temporary, file)),
         }
+    }
+}
+
+/// Replace the whole contents of a file at once. The last writer wins.
+pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::Result<()> {
+    let permissions = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => return Err(io::ErrorKind::IsADirectory.into()),
+        Ok(metadata) if metadata.is_symlink() => return write_through_link(path, contents, policy),
+        Ok(_) => Some(open_state_file(path, OpenOptions::new().write(true), false)?.metadata()?.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
     };
+    let (temporary, mut file) = create_temporary(path, policy)?;
     let result = (|| {
         if let Some(permissions) = permissions.filter(|_| policy == Permissions::Preserve) {
             file.set_permissions(permissions)?;

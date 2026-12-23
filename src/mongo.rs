@@ -11,9 +11,9 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     encryption,
-    errors::{self, ErrorClass, ErrorCode},
+    errors::{self},
     handles::{Collection, Database, Mongo, Session},
-    js::{argument, assign, call, if_ok, object},
+    js::{argument, array, assign, call, if_ok, object},
 };
 
 pub(crate) mod bulk;
@@ -66,11 +66,8 @@ fn get_dbs<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> 
 fn get_db_names<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = mongo.ctx();
     let result: Object = call(&mongo, "getDBs", (argument(ctx, &args, 0),))?;
-    let names = Array::new(ctx.clone())?;
-    for (index, db) in result.get::<_, Array>("databases")?.iter::<Object>().enumerate() {
-        names.set(index, db?.get::<_, Value>("name")?)?;
-    }
-    Ok(names)
+    let databases: Array = result.get("databases")?;
+    array(ctx, databases.iter::<Object>().map(|database| database?.get::<_, Value>("name")))
 }
 
 fn watch<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -114,7 +111,7 @@ fn hashed<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> R
             return result.get("_id");
         }
     }
-    Err(errors::coded(ctx, ErrorClass::MongoshRuntimeError, ErrorCode::CommandFailed, "Could not find a suitable way to run convertShardKeyToHashed() -- tried $documents and aggregating on admin.system.version and local.oplog.rs"))
+    Err(errors::failed(ctx, "Could not find a suitable way to run convertShardKeyToHashed() -- tried $documents and aggregating on admin.system.version and local.oplog.rs"))
 }
 
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
@@ -142,10 +139,10 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             ShellClass::Session.construct::<Session>(ctx, (mongo.clone(), options))
         }, "Starts a session, the entry point for transactions.";
         "setCausalConsistency"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> {
-            Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "It is not possible to set causal consistency for an entire connection due to the driver, use startSession({causalConsistency: <>}) instead."))
+            Err(errors::unimplemented(mongo.ctx(), "It is not possible to set causal consistency for an entire connection due to the driver, use startSession({causalConsistency: <>}) instead."))
         }, "Not supported; pass causalConsistency to startSession() instead.";
         "isCausalConsistency"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> {
-            Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "Causal consistency for drivers is set via Mongo.startSession and can be checked via session.getOptions. The default value is true"))
+            Err(errors::unimplemented(mongo.ctx(), "Causal consistency for drivers is set via Mongo.startSession and can be checked via session.getOptions. The default value is true"))
         }, "Not supported; see session.getOptions().";
         "setSecondaryOk"(0) => preferences::set_secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
         "setSlaveOk"(0) => |This(mongo): This<Mongo<'js>>| call::<()>(&mongo, "setSecondaryOk", ());

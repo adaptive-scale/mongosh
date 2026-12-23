@@ -2,10 +2,13 @@
 
 use std::ffi::OsString;
 
-use rquickjs::{Array, Ctx, IntoJs, Result, TypedArray, Value};
+use rquickjs::{Ctx, IntoJs, Result, TypedArray, Value};
 
 use super::arguments::Arguments;
-use crate::node::{bytes, encoding::Encoding};
+use crate::{
+    js::array,
+    node::{bytes, encoding::Encoding},
+};
 
 pub(super) enum Output {
     Nothing,
@@ -64,10 +67,8 @@ impl Output {
                 TypedArray::<f64>::new(ctx.clone(), numbers)?.into_js(ctx)
             }
             Self::Names(names, types, encoding) => {
-                let output = Array::new(ctx.clone())?;
-                for (index, name) in names.into_iter().enumerate() {
-                    output.set(index, encoding.to_value(ctx, name.into_encoded_bytes())?)?;
-                }
+                let names = names.into_iter().map(|name| encoding.to_value(ctx, name.into_encoded_bytes()));
+                let output = array(ctx, names)?;
                 match types {
                     Some(types) => vec![output.into_value(), types.into_js(ctx)?].into_js(ctx),
                     None => output.into_js(ctx),

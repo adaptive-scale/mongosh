@@ -3,13 +3,13 @@ use rquickjs::{
     Array, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
-use super::{admin, array, reads, required, run, string_equals, text};
+use super::{admin, reads, required, run, string_equals, text};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, invalid, ErrorClass, ErrorCode},
+    errors::{self, invalid},
     handles::Collection,
-    js::{assign, call, hidden as hide, method, object, object_or_empty as or_object, truthy, Builtin},
+    js::{array, assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, truthy, Builtin},
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -69,7 +69,7 @@ fn index_specification<'js>(key: Value<'js>, options: &Value<'js>) -> Result<Obj
             specification.set(if name == "version" { "v" } else { &name }, value)?;
         }
     }
-    if crate::js::nullish(&specification.get("name")?) {
+    if nullish(&specification.get("name")?) {
         specification.set("name", index_name(key.clone())?)?;
     }
     if !key.is_object() || key.is_array() {
@@ -93,10 +93,7 @@ fn create_indexes<'js>(
     let Some(keys) = keys.as_array() else {
         return Err(invalid(ctx, "The \"keyPatterns\" argument must be an array."));
     };
-    let indexes = Array::new(ctx.clone())?;
-    for (index, key) in keys.iter::<Value>().enumerate() {
-        indexes.set(index, index_specification(key?, &options)?)?;
-    }
+    let indexes = array(ctx, keys.iter::<Value>().map(|key| index_specification(key?, &options)))?;
     let command = object!(ctx; "createIndexes" => collection.name(), "indexes" => indexes.clone());
     if !quorum.is_undefined() {
         command.set("commitQuorum", quorum)?;
@@ -171,7 +168,7 @@ fn set_hidden<'js>(
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let options = object!(ctx; "hidden" => hidden);
-    if !crate::js::nullish(&index) {
+    if !nullish(&index) {
         let key = if index.is_string() { "name" } else { "keyPattern" };
         options.set(key, index)?;
     }
@@ -321,10 +318,8 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
     for (method_name, removed) in [("planCacheQueryShapes", "listQueryShapes"), ("getPlansByQuery", "getPlansByQuery")]
     {
         method(proto, method_name, 0, move |ctx: Ctx<'js>| -> Result<Value<'js>> {
-            Err(errors::coded(
+            Err(errors::deprecated(
                 &ctx,
-                ErrorClass::MongoshDeprecatedError,
-                ErrorCode::Deprecated,
                 format!("PlanCache.{removed} was deprecated, please use PlanCache.list instead"),
             ))
         })?;

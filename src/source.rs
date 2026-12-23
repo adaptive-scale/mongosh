@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap};
 use rquickjs::{CatchResultExt, Class, Ctx, Function, Object, Result};
 
 use crate::{
-    js::{js_state, state},
+    js::{install, js_state, state},
     lexer::SourceMap,
 };
 
@@ -70,7 +70,7 @@ pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
         })()
     ",
     )?;
-    crate::js::install(
+    install(
         ctx,
         Sources {
             last: RefCell::default(),

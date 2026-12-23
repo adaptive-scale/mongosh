@@ -2,7 +2,6 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Atom, Coerced, Error, Object, Result, Value,
 };
 
@@ -10,8 +9,8 @@ use super::{argument, assign, call, command_result, pick, run_raw, truthy, witho
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
-    js::object,
+    errors::{self, ArgumentType as Arg},
+    js::{define, object, recover, typeof_name},
 };
 
 fn current_operations<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
@@ -40,17 +39,13 @@ fn current_operations<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value
             ctor.construct((db.mongo(), admin.clone(), Value::new_null(ctx.clone()), pipeline.clone(), read))?;
         call(&cursor, "toArray", ())
     };
-    match aggregate() {
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if errors::has_code_name(&error, "FailedToParse")? {
-                current.remove("truncateOps")?;
-                return aggregate();
-            }
-            Err(ctx.throw(error))
+    recover(ctx, aggregate(), |error| {
+        if !errors::has_code_name(error, "FailedToParse")? {
+            return Ok(None);
         }
-        result => result,
-    }
+        current.remove("truncateOps")?;
+        aggregate().map(Some)
+    })
 }
 
 fn current_op<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -79,19 +74,9 @@ fn field<'js>(db: &Database<'js>, reply: Value<'js>, command: &str, name: &str) 
         }
         let message: Value = reply.get("errmsg")?;
         let message = if truthy(&message)? { message.get::<Coerced<String>>()?.0 } else { String::new() };
-        return Err(errors::coded(
-            db.ctx(),
-            ErrorClass::MongoshRuntimeError,
-            ErrorCode::CommandFailed,
-            format!("Error running command {command} {message}"),
-        ));
+        return Err(errors::failed(db.ctx(), format!("Error running command {command} {message}")));
     }
-    Err(errors::coded(
-        db.ctx(),
-        ErrorClass::MongoshRuntimeError,
-        ErrorCode::CommandFailed,
-        format!("Error running command {command} "),
-    ))
+    Err(errors::failed(db.ctx(), format!("Error running command {command} ")))
 }
 
 fn build_info<'js>(db: Database<'js>, name: &str) -> Result<Value<'js>> {
@@ -107,19 +92,14 @@ fn is_master(This(db): This<Database<'_>>) -> Result<Object<'_>> {
 
 fn hello(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
-    match run_raw(&db, object!(ctx; "hello" => 1), Target::Database) {
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
-                let reply: Object = call(&db, "isMaster", ())?;
-                reply.remove("ismaster")?;
-                Ok(reply.into_value())
-            } else {
-                Err(ctx.throw(error))
-            }
+    recover(ctx, run_raw(&db, object!(ctx; "hello" => 1), Target::Database), |error| {
+        if !errors::has_code_name(error, "CommandNotFound").unwrap_or(false) {
+            return Ok(None);
         }
-        result => result,
-    }
+        let reply: Object = call(&db, "isMaster", ())?;
+        reply.remove("ismaster")?;
+        Ok(Some(reply.into_value()))
+    })
 }
 
 fn stats<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -205,13 +185,13 @@ fn set_log_level<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>
     if let Some(component) = component.as_string() {
         for name in component.to_string()?.split('.').rev() {
             let wrapped = Object::new(ctx.clone())?;
-            wrapped.prop(name, Property::from(doc).writable().enumerable().configurable())?;
+            define(&wrapped, name, doc)?;
             doc = wrapped;
         }
     } else if !component.is_undefined() {
         return Err(errors::invalid(
             ctx,
-            format!("setLogLevel component must be a string: got {}", crate::js::typeof_name(&component)),
+            format!("setLogLevel component must be a string: got {}", typeof_name(&component)),
         ));
     }
     run_raw(&db, object!(ctx; "setParameter" => 1, "logComponentVerbosity" => doc), Target::Admin)
@@ -223,7 +203,7 @@ fn command_help<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>
     errors::validate_argument(&name, &[Arg::String], 0, "Database.commandHelp")?;
     let cmd = Object::new(ctx.clone())?;
     let name = Atom::from_value(ctx.clone(), &name)?;
-    cmd.prop(name, Property::from(1).writable().enumerable().configurable())?;
+    define(&cmd, name, 1)?;
     cmd.set("help", true)?;
     let reply = run_raw(&db, cmd, Target::Database)?;
     field(&db, reply, "commandHelp", "help")

@@ -9,7 +9,7 @@ use super::{
     user, Settings,
 };
 use crate::{
-    js::{call, state, strict_equal, unless_thrown, Builtin},
+    js::{call, define, state, strict_equal, unless_thrown, Builtin},
     state_file::{self, Permissions},
     system_error::{During, SystemError},
 };
@@ -65,7 +65,7 @@ pub(super) fn load(ctx: &Ctx<'_>) -> Result<()> {
         if legacy && !carries_over(&key.to_string()?, &value) {
             continue;
         }
-        user.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        define(&user, key, value)?;
     }
     Ok(())
 }

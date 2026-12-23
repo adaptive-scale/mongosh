@@ -3,7 +3,7 @@
 use rquickjs::{function::This, object::Accessor, Array, Ctx, Error, Exception, Object, Result, Value};
 
 use super::{
-    array, build_batches, bulk_insert_document, bulk_write, check_bulk_update, execute_batches, insert_many, plan,
+    build_batches, bulk_insert_document, bulk_write, check_bulk_update, execute_batches, insert_many, plan,
     require_document, Kind, Operation, EMPTY_BATCH_ERROR,
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     command::Execution,
     errors::{self, invalid, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{assign, call, constructor as class, hidden as hide, method, object, truthy},
+    js::{array, assign, call, constructor as class, hidden as hide, method, object, truthy},
 };
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {
@@ -101,16 +101,15 @@ fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Re
     let batches = build_batches(&ops, ordered)?;
     // On success the driver discards dispatched batches and exposes the
     // current batch, or the current batch of each kind for unordered writes.
-    let saved = Array::new(ctx.clone())?;
-    for (index, batch) in plan::remaining(&batches, ordered).into_iter().enumerate() {
+    let save = |batch: &plan::Batch<'_, 'js>| -> Result<_> {
         let operations = batch
             .ops
             .iter()
             .map(|op| Operation { kind: op.kind, payload: op.payload.clone(), index: op.index }.into_object());
-        let operations = array(ctx, operations.collect::<Result<Vec<_>>>()?)?;
-        saved.set(index, object!(ctx; "type" => batch.kind.command(), "ops" => operations, "bytes" => batch.bytes))?;
-    }
-    bulk.set("_batches", saved)?;
+        let operations = array(ctx, operations)?;
+        Ok(object!(ctx; "type" => batch.kind.command(), "ops" => operations, "bytes" => batch.bytes))
+    };
+    bulk.set("_batches", array(ctx, plan::remaining(&batches, ordered).into_iter().map(save))?)?;
     bulk.set("_executed", true)?;
     let result = execute_batches(
         &bulk.get::<_, Collection>("_collection")?,
@@ -138,7 +137,7 @@ fn operations<'js>(This(bulk): This<Object<'js>>) -> Result<Array<'js>> {
     for batch in bulk.get::<_, Array>("_batches")?.iter::<Object>() {
         let batch = batch?;
         let ops: Array = batch.get("ops")?;
-        let payloads = ops.iter::<Object>().map(|op| op?.get::<_, Value>("payload")).collect::<Result<Vec<_>>>()?;
+        let payloads = ops.iter::<Object>().map(|op| op?.get::<_, Value>("payload"));
         result.set(
             result.len(),
             object!(ctx;

@@ -3,12 +3,15 @@ use rquickjs::{
     Array, Ctx, Exception, IntoJs, Object, Result, Value,
 };
 
-use super::{array, run_read, text, CommandMode};
+use super::{run_read, text, CommandMode};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields, OperationOptions},
     handles::Collection,
-    js::{assign, call, method, object, object_or_empty as or_object, pick, property as get, truthy, without},
+    js::{
+        array, assign, call, method, nullish, object, object_or_empty as or_object, pick, property as get, truthy,
+        typeof_name, without,
+    },
 };
 
 const COUNT_FIELDS: &Fields = &[
@@ -39,7 +42,7 @@ pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options:
         return Err(Exception::throw_type(ctx, message));
     }
     if projected && !options.is_undefined() && !options.is_object() {
-        let kind = crate::js::typeof_name(&options);
+        let kind = typeof_name(&options);
         let text = text(options)?;
         return Err(Exception::throw_type(ctx, &format!("Cannot create property 'projection' on {kind} '{text}'")));
     }
@@ -127,7 +130,7 @@ pub(super) fn query_command<'js>(
     let explain_count = matches!(kind, QueryCommand::Count) && mode == CommandMode::Explain;
     let (command, fields) = match kind {
         QueryCommand::Count => (
-            object!(ctx; "count" => collection.name(), "query" => if crate::js::nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
+            object!(ctx; "count" => collection.name(), "query" => if nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
             COUNT_FIELDS,
         ),
         QueryCommand::Distinct(field) => (
@@ -174,7 +177,7 @@ fn count_documents<'js>(
     // db.collection.aggregate() warns about this option, but the driver's count does not.
     options.remove("background")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
-    if !crate::js::nullish(&explain) {
+    if !nullish(&explain) {
         call::<Value>(&cursor, "explain", (crate::command::command_explain_verbosity(explain)?,))?;
         return 0.into_js(ctx);
     }
@@ -182,7 +185,7 @@ fn count_documents<'js>(
     call::<Value>(&cursor, "close", ())?;
     // The count keeps the type that the decoding options give it.
     let count: Value = get(&first, "n")?;
-    if crate::js::nullish(&count) {
+    if nullish(&count) {
         0.into_js(ctx)
     } else {
         Ok(count)
@@ -207,7 +210,7 @@ fn distinct<'js>(
     let resolved = OperationOptions::resolve(&options)?;
     let explain: Value = get(&options, "explain")?;
     let command = query_command(&collection, QueryCommand::Distinct(field), query, options, CommandMode::Execute)?;
-    if !crate::js::nullish(&explain) {
+    if !nullish(&explain) {
         let verbosity = crate::command::command_explain_verbosity(explain)?;
         return run_read(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), resolved);
     }

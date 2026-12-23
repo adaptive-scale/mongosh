@@ -1,10 +1,9 @@
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Ctx, Error, FromJs, Function, IntoJs, Object, Result, Value,
 };
 
-use super::{array, require_document, required, run, run_write, to_number};
+use super::{require_document, required, run, run_write, to_number};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
@@ -12,8 +11,8 @@ use crate::{
     errors::{self, invalid},
     handles::Collection,
     js::{
-        argument, assign, call, method, number::to_index, object, object_or_empty as or_object, property as get,
-        truthy, without, Builtin,
+        argument, array, assign, call, define, method, nullish, number::to_index, object, object_or_empty as or_object,
+        property as get, set_defined, truthy, without, Builtin,
     },
 };
 
@@ -95,7 +94,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
         let copy = Object::new(ctx.clone())?;
         for (index, unit) in crate::js::text::code_units(text.clone())?.into_iter().enumerate() {
             let value = char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
-            copy.prop(to_index(index), Property::from(value.to_string()).writable().enumerable().configurable())?;
+            define(&copy, to_index(index), value.to_string())?;
         }
         copy
     } else {
@@ -139,7 +138,7 @@ pub(super) fn update_statement<'js>(
     let statement = assign(ctx, (statement, wire_fields(ctx, options, UPDATE_STATEMENT_FIELDS)?))?;
     if !multi {
         let sort = crate::cursor::sort_document(get(options, "sort")?, None)?;
-        crate::js::set_defined(&statement, "sort", sort)?;
+        set_defined(&statement, "sort", sort)?;
     }
     Ok(statement)
 }
@@ -154,7 +153,7 @@ pub(super) fn update_command<'js>(
     let ctx = collection.ctx();
     // Unlike other writes, an update sends an invalid ordered option.
     let mut ordered: Value = get(options, "ordered")?;
-    if crate::js::nullish(&ordered) {
+    if nullish(&ordered) {
         ordered = Value::new_bool(ctx.clone(), true);
     }
     let updates = array(ctx, [update_statement(filter, update, options, multi)?])?;
@@ -174,7 +173,7 @@ fn update<'js>(
     crate::convert::prepare_query(&filter)?;
     let explain: Value = get(&options, "explain")?;
     let command = update_command(collection, filter, update, &options, multi)?;
-    if !crate::js::nullish(&explain) {
+    if !nullish(&explain) {
         return match run_write_explain(collection, explain, || Ok(command))? {
             Some(plan) => Ok(plan),
             None => ShellClass::UpdateResult.construct(ctx, (false,)),
@@ -270,7 +269,7 @@ pub(super) fn delete_statement<'js>(
 ) -> Result<Object<'js>> {
     let ctx = options.ctx();
     let statement = Object::new(ctx.clone())?;
-    if !crate::js::nullish(&filter) {
+    if !nullish(&filter) {
         statement.set("q", filter)?;
     }
     statement.set("limit", limit)?;
@@ -329,7 +328,7 @@ fn delete_method<'js>(
     }
     let resolved = OperationOptions::resolve(&options)?;
     let explain: Value = get(&options, "explain")?;
-    if crate::js::nullish(&explain) {
+    if nullish(&explain) {
         return delete(&collection, filter, options, single, resolved.execution);
     }
     match run_write_explain(&collection, explain, || delete_command(&collection, filter, &options, single))? {

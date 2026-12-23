@@ -13,7 +13,7 @@ use crate::{
     convert::Conv,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{argument, assign, call, object, property, thrown_value, truthy},
+    js::{argument, array, assign, call, hidden, object, property, thrown_value, truthy},
     native,
 };
 
@@ -161,21 +161,15 @@ fn remove_name<'js>(This(vault): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = vault.ctx();
     errors::validate_arguments(ctx, &args, &[&[Arg::Any], &[Arg::String]], "KeyVault.removeKeyAlternateName")?;
     let name = argument(ctx, &args, 1);
-    let list = |items: Vec<Value<'js>>| -> Result<Array<'js>> {
-        let array = Array::new(ctx.clone())?;
-        for (index, item) in items.into_iter().enumerate() {
-            array.set(index, item)?;
-        }
-        Ok(array)
-    };
     let text = |text: &str| rquickjs::String::from_str(ctx.clone(), text).map(rquickjs::String::into_value);
     // The unique index does not allow an empty list, so the last name takes the field with it.
-    let only_name = object!(ctx; "$eq" => list(vec![text("$keyAltNames")?, list(vec![name.clone()])?.into_value()])?);
+    let only_name =
+        object!(ctx; "$eq" => array(ctx, [text("$keyAltNames")?, array(ctx, vec![name.clone()])?.into_value()])?);
     let others = object!(ctx; "$filter" => object!(ctx; "input" => "$keyAltNames",
-        "cond" => object!(ctx; "$ne" => list(vec![text("$$this")?, name])?)));
-    let names = object!(ctx; "$cond" => list(vec![only_name.into_value(), text("$$REMOVE")?, others.into_value()])?);
+        "cond" => object!(ctx; "$ne" => array(ctx, [text("$$this")?, name])?)));
+    let names = object!(ctx; "$cond" => array(ctx, [only_name.into_value(), text("$$REMOVE")?, others.into_value()])?);
     let stage = object!(ctx; "$set" => object!(ctx; "keyAltNames" => names));
-    update_key(&vault, argument(ctx, &args, 0), list(vec![stage.into_value()])?.into_value())
+    update_key(&vault, argument(ctx, &args, 0), array(ctx, [stage.into_value()])?.into_value())
 }
 
 fn rewrap_keys<'js>(
@@ -251,9 +245,9 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             };
             let keys = mongo.database(db)?.collection(collection)?;
             let vault = Object::new(ctx)?;
-            crate::js::hidden(&vault, "_mongo", mongo)?;
-            crate::js::hidden(&vault, "_clientEncryption", client)?;
-            crate::js::hidden(&vault, "_keyColl", keys)?;
+            hidden(&vault, "_mongo", mongo)?;
+            hidden(&vault, "_clientEncryption", client)?;
+            hidden(&vault, "_keyColl", keys)?;
             Ok(vault)
         })
         .map(drop)

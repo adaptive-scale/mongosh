@@ -1,12 +1,12 @@
 use rquickjs::{function::This, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use super::{array, require_document, required, run_write, text, writes};
+use super::{require_document, required, run_write, text, writes};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Execution, Fields, OperationOptions},
     errors::{self, raise as throw, ErrorClass},
     handles::Collection,
-    js::{assign, hidden as hide, number::to_index, object, property as get, truthy},
+    js::{array, assign, hidden as hide, nullish, number::to_index, object, property as get, truthy, typeof_name},
 };
 use plan::build_batches;
 use reply::Outcome;
@@ -195,11 +195,11 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
     })?;
     let spec: Value = operation.get(key)?;
     if key == "insertOne" {
-        if crate::js::nullish(&spec) {
+        if nullish(&spec) {
             return Err(errors::nullish_property(&spec, "document"));
         }
         let document: Value = get(&spec, "document")?;
-        let document = if crate::js::nullish(&document) { spec } else { document };
+        let document = if nullish(&document) { spec } else { document };
         return Ok(Operation { kind: Kind::Insert, payload: bulk_insert_document(document)?, index });
     }
     let obj = spec.as_object().filter(|_| !spec.is_function()).ok_or_else(error)?;
@@ -243,7 +243,7 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
         return Err(errors::nullish_property(&document, "_id"));
     }
     if !document.is_object() {
-        let kind = crate::js::typeof_name(&document);
+        let kind = typeof_name(&document);
         let text = document.get::<Coerced<String>>()?.0;
         return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
     }

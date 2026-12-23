@@ -14,7 +14,7 @@ use rquickjs::{
 
 use crate::{
     errors,
-    js::{continuation, install, js_state, number::to_u64, Builtin},
+    js::{array, continuation, install, js_state, number::to_u64, state, Builtin},
 };
 
 #[derive(Clone)]
@@ -175,7 +175,7 @@ struct TimerState<'js> {
 js_state!(TimerState);
 
 fn queue<'js>(ctx: &Ctx<'js>) -> Class<'js, Timers<'js>> {
-    crate::js::state::<TimerState>(ctx).queue.clone()
+    state::<TimerState>(ctx).queue.clone()
 }
 
 pub(crate) fn keep_script_alive(ctx: &Ctx<'_>) -> Result<bool> {
@@ -204,50 +204,45 @@ fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Resu
     let delay = timer_delay(milliseconds);
     let interval = matches!(kind, TimerKind::Interval).then(|| delay.max(Duration::from_millis(1)));
     let deadline = Instant::now() + delay;
-    let arguments = Array::new(ctx.clone())?;
-    for (index, value) in args.enumerate() {
-        arguments.set(index, value)?;
-    }
+    let arguments = array(&ctx, args)?;
     let queue = queue(&ctx);
     let id = {
         let mut timers = queue.try_borrow_mut()?;
         timers.next_id += 1;
         timers.next_id
     };
-    let proto = {
-        let state = crate::js::state::<TimerState>(&ctx);
-        if immediate {
-            state.immediate_prototype.clone()
-        } else {
-            state.timeout_prototype.clone()
-        }
+    let handle = new_handle(ctx, immediate)?;
+    let continuation = continuation::get(handle.ctx());
+    handle.prop("_timerId", id as f64)?;
+    handle.prop("_timerImmediate", immediate)?;
+    handle.prop("_timerDelay", milliseconds_from(delay))?;
+    handle.prop("_timerEvery", interval.map_or(0.0, milliseconds_from))?;
+    handle.prop("_timerArgs", arguments.clone())?;
+    handle.prop("_timerCallback", callback.clone())?;
+    handle.prop("_timerContinuation", continuation.clone())?;
+    let timer = Timer {
+        revision: 0,
+        immediate,
+        interval,
+        referenced: true,
+        callback,
+        arguments,
+        receiver: handle.clone(),
+        continuation,
     };
-    let receiver = Object::new_proto(ctx, Some(&proto))?;
-    receiver.prop("_timerId", Property::from(id as f64))?;
-    receiver.prop("_timerImmediate", Property::from(immediate))?;
-    receiver.prop("_timerDelay", Property::from(milliseconds_from(delay)))?;
-    receiver.prop("_timerEvery", Property::from(interval.map_or(0.0, milliseconds_from)))?;
-    receiver.prop("_timerArgs", Property::from(arguments.clone()))?;
-    receiver.prop("_timerCallback", Property::from(callback.clone()))?;
-    let continuation = continuation::get(receiver.ctx());
-    receiver.prop("_timerContinuation", Property::from(continuation.clone()))?;
-    receiver.prop("_timerReferenced", Property::from(true).writable())?;
-    receiver.prop("_timerCancelled", Property::from(false).writable())?;
-    queue.try_borrow_mut()?.insert(
-        id,
-        deadline,
-        Timer {
-            revision: 0,
-            immediate,
-            interval,
-            referenced: true,
-            callback,
-            arguments,
-            receiver: receiver.clone(),
-            continuation,
-        },
-    );
-    Ok(receiver)
+    queue.try_borrow_mut()?.insert(id, deadline, timer);
+    Ok(handle)
+}
+
+/// The object that stands for a timer. Its other properties never change.
+fn new_handle(ctx: Ctx<'_>, immediate: bool) -> Result<Object<'_>> {
+    let state = state::<TimerState>(&ctx);
+    let prototype = if immediate { &state.immediate_prototype } else { &state.timeout_prototype }.clone();
+    drop(state);
+    let handle = Object::new_proto(ctx, Some(&prototype))?;
+    handle.prop("_timerReferenced", Property::from(true).writable())?;
+    handle.prop("_timerCancelled", Property::from(false).writable())?;
+    Ok(handle)
 }
 
 fn milliseconds_from(duration: Duration) -> f64 {

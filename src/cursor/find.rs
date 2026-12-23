@@ -9,9 +9,9 @@ use super::{argument, assert_number, call, format_sort, new_abstract, open_batch
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
-    errors::{self, ErrorClass, ErrorCode},
+    errors::{self, ErrorClass},
     handles::Collection,
-    js::{assign, instance_of, object},
+    js::{assign, define, instance_of, nullish, object},
 };
 
 const FIELDS: &Fields = &[
@@ -55,7 +55,7 @@ fn new_find<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'
     let resolved = OperationOptions::resolve(&input)?;
     let options = assign(&ctx, (Object::new(ctx.clone())?, input))?;
     let sort: Value = options.get("sort")?;
-    if !crate::js::nullish(&sort) {
+    if !nullish(&sort) {
         options.set("sort", format_sort(ctx.clone(), Rest(vec![sort]))?)?;
     }
     options.set("readConcern", resolved.read_concern)?;
@@ -72,11 +72,7 @@ fn query_filter(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let ctx = cursor.ctx();
     let filter: Value = cursor.get("_filter")?;
     if !filter.is_null() && (!filter.is_object() || filter.is_array() || filter.is_function()) {
-        return Err(errors::thrown(
-            ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            "Query filter must be a plain object or ObjectId",
-        ));
+        return Err(errors::argument(ctx, "Query filter must be a plain object or ObjectId"));
     }
     if let Some(obj) = filter.as_object() {
         if instance_of(obj, crate::bson_bindings::constructor(ctx, "ObjectId")?.as_inner())? {
@@ -96,7 +92,7 @@ fn projection(value: Value<'_>) -> Result<Value<'_>> {
     }
     for name in fields.iter::<Value>() {
         let name = rquickjs::Atom::from_value(ctx.clone(), &name?)?;
-        projection.prop(name, rquickjs::object::Property::from(1).writable().enumerable().configurable())?;
+        define(&projection, name, 1)?;
     }
     Ok(projection.into_value())
 }
@@ -165,8 +161,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     // Falsy, non-null explain values stay lazy. The driver presents the
     // resulting explain response as the cursor's only document.
     let explain: Value = opts.get("explain")?;
-    let explain =
-        if crate::js::nullish(&explain) { None } else { Some(crate::command::command_explain_verbosity(explain)?) };
+    let explain = if nullish(&explain) { None } else { Some(crate::command::command_explain_verbosity(explain)?) };
     open_batch(&cursor, database, options, super::request::Source::Find { read_preference, explain })
 }
 
@@ -192,12 +187,7 @@ fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let ctx = cursor.ctx();
     let number = argument(ctx, &args, 0);
     if number.as_number() == Some(4.0) {
-        return Err(errors::coded(
-            ctx,
-            ErrorClass::MongoshUnimplementedError,
-            ErrorCode::NotImplemented,
-            "the slaveOk option is not supported.",
-        ));
+        return Err(errors::unimplemented(ctx, "the slaveOk option is not supported."));
     }
     let number = number.get::<Coerced<String>>()?.0;
     let name = match number.as_str() {
@@ -216,11 +206,7 @@ fn allow_disk_use<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'
     let ctx = cursor.ctx();
     let options: Object = cursor.get("_options")?;
     if options.get::<_, Value>("sort")?.is_undefined() {
-        return Err(errors::thrown(
-            ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            "Option \"allowDiskUse\" requires a sort specification",
-        ));
+        return Err(errors::argument(ctx, "Option \"allowDiskUse\" requires a sort specification"));
     }
     let value = argument(ctx, &args, 0);
     call(&cursor, "_set", ("allowDiskUse", value.is_undefined() || truthy(&value)?))
@@ -281,12 +267,7 @@ fn read_concern<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js
 }
 
 fn max_scan(ctx: Ctx<'_>) -> Result<()> {
-    Err(errors::coded(
-        &ctx,
-        ErrorClass::MongoshDeprecatedError,
-        ErrorCode::Deprecated,
-        "`maxScan()` was removed because it was deprecated in MongoDB 4.0",
-    ))
+    Err(errors::deprecated(&ctx, "`maxScan()` was removed because it was deprecated in MongoDB 4.0"))
 }
 
 fn reject_tailable(cursor: &Object<'_>, operation: &str) -> Result<()> {
@@ -308,11 +289,7 @@ fn integer_option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, operat
 fn max_await<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let value = argument(cursor.ctx(), &args, 0);
     if !value.is_number() {
-        return Err(errors::thrown(
-            cursor.ctx(),
-            ErrorClass::MongoInvalidArgumentError,
-            "Argument for maxAwaitTimeMS must be a number",
-        ));
+        return Err(errors::argument(cursor.ctx(), "Argument for maxAwaitTimeMS must be a number"));
     }
     call::<()>(&cursor, "_assertNotStarted", ())?;
     cursor.set("_maxAwaitTimeMS", value)?;
@@ -331,11 +308,7 @@ fn set_pref<'js>(This(cursor): This<Object<'js>>, args: Rest<Value<'js>>) -> Res
         };
         if !valid {
             let pref = pref.get::<Coerced<String>>()?.0;
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                format!("Invalid read preference: {pref}"),
-            ));
+            return Err(errors::argument(ctx, format!("Invalid read preference: {pref}")));
         }
     }
     let pref = crate::command::normalize_read_preference(ctx.clone(), args)?;

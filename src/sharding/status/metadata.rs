@@ -95,66 +95,86 @@ pub(super) struct Chunks<'js> {
     pub details: Vec<Object<'js>>,
 }
 
-fn chunks<'js>(source: &Collection<'js>, keys: &[ChunkKey], verbose: bool) -> Result<HashMap<ChunkKey, Chunks<'js>>> {
-    let conv = Conv::new(source.ctx())?;
-    let mut result = HashMap::<_, Chunks<'js>>::new();
-    for field in ["uuid", "ns"] {
-        let ids: Vec<_> = keys
-            .iter()
-            .filter_map(|key| {
-                let (key_field, value) = key.field_and_value();
-                (key_field == field).then_some(value)
-            })
-            .collect();
-        let field_ref = format!("${field}");
-        for ids in ids.chunks(QUERY_BATCH_SIZE) {
-            let grouped = aggregate(
-                source,
-                vec![
-                    doc! { "$match": { field: { "$in": ids.to_vec() } } },
-                    doc! { "$group": { "_id": { "key": &field_ref, "shard": "$shard" }, "nChunks": { "$sum": 1 } } },
-                    doc! { "$project": { "_id": 0, "key": "$_id.key", "shard": "$_id.shard", "nChunks": 1 } },
-                    doc! { "$sort": { "shard": 1 } },
-                ],
-            )?;
-            for row in grouped.iter::<Object>() {
-                let row = row?;
-                let key: Value = row.get("key")?;
-                if let Some(key) = ChunkKey::decode(field, conv.to_bson_value(&key)?) {
-                    let entry = result.entry(key).or_default();
-                    entry.total += row.get::<_, Coerced<f64>>("nChunks")?.0;
-                    entry.counts.push(row);
-                }
-            }
+type ChunksByKey<'js> = HashMap<ChunkKey, Chunks<'js>>;
 
+/// Reads the chunks of collections that one field of the chunk identifies.
+struct ChunkQuery<'a, 'js> {
+    source: &'a Collection<'js>,
+    conv: Conv<'js>,
+    field: &'static str,
+}
+
+impl<'js> ChunkQuery<'_, 'js> {
+    fn add_counts(&self, ids: &[Bson], result: &mut ChunksByKey<'js>) -> Result<()> {
+        let field = self.field;
+        let grouped = aggregate(
+            self.source,
+            vec![
+                doc! { "$match": { field: { "$in": ids.to_vec() } } },
+                doc! { "$group": { "_id": { "key": format!("${field}"), "shard": "$shard" }, "nChunks": { "$sum": 1 } } },
+                doc! { "$project": { "_id": 0, "key": "$_id.key", "shard": "$_id.shard", "nChunks": 1 } },
+                doc! { "$sort": { "shard": 1 } },
+            ],
+        )?;
+        self.for_each(&grouped, "key", result, |chunks, row| {
+            chunks.total += row.get::<_, Coerced<f64>>("nChunks")?.0;
+            chunks.counts.push(row);
+            Ok(())
+        })
+    }
+
+    fn add_ranges(&self, ids: Vec<Bson>, result: &mut ChunksByKey<'js>) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let found = rows(
+            self.source,
+            doc! { self.field: { "$in": ids } },
+            doc! { "_id": 0, self.field: 1, "min": 1, "max": 1, "shard": 1, "lastmod": 1, "jumbo": 1 },
+            doc! { "min": 1 },
+        )?;
+        self.for_each(&found, self.field, result, |chunks, row| {
+            chunks.details.push(row);
+            Ok(())
+        })
+    }
+
+    /// Add rows to the chunks of the collections that they belong to.
+    fn for_each(
+        &self,
+        rows: &Array<'js>,
+        key_field: &str,
+        result: &mut ChunksByKey<'js>,
+        add: impl Fn(&mut Chunks<'js>, Object<'js>) -> Result<()>,
+    ) -> Result<()> {
+        for row in rows.iter::<Object>() {
+            let row = row?;
+            let key: Value = row.get(key_field)?;
+            if let Some(key) = ChunkKey::decode(self.field, self.conv.to_bson_value(&key)?) {
+                add(result.entry(key).or_default(), row)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn chunks<'js>(source: &Collection<'js>, keys: &[ChunkKey], verbose: bool) -> Result<ChunksByKey<'js>> {
+    let mut result = ChunksByKey::new();
+    for field in ["uuid", "ns"] {
+        let query = ChunkQuery { source, conv: Conv::new(source.ctx())?, field };
+        let ids = keys.iter().map(ChunkKey::field_and_value).filter(|(key_field, _)| *key_field == field);
+        let ids: Vec<_> = ids.map(|(_, value)| value).collect();
+        for ids in ids.chunks(QUERY_BATCH_SIZE) {
+            query.add_counts(ids, &mut result)?;
             // Large collections are counted on the server. Query their chunk
             // documents only if the report will actually print the ranges.
-            let printable: Vec<_> = ids
-                .iter()
-                .filter(|value| {
-                    verbose
-                        || ChunkKey::decode(field, (*value).clone())
-                            .and_then(|key| result.get(&key))
-                            .is_none_or(|entry| super::show_chunk_details(entry.total, verbose))
-                })
-                .cloned()
-                .collect();
-            if printable.is_empty() {
-                continue;
-            }
-            let found = rows(
-                source,
-                doc! { field: { "$in": printable } },
-                doc! { "_id": 0, field: 1, "min": 1, "max": 1, "shard": 1, "lastmod": 1, "jumbo": 1 },
-                doc! { "min": 1 },
-            )?;
-            for row in found.iter::<Object>() {
-                let row = row?;
-                let key: Value = row.get(field)?;
-                if let Some(key) = ChunkKey::decode(field, conv.to_bson_value(&key)?) {
-                    result.entry(key).or_default().details.push(row);
-                }
-            }
+            let is_printable = |id: &&Bson| {
+                ChunkKey::decode(field, (*id).clone())
+                    .and_then(|key| result.get(&key))
+                    .is_none_or(|chunks| super::show_chunk_details(chunks.total, verbose))
+            };
+            let printable = ids.iter().filter(is_printable).cloned().collect();
+            query.add_ranges(printable, &mut result)?;
         }
     }
     Ok(result)

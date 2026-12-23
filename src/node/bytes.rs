@@ -9,7 +9,7 @@ use std::{ops::Range, ptr::NonNull, slice};
 
 use rquickjs::{qjs, ArrayBuffer, Ctx, Exception, Object, Result, TypedArray, Value};
 
-use crate::{js::if_ok, js::number::to_usize};
+use crate::{js::class_name, js::if_ok, js::number::to_usize};
 
 #[derive(Clone, Copy)]
 struct Region {
@@ -79,9 +79,9 @@ fn region(value: &Value<'_>) -> Option<Region> {
 }
 
 fn is_buffer(value: &Value<'_>) -> bool {
-    value.as_object().is_some_and(|object| {
-        object.is_array_buffer() || crate::js::class_name(object).as_deref() == Some("SharedArrayBuffer")
-    })
+    value
+        .as_object()
+        .is_some_and(|object| object.is_array_buffer() || class_name(object).as_deref() == Some("SharedArrayBuffer"))
 }
 
 fn required(value: &Value<'_>) -> Result<Region> {

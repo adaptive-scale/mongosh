@@ -9,7 +9,10 @@ use rquickjs::{
 };
 
 use crate::{
-    js::{install, js_state, number::to_usize, stack::StackBudget, state, text::display_text, Builtin},
+    js::{
+        define, install, js_state, number::to_usize, object, stack::StackBudget, state, text::display_text,
+        thrown_value, Builtin,
+    },
     pattern::regex,
     source::{self, SourceFrame},
 };
@@ -25,9 +28,7 @@ pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Objec
     {
         text.clone().into_value()
     } else {
-        let options = Object::new(ctx.clone())?;
-        options.set("depth", 6)?;
-        options.set("breakLength", f64::INFINITY)?;
+        let options = object!(ctx; "depth" => 6, "breakLength" => f64::INFINITY);
         let inspect: Function = crate::inspect::function(ctx);
         inspect.call((thrown, options))?
     };
@@ -325,7 +326,7 @@ pub(crate) fn describe<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
 
 /// How a script reports an uncaught error with --json.
 pub(crate) fn describe_json<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| crate::js::thrown_value(ctx, error));
+    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| thrown_value(ctx, error));
     // An error can hold values that EJSON rejects. Like mongosh, report why instead.
     serialize(thrown.clone()).or_else(serialize).unwrap_or_else(|_| describe(ctx, thrown))
 }
@@ -460,14 +461,13 @@ pub(crate) fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let doc = Object::new(ctx.clone())?;
     for entry in error.own_props::<Atom, Value>(Filter::new().string().symbol().enum_only()) {
         let (key, value) = entry?;
-        doc.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        define(&doc, key, value)?;
     }
     doc.set("message", message)?;
     doc.set("stack", if stack.is_empty() { head } else { stack.to_owned() })?;
     doc.set("name", name)?;
     let relaxed = crate::settings::startup(&ctx).json == Some(crate::cli::JsonMode::Relaxed);
-    let options = Object::new(ctx.clone())?;
-    options.set("relaxed", relaxed)?;
+    let options = object!(&ctx; "relaxed" => relaxed);
     let api = crate::ejson::api(&ctx);
     api.get::<_, Function>("stringify")?.call((This(api), doc, Value::new_null(ctx), 2, options))
 }

@@ -1,10 +1,10 @@
 //! The overview that `help` prints.
 
-use rquickjs::{Array, Ctx, Function, Object, Result};
+use rquickjs::{Ctx, Function, Object, Result};
 
 use crate::{
     help::{self, MANUAL},
-    js::object,
+    js::{array, object},
 };
 
 const PRINT_HELP: &str = "Prints the contents of an object to the output";
@@ -40,10 +40,10 @@ const ENTRIES: &[(&str, &str)] = &[    ("use", "Set current database"),
 
 /// The `help` global.
 pub(super) fn help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
-    let entries = Array::new(ctx.clone())?;
-    for (index, (name, description)) in ENTRIES.iter().enumerate() {
-        entries.set(index, object!(ctx; "name" => *name, "description" => *description))?;
-    }
+    let entry = |(name, description): &(&str, &str)| -> Result<_> {
+        Ok(object!(ctx; "name" => *name, "description" => *description))
+    };
+    let entries = array(ctx, ENTRIES.iter().map(entry))?;
     help::help_with_metadata(object!(ctx; "help" => "Shell Help", "docs" => MANUAL, "attr" => entries))
 }
 

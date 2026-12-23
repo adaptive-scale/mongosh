@@ -12,7 +12,7 @@ use crate::{
     errors::ErrorClass,
     help,
     inspect::display::{inspect, options, unlimited_options},
-    js::{number::to_usize, text::display_text, Builtin},
+    js::{number::to_usize, object, text::display_text, thrown_value, Builtin},
     process,
     settings::startup,
 };
@@ -290,8 +290,7 @@ fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String
         if ShellClass::Help.is_instance(&printable) {
             return Ok(Some("undefined".into()));
         }
-        let opts = Object::new(ctx.clone())?;
-        opts.set("relaxed", json == crate::cli::JsonMode::Relaxed)?;
+        let opts = object!(ctx; "relaxed" => json == crate::cli::JsonMode::Relaxed);
         let ejson = crate::ejson::api(ctx);
         let text: Option<String> = call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))?;
         Ok(Some(text.unwrap_or_else(|| "undefined".into())))
@@ -313,7 +312,7 @@ fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String
 
 /// Emit an evaluation result and report whether it produced any text.
 pub(crate) fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> std::result::Result<bool, Value<'js>> {
-    let formatted = format_result(ctx, value).map_err(|error| crate::js::thrown_value(ctx, error))?;
+    let formatted = format_result(ctx, value).map_err(|error| thrown_value(ctx, error))?;
     if let Some(text) = formatted {
         process::write_stdout(format_args!("{text}\n"));
         Ok(true)

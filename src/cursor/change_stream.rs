@@ -2,7 +2,6 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Coerced, Ctx, IntoJs, Object, Result, Value,
 };
 
@@ -12,7 +11,7 @@ use crate::{
     command::{wire_fields, Accept, Fields},
     errors::{self, ErrorClass},
     handles::Database,
-    js::{assign, object},
+    js::{assign, define, object},
 };
 
 const AGGREGATE_OPTIONS: &Fields = &[
@@ -127,7 +126,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
         let key = key?;
         if !AGGREGATE_OPTIONS.iter().any(|(name, _)| *name == key) && !DRIVER_OPTIONS.contains(&key.as_str()) {
             let value: Value = opts.get(key.as_str())?;
-            stage.prop(key, Property::from(value).writable().enumerable().configurable())?;
+            define(&stage, key, value)?;
         }
     }
     let pipeline = Array::new(ctx.clone())?;

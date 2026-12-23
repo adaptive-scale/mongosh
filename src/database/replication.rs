@@ -10,7 +10,7 @@ use crate::{
     class_builder::ClassBuilder,
     command::warn_if_not_mongos,
     errors::{self, ErrorClass, ErrorCode},
-    js::{object, Builtin},
+    js::{nullish, object, Builtin},
     sharding,
 };
 
@@ -62,10 +62,8 @@ fn get_replication_info(This(db): This<Database<'_>>) -> Result<Object<'_>> {
         _ => {
             let json: Object = Builtin::JSON.get(ctx)?;
             let stats: Coerced<String> = call(&json, "stringify", (stats,))?;
-            return Err(errors::coded(
+            return Err(errors::unavailable(
                 ctx,
-                ErrorClass::MongoshRuntimeError,
-                ErrorCode::NotConnected,
                 format!("Could not get stats for local.oplog.rs collection. collstats returned {}", stats.0),
             ));
         }
@@ -76,10 +74,8 @@ fn get_replication_info(This(db): This<Database<'_>>) -> Result<Object<'_>> {
     let log_mb = if size.0.is_nan() { f64::NAN } else { max_size.max(size.0) / MB };
     let result = object!(ctx; "configuredLogSizeMB" => config_mb, "logSizeMB" => log_mb, "usedMB" => (size.0 / MB * 100.0).ceil() / 100.0);
     let (Some(first), Some(last)) = (endpoint(&oplog, 1)?, endpoint(&oplog, -1)?) else {
-        return Err(errors::coded(
+        return Err(errors::unavailable(
             ctx,
-            ErrorClass::MongoshRuntimeError,
-            ErrorCode::NotConnected,
             "objects not found in local.oplog.$main -- is this a new and empty db instance?",
         ));
     };
@@ -135,6 +131,27 @@ fn print_replication(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     command_result(ctx, "StatsResult", value)
 }
 
+/// How far a member lags behind the reference date.
+fn secondary_report<'js>(ctx: &Ctx<'js>, member: &Object<'js>, reference: &Value<'js>) -> Result<Object<'js>> {
+    if !member.get::<_, Coerced<bool>>("optime")?.0 || member.get::<_, Value>("health")?.as_number() == Some(0.0) {
+        return Ok(object!(ctx; "no replication info, yet.  State" => member.get::<_, Value>("stateStr")?));
+    }
+    if nullish(reference) {
+        return Err(errors::unavailable(ctx, "getReplLag startOptimeDate is null"));
+    }
+    let row = Object::new(ctx.clone())?;
+    let optime: Object = member.get("optimeDate")?;
+    let has_primary = truthy(reference)?;
+    if has_primary {
+        row.set("syncedTo", call::<String>(&optime, "toString", ())?)?;
+    }
+    let lag = (reference.get::<Coerced<f64>>()?.0 - optime.as_value().get::<Coerced<f64>>()?.0) / 1000.0;
+    let hours = round(lag / 36.0) / 100.0;
+    let suffix = if has_primary { "primary " } else { "freshest member (no primary available at the moment)" };
+    row.set("replLag", format!("{} secs ({hours} hrs) behind the {suffix}", round(lag)))?;
+    Ok(row)
+}
+
 fn print_secondary_replication(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
     let local = db.sibling("local")?;
@@ -160,42 +177,13 @@ fn print_secondary_replication(This(db): This<Database<'_>>) -> Result<Value<'_>
     let report = Object::new(ctx.clone())?;
     for member in members.iter::<Option<Object>>() {
         let Some(member) = member? else {
-            return Err(errors::coded(
-                ctx,
-                ErrorClass::MongoshRuntimeError,
-                ErrorCode::NotConnected,
-                "Member returned from command replSetGetStatus is null",
-            ));
+            return Err(errors::unavailable(ctx, "Member returned from command replSetGetStatus is null"));
         };
         if matches!(member.get::<_, Value>("state")?.as_number(), Some(1.0 | 7.0)) {
             continue;
         }
-        let row = Object::new(ctx.clone())?;
-        if member.get::<_, Coerced<bool>>("optime")?.0 && member.get::<_, Value>("health")?.as_number() != Some(0.0) {
-            if reference.is_null() || reference.is_undefined() {
-                return Err(errors::coded(
-                    ctx,
-                    ErrorClass::MongoshRuntimeError,
-                    ErrorCode::NotConnected,
-                    "getReplLag startOptimeDate is null",
-                ));
-            }
-            let optime: Object = member.get("optimeDate")?;
-            let has_primary = truthy(&reference)?;
-            if has_primary {
-                row.set("syncedTo", call::<String>(&optime, "toString", ())?)?;
-            }
-            let reference = reference.get::<Coerced<f64>>()?.0;
-            let actual = optime.as_value().get::<Coerced<f64>>()?.0;
-            let lag = (reference - actual) / 1000.0;
-            let hours = round(lag / 36.0) / 100.0;
-            let suffix = if has_primary { "primary " } else { "freshest member (no primary available at the moment)" };
-            row.set("replLag", format!("{} secs ({hours} hrs) behind the {suffix}", round(lag)))?;
-        } else {
-            row.set("no replication info, yet.  State", member.get::<_, Value>("stateStr")?)?;
-        }
         let name: Coerced<String> = member.get("name")?;
-        report.set(format!("source: {}", name.0), row)?;
+        report.set(format!("source: {}", name.0), secondary_report(ctx, &member, &reference)?)?;
     }
     command_result(ctx, "StatsResult", report)
 }
@@ -216,7 +204,7 @@ pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
         "getReplicationInfo"(0) => get_replication_info, "Returns the size and time range of the oplog.";
         "printReplicationInfo"(0) => print_replication, "Prints the size and time range of the oplog.";
         "printSlaveReplicationInfo"(0) => |This(db): This<Database<'js>>| -> Result<()> {
-            Err(errors::coded(db.ctx(), ErrorClass::MongoshDeprecatedError, ErrorCode::Deprecated, "Method deprecated, use db.printSecondaryReplicationInfo instead"))
+            Err(errors::deprecated(db.ctx(), "Method deprecated, use db.printSecondaryReplicationInfo instead"))
         }, "Removed. Use printSecondaryReplicationInfo().";
         "setSecondaryOk"(0) => |This(db): This<Database<'js>>| call::<()>(&db.mongo(), "setSecondaryOk", ()), "Deprecated. Allows reads from secondaries on this connection.";
     }

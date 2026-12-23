@@ -1,6 +1,6 @@
 //! Collection methods at the shell's JavaScript boundary.
 
-use rquickjs::{function::This, Array, Coerced, Ctx, FromJs, IntoJs, Object, Result, Value};
+use rquickjs::{function::This, Coerced, Ctx, FromJs, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
@@ -64,14 +64,6 @@ fn to_number<'js>(value: Value<'js>) -> Result<f64> {
 
 fn string_equals(value: &Value<'_>, expected: &str) -> Result<bool> {
     Ok(value.as_string().map(|s| s.to_string().map(|s| s == expected)).transpose()?.unwrap_or(false))
-}
-
-fn array<'js>(ctx: &Ctx<'js>, values: impl IntoIterator<Item = impl IntoJs<'js>>) -> Result<Array<'js>> {
-    let array = Array::new(ctx.clone())?;
-    for (index, value) in values.into_iter().enumerate() {
-        array.set(index, value)?;
-    }
-    Ok(array)
 }
 
 fn run<'js, T: FromJs<'js>>(collection: &Collection<'js>, command: Object<'js>, read: bool) -> Result<T> {

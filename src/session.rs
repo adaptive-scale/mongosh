@@ -8,7 +8,7 @@ use rquickjs::{
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, ErrorClass},
+    errors::{self},
     handles::{Database, Mongo, Session},
     js::{argument, call, constructor_prototype, if_ok, nullish, pick},
     native,
@@ -42,11 +42,7 @@ fn new_session<'js>(
     if opts.get::<_, Value>("causalConsistency")?.as_bool() == Some(true)
         && opts.get::<_, Value>("snapshot")?.as_bool() == Some(true)
     {
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive",
-        ));
+        return Err(errors::argument(&ctx, "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive"));
     }
     let prototype = constructor_prototype(&ctx, &receiver)?;
     let started = native::session_start(&ctx, mongo.client(), &opts)?;

@@ -12,7 +12,10 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, ErrorClass},
-    js::{argument, call, callback_value, json_string, object, set_defined, truthy, Builtin, ShellSymbol},
+    js::{
+        argument, array, assign, call, callback_value, define, hidden, json_string, object, set_defined, thrown_value,
+        truthy, Builtin, ShellSymbol,
+    },
 };
 
 mod aggregation;
@@ -35,14 +38,10 @@ pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) 
                 &format!("Cannot use 'in' operator to search for 'background' in {value}"),
             ));
         }
-        let options = crate::js::assign(ctx, (Object::new(ctx.clone())?, input))?;
+        let options = assign(ctx, (Object::new(ctx.clone())?, input))?;
         return Ok((pipeline.clone(), options));
     }
-    let pipeline = Array::new(ctx.clone())?;
-    for (index, stage) in args.into_iter().enumerate() {
-        pipeline.set(index, stage)?;
-    }
-    Ok((pipeline, Object::new(ctx.clone())?))
+    Ok((array(ctx, args)?, Object::new(ctx.clone())?))
 }
 
 pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, options: &Object<'js>) -> Result<Value<'js>> {
@@ -73,13 +72,7 @@ fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
     let order = match text.as_str() {
         "ascending" | "asc" | "1" => 1,
         "descending" | "desc" | "-1" => -1,
-        _ => {
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                format!("Invalid sort direction: {}", json_string(ctx, value)?),
-            ))
-        }
+        _ => return Err(errors::argument(ctx, format!("Invalid sort direction: {}", json_string(ctx, value)?))),
     };
     Ok(Value::new_int(ctx.clone(), order))
 }
@@ -93,83 +86,72 @@ pub(crate) fn sort_document<'js>(sort: Value<'js>, direction: Option<Value<'js>>
     if sort.is_undefined() || sort.is_null() {
         return Ok(Value::new_undefined(ctx));
     }
-    let out = Object::new(ctx.clone())?;
-    if sort.is_string() {
-        let direction =
-            direction.filter(|value| !value.is_undefined()).unwrap_or_else(|| Value::new_int(ctx.clone(), 1));
-        let key = Atom::from_value(ctx.clone(), &sort)?;
-        out.prop(key, Property::from(sort_order(&ctx, direction)?).writable().enumerable().configurable())?;
-        return Ok(out.into_value());
-    }
-    let Some(object) = sort.as_object().filter(|_| !sort.is_function()) else {
-        return Err(errors::thrown(
+    let single = |key: &Value<'js>, direction: Value<'js>| -> Result<Vec<(Atom<'js>, Value<'js>)>> {
+        Ok(vec![(Atom::from_value(ctx.clone(), key)?, direction)])
+    };
+    let ascending = || Value::new_int(ctx.clone(), 1);
+    let fields = if sort.is_string() {
+        single(&sort, direction.filter(|value| !value.is_undefined()).unwrap_or_else(ascending))?
+    } else if let Some(array) = sort.as_array() {
+        let first: Value = array.get(0)?;
+        let second: Value = array.get(1)?;
+        if first.is_array() {
+            sort_pairs(array)?
+        } else if array.len() == 2 && is_direction(&second)? {
+            single(&first, second)?
+        } else {
+            array
+                .iter::<Value>()
+                .map(|key| Ok((Atom::from_value(ctx.clone(), &key?)?, ascending())))
+                .collect::<Result<_>>()?
+        }
+    } else if let Some(object) = sort.as_object().filter(|_| !sort.is_function()) {
+        if object.is_instance_of(Builtin::Map.get::<Object>(&ctx)?) {
+            let entries: Value = call(object, "entries", ())?;
+            sort_pairs(&call(&Builtin::Array.get(&ctx)?, "from", (entries,))?)?
+        } else {
+            object.props::<Atom, Value>().collect::<Result<_>>()?
+        }
+    } else {
+        return Err(errors::argument(
             &ctx,
-            ErrorClass::MongoInvalidArgumentError,
             format!("Invalid sort format: {} Sort must be a valid object", json_string(&ctx, sort)?),
         ));
     };
-    if let Some(array) = sort.as_array() {
-        if array.is_empty() {
-            return Ok(Value::new_undefined(ctx));
-        }
-        let first: Value = array.get(0)?;
-        if first.is_array() {
-            for entry in array.iter::<Array>() {
-                let entry = entry?;
-                let key = entry.get::<Coerced<String>>(0)?.0;
-                let direction = sort_order(&ctx, entry.get(1)?)?;
-                out.set(key, direction)?;
-            }
-        } else {
-            let second: Value = array.get(1)?;
-            let shorthand = array.len() == 2
-                && !second.is_object()
-                && !second.is_null()
-                && matches!(
-                    second.get::<Coerced<String>>()?.0.to_lowercase().as_str(),
-                    "1" | "-1" | "asc" | "desc" | "ascending" | "descending"
-                );
-            if shorthand {
-                out.set(first.get::<Coerced<String>>()?.0, sort_order(&ctx, second)?)?;
-            } else {
-                for key in array.iter::<Coerced<String>>() {
-                    out.set(key?.0, 1)?;
-                }
-            }
-        }
-    } else if object.is_instance_of(Builtin::Map.get::<Object>(&ctx)?) {
-        let entries: Value = call(object, "entries", ())?;
-        let pairs: Array = call(&Builtin::Array.get(&ctx)?, "from", (entries,))?;
-        if pairs.is_empty() {
-            return Ok(Value::new_undefined(ctx));
-        }
-        for pair in pairs.iter::<Array>() {
-            let pair = pair?;
-            out.set(pair.get::<Coerced<String>>(0)?.0, sort_order(&ctx, pair.get(1)?)?)?;
-        }
-    } else {
-        let mut empty = true;
-        for entry in object.props::<Atom, Value>() {
-            let (key, direction) = entry?;
-            out.set(key, sort_order(&ctx, direction)?)?;
-            empty = false;
-        }
-        if empty {
-            return Ok(Value::new_undefined(ctx));
-        }
+    if fields.is_empty() {
+        return Ok(Value::new_undefined(ctx));
+    }
+    let out = Object::new(ctx.clone())?;
+    for (key, direction) in fields {
+        let order = sort_order(&ctx, direction)?;
+        define(&out, key, order)?;
     }
     Ok(out.into_value())
+}
+
+/// The fields of a sort that is written as pairs of a name and a direction.
+fn sort_pairs<'js>(pairs: &Array<'js>) -> Result<Vec<(Atom<'js>, Value<'js>)>> {
+    let pair = |pair: Result<Array<'js>>| {
+        let pair = pair?;
+        Ok((Atom::from_value(pair.ctx().clone(), &pair.get(0)?)?, pair.get(1)?))
+    };
+    pairs.iter::<Array>().map(pair).collect()
+}
+
+/// Whether the second item of a list is the direction of the first one.
+fn is_direction(value: &Value<'_>) -> Result<bool> {
+    if value.is_object() || value.is_null() {
+        return Ok(false);
+    }
+    let text = value.get::<Coerced<String>>()?.0.to_lowercase();
+    Ok(matches!(text.as_str(), "1" | "-1" | "asc" | "desc" | "ascending" | "descending"))
 }
 
 fn assert_number(value: &Value<'_>, operation: &str) -> Result<()> {
     if value.is_number() {
         return Ok(());
     }
-    Err(errors::thrown(
-        value.ctx(),
-        ErrorClass::MongoInvalidArgumentError,
-        format!("Operation \"{operation}\" requires an integer"),
-    ))
+    Err(errors::argument(value.ctx(), format!("Operation \"{operation}\" requires an integer")))
 }
 
 fn server_container<'js>(value: Array<'js>) -> Result<Array<'js>> {
@@ -324,7 +306,7 @@ fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
             }
             Err(error) => {
                 // Closing must not replace the exception of the callback.
-                let thrown = crate::js::thrown_value(ctx, error);
+                let thrown = thrown_value(ctx, error);
                 let _ = iterator::stop(&documents).catch(ctx);
                 return Err(ctx.throw(thrown));
             }
@@ -401,11 +383,7 @@ fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
 fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ms = argument(cursor.ctx(), &args, 0);
     if !ms.is_number() {
-        return Err(errors::thrown(
-            cursor.ctx(),
-            ErrorClass::MongoInvalidArgumentError,
-            "Argument for maxTimeMS must be a number",
-        ));
+        return Err(errors::argument(cursor.ctx(), "Argument for maxTimeMS must be a number"));
     }
     call::<()>(&cursor, "_assertNotStarted", ())?;
     call::<Value>(&cursor, "_setMaxTimeMS", (ms,))?;
@@ -415,10 +393,10 @@ fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
 fn initial_max_time(cursor: &Object<'_>, options: &Object<'_>) -> Result<()> {
     let time: Value = options.get("maxTimeMS")?;
     if time.is_number() {
-        crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
+        hidden(cursor, "_hasInitialMaxTime", true)?;
     } else if let Some(time) = crate::settings::max_time(cursor.ctx())? {
         options.set("maxTimeMS", time)?;
-        crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
+        hidden(cursor, "_hasInitialMaxTime", true)?;
     }
     Ok(())
 }
@@ -490,7 +468,7 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
             return Ok::<_, Error>(page);
         }
         let page: Object = call(&cursor, "_it", ())?;
-        crate::js::hidden(&cursor, "_displayedPage", page.clone())?;
+        hidden(&cursor, "_displayedPage", page.clone())?;
         Ok(page)
     })?;
     proto.prop(ShellSymbol::Printable.get(ctx), Property::from(display).writable().configurable())?;

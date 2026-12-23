@@ -9,7 +9,7 @@ use super::{
     builtin, NodeState, PUBLIC_MODULES,
 };
 use crate::{
-    js::{number::to_i32, state},
+    js::{number::to_i32, object, state},
     process,
     system_error::{errno, During, SystemError},
 };
@@ -42,12 +42,8 @@ pub(super) fn describe<'js>(ctx: &Ctx<'js>, process: &Object<'js>) -> Result<()>
     let program = std::env::current_exe().map_or_default(|path| path.to_string_lossy().into_owned());
     let mut arguments = vec![program.clone(), program.clone()];
     arguments.extend(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()));
-    let versions = Object::new(ctx.clone())?;
-    versions.set("node", NODE_VERSION)?;
-    versions.set("mongo-sh", env!("CARGO_PKG_VERSION"))?;
-    let release = Object::new(ctx.clone())?;
-    release.set("name", "node")?;
-    release.set("lts", "Krypton")?;
+    let versions = object!(ctx; "node" => NODE_VERSION, "mongo-sh" => env!("CARGO_PKG_VERSION"));
+    let release = object!(ctx; "name" => "node", "lts" => "Krypton");
     process.set("version", format!("v{NODE_VERSION}"))?;
     process.set("versions", versions)?;
     process.set("arch", architecture())?;

@@ -9,8 +9,8 @@ use rquickjs::{
 use super::{argument, assign, required, run_raw, truthy, without, write, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
-    errors::{self, validate_argument, ArgumentType as Arg, ErrorClass, ErrorCode},
-    js::{object, strict_equal},
+    errors::{self, validate_argument, ArgumentType as Arg},
+    js::{object, strict_equal, typeof_name},
 };
 
 fn create_principal<'js>(
@@ -76,7 +76,7 @@ fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Resu
         Some("client") => {
             let password: Value = command.get("pwd")?;
             let Some(password) = password.as_string() else {
-                let kind = crate::js::typeof_name(&password);
+                let kind = typeof_name(&password);
                 return Err(errors::invalid(
                     ctx,
                     format!("User passwords must be of type string. Was given password with type {kind}"),
@@ -153,12 +153,7 @@ fn auth<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Res
         ));
     }
     if credentials.contains_key("digestPassword")? {
-        return Err(errors::coded(
-            ctx,
-            ErrorClass::MongoshUnimplementedError,
-            ErrorCode::NotImplemented,
-            "digestPassword is not supported for authentication.",
-        ));
+        return Err(errors::unimplemented(ctx, "digestPassword is not supported for authentication."));
     }
     let user = if user.is_undefined() { Value::new_null(ctx.clone()) } else { user };
     let password = if password.is_undefined() { Value::new_null(ctx.clone()) } else { password };

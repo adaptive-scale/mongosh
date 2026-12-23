@@ -27,6 +27,18 @@ pub(crate) fn unless_thrown<T>(ctx: &Ctx<'_>, result: Result<T>) -> Result<Optio
     }
 }
 
+/// Handle some of the exceptions of an operation. `replace` returns None for
+/// the others, which are thrown again.
+pub(crate) fn recover<'js, T>(
+    ctx: &Ctx<'js>,
+    result: Result<T>,
+    replace: impl FnOnce(&Value<'js>) -> Result<Option<T>>,
+) -> Result<T> {
+    let Err(Error::Exception) = result else { return result };
+    let error = ctx.catch();
+    replace(&error)?.ok_or_else(|| ctx.throw(error))
+}
+
 /// The result of an operation whose failure does not matter.
 pub(crate) fn if_ok<T>(ctx: &Ctx<'_>, result: Result<T>) -> Option<T> {
     unless_thrown(ctx, result).ok().flatten()

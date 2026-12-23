@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use rquickjs::{object::Accessor, Coerced, Ctx, Function, Object, Result, Value};
 
-use crate::js::{install, js_state, number::to_i32, state};
+use crate::js::{install, js_state, number::to_i32, state, thrown_value};
 
 struct ProcessState<'js> {
     exit_code: Cell<Option<f64>>,
@@ -42,7 +42,7 @@ fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
     // QuickJS drops an exception thrown by a job.
     let job = move |ctx: Ctx<'js>| {
         if let Err(error) = callback.call::<_, Value>(()) {
-            let thrown = crate::js::thrown_value(&ctx, error);
+            let thrown = thrown_value(&ctx, error);
             crate::scheduler::track_uncaught(&ctx, thrown);
         }
     };

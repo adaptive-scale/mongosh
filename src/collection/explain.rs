@@ -10,8 +10,8 @@ use crate::{
     errors,
     handles::Collection,
     js::{
-        assign, call, hidden as hide, method, object, object_or_empty as or_object, property as get, truthy, without,
-        ShellSymbol,
+        assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, property as get, truthy,
+        without, ShellSymbol,
     },
 };
 
@@ -50,7 +50,7 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     for stage in pipeline.iter::<Value>() {
         let stage = stage?;
-        if crate::js::nullish(&stage) {
+        if nullish(&stage) {
             return Err(errors::nullish_property(&stage, "$out"));
         }
     }
@@ -121,6 +121,9 @@ fn map_reduce<'js>(
     reduce: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
+    if nullish(&options) {
+        return Err(errors::nullish_property(&options, "out"));
+    }
     let command = admin::map_reduce_command(&owner(&explain)?, map, reduce, options)?;
     admin::warn_map_reduce(explain.ctx());
     call(&explain, "_explain", (command,))

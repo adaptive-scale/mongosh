@@ -13,6 +13,16 @@ pub(super) struct Histogram(Counts<u64>);
 
 crate::js::js_state!('static Histogram);
 
+type Receiver<'js> = This<Class<'js, Histogram>>;
+
+fn read<T>(histogram: &Class<'_, Histogram>, read: impl FnOnce(&Histogram) -> T) -> Result<T> {
+    Ok(read(&*histogram.try_borrow()?))
+}
+
+fn change<T>(histogram: &Class<'_, Histogram>, change: impl FnOnce(&mut Histogram) -> T) -> Result<T> {
+    Ok(change(&mut *histogram.try_borrow_mut()?))
+}
+
 impl<'js> Trace<'js> for Histogram {
     fn trace<'a>(&self, _: Tracer<'a, 'js>) {}
 }
@@ -30,43 +40,34 @@ impl<'js> JsClass<'js> for Histogram {
     }
 
     fn prototype(ctx: &Ctx<'js>) -> Result<Option<Object<'js>>> {
-        type Receiver<'js> = This<Class<'js, Histogram>>;
         let prototype = Object::new(ctx.clone())?;
         super::functions!(ctx, prototype;
             // Whether the value fits.
-            "record" => |this: Receiver<'js>, value: f64| {
-                Ok::<_, rquickjs::Error>(this.try_borrow_mut()?.0.record(to_u64(value)).is_ok())
-            };
+            "record" => |this: Receiver<'js>, value: f64| change(&this, |counts| counts.0.record(to_u64(value)).is_ok());
             "recordCorrected" => |this: Receiver<'js>, value: f64, interval: f64| {
-                Ok::<_, rquickjs::Error>(this.try_borrow_mut()?.0.record_correct(to_u64(value), to_u64(interval)).is_ok())
+                change(&this, |counts| counts.0.record_correct(to_u64(value), to_u64(interval)).is_ok())
             };
             "add" => |this: Receiver<'js>, other: Class<'js, Self>| -> Result<f64> {
-                let other = other.try_borrow()?.0.clone();
-                Ok(this.try_borrow_mut()?.add(&other))
+                let other = read(&other, |other| other.0.clone())?;
+                change(&this, |counts| counts.add(&other))
             };
             "subtract" => |ctx: Ctx<'js>, this: Receiver<'js>, other: Class<'js, Self>| -> Result<()> {
-                let other = other.try_borrow()?.0.clone();
-                let subtracted = this.try_borrow_mut()?.0.subtract(&other);
-                subtracted.map_err(|error| throw_range_error(&ctx, error))
+                let other = read(&other, |other| other.0.clone())?;
+                change(&this, |counts| counts.0.subtract(&other))?.map_err(|error| throw_range_error(&ctx, error))
             };
-            "reset" => |this: Receiver<'js>| -> Result<()> {
-                this.try_borrow_mut()?.0.reset();
-                Ok(())
-            };
-            "count" => |this: Receiver<'js>| Ok::<_, rquickjs::Error>(this.try_borrow()?.0.len() as f64);
-            "min" => |this: Receiver<'js>| Ok::<_, rquickjs::Error>(this.try_borrow()?.0.min() as f64);
-            "max" => |this: Receiver<'js>| Ok::<_, rquickjs::Error>(this.try_borrow()?.0.max() as f64);
-            "moment" => |this: Receiver<'js>, order: i32| Ok::<_, rquickjs::Error>(this.try_borrow()?.moment(order));
-            "countAt" => |this: Receiver<'js>, value: f64| {
-                Ok::<_, rquickjs::Error>(this.try_borrow()?.0.count_at(to_u64(value)) as f64)
-            };
+            "reset" => |this: Receiver<'js>| change(&this, |counts| counts.0.reset());
+            "count" => |this: Receiver<'js>| read(&this, |counts| counts.0.len() as f64);
+            "min" => |this: Receiver<'js>| read(&this, |counts| counts.0.min() as f64);
+            "max" => |this: Receiver<'js>| read(&this, |counts| counts.0.max() as f64);
+            "moment" => |this: Receiver<'js>, order: i32| read(&this, |counts| counts.moment(order));
+            "countAt" => |this: Receiver<'js>, value: f64| read(&this, |counts| counts.0.count_at(to_u64(value)) as f64);
             "fractionUpTo" => |this: Receiver<'js>, value: f64| {
-                Ok::<_, rquickjs::Error>(this.try_borrow()?.0.quantile_below(to_u64(value)))
+                read(&this, |counts| counts.0.quantile_below(to_u64(value)))
             };
             "percentile" => |this: Receiver<'js>, percentile: f64| {
-                Ok::<_, rquickjs::Error>(this.try_borrow()?.0.value_at_percentile(percentile) as f64)
+                read(&this, |counts| counts.0.value_at_percentile(percentile) as f64)
             };
-            "percentiles" => |this: Receiver<'js>| Ok::<_, rquickjs::Error>(this.try_borrow()?.percentiles());
+            "percentiles" => |this: Receiver<'js>| read(&this, Self::percentiles);
         );
         Ok(Some(prototype))
     }

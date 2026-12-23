@@ -12,9 +12,26 @@ use crate::{
     connection_string::ReadOptions,
     errors,
     handles::Mongo,
-    js::{argument, call, object, truthy, Builtin},
+    js::{argument, array, call, nullish, object, truthy, typeof_name, Builtin},
     process,
 };
+
+/// Read tags such as `dc:east,use:reporting`. Each text is one set.
+fn tag_sets<'js>(ctx: &Ctx<'js>, tags: &[String]) -> Result<Array<'js>> {
+    let tag_set = |tag: &String| -> Result<_> {
+        let set = Object::new(ctx.clone())?;
+        for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
+            let mut parts = pair.split(':');
+            let key = parts.next().unwrap_or_default();
+            match parts.next() {
+                Some(value) => set.set(key, value)?,
+                None => set.set(key, Value::new_undefined(ctx.clone()))?,
+            }
+        }
+        Ok(set)
+    };
+    array(ctx, tags.iter().map(tag_set))
+}
 
 pub(super) fn apply_uri_read_options(mongo: &Mongo<'_>, options: ReadOptions) -> Result<()> {
     let ctx = mongo.ctx();
@@ -26,20 +43,7 @@ pub(super) fn apply_uri_read_options(mongo: &Mongo<'_>, options: ReadOptions) ->
     if let Some(mode) = mode {
         let preference = object!(ctx; "mode" => mode);
         if !options.tags.is_empty() {
-            let sets = Array::new(ctx.clone())?;
-            for (index, tag) in options.tags.iter().enumerate() {
-                let set = Object::new(ctx.clone())?;
-                for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
-                    let mut parts = pair.split(':');
-                    let key = parts.next().unwrap_or_default();
-                    match parts.next() {
-                        Some(value) => set.set(key, value)?,
-                        None => set.set(key, Value::new_undefined(ctx.clone()))?,
-                    }
-                }
-                sets.set(index, set)?;
-            }
-            preference.set("tagSet", sets)?;
+            preference.set("tagSet", tag_sets(ctx, &options.tags)?)?;
         }
         if !options.max_staleness.is_empty() {
             let number: Function = Builtin::Number.get(ctx)?;
@@ -95,29 +99,30 @@ fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<
         }
         concern.clone()
     } else {
-        if !value.is_number() && !value.is_string() {
-            let actual = crate::js::typeof_name(&value);
-            return Err(errors::invalid(ctx, format!("w value must be a number or string, got: {actual}")));
-        }
-        if let Some(w) = value.as_number().filter(|w| *w < 0.0) {
-            return Err(errors::invalid(ctx, format!("w value must be equal to or greather than 0, got: {w}")));
-        }
+        let expect = |valid: bool, value: &Value<'_>, expected: &str| {
+            let message = || format!("{expected}, got: {}", typeof_name(value));
+            if valid {
+                Ok(())
+            } else {
+                Err(errors::invalid(ctx, message()))
+            }
+        };
+        let expect_positive = |value: &Value<'_>, name: &str| match value.as_number().filter(|number| *number < 0.0) {
+            Some(number) => {
+                Err(errors::invalid(ctx, format!("{name} must be equal to or greather than 0, got: {number}")))
+            }
+            None => Ok(()),
+        };
+        expect(value.is_number() || value.is_string(), &value, "w value must be a number or string")?;
+        expect_positive(&value, "w value")?;
         let concern = object!(ctx; "w" => value);
         if !timeout.is_undefined() {
-            let Some(ms) = timeout.as_number() else {
-                let actual = crate::js::typeof_name(&timeout);
-                return Err(errors::invalid(ctx, format!("wtimeoutMS value must be a number, got: {actual}")));
-            };
-            if ms < 0.0 {
-                return Err(errors::invalid(ctx, format!("wtimeoutMS must be equal to or greather than 0, got: {ms}")));
-            }
+            expect(timeout.is_number(), &timeout, "wtimeoutMS value must be a number")?;
+            expect_positive(&timeout, "wtimeoutMS")?;
             concern.set("wtimeout", timeout)?;
         }
         if !journal.is_undefined() {
-            if !journal.is_bool() {
-                let actual = crate::js::typeof_name(&journal);
-                return Err(errors::invalid(ctx, format!("j value must be a boolean, got: {actual}")));
-            }
+            expect(journal.is_bool(), &journal, "j value must be a boolean")?;
             concern.set("j", journal)?;
         }
         concern
@@ -136,7 +141,7 @@ fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<
         } else {
             value
         };
-        if !crate::js::nullish(&value) {
+        if !nullish(&value) {
             merged.set(key, value)?;
         }
     }

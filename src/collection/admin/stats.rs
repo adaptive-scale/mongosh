@@ -4,10 +4,10 @@ use rquickjs::{function::This, Array, Coerced, Exception, IntoJs, Object, Result
 
 use super::{active_namespace, full_name_method, invalid, or_object, text};
 use crate::{
-    collection::{array, reads, to_number},
-    errors::{self, ErrorClass, ErrorCode},
+    collection::{reads, to_number},
+    errors::{self},
     handles::Collection,
-    js::{assign, call, object, truthy, typeof_name, unless_thrown, Builtin},
+    js::{array, assign, call, object, truthy, typeof_name, unless_thrown, Builtin},
 };
 
 fn aggregate<'js>(collection: &Collection<'js>, stages: Array<'js>) -> Result<Array<'js>> {
@@ -142,10 +142,8 @@ pub(in crate::collection) fn aggregated_stats<'js>(
     let ctx = collection.ctx();
     let stats = storage_stats(&collection, object!(ctx; "scale" => 1))?;
     if stats.is_empty() {
-        return Err(errors::coded(
+        return Err(errors::unavailable(
             ctx,
-            ErrorClass::MongoshRuntimeError,
-            ErrorCode::NotConnected,
             format!("Error running $collStats aggregation stage on {}", full_name_method(&collection)?),
         ));
     }

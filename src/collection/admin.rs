@@ -1,11 +1,13 @@
-use rquickjs::{function::This, Array, Ctx, Error, Exception, Object, Result, Value};
+use rquickjs::{function::This, Array, Ctx, Exception, Object, Result, Value};
 
 use super::{indexes, required, run, string_equals, text};
 use crate::{
     command::{run_on, Target},
     errors::{self, invalid, ArgumentType as Arg, ErrorClass},
     handles::Collection,
-    js::{assign, call, method, object, object_or_empty as or_object, pick, property as get, truthy, typeof_name},
+    js::{
+        assign, call, method, object, object_or_empty as or_object, pick, property as get, recover, truthy, typeof_name,
+    },
 };
 use shards::{admin_run, shard_distribution, shard_location};
 use stats::{aggregated_stats, latency_stats, size_stat};
@@ -26,20 +28,11 @@ fn drop_collection<'js>(This(collection): This<Collection<'js>>, options: Value<
     let command =
         assign(ctx, (object!(ctx; "drop" => collection.name()), pick(ctx, options, &["writeConcern", "comment"])?))?;
     crate::command::apply_default_write_concern(&collection.database(), &command)?;
-    match run::<Value>(&collection, command, false) {
-        Ok(_) => Ok(true),
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if string_equals(&get(&error, "codeName")?, "NamespaceNotFound")?
-                || get::<Value>(&error, "code")?.as_number() == Some(26.0)
-            {
-                Ok(false)
-            } else {
-                Err(ctx.throw(error))
-            }
-        }
-        Err(error) => Err(error),
-    }
+    let dropped = run::<Value>(&collection, command, false).map(|_| true);
+    recover(ctx, dropped, |error| {
+        let is_missing = string_equals(&get(error, "codeName")?, "NamespaceNotFound")? || errors::has_code(error, 26)?;
+        Ok(is_missing.then_some(false))
+    })
 }
 
 fn collection_info<'js>(collection: &Collection<'js>) -> Result<Value<'js>> {
@@ -77,23 +70,20 @@ fn rename<'js>(
         session: crate::command::Session { id, in_transaction: id.is_some() },
         ..Default::default()
     };
-    match crate::command::run_named::<Value>(&collection.mongo(), "admin", command, options) {
-        Ok(_) => Ok(object!(ctx; "ok" => 1)),
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if get::<Value>(&error, "code")?.as_number() == Some(20.0) {
-                let message = "This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.";
-                let response = object!(ctx; "message" => message, "errmsg" => message, "originalError" => error);
-                Err(errors::raise(ctx, ErrorClass::MongoServerError, (message, response)))
-            } else if string_equals(&get(&error, "name")?, "MongoError")? {
-                Ok(object!(ctx; "ok" => 0, "errmsg" => get::<Value>(&error, "errmsg")?,
-                    "code" => get::<Value>(&error, "code")?, "codeName" => get::<Value>(&error, "codeName")?))
-            } else {
-                Err(ctx.throw(error))
-            }
+    let renamed = crate::command::run_named::<Value>(&collection.mongo(), "admin", command, options);
+    recover(ctx, renamed.and_then(|_| Ok(object!(ctx; "ok" => 1))), |error| {
+        if errors::has_code(error, 20)? {
+            let message = "This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.";
+            let response = object!(ctx; "message" => message, "errmsg" => message, "originalError" => error.clone());
+            return Err(errors::raise(ctx, ErrorClass::MongoServerError, (message, response)));
         }
-        Err(error) => Err(error),
-    }
+        if !string_equals(&get(error, "name")?, "MongoError")? {
+            return Ok(None);
+        }
+        let part = |name| get::<Value>(error, name);
+        Ok(Some(object!(ctx; "ok" => 0, "errmsg" => part("errmsg")?, "code" => part("code")?,
+            "codeName" => part("codeName")?)))
+    })
 }
 
 fn run_command<'js>(
@@ -137,18 +127,6 @@ fn full_name_method(collection: &Collection<'_>) -> Result<String> {
     call(collection, "getFullName", ())
 }
 
-pub(super) fn map_reduce_command<'js>(
-    collection: &Collection<'js>,
-    map: Value<'js>,
-    reduce: Value<'js>,
-    options: Value<'js>,
-) -> Result<Object<'js>> {
-    if crate::js::nullish(&options) {
-        return Err(errors::nullish_property(&options, "out"));
-    }
-    map_reduce_with_options(collection, map, reduce, options)
-}
-
 fn code<'js>(ctx: &Ctx<'js>, source: Value<'js>) -> Result<Object<'js>> {
     crate::bson_bindings::constructor(ctx, "Code")?.construct((source,))
 }
@@ -157,7 +135,7 @@ pub(super) fn warn_map_reduce(ctx: &Ctx<'_>) {
     crate::warnings::deprecated(ctx, "Collection.mapReduce() is deprecated. Use an aggregation instead.\nSee https://mongodb.com/docs/manual/core/map-reduce for details.");
 }
 
-fn map_reduce_with_options<'js>(
+pub(super) fn map_reduce_command<'js>(
     collection: &Collection<'js>,
     map: Value<'js>,
     reduce: Value<'js>,
@@ -190,7 +168,7 @@ fn map_reduce<'js>(
     let ctx = collection.ctx();
     warn_map_reduce(ctx);
     required(ctx, "mapReduce", &[map.clone(), reduce.clone(), options.clone()], 3)?;
-    let command = map_reduce_with_options(&collection, map, reduce, options)?;
+    let command = map_reduce_command(&collection, map, reduce, options)?;
     let finalize: Value = command.get("finalize")?;
     if !finalize.is_undefined() && typeof_name(&finalize) != "object" {
         command.set("finalize", code(ctx, finalize)?)?;

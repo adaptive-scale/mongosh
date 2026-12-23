@@ -12,7 +12,7 @@ use rquickjs::{Ctx, Exception, Object, Result, Value};
 
 use super::evaluate::{evaluate, Input};
 use crate::{
-    js::{call, js_state, state, Builtin},
+    js::{call, install, js_state, state, Builtin},
     process,
 };
 
@@ -29,7 +29,7 @@ struct EditorState {
 js_state!('static EditorState);
 
 pub(super) fn register(ctx: &Ctx<'_>) -> Result<()> {
-    crate::js::install(ctx, EditorState::default())
+    install(ctx, EditorState::default())
 }
 
 /// The edited code, which the prompt offers as its next input.

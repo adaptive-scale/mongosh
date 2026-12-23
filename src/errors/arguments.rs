@@ -110,6 +110,16 @@ pub(crate) fn nullish_property(value: &Value<'_>, property: &str) -> rquickjs::E
     )
 }
 
+/// Reject a value that lacks a property: a null value, or one without the
+/// method that `otherwise` names.
+pub(crate) fn unreadable(value: &Value<'_>, property: &str, otherwise: &str) -> rquickjs::Error {
+    if crate::js::nullish(value) {
+        nullish_property(value, property)
+    } else {
+        rquickjs::Exception::throw_type(value.ctx(), otherwise)
+    }
+}
+
 pub(crate) fn require_arguments(
     ctx: &Ctx<'_>,
     args: &[Value<'_>],

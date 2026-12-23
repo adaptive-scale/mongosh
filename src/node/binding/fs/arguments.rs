@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use rquickjs::{Coerced, Ctx, Result, Value};
 
 use crate::{
+    js::nullish,
     js::number::{to_i32, to_i64, to_u64, to_usize, wrap_u32},
     node::{bytes, encoding::Encoding},
 };
@@ -115,7 +116,7 @@ pub(super) struct Position(pub(super) Option<u64>);
 impl Argument for Position {
     fn read(arguments: &mut Arguments<'_, '_>) -> Result<Self> {
         let value = arguments.value();
-        if crate::js::nullish(&value) {
+        if nullish(&value) {
             return Ok(Self(None));
         }
         let position = match value.as_big_int() {
@@ -132,7 +133,7 @@ pub(super) struct MustExist(pub(super) bool);
 impl Argument for MustExist {
     fn read(arguments: &mut Arguments<'_, '_>) -> Result<Self> {
         let value = arguments.value();
-        Ok(Self(crate::js::nullish(&value) || value.as_bool().unwrap_or_default()))
+        Ok(Self(nullish(&value) || value.as_bool().unwrap_or_default()))
     }
 }
 

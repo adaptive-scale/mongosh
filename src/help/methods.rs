@@ -3,7 +3,7 @@
 use rquickjs::{Function, Object, Result};
 
 use super::HelpState;
-use crate::{classes::ShellClass, js::properties::passive_property};
+use crate::{classes::ShellClass, js::properties::passive_property, js::state};
 
 #[derive(Clone, Copy)]
 pub(super) enum ReturnKind {
@@ -37,7 +37,7 @@ impl ReturnKind {
 
 pub(super) fn record(receiver: ShellClass, name: &str, function: &Function<'_>) {
     if let Some(kind) = ReturnKind::for_method(receiver, name) {
-        let state = crate::js::state::<HelpState>(function.ctx());
+        let state = state::<HelpState>(function.ctx());
         state.results.borrow_mut().insert(function.clone().into_value(), kind);
     }
 }
@@ -46,7 +46,7 @@ pub(crate) fn completion_result<'js>(receiver: &Object<'js>, name: &str) -> Resu
     let ctx = receiver.ctx();
     let method = passive_property(receiver.clone(), name)?.and_then(|property| property.value.into_function());
     let Some(method) = method else { return Ok(None) };
-    let kind = crate::js::state::<HelpState>(ctx).results.borrow().get(method.as_value()).copied();
+    let kind = state::<HelpState>(ctx).results.borrow().get(method.as_value()).copied();
     let class = match kind {
         Some(ReturnKind::Class(class)) => Some(class),
         Some(ReturnKind::Receiver) => {

@@ -20,7 +20,7 @@ use crate::{
     convert::{Conv, Decoding},
     errors::{self, ArgumentType as Arg, ErrorClass},
     handles::Mongo,
-    js::{argument, assign, call, nullish, object, property, thrown_value, truthy, typeof_name},
+    js::{argument, assign, call, hidden, nullish, object, property, thrown_value, truthy, typeof_name},
     native,
 };
 
@@ -182,6 +182,33 @@ fn decrypt<'js>(This(client): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     run(&client, &conv, |builder| builder.build_explicit_decrypt(&encrypted.bytes))
 }
 
+fn alternative_names<'js>(ctx: &Ctx<'js>, given: &Value<'js>) -> Result<Vec<String>> {
+    if !truthy(given)? {
+        return Ok(Vec::new());
+    }
+    let invalid = |found: String| {
+        invalid_argument(ctx, format!("Option \"keyAltNames\" must be an array of strings, but {found}"))
+    };
+    let Some(list) = given.as_array() else {
+        return Err(invalid(format!("was of type {}.", typeof_name(given))));
+    };
+    let name = |(index, name): (usize, Result<Value<'js>>)| {
+        let name = name?;
+        string(&name)?.ok_or_else(|| invalid(format!("item at index {index} was of type {}", typeof_name(&name))))
+    };
+    list.iter::<Value>().enumerate().map(name).collect()
+}
+
+fn key_material<'js>(conv: &Conv<'js>, given: &Value<'js>) -> Result<Option<Vec<u8>>> {
+    if !truthy(given)? {
+        return Ok(None);
+    }
+    match conv.to_bson_value(given)? {
+        Bson::Binary(material) => Ok(Some(material.bytes)),
+        _ => Err(crypt_error(given.ctx(), "keyMaterial must have field 'keyMaterial' of type binary")),
+    }
+}
+
 /// Create a data key, store it in the key vault and return its ID.
 pub(super) fn create_data_key<'js>(
     client: &Object<'js>,
@@ -190,32 +217,8 @@ pub(super) fn create_data_key<'js>(
 ) -> Result<Value<'js>> {
     let ctx = client.ctx();
     let conv = Conv::new(ctx)?;
-    let mut names = Vec::new();
-    let given: Value = property(options, "keyAltNames")?;
-    if truthy(&given)? {
-        let invalid = |found: String| {
-            invalid_argument(ctx, format!("Option \"keyAltNames\" must be an array of strings, but {found}"))
-        };
-        let Some(list) = given.as_array() else {
-            return Err(invalid(format!("was of type {}.", typeof_name(&given))));
-        };
-        for (index, name) in list.iter::<Value>().enumerate() {
-            let name = name?;
-            match string(&name)? {
-                Some(name) => names.push(name),
-                None => return Err(invalid(format!("item at index {index} was of type {}", typeof_name(&name)))),
-            }
-        }
-    }
-    let material: Value = property(options, "keyMaterial")?;
-    let material = if truthy(&material)? {
-        match conv.to_bson_value(&material)? {
-            Bson::Binary(material) => Some(material.bytes),
-            _ => return Err(crypt_error(ctx, "keyMaterial must have field 'keyMaterial' of type binary")),
-        }
-    } else {
-        None
-    };
+    let names = alternative_names(ctx, &property(options, "keyAltNames")?)?;
+    let material = key_material(&conv, &property(options, "keyMaterial")?)?;
     let master_key: Value = property(options, "masterKey")?;
     let mut master_key =
         conv.to_document(assign(ctx, (object!(ctx; "provider" => provider), master_key))?.as_value())?;
@@ -352,7 +355,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             }
             native::prepare_encryption(&ctx, mongo.client(), &encryption.options)?;
             let client = Object::new(ctx)?;
-            crate::js::hidden(&client, "_mongo", mongo)?;
+            hidden(&client, "_mongo", mongo)?;
             Ok(client)
         })
         .map(drop)

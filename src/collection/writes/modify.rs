@@ -10,7 +10,7 @@ use crate::{
     collection::string_equals,
     command::{session_of, wire_fields, write_concern, Accept, Fields, OperationOptions},
     handles::Collection,
-    js::{assign, call, method, nullish, object, truthy},
+    js::{assign, call, method, nullish, object, set_defined, truthy},
 };
 
 const FIELDS: &Fields = &[
@@ -62,7 +62,7 @@ fn modify_command<'js>(
     let upsert = !remove && options.get::<_, Value>("upsert")?.as_bool() == Some(true);
     let command = object!(ctx; "findAndModify" => collection.name(), "query" => or_object(ctx, query)?,
         "remove" => remove, "new" => after, "upsert" => upsert);
-    crate::js::set_defined(&command, "sort", crate::cursor::sort_document(options.get("sort")?, None)?)?;
+    set_defined(&command, "sort", crate::cursor::sort_document(options.get("sort")?, None)?)?;
     let projection: Value = options.get("projection")?;
     if truthy(&projection)? {
         command.set("fields", projection)?;

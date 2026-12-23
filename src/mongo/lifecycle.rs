@@ -10,7 +10,7 @@ use crate::{
     connection_string::ReadOptions,
     encryption::Encryption,
     handles::{Address, Mongo},
-    js::{argument, call, constructor_prototype, install, js_state, object, state, truthy, Builtin},
+    js::{argument, call, constructor_prototype, install, js_state, object, state, thrown_value, truthy, Builtin},
     native, session_log,
 };
 
@@ -113,7 +113,7 @@ pub(super) fn close(This(mongo): This<Mongo<'_>>) -> Result<Promise<'_>> {
     })();
     match result {
         Ok(()) => resolve.call::<_, ()>(())?,
-        Err(error) => reject.call::<_, ()>((crate::js::thrown_value(ctx, error),))?,
+        Err(error) => reject.call::<_, ()>((thrown_value(ctx, error),))?,
     }
     Ok(promise)
 }

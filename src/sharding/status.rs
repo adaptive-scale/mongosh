@@ -2,7 +2,8 @@
 
 use mongodb::bson::{doc, DateTime, Document};
 use rquickjs::{
-    function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Function, Object, Result, Symbol, Value,
+    function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Function, IntoJs, Object, Result, Symbol,
+    Value,
 };
 
 use super::call;
@@ -10,7 +11,7 @@ use crate::{
     convert::Conv,
     errors::{self, ErrorClass, ErrorCode},
     handles::{Collection, Database},
-    js::{if_ok, number::to_i64, object, unless_thrown, Builtin, ShellSymbol},
+    js::{array, define, if_ok, number::to_i64, object, unless_thrown, Builtin, ShellSymbol},
 };
 use metadata::Chunks;
 
@@ -32,10 +33,7 @@ fn sort<'js>(cursor: Object<'js>, spec: Document) -> Result<Object<'js>> {
 fn aggregate<'js>(collection: &Object<'js>, pipeline: Vec<Document>) -> Result<Array<'js>> {
     let ctx = collection.ctx();
     let conv = Conv::new(ctx)?;
-    let stages = Array::new(ctx.clone())?;
-    for (index, stage) in pipeline.iter().enumerate() {
-        stages.set(index, conv.document_to_js(stage)?)?;
-    }
+    let stages = array(ctx, pipeline.iter().map(|stage| conv.document_to_js(stage)))?;
     let cursor: Object = call(collection, "aggregate", (stages,))?;
     call(&cursor, "toArray", ())
 }
@@ -81,16 +79,15 @@ fn mongos<'js>(report: &Object<'js>, config: &Database<'js>, verbose: bool) -> R
                 doc! { "$sort": { "num": -1 } },
             ],
         )?;
-        let versions = Array::new(ctx.clone())?;
-        for (index, entry) in entries.iter::<Object>().enumerate() {
+        let count = |entry: Result<Object<'js>>| -> Result<_> {
             let entry = entry?;
             let key = Atom::from_value(ctx.clone(), &entry.get::<_, Value>("_id")?)?;
             let counts = Object::new(ctx.clone())?;
             let number: Value = entry.get("num")?;
-            counts.prop(key, Property::from(number).writable().enumerable().configurable())?;
-            versions.set(index, counts)?;
-        }
-        report.set(label, versions)
+            define(&counts, key, number)?;
+            Ok(counts)
+        };
+        report.set(label, array(ctx, entries.iter().map(count))?)
     }
 }
 
@@ -221,10 +218,7 @@ fn flag<'js>(collection: &Object<'js>, key: &str, invert: bool) -> Result<Value<
     if value.is_bool() || value.is_undefined() {
         return Ok(Value::new_bool(ctx.clone(), enabled));
     }
-    let detail = Array::new(ctx.clone())?;
-    detail.set(0, enabled)?;
-    detail.set(1, object!(ctx; key => value))?;
-    Ok(detail.into_value())
+    [enabled.into_js(ctx)?, object!(ctx; key => value).into_value()].into_js(ctx)
 }
 
 fn inspect_chunk<'js>(
@@ -287,6 +281,14 @@ fn collection_header<'js>(entry: &Object<'js>) -> Result<Object<'js>> {
         "allowMigrations" => allows_migrations(entry)?))
 }
 
+fn copy_fields<'js>(from: &Object<'js>, fields: &[&str]) -> Result<Object<'js>> {
+    let copy = Object::new(from.ctx().clone())?;
+    for &field in fields {
+        copy.set(field, from.get::<_, Value>(field)?)?;
+    }
+    Ok(copy)
+}
+
 fn collection_status<'js>(
     info: Object<'js>,
     chunks: &Chunks<'js>,
@@ -294,23 +296,10 @@ fn collection_status<'js>(
     verbose: bool,
 ) -> Result<Object<'js>> {
     let ctx = info.ctx();
-    let metadata = Array::new(ctx.clone())?;
-    for (index, shard) in chunks.counts.iter().enumerate() {
-        metadata.set(
-            index,
-            object!(ctx; "shard" => shard.get::<_, Value>("shard")?,
-            "nChunks" => shard.get::<_, Value>("nChunks")?),
-        )?;
-    }
-    info.set("chunkMetadata", metadata)?;
+    let copy = |fields: &'static [&str]| move |from: &Object<'js>| copy_fields(from, fields);
+    info.set("chunkMetadata", array(ctx, chunks.counts.iter().map(copy(&["shard", "nChunks"])))?)?;
     info.set("chunks", chunk_details(ctx, chunks, verbose)?)?;
-    let list = Array::new(ctx.clone())?;
-    for (index, tag) in tags.iter().enumerate() {
-        list.set(index, object!(ctx;
-            "tag" => tag.get::<_, Value>("tag")?, "min" => tag.get::<_, Value>("min")?, "max" => tag.get::<_, Value>("max")?,
-        ))?;
-    }
-    info.set("tags", list)?;
+    info.set("tags", array(ctx, tags.iter().map(copy(&["tag", "min", "max"])))?)?;
     Ok(info)
 }
 
@@ -331,7 +320,7 @@ fn database_status<'js>(
             let namespace = Atom::from_value(ctx.clone(), &entry.get::<_, Value>("_id")?)?;
             let header = collection_header(entry)?;
             let info = reader.with_details(entry, |chunks, tags| collection_status(header, chunks, tags, verbose))?;
-            collections.prop(namespace, Property::from(info).writable().enumerable().configurable())
+            define(&collections, namespace, info)
         })?;
         result.set(index, object!(ctx; "database" => database, "collections" => collections))?;
     }
