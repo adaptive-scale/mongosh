@@ -40,15 +40,15 @@ Each figure is the median of 15 runs. The two shells were measured a day apart o
 
 The [parity suite](tests/parity) replays snippets, command lines and interactive sessions, and compares stdout, stderr and exit codes with output recorded from the real mongosh (2.12.0 and 2.14.4). Values that change between runs, such as generated IDs, are normalized first.
 
-Results of the default suite at commit `752553e`, against MongoDB 8.0.32:
+Results of the default suite at commit `beebef8`, against MongoDB 8.0.32:
 
 | Result | Snippets |
 |---|---|
-| Identical output | 1,697 of 1,873 |
-| Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 176 |
+| Identical output | 1,722 of 1,904 |
+| Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 182 |
 | Open mismatches | 0 |
 
-A further 36 snippets need a sharded cluster, a secondary, a standalone server or failpoints. They all match too.
+A further 38 snippets need a sharded cluster, a secondary, a standalone server or failpoints. They all match too.
 
 mongo-sh works with MongoDB 3.6 and later. The [compatibility check](tests/compatibility/legacy.sh) runs against authenticated replica sets on 3.6, 4.0, 4.2, 4.4 and 8.0, and the Alpine image was also tested with 5.0, 6.0, 7.0 and 8.2.
 
