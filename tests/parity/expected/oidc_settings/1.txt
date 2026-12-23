@@ -1,0 +1,9 @@
+  
+Setting "oidcRedirectURI" has been changed Cannot set option "oidcRedirectURI": oidcRedirectURI must be undefined or a valid URL
+Setting "oidcTrustedEndpoints" has been changed Cannot set option "oidcTrustedEndpoints": oidcTrustedEndpoints must be undefined or an array of hostnames Cannot set option "oidcTrustedEndpoints": oidcTrustedEndpoints must be undefined or an array of hostnames
+[ 'a.example.com' ]
+Setting "browser" has been changed Setting "browser" has been changed Cannot set option "browser": browser must be undefined, false, or a command string Cannot set option "browser": browser must be undefined, false, or a command string
+Setting "oidcRedirectURI" has been reset to its default value 
+Setting "oidcTrustedEndpoints" has been reset to its default value 
+Setting "browser" has been reset to its default value 
+[exit 0]
