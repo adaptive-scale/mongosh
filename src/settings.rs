@@ -6,8 +6,10 @@ use rquickjs::{object::Property, Atom, Ctx, Error, Object, Result, Value};
 use DefaultValue::{Bool, Null, Number, Text, Undefined};
 use Shape::{
     AbsolutePath, Boolean, Compact, Hostnames, Nonnegative, NullableInteger, NullableString, OpenCommand,
-    OptionalNumber, Positive, Redaction, WebAddress,
+    OptionalNumber, OptionalWebAddress, Positive, Redaction, WebAddress, WebAddressOrEmpty, WebAddresses,
 };
+
+mod global;
 
 use crate::{
     js::{call, install, js_state, state, strict_equal, Builtin},
@@ -26,7 +28,10 @@ enum Shape {
     Boolean,
     AbsolutePath,
     OptionalNumber,
+    OptionalWebAddress,
     WebAddress,
+    WebAddressOrEmpty,
+    WebAddresses,
     Hostnames,
     OpenCommand,
 }
@@ -55,11 +60,25 @@ const SETTINGS: &[Setting] = &[
     Setting { name: "historyLength", default: Number(HISTORY_DEFAULT), shape: Nonnegative },
     Setting { name: "showStackTraces", default: Bool(false), shape: Boolean },
     Setting { name: "redactHistory", default: Text("remove"), shape: Redaction },
+    Setting { name: "disableSchemaSampling", default: Bool(false), shape: Boolean },
+    Setting {
+        name: "snippetIndexSourceURLs",
+        default: Text("https://compass.mongodb.com/mongosh/snippets-index.bson.br"),
+        shape: WebAddresses,
+    },
+    Setting { name: "snippetRegistryURL", default: Text("https://registry.npmjs.org"), shape: WebAddress },
+    Setting { name: "snippetAutoload", default: Bool(true), shape: Boolean },
+    Setting { name: "disableGreetingMessage", default: Bool(false), shape: Boolean },
     Setting { name: "enableTelemetry", default: Bool(false), shape: Boolean },
     Setting { name: "editor", default: Null, shape: NullableString },
-    Setting { name: "oidcRedirectURI", default: Undefined, shape: WebAddress },
+    Setting { name: "oidcRedirectURI", default: Undefined, shape: OptionalWebAddress },
     Setting { name: "oidcTrustedEndpoints", default: Undefined, shape: Hostnames },
     Setting { name: "browser", default: Undefined, shape: OpenCommand },
+    Setting {
+        name: "updateURL",
+        default: Text("https://api.github.com/repos/adaptive-scale/mongosh/releases/latest"),
+        shape: WebAddressOrEmpty,
+    },
     Setting { name: "disableLogging", default: Bool(false), shape: Boolean },
     Setting { name: "logLocation", default: Undefined, shape: AbsolutePath },
     Setting { name: "logRetentionDays", default: Number(30), shape: Nonnegative },
@@ -67,6 +86,9 @@ const SETTINGS: &[Setting] = &[
     Setting { name: "logCompressionEnabled", default: Bool(false), shape: Boolean },
     Setting { name: "logRetentionGB", default: Undefined, shape: OptionalNumber },
 ];
+
+/// mongosh accepts these without listing them.
+pub(crate) const UNLISTED: &[&str] = &["disableGreetingMessage"];
 
 fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let user = Object::new(ctx.clone())?;
@@ -106,6 +128,7 @@ impl Shape {
             InputSource::Shell => !number.is_none_or(|num| num < 0.0),
             InputSource::LegacyFile => integer_at_least(0.0),
         };
+        let is_url = |url: &str| url::Url::parse(url).is_ok();
         let text = || value.as_string().and_then(|text| text.to_string().ok());
         match self {
             Positive => match source {
@@ -119,7 +142,10 @@ impl Shape {
             Boolean => value.is_bool(),
             AbsolutePath => value.is_undefined() || text().is_some_and(|path| Path::new(&path).is_absolute()),
             OptionalNumber => value.is_undefined() || nonnegative(),
-            WebAddress => value.is_undefined() || text().is_some_and(|url| url::Url::parse(&url).is_ok()),
+            OptionalWebAddress => value.is_undefined() || text().is_some_and(|url| is_url(&url)),
+            WebAddress => text().is_some_and(|url| is_url(&url)),
+            WebAddressOrEmpty => text().is_some_and(|url| url.trim().is_empty() || is_url(&url)),
+            WebAddresses => text().is_some_and(|urls| urls.split(';').all(|url| url.is_empty() || is_url(url))),
             Hostnames => {
                 value.is_undefined()
                     || value
@@ -143,7 +169,10 @@ impl Shape {
             Boolean => "a boolean",
             AbsolutePath => "a valid absolute path or undefined",
             OptionalNumber => "a positive number or undefined",
-            WebAddress => "undefined or a valid URL",
+            OptionalWebAddress => "undefined or a valid URL",
+            WebAddress => "a valid URL",
+            WebAddressOrEmpty => "a valid URL or empty",
+            WebAddresses => "a ;-separated list of valid URLs",
             Hostnames => "undefined or an array of hostnames",
             OpenCommand => "undefined, false, or a command string",
             Redaction => "one of 'keep', 'remove', or 'remove-redact'",
@@ -173,6 +202,8 @@ pub(crate) fn invalid(name: &str, value: &Value<'_>) -> Option<String> {
 struct Settings<'js> {
     startup: RefCell<Rc<StartupOptions>>,
     user: Object<'js>,
+    /// What applies to a user who changed nothing: the defaults and the system-wide file.
+    base: Object<'js>,
     defaults: Object<'js>,
     /// `DBQuery.shellBatchSize`, which replaces `displayBatchSize` when set.
     legacy_batch_size: RefCell<Value<'js>>,
@@ -184,6 +215,7 @@ pub(crate) fn register_state(ctx: &Ctx<'_>) -> Result<()> {
     let user = default_settings(ctx)?;
     let settings = Settings {
         startup: RefCell::default(),
+        base: crate::js::assign(ctx, (Object::new_proto(ctx.clone(), None)?, user.clone()))?,
         defaults: crate::js::assign(ctx, (Object::new_proto(ctx.clone(), None)?, user.clone()))?,
         user,
         legacy_batch_size: RefCell::new(Value::new_undefined(ctx.clone())),
@@ -199,6 +231,11 @@ pub(crate) fn startup(ctx: &Ctx<'_>) -> Rc<StartupOptions> {
 /// The settings that `config.set()` changes.
 pub(crate) fn user<'js>(ctx: &Ctx<'js>) -> Object<'js> {
     state::<Settings>(ctx).user.clone()
+}
+
+/// Whether a setting that is a boolean is on.
+pub(crate) fn enabled(ctx: &Ctx<'_>, name: &str) -> bool {
+    user(ctx).get::<_, Value>(name).is_ok_and(|value| value.as_bool() == Some(true))
 }
 
 pub(crate) fn max_time(ctx: &Ctx<'_>) -> Result<Option<f64>> {
@@ -236,10 +273,10 @@ pub(crate) fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     }
     let path = dir.join("config.json");
     let user = user(ctx);
-    let defaults = defaults(ctx);
+    let base = state::<Settings>(ctx).base.clone();
     let delta = Object::new(ctx.clone())?;
     for (key, value) in user.props::<Atom, Value>().collect::<Result<Vec<_>>>()? {
-        let default: Value = defaults.get(key.clone())?;
+        let default: Value = base.get(key.clone())?;
         if !strict_equal(&value, &default) {
             delta.prop(key, Property::from(value).enumerable())?;
         }
@@ -284,6 +321,8 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
             let name = key.to_string()?;
             // Consent given to mongosh does not extend to this shell.
             if name == "enableTelemetry"
+                // mongosh sets this itself after its first start.
+                || name == "disableGreetingMessage"
                 || !setting(&name).is_some_and(|setting| setting.shape.accepts(&value, InputSource::LegacyFile))
             {
                 continue;
@@ -356,6 +395,9 @@ pub(crate) fn set_startup(ctx: &Ctx<'_>, options: StartupOptions) {
 
 pub(crate) fn setup(ctx: &Ctx<'_>, options: StartupOptions) -> Result<()> {
     set_startup(ctx, options);
+    let base = state::<Settings>(ctx).base.clone();
+    global::load(ctx, &base)?;
+    crate::js::assign(ctx, (user(ctx), base))?;
     load_user_config(ctx)
 }
 

@@ -61,7 +61,11 @@ fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
 fn as_map(ctx: Ctx<'_>) -> Result<Object<'_>> {
     let object: Object = Builtin::Object.get(&ctx)?;
     let entries: Value = call(&object, "entries", (user(&ctx),))?;
-    Builtin::Map.get::<Constructor>(&ctx)?.construct((entries,))
+    let map: Object = Builtin::Map.get::<Constructor>(&ctx)?.construct((entries,))?;
+    for name in settings::UNLISTED {
+        call::<Value>(&map, "delete", (*name,))?;
+    }
+    Ok(map)
 }
 
 fn set_legacy_size<'js>(ctx: Ctx<'js>, value: Value<'js>) {
@@ -86,10 +90,9 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<[(&'static str, Object<'js
     class.finish(0, |ctx: Ctx<'js>| Object::new(ctx))?;
     let config_object: Object = ShellClass::ShellConfig.construct(ctx, ())?;
     let public_defaults = Object::new(ctx.clone())?;
-    for key in ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor"] {
+    for key in ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor", "disableSchemaSampling"] {
         public_defaults.set(key, defaults.get::<_, Value>(key)?)?;
     }
-    public_defaults.set("disableSchemaSampling", false)?;
     config_object.set("defaults", public_defaults)?;
 
     let query = Object::new(ctx.clone())?;

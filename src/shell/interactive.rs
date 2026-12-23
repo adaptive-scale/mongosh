@@ -132,11 +132,21 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
     let title = format!("mongo-sh {version}");
     let tagline = "MongoDB shell, written in Rust";
     let rule = "─".repeat(title.len() + tagline.len() + 9);
-    let mut lines = vec![
-        green(&format!("╭{rule}╮")),
-        format!("{}  {}  {}  {tagline}  {}", green("│"), output::bold(&green(&title), colors), dim("·"), green("│")),
-        green(&format!("╰{rule}╯")),
-    ];
+    let greets = !crate::settings::enabled(ctx, "disableGreetingMessage");
+    let mut lines = Vec::new();
+    if greets {
+        lines = vec![
+            green(&format!("╭{rule}╮")),
+            format!(
+                "{}  {}  {}  {tagline}  {}",
+                green("│"),
+                output::bold(&green(&title), colors),
+                dim("·"),
+                green("│")
+            ),
+            green(&format!("╰{rule}╯")),
+        ];
+    }
     let mut rows = Vec::new();
     let active = crate::active::database(ctx);
     let mongo = active.as_ref().map(Database::mongo);
@@ -156,14 +166,16 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
     for (label, value) in rows {
         lines.push(format!("  {}  {value}", dim(&format!("{:<width$}", format!("{label}:")))));
     }
-    lines.push(String::new());
-    lines.push(format!(
-        "  {} help {} show dbs {} exit {}",
-        dim("Type"),
-        dim("for commands,"),
-        dim("to list databases,"),
-        dim("to quit.")
-    ));
+    if greets {
+        lines.push(String::new());
+        lines.push(format!(
+            "  {} help {} show dbs {} exit {}",
+            dim("Type"),
+            dim("for commands,"),
+            dim("to list databases,"),
+            dim("to quit.")
+        ));
+    }
     if !crate::settings::startup(ctx).skip_startup_warnings {
         if let Some(warnings) =
             mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, &mongo))).filter(|warnings| !warnings.is_empty())

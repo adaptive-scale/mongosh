@@ -10,6 +10,7 @@ use crate::{
     command,
     handles::{valid_database_name, Collection, Database},
     js::{object, state},
+    settings,
 };
 
 const STAGES: &[&str] = &[
@@ -231,6 +232,9 @@ fn query_receiver(source: &str) -> Option<&str> {
 
 fn collection_fields(collection: &Collection<'_>) -> Result<Vec<String>> {
     let ctx = collection.ctx();
+    if settings::enabled(ctx, "disableSchemaSampling") {
+        return Ok(Vec::new());
+    }
     if let Some(cache) = &*state::<Active>(ctx).collection_fields.borrow() {
         if cache.owner == **collection && cache.at.elapsed() <= super::NAME_LIFETIME {
             return Ok(cache.names.clone());

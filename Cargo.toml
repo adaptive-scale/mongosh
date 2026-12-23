@@ -61,6 +61,8 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The system-wide configuration file (see src/settings).
+yaml-rust2 = { version = "0.13", default-features = false }
 # Node.js modules (see src/node).
 url = "2.5"
 idna = "1"
