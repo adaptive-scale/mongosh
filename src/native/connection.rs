@@ -10,7 +10,7 @@ use mongodb::{
     client_encryption::ClientEncryption,
     error::Error as MongoError,
     event::{sdam::SdamEvent, EventHandler},
-    options::{ClientOptions, DriverInfo, ServerApi, ServerApiVersion},
+    options::{ClientOptions, DriverInfo, ServerApi, ServerApiVersion, Tls},
     Client,
 };
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
@@ -95,6 +95,19 @@ pub(crate) fn connect<'js>(
             }
         }
     }));
+    if let Some(credential) = &mut options.credential {
+        let mut sign_in = crate::settings::oidc(ctx)?;
+        if sign_in.trust_endpoint {
+            sign_in.trusted_endpoints = parsed.as_ref().map(ConnString::trusted_endpoints);
+        }
+        let ca_file = match &options.tls {
+            Some(Tls::Enabled(tls)) => tls.ca_file_path.clone(),
+            _ => None,
+        };
+        let settings = crate::tls::Settings { ca_file, ..Default::default() };
+        crate::oidc::prepare(credential, sign_in, &settings)
+            .map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
+    }
     crate::tls::apply(&mut options, &tls).map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         options.server_api = Some(server_api(ctx, &api)?);

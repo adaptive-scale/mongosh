@@ -35,6 +35,7 @@ error_classes! {
     MongoshCommandFailed(MongoshBaseError, Shell);
     MongoshWarning(MongoshBaseError, Shell);
     MongoshInterruptedError(Error, Plain);
+    MongoDBOIDCError(Error, Plain);
     MongoError(Error, Driver);
     MongoDriverError(MongoError, Driver);
     MongoAPIError(MongoDriverError, Driver);

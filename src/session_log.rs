@@ -45,6 +45,10 @@ pub(crate) enum Event {
 }
 
 impl Event {
+    fn id(self) -> u32 {
+        1_000_000_000 + self as u32
+    }
+
     fn context_and_message(self) -> (&'static str, &'static str) {
         match self {
             Self::Start => ("log", "Starting log"),
@@ -60,10 +64,59 @@ impl Event {
     }
 }
 
+/// What happens while the user signs in, with the numbers of mongosh's OIDC plugin.
+#[derive(Clone, Copy)]
+pub(crate) enum OidcEvent {
+    CallbackAccepted = 2,
+    CallbackRejected = 3,
+    Listening = 7,
+    OpenBrowser = 9,
+    NotifyDeviceFlow = 10,
+    AttemptStarted = 11,
+    AttemptFailed = 12,
+    RefreshFailed = 14,
+    Failed = 16,
+    Succeeded = 17,
+    Refreshed = 19,
+}
+
+impl OidcEvent {
+    fn severity_and_message(self) -> (&'static str, &'static str) {
+        match self {
+            Self::CallbackAccepted => ("I", "OIDC callback accepted"),
+            Self::CallbackRejected => ("W", "OIDC callback rejected"),
+            Self::Listening => ("I", "Successfully listening on local server"),
+            Self::OpenBrowser => ("I", "Opening browser"),
+            Self::NotifyDeviceFlow => ("I", "Notifying user about device flow authentication"),
+            Self::AttemptStarted => ("I", "Authentication attempt started"),
+            Self::AttemptFailed => ("W", "Authentication attempt failed"),
+            Self::RefreshFailed => ("W", "Token refresh failed"),
+            Self::Failed => ("W", "Authentication failed"),
+            Self::Succeeded => ("I", "Authentication succeeded"),
+            Self::Refreshed => ("I", "Token refresh attempt succeeded"),
+        }
+    }
+
+    /// The attributes must not have tokens or codes.
+    pub(crate) fn log(self, attributes: Option<Document>) {
+        if let Some(log) = log().as_mut() {
+            let (severity, message) = self.severity_and_message();
+            log.write(&Entry {
+                severity,
+                component: "OIDC-PLUGIN",
+                id: 1_002_000_000 + self as u32,
+                context: "mongosh-oidc",
+                message,
+                attributes: attributes.map(json),
+            });
+        }
+    }
+}
+
 struct Entry<'a> {
     severity: &'a str,
     component: &'a str,
-    event: Event,
+    id: u32,
     context: &'a str,
     message: &'a str,
     /// Extended JSON.
@@ -79,7 +132,7 @@ fn json(value: impl Into<Bson>) -> String {
 }
 
 /// The time as JavaScript writes it, always with three decimals.
-fn timestamp(now: DateTime) -> String {
+pub(crate) fn timestamp(now: DateTime) -> String {
     let millis = now.timestamp_millis();
     let seconds = DateTime::from_millis(millis - millis.rem_euclid(1000)).try_to_rfc3339_string().unwrap_or_default();
     format!("{}.{:03}Z", seconds.trim_end_matches('Z'), millis.rem_euclid(1000))
@@ -120,7 +173,7 @@ impl SessionLog {
             timestamp(DateTime::now()),
             json(entry.severity),
             json(entry.component),
-            1_000_000_000 + entry.event as u32,
+            entry.id,
             json(entry.context),
             json(entry.message),
         );
@@ -198,7 +251,7 @@ pub(crate) fn event(event: Event, attributes: Option<Document>) {
     if let Some(log) = log().as_mut() {
         let (context, message) = event.context_and_message();
         let attributes = attributes.map(json);
-        log.write(&Entry { severity: "I", component: "MONGOSH", event, context, message, attributes });
+        log.write(&Entry { severity: "I", component: "MONGOSH", id: event.id(), context, message, attributes });
     }
 }
 
@@ -218,7 +271,7 @@ pub(crate) fn error(ctx: &Ctx<'_>, thrown: &Value<'_>, interactive: bool) {
         log.write(&Entry {
             severity: "E",
             component: "MONGOSH",
-            event: Event::Error,
+            id: Event::Error.id(),
             context: if interactive { "repl" } else { Event::Error.context_and_message().0 },
             message: &message,
             attributes: Some(json(attributes)),
@@ -249,7 +302,7 @@ pub(crate) fn custom<'js>(ctx: &Ctx<'js>, severity: &str, message: &str, value: 
         log.write(&Entry {
             severity,
             component: "MONGOSH-SCRIPTS",
-            event: Event::Custom,
+            id: Event::Custom.id(),
             context,
             message,
             attributes,

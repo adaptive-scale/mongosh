@@ -115,6 +115,16 @@ pub(crate) fn restore_terminal_on_termination() {
 
 pub(crate) struct WasInterrupted;
 
+/// Wait for Ctrl-C, in a task that the interrupted statement leaves behind.
+pub(crate) async fn interrupted() {
+    let interrupted = INTERRUPT_NOTIFY.notified();
+    tokio::pin!(interrupted);
+    interrupted.as_mut().enable();
+    if !interrupt_requested() {
+        interrupted.await;
+    }
+}
+
 /// Block the JS thread on a driver future, giving up early on Ctrl-C.
 pub(crate) fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
     shared().block_on(async {

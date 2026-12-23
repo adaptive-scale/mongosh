@@ -27,6 +27,7 @@ mod locale;
 mod mongo;
 mod native;
 mod node;
+mod oidc;
 mod pattern;
 mod process;
 mod repl;
@@ -166,6 +167,7 @@ fn run(cli: cli::Cli) -> i32 {
         skip_startup_warnings: cli.skip_startup_warnings,
         server_api: cli.server_api(),
         encryption,
+        oidc: cli.oidc.clone(),
         crypt_shared_path: cli.crypt_shared_path.clone(),
     };
     let setup = engine.context().with(|ctx| -> Result<(), i32> {

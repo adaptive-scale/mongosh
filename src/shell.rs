@@ -144,8 +144,25 @@ pub(crate) fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> R
     input.set("__normalized", true)?;
     input.set("uri", uri)?;
     input.set("redacted", redacted)?;
-    let mongo: Mongo = ShellClass::Mongo.construct(ctx, (input,))?;
+    let mongo: Mongo = ShellClass::Mongo.construct(ctx, (input,)).map_err(|error| suggest_device_flow(ctx, error))?;
     crate::active::set_database(ctx, mongo.default_database()?)
+}
+
+/// The user can be on a machine without a browser, and not know the other way to sign in.
+fn suggest_device_flow(ctx: &Ctx<'_>, error: Error) -> Error {
+    const HINT: &str = "Consider specifying --oidcFlows=auth-code,device-auth if you are running mongo-sh in an \
+                        environment without browser access.";
+    if !error.is_exception() || crate::settings::startup(ctx).oidc.allows_device_flow() {
+        return error;
+    }
+    let thrown = ctx.catch();
+    if errors::is_instance(&thrown, ErrorClass::MongoDBOIDCError).unwrap_or(false) {
+        if let Some(error) = thrown.as_object() {
+            let message: String = error.get("message").unwrap_or_default();
+            let _ = error.set("message", format!("{message}\n{HINT}"));
+        }
+    }
+    ctx.throw(thrown)
 }
 
 fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
