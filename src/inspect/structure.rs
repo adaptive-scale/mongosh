@@ -5,10 +5,10 @@ use rquickjs::{function::This, Array, Coerced, Ctx, Error, Function, IntoJs, Obj
 
 use super::{js_text, layout, text, Compact, Inspector};
 use crate::js::{
-    call, install, instance_of, js_state,
+    array, call, install, instance_of, js_state,
     properties::{own_named_property, own_property},
     stack::StackBudget,
-    unless_thrown, Builtin, Intrinsics,
+    state, unless_thrown, Builtin, Intrinsics,
 };
 
 mod entries;
@@ -63,7 +63,7 @@ fn object_tag(obj: &Object<'_>) -> Result<String> {
 }
 
 fn captured<'js>(obj: &Object<'js>, key: &str) -> Result<Function<'js>> {
-    crate::js::state::<Methods>(obj.ctx()).0.get(key)
+    state::<Methods>(obj.ctx()).0.get(key)
 }
 
 fn brand<'js>(obj: &Object<'js>, name: &str) -> Result<Option<Value<'js>>> {
@@ -461,9 +461,8 @@ impl<'js> Inspector<'js> {
         Ok(with_base(self.stylize(&base, &kind.to_lowercase())?, keys))
     }
 
-    pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
-        let constructor = constructor_name(value, self, depth)?;
-        let ctor = constructor.as_deref();
+    /// The `Symbol.toStringTag` of a value, unless it shows as a property anyway.
+    fn own_tag(&self, value: &Object<'js>) -> Result<String> {
         let symbols: Object = Builtin::Symbol.get(&self.ctx)?;
         let tag_symbol: Symbol = symbols.get("toStringTag")?;
         let tag: Value = value.get(tag_symbol.clone())?;
@@ -473,6 +472,19 @@ impl<'js> Inspector<'js> {
         {
             tag.clear();
         }
+        Ok(tag)
+    }
+
+    fn is_stack_overflow(&self, error: &Value<'js>) -> Result<bool> {
+        let Some(error) = error.as_object() else { return Ok(false) };
+        Ok(instance_of(error, &Builtin::RangeError.get(&self.ctx)?)?
+            || js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack"))
+    }
+
+    pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
+        let constructor = constructor_name(value, self, depth)?;
+        let ctor = constructor.as_deref();
+        let tag = self.own_tag(value)?;
         let mut shape = match self.shape(value, ctor, &tag, depth)? {
             Display::Complete(text) => return Ok(text),
             Display::Expand(shape) => shape,
@@ -495,24 +507,12 @@ impl<'js> Inspector<'js> {
             Ok(output) => output,
             Err(Error::Exception) => {
                 let error = self.ctx.catch();
-                let range: Object = Builtin::RangeError.get(&self.ctx)?;
-                let is_range = error.as_object().map(|obj| instance_of(obj, &range)).transpose()?.unwrap_or(false);
-                let stack_error = if let Some(error) = error.as_object() {
-                    js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack")
-                } else {
-                    false
-                };
-                if is_range || stack_error {
-                    let name = prefix(ctor, &tag, "Object", "");
-                    return self.stylize(
-                        &format!(
-                            "[{}: Inspection interrupted prematurely. Maximum call stack size exceeded.]",
-                            name.trim_end()
-                        ),
-                        "special",
-                    );
+                if !self.is_stack_overflow(&error)? {
+                    return Err(self.ctx.throw(error));
                 }
-                return Err(self.ctx.throw(error));
+                let name = prefix(ctor, &tag, "Object", "");
+                let problem = "Inspection interrupted prematurely. Maximum call stack size exceeded.";
+                return self.stylize(&format!("[{}: {problem}]", name.trim_end()), "special");
             }
             Err(error) => return Err(error),
         };
@@ -540,8 +540,8 @@ impl<'js> Inspector<'js> {
         )
     }
 
-    fn sort(&self, output: &mut [String], array: bool, key_count: usize) -> Result<()> {
-        let start = if array {
+    fn sort(&self, output: &mut [String], is_array: bool, key_count: usize) -> Result<()> {
+        let start = if is_array {
             if key_count <= 1 {
                 return Ok(());
             }
@@ -550,10 +550,7 @@ impl<'js> Inspector<'js> {
             0
         };
         let output = &mut output[start..];
-        let entries = Array::new(self.ctx.clone())?;
-        for (index, entry) in output.iter().enumerate() {
-            entries.set(index, entry.as_str())?;
-        }
+        let entries = array(&self.ctx, output.iter().map(String::as_str))?;
         let comparator = if self.settings.sorted.as_bool() == Some(true) {
             Value::new_undefined(self.ctx.clone())
         } else {
