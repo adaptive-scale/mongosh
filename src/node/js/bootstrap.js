@@ -63,7 +63,7 @@
 
     const modules = new SafeMap();
     const replace = (id, exports) => modules.set(id, { exports, id, loaded: true });
-    const options = { __proto__: null, "--stack-trace-limit": 10, "--network-family-autoselection": true };
+    const options = { __proto__: null, "--async-context-frame": true, "--stack-trace-limit": 10, "--network-family-autoselection": true };
     replace("internal/bootstrap/realm", { BuiltinModule: { exists: hasSource } });
     replace("internal/options", {
         getOptionValue: name => options[name],

@@ -1,7 +1,9 @@
 //! The native functions that Node's library files reach through
 //! `internalBinding(name)`.
 
-use rquickjs::{Ctx, Object, Result};
+use rquickjs::{function::Opt, Ctx, Object, Result, Value};
+
+use crate::js::continuation;
 
 mod buffer;
 mod child;
@@ -55,6 +57,13 @@ use plain_class;
 pub(super) fn create<'js>(ctx: Ctx<'js>, name: String) -> Result<Object<'js>> {
     let binding = Object::new(ctx.clone())?;
     match name.as_str() {
+        "async_context_frame" => functions!(ctx, binding;
+            "getContinuationPreservedEmbedderData" => |ctx: Ctx<'js>| continuation::get(&ctx);
+            "setContinuationPreservedEmbedderData" => |ctx: Ctx<'js>, Opt(data): Opt<Value<'js>>| {
+                let data = data.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                continuation::set(&ctx, &data);
+            };
+        ),
         "buffer" => buffer::buffer(&ctx, &binding)?,
         "constants" => constants::constants(&ctx, &binding)?,
         "credentials" => os::credentials(&ctx, &binding)?,

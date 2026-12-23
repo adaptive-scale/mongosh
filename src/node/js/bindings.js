@@ -34,17 +34,6 @@
         trace_events: () => ({
             available: false, trace() {}, getCategoryEnabledBuffer: () => new Uint8Array(1),
         }),
-        async_wrap: () => ({
-            setCallbackTrampoline() {}, registerDestroyHook() {},
-            pushAsyncContext() {}, popAsyncContext: () => false, clearAsyncIdStack() {}, executionAsyncResource() {},
-            async_hook_fields: new Uint32Array(9), async_id_fields: new Float64Array(4),
-            async_ids_stack: new Float64Array(32), execution_async_resources: [],
-            constants: {
-                kInit: 0, kBefore: 1, kAfter: 2, kDestroy: 3, kPromiseResolve: 4, kTotals: 5, kCheck: 6,
-                kStackLength: 7, kUsesExecutionAsyncResource: 8,
-                kExecutionAsyncId: 0, kTriggerAsyncId: 1, kAsyncIdCounter: 2, kDefaultTriggerAsyncId: 3,
-            },
-        }),
         uv({ errors }) {
             let map;
             const getErrorMap = () => map ??= new SafeMap(ArrayPrototypeMap(errors(), entry => [entry[0], [entry[1], entry[2]]]));
@@ -85,9 +74,6 @@
             runMicrotasks() {}, setTickCallback() {}, setPromiseRejectCallback() {},
         }),
         diagnostics_channel: () => ({ linkNativeChannel() {}, subscribers: new Uint32Array(1) }),
-        async_context_frame: () => ({
-            getContinuationPreservedEmbedderData() {}, setContinuationPreservedEmbedderData() {},
-        }),
         permission: () => ({ has: () => true }),
         url_pattern: () => ({ URLPattern: unavailable("URLPattern") }),
         blob() {

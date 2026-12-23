@@ -18,6 +18,8 @@ lib/internal/assert/myers_diff.js
 lib/internal/assert/utils.js
 lib/internal/async_context_frame.js
 lib/internal/async_hooks.js
+lib/internal/async_local_storage/async_context_frame.js
+lib/internal/async_local_storage/run_scope.js
 lib/internal/blob.js
 lib/internal/buffer.js
 lib/internal/child_process.js
@@ -63,6 +65,7 @@ lib/internal/process/permission.js
 lib/internal/process/promises.js
 lib/internal/process/task_queues.js
 lib/internal/process/warning.js
+lib/internal/promise_hooks.js
 lib/internal/querystring.js
 lib/internal/readline/callbacks.js
 lib/internal/readline/interface.js

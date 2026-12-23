@@ -9,6 +9,7 @@ use rquickjs::{
     TypedArray, Value,
 };
 
+pub(crate) mod continuation;
 pub(crate) mod number;
 pub(crate) mod properties;
 pub(crate) mod stack;

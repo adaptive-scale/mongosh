@@ -1,0 +1,167 @@
+diff --git a/quickjs/quickjs.c b/quickjs/quickjs.c
+index 9a893f49be75eeeea896bfa2644aa1098d4ef977..0988be7e7679cdffef294604a131e35d62089237 100644
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -407,6 +407,8 @@ struct JSRuntime {
+     void *host_promise_rejection_tracker_opaque;
+ 
+     struct list_head job_list; /* list of JSJobEntry.link */
++    /* see JS_SetContinuationData() */
++    JSValue continuation_data;
+ 
+     bool module_normalize_has_attr;
+     union {
+@@ -1097,6 +1099,7 @@ typedef struct JSJobEntry {
+     struct list_head link;
+     JSContext *ctx;
+     JSJobFunc *job_func;
++    JSValue continuation_data;
+     int argc;
+     JSValue argv[];
+ } JSJobEntry;
+@@ -2399,6 +2402,7 @@ JSRuntime *JS_NewRuntime3(const JSRuntimeOptions *options)
+     init_list_head(&rt->string_list);
+ #endif
+     init_list_head(&rt->job_list);
++    rt->continuation_data = JS_UNDEFINED;
+ 
+     rt->random_bytes = random_bytes;
+     rt->random_opaque = random_opaque;
+@@ -2562,9 +2566,22 @@ void JS_SetSharedArrayBufferFunctions(JSRuntime *rt,
+     rt->sab_funcs = *sf;
+ }
+ 
++JSValue JS_GetContinuationData(JSContext *ctx)
++{
++    return js_dup(ctx->rt->continuation_data);
++}
++
++void JS_SetContinuationData(JSContext *ctx, JSValue data)
++{
++    JSValue previous = ctx->rt->continuation_data;
++    ctx->rt->continuation_data = data;
++    JS_FreeValue(ctx, previous);
++}
++
+ /* return 0 if OK, < 0 if exception */
+-int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
+-                  int argc, JSValueConst *argv)
++static int js_enqueue_job(JSContext *ctx, JSJobFunc *job_func,
++                          int argc, JSValueConst *argv,
++                          JSValueConst continuation_data)
+ {
+     JSRuntime *rt = ctx->rt;
+     JSJobEntry *e;
+@@ -2577,6 +2594,7 @@ int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
+         return -1;
+     e->ctx = ctx;
+     e->job_func = job_func;
++    e->continuation_data = js_dup(continuation_data);
+     e->argc = argc;
+     for(i = 0; i < argc; i++) {
+         e->argv[i] = js_dup(argv[i]);
+@@ -2585,6 +2603,12 @@ int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
+     return 0;
+ }
+ 
++int JS_EnqueueJob(JSContext *ctx, JSJobFunc *job_func,
++                  int argc, JSValueConst *argv)
++{
++    return js_enqueue_job(ctx, job_func, argc, argv, ctx->rt->continuation_data);
++}
++
+ bool JS_IsJobPending(JSRuntime *rt)
+ {
+     return !list_empty(&rt->job_list);
+@@ -2604,7 +2628,7 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
+ {
+     JSContext *ctx;
+     JSJobEntry *e;
+-    JSValue res;
++    JSValue res, continuation_data;
+     int i, ret;
+ 
+     if (list_empty(&rt->job_list)) {
+@@ -2616,7 +2640,11 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
+     e = list_entry(rt->job_list.next, JSJobEntry, link);
+     list_del(&e->link);
+     ctx = e->ctx;
++    continuation_data = rt->continuation_data;
++    rt->continuation_data = e->continuation_data;
+     res = e->job_func(e->ctx, e->argc, vc(e->argv));
++    JS_FreeValue(ctx, rt->continuation_data);
++    rt->continuation_data = continuation_data;
+     for(i = 0; i < e->argc; i++)
+         JS_FreeValue(ctx, e->argv[i]);
+     if (JS_IsException(res))
+@@ -2721,11 +2749,13 @@ void JS_FreeRuntime(JSRuntime *rt)
+ 
+     rt->in_free = true;
+     JS_FreeValueRT(rt, rt->current_exception);
++    JS_FreeValueRT(rt, rt->continuation_data);
+ 
+     list_for_each_safe(el, el1, &rt->job_list) {
+         JSJobEntry *e = list_entry(el, JSJobEntry, link);
+         for(i = 0; i < e->argc; i++)
+             JS_FreeValueRT(rt, e->argv[i]);
++        JS_FreeValueRT(rt, e->continuation_data);
+         js_free_rt(rt, e);
+     }
+     init_list_head(&rt->job_list);
+@@ -56069,6 +56099,7 @@ typedef struct JSPromiseReactionData {
+     struct list_head link; /* not used in promise_reaction_job */
+     JSValue resolving_funcs[2];
+     JSValue handler;
++    JSValue continuation_data;
+ } JSPromiseReactionData;
+ 
+ JSPromiseStateEnum JS_PromiseState(JSContext *ctx, JSValueConst promise)
+@@ -56136,6 +56167,7 @@ static void promise_reaction_data_free(JSRuntime *rt,
+     JS_FreeValueRT(rt, rd->resolving_funcs[0]);
+     JS_FreeValueRT(rt, rd->resolving_funcs[1]);
+     JS_FreeValueRT(rt, rd->handler);
++    JS_FreeValueRT(rt, rd->continuation_data);
+     js_free_rt(rt, rd);
+ }
+ 
+@@ -56239,7 +56271,7 @@ static void fulfill_or_reject_promise(JSContext *ctx, JSValueConst promise,
+         args[2] = rd->handler;
+         args[3] = js_bool(is_reject);
+         args[4] = value;
+-        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
++        js_enqueue_job(ctx, promise_reaction_job, 5, args, rd->continuation_data);
+         list_del(&rd->link);
+         promise_reaction_data_free(ctx->rt, rd);
+     }
+@@ -56448,6 +56480,7 @@ static void js_promise_mark(JSRuntime *rt, JSValueConst val,
+             JS_MarkValue(rt, rd->resolving_funcs[0], mark_func);
+             JS_MarkValue(rt, rd->resolving_funcs[1], mark_func);
+             JS_MarkValue(rt, rd->handler, mark_func);
++            JS_MarkValue(rt, rd->continuation_data, mark_func);
+         }
+     }
+     JS_MarkValue(rt, s->promise_result, mark_func);
+@@ -57045,6 +57078,7 @@ static __exception int perform_promise_then(JSContext *ctx,
+         if (!JS_IsFunction(ctx, handler))
+             handler = JS_UNDEFINED;
+         rd->handler = js_dup(handler);
++        rd->continuation_data = js_dup(ctx->rt->continuation_data);
+         rd_array[i] = rd;
+     }
+ 
+diff --git a/quickjs/quickjs.h b/quickjs/quickjs.h
+index e50e49b6ebf277947af14c9f2b9275aa30213cfe..5afae7a4ea9aa1205a98f668315bf52e26b69b3d 100644
+--- a/quickjs/quickjs.h
++++ b/quickjs/quickjs.h
+@@ -1202,6 +1202,11 @@ typedef void JSPromiseHook(JSContext *ctx, JSPromiseHookType type,
+ JS_EXTERN void JS_SetPromiseHook(JSRuntime *rt, JSPromiseHook promise_hook,
+                                  void *opaque);
+ 
++/* A value that follows asynchronous code: a promise reaction or another job
++   runs with the value from when it was created. */
++JS_EXTERN JSValue JS_GetContinuationData(JSContext *ctx);
++JS_EXTERN void JS_SetContinuationData(JSContext *ctx, JSValue data);
++
+ /* is_handled = true means that the rejection is handled */
+ typedef void JSHostPromiseRejectionTracker(JSContext *ctx, JSValueConst promise,
+                                            JSValueConst reason,

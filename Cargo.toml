@@ -101,6 +101,7 @@ security-framework = "3"
 
 [target.'cfg(windows)'.dependencies]
 rustls-cng = { version = "0.8", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [lints.rust]
 unreachable_pub = "warn"
@@ -140,6 +141,7 @@ fips = ["rustls/fips"]
 [patch.crates-io]
 mongodb = { path = "vendor/mongodb" }
 mongocrypt-sys = { path = "vendor/mongocrypt-sys" }
+rquickjs-sys = { path = "vendor/rquickjs-sys" }
 rustyline = { path = "vendor/rustyline" }
 
 # The tests start the shell thousands of times. Unoptimized, each start spends

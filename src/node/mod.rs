@@ -33,6 +33,7 @@ use sources::{find_script, script};
 const PUBLIC_MODULES: &[&str] = &[
     "assert",
     "assert/strict",
+    "async_hooks",
     "buffer",
     "child_process",
     "constants",
@@ -78,7 +79,6 @@ const OTHER_MODULES: &[&str] = &[
     "_stream_writable",
     "_tls_common",
     "_tls_wrap",
-    "async_hooks",
     "cluster",
     "console",
     "dgram",

@@ -12,7 +12,7 @@ use rquickjs::{
     Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
 };
 
-use crate::js::{install, js_state, number::to_u64, Builtin};
+use crate::js::{continuation, install, js_state, number::to_u64, Builtin};
 
 #[derive(Clone)]
 struct Timer<'js> {
@@ -23,6 +23,7 @@ struct Timer<'js> {
     callback: Function<'js>,
     arguments: Array<'js>,
     receiver: Object<'js>,
+    continuation: Value<'js>,
 }
 
 impl Timer<'_> {
@@ -160,6 +161,7 @@ impl<'js> Trace<'js> for Timers<'js> {
             timer.callback.trace(tracer);
             timer.arguments.trace(tracer);
             timer.receiver.trace(tracer);
+            timer.continuation.trace(tracer);
         }
     }
 }
@@ -236,12 +238,23 @@ fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Resu
     receiver.prop("_timerEvery", Property::from(interval.map_or(0.0, milliseconds_from)))?;
     receiver.prop("_timerArgs", Property::from(arguments.clone()))?;
     receiver.prop("_timerCallback", Property::from(callback.clone()))?;
+    let continuation = continuation::get(receiver.ctx());
+    receiver.prop("_timerContinuation", Property::from(continuation.clone()))?;
     receiver.prop("_timerReferenced", Property::from(true).writable())?;
     receiver.prop("_timerCancelled", Property::from(false).writable())?;
     queue.try_borrow_mut()?.insert(
         id,
         deadline,
-        Timer { revision: 0, immediate, interval, referenced: true, callback, arguments, receiver: receiver.clone() },
+        Timer {
+            revision: 0,
+            immediate,
+            interval,
+            referenced: true,
+            callback,
+            arguments,
+            receiver: receiver.clone(),
+            continuation,
+        },
     );
     Ok(receiver)
 }
@@ -304,6 +317,7 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
         callback: receiver.get("_timerCallback")?,
         arguments: receiver.get("_timerArgs")?,
         receiver: receiver.clone(),
+        continuation: receiver.get("_timerContinuation")?,
     };
     let id = to_u64(receiver.get("_timerId")?);
     queue(receiver.ctx()).try_borrow_mut()?.insert(id, deadline, timer);
@@ -326,7 +340,8 @@ pub(crate) fn run_due(
         let id = due.key.id;
         let timer = queue.try_borrow_mut()?.take_due(due);
         let Some(timer) = timer else { continue };
-        let result = crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver));
+        let call = || crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver));
+        let result = continuation::run_with(ctx, &timer.continuation, call);
         queue.try_borrow_mut()?.finish_run(id);
         result?;
         if !after_callback()? {
