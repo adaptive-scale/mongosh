@@ -12,6 +12,11 @@ fn write<'js>(ctx: &Ctx<'js>, severity: &str, message: &Opt<Value<'js>>, value: 
     session_log::custom(ctx, severity, &message.to_string()?, &value)
 }
 
+fn debug_severity(level: Option<&Value<'_>>) -> String {
+    let level = level.and_then(Value::as_number).filter(|level| (1.0..=5.0).contains(level)).unwrap_or(1.0);
+    format!("D{level}")
+}
+
 pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let mut class =
         ClassBuilder::new(ctx, ShellClass::ShellLog, "Shell log methods")?.prefix("log").docs(crate::help::REPOSITORY);
@@ -22,7 +27,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         "error"(2) => |ctx: Ctx<'js>, message, value| write(&ctx, "E", &message, value), "Writes a custom error message to the log file";
         "fatal"(2) => |ctx: Ctx<'js>, message, value| write(&ctx, "F", &message, value), "Writes a custom fatal message to the log file";
         "debug"(3) => |ctx: Ctx<'js>, message, value, Opt(level): Opt<Value<'js>>| {
-            write(&ctx, &session_log::debug_severity(level.as_ref()), &message, value)
+            write(&ctx, &debug_severity(level.as_ref()), &message, value)
         }, "Writes a custom debug message to the log file";
     }
     class.finish(0, |ctx: Ctx<'js>| Object::new(ctx))?;
