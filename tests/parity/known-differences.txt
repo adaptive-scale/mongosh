@@ -8,14 +8,14 @@
 
 admin_helpers:9  QuickJS TypeErrors omit the name of the absent database method
 admin_helpers:10  show dbs exposes sizeOnDisk as Long instead of a number
-api_arguments:1  sha256=6fe0ff9fe29df9934ac2ef1bf54458575a162e75a6c7d7b5d1dfc37af1f349b6 mongosh silently ignores a Map here; mongo-sh uses its entries
-api_arguments:2  sha256=186ff3aa8d898fc8fb739fc23d2e6fce73ee70dff0cee15b3aa3b1abd327b648 mongosh rejects flag 16 because of a misspelled option name; mongo-sh accepts it
-api_arguments:3  sha256=186ff3aa8d898fc8fb739fc23d2e6fce73ee70dff0cee15b3aa3b1abd327b648 mongosh has no DBQuery.Option; mongo-sh keeps this legacy shell helper
-api_arguments:10  sha256=aff9f94e0aa091e69dbf7ec387f9158985451491c98da67e88bed1725c7a3c72 mongosh silently ignores a Map here; mongo-sh uses its entries
-api_arguments:25  sha256=386d47befed15fae04a56fe9b654a72f0dbf9cd657b02976faa67b5ec1be309b mongosh fails on a minified internal name; mongo-sh gives a readable result
-api_arguments:29  sha256=baa1e56e3692712a0eee48256f925bd55abe74afb1ba1b30efde3b6e2d4b76bf mongosh fails on a minified internal name; mongo-sh gives a readable result
-api_arguments:33  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d1890ef0d29e8d2c8 mongo-sh does not support client-side field level encryption
-api_arguments:34  sha256=3247d71bd3f6015744e898360ee374b6fc8a800e479c7f4d1890ef0d29e8d2c8 mongo-sh does not support client-side field level encryption
+api_arguments:1  mongosh silently ignores a Map here; mongo-sh uses its entries
+api_arguments:2  mongosh rejects flag 16 because of a misspelled option name; mongo-sh accepts it
+api_arguments:3  mongosh has no DBQuery.Option; mongo-sh keeps this legacy shell helper
+api_arguments:10  mongosh silently ignores a Map here; mongo-sh uses its entries
+api_arguments:25  mongosh fails on a minified internal name; mongo-sh gives a readable result
+api_arguments:29  mongosh fails on a minified internal name; mongo-sh gives a readable result
+api_arguments:33  mongo-sh does not support client-side field level encryption
+api_arguments:34  mongo-sh does not support client-side field level encryption
 api_surface:5  BSON prototypes omit shell metadata
 api_surface:6  legacy Binary alias constructors expose a different prototype
 api_surface:7  shell globals, DBQuery and EJSON omit help metadata
@@ -26,58 +26,58 @@ api_surface:12  URL and URLSearchParams are absent
 api_surface:13  Node web globals are absent
 api_surface:14  hostname, pwd and cd are exposed in eval mode
 api_surface:15  console.groupCollapsed and console.dirxml are absent
-array_callbacks:1  sha256=ce248b28c1d1b51f4d67a5e5a911fb9891616656447eb1bd9e09a2265d00f349 QuickJS rejects null as an Array.sort comparator according to ECMA-262
-array_callbacks:2  sha256=3b5001997198cf2fcb7a5f16edbffed035af412aacc6fe3841616d3e8cf63aae mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
-array_callbacks:3  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
-array_callbacks:4  sha256=dd7bd3b644b2eb5863e62bd7b6d86cdef2d99f25d2941ef1bcebd7093ed5fc2e mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
-array_callbacks:5  sha256=84d4810e6c36142e401e1628e1639ecf874a022c6a25675aa14291c1ad34056e mongosh's replacement Array.prototype.filter does not preserve subclasses
-array_callbacks:6  sha256=469619faf87b4f9a0ef0f847f387dfc675fcb92f77f8a7af82712088b832e60a mongosh's replacement Map.prototype.forEach ignores entries added during iteration
-array_callbacks:7  sha256=bf4b44c6ec2666ea4508a82de5156a7c61284528caabeee92b21a11fe2b9aa8c mongosh's replacement array methods are anonymous and advertise different arities
-array_callbacks:8  sha256=afbd8c4509f8b6f075f0832de73c064c270dbf0729fd25c6d6454082c3177e0a mongosh's replacement array methods are anonymous and advertise different arities
-array_callbacks:9  sha256=00aad3267ee2cbb333e845260fcbae5c1de872ce8318c83ecbe12cb98ce60e7d mongosh's replacement array methods word invalid-callback errors differently
-async_callbacks:1  sha256=8d1f2627c822ff04a9ebc71740aa7c76531c185fd9130c435054618e8015cdef mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
-async_callbacks:2  sha256=d72d0909e1e004c2ad7544e0f7083cb6994e4450dd67d0f0fd62fa9d0868f203 mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
-async_callbacks:3  sha256=45de1a58781417df01f3adfd4b8b86672e837cf2159484161b0cf604b6b954bd mongosh drops the constructed object when an implicitly awaited call runs in a constructor function
-async_callbacks:4  sha256=8c465ca55b71678273c3e6b43167af3e2d3cdf08060dac1637068ff27336a9b6 mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
-async_callbacks:5  sha256=8c465ca55b71678273c3e6b43167af3e2d3cdf08060dac1637068ff27336a9b6 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
-async_callbacks:6  sha256=ff1be9cbe2dc67c028314356952d04fddcbce28d10cc831a4c227e41c4751ca0 mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
-async_callbacks:7  sha256=e68e250ea8e51a44a99648bffbba754f59d0d6aeac7d92ea63adfe9e99104e3a mongosh's rewriter cannot run implicitly awaited calls in generators (_de is not defined)
-async_callbacks:8  sha256=bc38f68c5e9944629ebd7bc6ec08a7734368efcfc469220daa55d5153a73b96d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:9  sha256=166e8f6084fbd2941de8f287e5b0f758ddca34e18c4a8175c6a2c899480ba317 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:10  sha256=d0edbbc307d332b46f4a5fe0fafe9b18695db56e69288a0120da2be4f9eb0d38 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:11  sha256=3e48ca54fb50b64971f51cc524f33b76355133450c84d075f94d443b8546d46d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:12  sha256=f37604ab397749ca64d1b76de0c4069bfcdf17b275c2a0833d2cdd226866b268 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:13  sha256=f5e579a02fdb96937ffdb3a43202471cbb6d317fef11b883965f282268dc90b9 mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:14  sha256=5666c2622034a4148b5bfb5150737b434a84ea50e2bcf7198bb8048da2e9c2d4 mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
-async_callbacks:15  sha256=248d209914f50ed23364e96bd36ab9d8869b36ac75b88cddc710575688917b62 mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
-async_callbacks:16  sha256=7695e0e71b2ebbbb31e727d006ef931ed25d1cc2e087f8b816a5380ec611af4b mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
-async_callbacks:17  sha256=e243a6548d3ef816213a83dac8e53eb8b34df473a8f6db198bb899c5bbf9102d mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
-async_callbacks:18  sha256=1f6d539e4786ef7d157405ca4b083b1add9fe594c2be99801ea0c2a4c6c10945 mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
-async_callbacks:19  sha256=4631e0930a0f9f7e4be1c0521d60b93ecd9e9a43d8b95261cce06bfd7d3254bc mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
-async_callbacks:20  sha256=2ea68573e35b47b2f6b3933b23e2cee8d3ec0091cb5eb0173e9aefab7eb5946c mongosh finishes the setter after the assignment has completed; mongo-sh finishes it first
-async_callbacks:21  sha256=5526ac32f4c3f8359e7a641719c58ad9a92e666c95321cf04685f42c75f837b1 mongosh's rewriter breaks proxy traps that wait for a call
-async_callbacks:22  sha256=2f45edfa33393043e2fb02bc99c9644da468bdc7b19cf215a4d364bda0ca50ce mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:23  sha256=dc8d46a12b8086846e0e1cfbdb95c45a818848001e11d7270bbc3ef417a01a0d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:24  sha256=49a33b1aa19394321c6f0889d2dbc98c11d7fa01970b57a59b0ff2a2da25cbd5 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
-async_callbacks:25  sha256=2cead02392cb79b9759c1493ce9a30385d7dabd93941ee56b3dbb02fac6cd641 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
-async_callbacks:26  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:27  sha256=5db6e7551c0bab74ef2e46efeab5a029cd7f18514cf5303f89ea148165171c20 mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
-async_callbacks:28  sha256=bfb980bfdee6b7f05fb2e184078a47b531d0302bfbba991e285b944b9e6a15d2 mongosh's rewriter breaks labelled continue from an inner loop
+array_callbacks:1  QuickJS rejects null as an Array.sort comparator according to ECMA-262
+array_callbacks:2  mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+array_callbacks:3  mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+array_callbacks:4  mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+array_callbacks:5  mongosh's replacement Array.prototype.filter does not preserve subclasses
+array_callbacks:6  mongosh's replacement Map.prototype.forEach ignores entries added during iteration
+array_callbacks:7  mongosh's replacement array methods are anonymous and advertise different arities
+array_callbacks:8  mongosh's replacement array methods are anonymous and advertise different arities
+array_callbacks:9  mongosh's replacement array methods word invalid-callback errors differently
+async_callbacks:1  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:2  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:3  mongosh drops the constructed object when an implicitly awaited call runs in a constructor function
+async_callbacks:4  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:5  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+async_callbacks:6  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:7  mongosh's rewriter cannot run implicitly awaited calls in generators (_de is not defined)
+async_callbacks:8  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:9  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:10  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:11  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:12  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:13  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:14  mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+async_callbacks:15  mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+async_callbacks:16  mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+async_callbacks:17  mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+async_callbacks:18  mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+async_callbacks:19  mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+async_callbacks:20  mongosh finishes the setter after the assignment has completed; mongo-sh finishes it first
+async_callbacks:21  mongosh's rewriter breaks proxy traps that wait for a call
+async_callbacks:22  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:23  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:24  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+async_callbacks:25  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+async_callbacks:26  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
+async_callbacks:27  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
+async_callbacks:28  mongosh's rewriter breaks labelled continue from an inner loop
 bson_getters:9  mongosh forwards the nested Proxy rejection to the outer catch
-bson_instanceof:2  sha256=35c1a9f6a924b68b1082b9b41481d4a5ba26b78ca912005352f6769d0c7f1a35 BSON arrays use the shell realm in mongo-sh and the driver realm in mongosh
+bson_instanceof:2  BSON arrays use the shell realm in mongo-sh and the driver realm in mongosh
 bson_values:6  an unsupported Timestamp method omits its name in the TypeError
 bson_values:13  hydrated documents, arrays and BSON wrappers satisfy instanceof Object
-builtin_inspection:4  sha256=02fc27b4933d0370c0c977fde9c66373fb15fbbce2289da70bbc12143479c8a3 QuickJS does not expose a non-consuming preview of native Map iterator entries
-builtin_inspection:5  sha256=25d8179de7cc26c2f88b3ef9d228b74cadccc9b92ee559540540de68bee38ed2 QuickJS does not expose a non-consuming preview of native Set iterator values
-builtins:3  sha256=9ffcc315b1f36ac06f1804870eab5e8510125e39e2a214de4d5ada2080c71645 QuickJS and V8 round large Number conversions to non-decimal radices differently
-builtins:8  sha256=42fb98ddf87dfcdc0f7d86eeddecf33ecca67210d6dd8880f1d783bdb9f84ee8 the Readme documents that QuickJS words engine errors differently
+builtin_inspection:4  QuickJS does not expose a non-consuming preview of native Map iterator entries
+builtin_inspection:5  QuickJS does not expose a non-consuming preview of native Set iterator values
+builtins:3  QuickJS and V8 round large Number conversions to non-decimal radices differently
+builtins:8  the Readme documents that QuickJS words engine errors differently
 cli:4  mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
 cli:5  the "stack" of an error reported with --json is the engine's own stack trace
 cli:33  the usage text printed after a bad option lists mongo-sh's own options
 cli_globals:1  edit reports a different name and the sp namespace is absent
 cli_globals:2  rs and sh accessors throw without a database
-cli_json_output:6  sha256=fa9cc8b88c6aa4fc493f48e152a5becb565c63374c985a4c96c15d83c0e53222 the "stack" of an error reported with --json is the engine's own stack trace
-cli_json_output:7  sha256=55194f2cadfb3219a25d724e082c4e421a89844658ffe708bd808b53886bd9a2 the "stack" of an error reported with --json is the engine's own stack trace
+cli_json_output:6  the "stack" of an error reported with --json is the engine's own stack trace
+cli_json_output:7  the "stack" of an error reported with --json is the engine's own stack trace
 cli_modes:18  --oidcFlows is unimplemented
 cli_modes:19  --oidcRedirectUri is unimplemented
 cli_modes:20  --oidcTrustedEndpoint is unimplemented
@@ -91,100 +91,100 @@ cli_modes:27  --awsSecretAccessKey is unimplemented
 cli_modes:28  --awsSessionToken is unimplemented
 cli_modes:29  --sspiHostnameCanonicalization is unimplemented
 cli_modes:30  --sspiRealmOverride is unimplemented
-cli_option_values:6  sha256=9d6686f131812347fc34ab162071a9ca7970237cd938431abed0869a6e7b8171 mongo-sh has no async rewriter to expose
+cli_option_values:6  mongo-sh has no async rewriter to expose
 cli_uri_options:2  eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 cli_uri_options:4  accessing rs without a database throws during an equality comparison
-cli_uris:1  sha256=b64facc34cf0290e730c16bdb16b3235307abe70a055022c4ca5771e457c59c9 the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:2  sha256=973000b7cb8533e8b2f54bef9da1d0eb31504dc4c995f5639044cf068295348e the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:6  sha256=c75b4d4c879b5d52ba551df4cfd18743e6a9b22063376ebae59d1831d0752588 the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:7  sha256=eafbc23e4b00b5519d81dd15462428b4abcb7226c087cedb9195c87570b6afa7 the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:10  sha256=476b4b4493a1160ce8e6430c2233b2511058bf07ff299fbb9df4beebb81c379a the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:13  sha256=b18cbbcc32b831ade8ae9bd7f408987fbbac4243e49594a13f290534ed0151f8 the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:14  sha256=50970d08130716810e329c089b4d74da1e3eb75d49150dbb1afcec0acd76833e the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:15  sha256=3120d99f85f0d2932ec9da6f124b407dd8f35acaf704180600f3558040733856 the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:16  sha256=f8d089abab95fe42b412e9b4da101e2fc3b0a13c9224a2f98895e7191fe18ede the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:17  sha256=085e9eef304567a12095b64f7cb2d4c0a93bfbf0601669756e85097270ec7c7f the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:18  sha256=bb835a65398c93126bdf633ee377413b5cd40dacf4f0e11502e3bec327186262 the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
-cli_uris:22  sha256=fd7c9a167afd9808d0dbd0efa15e5c844a0a60d39d63cff5a9a87c4134df62f2 mongo-sh names the unescaped character in the password as the cause
+cli_uris:1  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:2  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:6  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:7  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:10  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:13  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:14  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:15  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:16  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:17  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:18  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
+cli_uris:22  mongo-sh names the unescaped character in the password as the cause
 command_replies:4  handshake sends stock Rust-driver OS metadata instead of mongosh's OS name, version and type
-config_limits:8  sha256=e72ec5833ada121ee79326d17a61e78bfe453f5b5c14340180cabf1128b3e9f9 mongo-sh has no log files, telemetry, snippets, updates or OIDC, so these settings do not exist
+config_limits:8  mongo-sh has no log files, telemetry, snippets, updates or OIDC, so these settings do not exist
 connections:7  unauthorized write errors expose a different command field order
-connections:8  sha256=2fe3e2237e3f20164869fce87d7a18a05463b026a5519e33b1fe93d41b245590 a failed login resets the read concern in mongosh; mongo-sh keeps it
+connections:8  a failed login resets the read concern in mongosh; mongo-sh keeps it
 crud:5  printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
 crud:6  printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
 cursor:32  mongosh rejects top-level `for await` in --eval; mongo-sh accepts it
-cursor:45  sha256=b31ebc57f5484cdee9a534b1c190fcf48b1b8699165ad216c86fd50b8d845847 mongosh's itcount() stops at the first falsy value that map() returns; mongo-sh counts every document
-engine_messages:5  sha256=f37f97a7035c05f10475774c0bd47408c1d2067e22c97c64709ae8328709f4eb QuickJS and Node.js support different recent language features; QuickJS has no WebAssembly
-engine_messages:10  sha256=60c1ff19bf7de904ce6bbcf1412861e290c1c6abb6fd3e6d14a532f831bd90a8 QuickJS words destructuring, iteration and operand errors differently
-engine_messages:11  sha256=dd7bd3b644b2eb5863e62bd7b6d86cdef2d99f25d2941ef1bcebd7093ed5fc2e QuickJS words destructuring, iteration and operand errors differently
-engine_messages:12  sha256=e39ffbbd01fce2409fb993ccf0829174da141700a61a33862d2643a50fab180c QuickJS words destructuring, iteration and operand errors differently
-engine_messages:13  sha256=774cd0dc788ccedf012d15dcb3f4ba5d3e27d76c181ce465e3ed228e93097fb4 dynamic import fails with a different error because neither shell supports it
-engine_messages:14  sha256=bf34c04a417b4e1090a27bc0e461578a0299498e74bf5ff0d78347c0386ef7c3 QuickJS words destructuring, iteration and operand errors differently
-engine_messages:15  sha256=dd6e997fc87e84b0625ff16206319eef810fbdce86c81ca3c8182c16e749e61b QuickJS reports the same source location for both calls in a chained call and cannot identify the failing callee
-engine_messages:16  sha256=d5852e32a448a6a72c81bee80bb2fcb6be9bbbe16c98d75bba88632e13473e35 QuickJS words built-in errors differently from V8
-engine_messages:17  sha256=8c347c76a6da079bdd9fe96220ff360e67f5ff8961d8c5cceae7b627a0597ec3 QuickJS words built-in errors differently from V8
-engine_messages:18  sha256=00b3b0b0f50eb9b018a7e8dfb8cf5126f6805b116545941353bbc5e47b5253e6 QuickJS words built-in errors differently from V8
-engine_messages:19  sha256=fdaa66c6f8a406a7a37efe173e862e2b914e7d3392bc803123adbcaa931f4970 QuickJS words built-in errors differently from V8
-error_display:9  sha256=72c6968be75692f45ceb57db264589dcba79b6d6df3af4f4fbe7da39b8667a90 QuickJS exposes the native error stack through a prototype accessor instead of a deletable own property
+cursor:45  mongosh's itcount() stops at the first falsy value that map() returns; mongo-sh counts every document
+engine_messages:5  QuickJS and Node.js support different recent language features; QuickJS has no WebAssembly
+engine_messages:10  QuickJS words destructuring, iteration and operand errors differently
+engine_messages:11  QuickJS words destructuring, iteration and operand errors differently
+engine_messages:12  QuickJS words destructuring, iteration and operand errors differently
+engine_messages:13  dynamic import fails with a different error because neither shell supports it
+engine_messages:14  QuickJS words destructuring, iteration and operand errors differently
+engine_messages:15  QuickJS reports the same source location for both calls in a chained call and cannot identify the failing callee
+engine_messages:16  QuickJS words built-in errors differently from V8
+engine_messages:17  QuickJS words built-in errors differently from V8
+engine_messages:18  QuickJS words built-in errors differently from V8
+engine_messages:19  QuickJS words built-in errors differently from V8
+error_display:9  QuickJS exposes the native error stack through a prototype accessor instead of a deletable own property
 help_metadata:2  several globals and connect.prototype are absent in eval mode
 help_metadata:4  help is a named function with apply and a different top-level attribute list
 help_metadata:5  snippet() is unavailable
 inspect:64  mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 inspect:65  mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
-inspect_prototypes:1  sha256=fa8928d589ccc1e23d724a4e0a73cfc4aa22241849467a16182920fea9ccd05b mongosh throws while formatting an object that inherits from Date.prototype
-inspect_prototypes:5  sha256=02fc27b4933d0370c0c977fde9c66373fb15fbbce2289da70bbc12143479c8a3 QuickJS does not expose a non-consuming preview of native Map iterator entries
-inspect_prototypes:6  sha256=02fc27b4933d0370c0c977fde9c66373fb15fbbce2289da70bbc12143479c8a3 QuickJS does not expose a non-consuming preview of native Map iterator keys
-inspect_prototypes:7  sha256=25d8179de7cc26c2f88b3ef9d228b74cadccc9b92ee559540540de68bee38ed2 QuickJS does not expose a non-consuming preview of native Set iterator values
-inspect_prototypes:10  sha256=746bbea1d4428172bced6ec5f23d055ebf3558d1c7963cf33917b04703929e55 mongo-sh passes fewer option names to custom inspect functions
+inspect_prototypes:1  mongosh throws while formatting an object that inherits from Date.prototype
+inspect_prototypes:5  QuickJS does not expose a non-consuming preview of native Map iterator entries
+inspect_prototypes:6  QuickJS does not expose a non-consuming preview of native Map iterator keys
+inspect_prototypes:7  QuickJS does not expose a non-consuming preview of native Set iterator values
+inspect_prototypes:10  mongo-sh passes fewer option names to custom inspect functions
 inspect_proxies:1  mongosh invokes the descriptor trap differently in Object.keys and suppresses this Proxy result
 inspect_proxies:8  class and bound function string representations differ
 inspect_proxies:9  print has a different function name
 inspect_proxies:14  JSON.stringify uses different wording for the BigInt TypeError
-method_argument_types:6  sha256=6eeec8cab77457314b18044d635582208f540792513eb6dcfd324f2c23ee197b mongosh leaks internal TypeErrors for missing arguments; mongo-sh names the argument
+method_argument_types:6  mongosh leaks internal TypeErrors for missing arguments; mongo-sh names the argument
 operation_results:20  Map insertion errors omit ERR_INVALID_ARG_TYPE
 operation_results:21  setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 operation_validation:5  stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
-repl_anonymous_function:1  sha256=854d808c700d73820e3c2aa13f355a80a74a37d3a902e517df301a09ea3d684a mongosh's rewriter names an anonymous function _cr
-repl_edit_snippet:1  sha256=7efb9ed826075b2cc47b887044987f80a174949f1e4b1cb2fccb3ab964052e8a the edit command and snippets are not included in mongo-sh
-repl_object_literal:1  sha256=754cadb1fe86187ba577ea185c3b977bf8393c5d9a4ba80e572cb0abca38a606 mongosh waits for more input after a labelled statement that cannot continue
-repl_rest_declaration:1  sha256=ca995c3130a9993c590600280bfa97a9529e79e69523a9f3f37742891a32a105 mongosh's rewriter leaks its helper function as the result of the declaration
+repl_anonymous_function:1  mongosh's rewriter names an anonymous function _cr
+repl_edit_snippet:1  the edit command and snippets are not included in mongo-sh
+repl_object_literal:1  mongosh waits for more input after a labelled statement that cannot continue
+repl_rest_declaration:1  mongosh's rewriter leaks its helper function as the result of the declaration
 repl_strict:1  the REPL preserves JavaScript strict runtime semantics, including undeclared assignment errors
-repl_syntax_errors:1  sha256=860a01dd3603db0e5e6692969dbbf498f5e7b6cb69c2a7579b426381359455ae QuickJS words and positions syntax errors differently from Babel
-repl_top_level_await:1  sha256=d8e9783fb618e40b0eba22800fbfacd2c99ab9420251757a2ec4728f106464e6 the Readme documents top-level await as an extra; mongosh rejects it here
-replaced_globals:14  sha256=b245165562ea653b6e318dd66cce92970b54577ab603a27b4d4afdecc5fd371d database and collection implementation fields are non-enumerable in mongo-sh
-replaced_globals:15  sha256=2b742cc8536226c4cef8ea363880eaf44fbb3354d5831147da08c9183663a025 database and collection implementation fields are non-enumerable in mongo-sh
+repl_syntax_errors:1  QuickJS words and positions syntax errors differently from Babel
+repl_top_level_await:1  the Readme documents top-level await as an extra; mongosh rejects it here
+replaced_globals:14  database and collection implementation fields are non-enumerable in mongo-sh
+replaced_globals:15  database and collection implementation fields are non-enumerable in mongo-sh
 runtime_globals:1  web and standard global availability differs
 runtime_globals:2  global descriptors and shell-specific helpers differ
 runtime_globals:3  public help availability, metadata, and callable arities differ
 runtime_globals:9  numeric ObjectId validity and legacy binary subtype coercion differ
-scripting:1  sha256=7dce862b1e9223fb0549acb0a7cfff653bc4a7704b085e80206a4fd32627bbc9 mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:2  sha256=7dce862b1e9223fb0549acb0a7cfff653bc4a7704b085e80206a4fd32627bbc9 mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:3  sha256=7dce862b1e9223fb0549acb0a7cfff653bc4a7704b085e80206a4fd32627bbc9 mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:4  sha256=49a33b1aa19394321c6f0889d2dbc98c11d7fa01970b57a59b0ff2a2da25cbd5 mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:5  sha256=49a33b1aa19394321c6f0889d2dbc98c11d7fa01970b57a59b0ff2a2da25cbd5 mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:6  sha256=186ff3aa8d898fc8fb739fc23d2e6fce73ee70dff0cee15b3aa3b1abd327b648 mongosh exposes the private fields of its collection objects
-scripting:7  sha256=49a33b1aa19394321c6f0889d2dbc98c11d7fa01970b57a59b0ff2a2da25cbd5 mongosh cannot serialize its driver objects to JSON; mongo-sh returns an empty object
-scripting:15  sha256=f5e579a02fdb96937ffdb3a43202471cbb6d317fef11b883965f282268dc90b9 mongosh rejects top-level await in --eval; mongo-sh accepts it
+scripting:1  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:2  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:3  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:4  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:5  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:6  mongosh exposes the private fields of its collection objects
+scripting:7  mongosh cannot serialize its driver objects to JSON; mongo-sh returns an empty object
+scripting:15  mongosh rejects top-level await in --eval; mongo-sh accepts it
 server_commands:3  DBQuery.Option exposes legacy bit flags
 server_helpers:4  invalid Atlas Search requests surface different error codes
-server_results:2  sha256=c1b083b960a1daf6b21b827d04e9b4ad1633dd4da3a42bbceea2e8c5a3fec6e1 mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
-server_results:3  sha256=c1b083b960a1daf6b21b827d04e9b4ad1633dd4da3a42bbceea2e8c5a3fec6e1 mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
-server_results:4  sha256=2ea68573e35b47b2f6b3933b23e2cee8d3ec0091cb5eb0173e9aefab7eb5946c mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
-server_results:12  sha256=3a055d2a1ff061ba4ab7e647aa372ca1a0cb0dfa94518ab7df3c48cee6c51622 QuickJS's caught TypeError message does not include the source text of the callee
-server_results:19  sha256=193bf4ff7b11a1ff1736853ad05c985b166fdbe37edcb3cd9cff73e1905f7b9d the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
+server_results:2  mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
+server_results:3  mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
+server_results:4  mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
+server_results:12  QuickJS's caught TypeError message does not include the source text of the callee
+server_results:19  the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
 sharding_on_replica_set:6  listShards and reconfigForPSASet advertise different arities
 shell:29  mongosh rejects top-level await in --eval; mongo-sh accepts it
-shell_modes:6  sha256=3d53cfc92a27587be1ca778ff3af0d0fd05a6564ba045ce96d0fe37b29c78783 mongo-sh has no Node.js module object
-shell_modes:7  sha256=cf79ab55188754d00923e405a76c4589eee3c699c07aa8cecae0c0aab1cfe9fc mongosh ignores exit codes requested from timer callbacks; mongo-sh honors them
-shell_modes:8  sha256=c3e8058e193053cbba9d34bd9005869d044c737fa869dbb3197e2453fb6461c4 mongosh suspends async functions at implicitly awaited calls; mongo-sh runs those calls synchronously
-syntax:1  sha256=62c88bb31188052f0003d06211949c0ac43bdb0a9d625a33c6a8589a2410b5e2 the async rewriter hoists block functions too early; mongo-sh follows the language specification
-syntax:2  sha256=1094c747b94fec3f9c702b93abe43c045f28d420891f5a1a2d8e77126229601b the async rewriter loses the return value when finally runs a call; mongo-sh returns it
-syntax:3  sha256=a4122dac810ecca87b563825b7ea5cdc5089e7c3e3ab15bff4f614d8cae8a1af the async rewriter breaks optional chain short-circuiting; mongo-sh follows the language specification
-syntax:4  sha256=6b870576fbef7dd2595c845ec1ffb8f9e2701eeb59677566fbbc93011901a0ec the async rewriter fails on this valid class; mongo-sh runs it
-syntax:5  sha256=1f2a9946c4fca173265f6896bfc183086bb9d24b153d435977e70792bf752d56 the async rewriter fails on this valid class; mongo-sh runs it
-syntax:6  sha256=62c88bb31188052f0003d06211949c0ac43bdb0a9d625a33c6a8589a2410b5e2 function.caller exposes the async rewriter wrapper, which mongo-sh does not have
-syntax:7  sha256=229e8e255ac2bb53645a8c65f0bf6250d251f47479e9bceb51772b3b69c2bc31 QuickJS does not expose legacy own arguments and caller properties on ordinary functions
-syntax:8  sha256=872c56137100c63977f0c8f7b18f1585885303f7aef6180c8bec8135182a087d the async rewriter makes a class print as its first method; mongo-sh prints the class source
-transactions:4  sha256=614e93d064c5aad5b46db8572efe1070cc60a5a4f82646e19e11b3f46c0f3116 mongosh runs an operation with {session: null} outside the open transaction; mongo-sh keeps it inside
+shell_modes:6  mongo-sh has no Node.js module object
+shell_modes:7  mongosh ignores exit codes requested from timer callbacks; mongo-sh honors them
+shell_modes:8  mongosh suspends async functions at implicitly awaited calls; mongo-sh runs those calls synchronously
+syntax:1  the async rewriter hoists block functions too early; mongo-sh follows the language specification
+syntax:2  the async rewriter loses the return value when finally runs a call; mongo-sh returns it
+syntax:3  the async rewriter breaks optional chain short-circuiting; mongo-sh follows the language specification
+syntax:4  the async rewriter fails on this valid class; mongo-sh runs it
+syntax:5  the async rewriter fails on this valid class; mongo-sh runs it
+syntax:6  function.caller exposes the async rewriter wrapper, which mongo-sh does not have
+syntax:7  QuickJS does not expose legacy own arguments and caller properties on ordinary functions
+syntax:8  the async rewriter makes a class print as its first method; mongo-sh prints the class source
+transactions:4  mongosh runs an operation with {session: null} outside the open transaction; mongo-sh keeps it inside
 uri:12  the bundled Snappy and Zstandard codecs work where the reference package reports missing optional modules
 values:18  mongosh's code rewriter names an anonymous function that ends a line "_cr"; mongo-sh reports it as anonymous

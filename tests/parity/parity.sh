@@ -299,13 +299,6 @@ if [ -f "${DIR}/known-differences.txt" ]; then
     done < "${DIR}/known-differences.txt"
 fi
 
-file_hash() {
-    if [ ! -f "$1" ]; then return; fi
-    if command -v sha256sum >/dev/null; then sha256sum < "$1" | cut -d ' ' -f1
-    else shasum -a 256 < "$1" | cut -d ' ' -f1
-    fi
-}
-
 result_row() {
     if [ -n "$RESULTS" ]; then
         printf '%s\t%s\t%s\n' "$id" "$1" "$topology" >> "$tmp/rows"
@@ -342,10 +335,6 @@ for name in "${cases[@]}"; do
             if [ -n "$reason" ]; then stale+=("$id"); fi
             result_row matched
         else
-            if [[ "$reason" =~ ^sha256=([[:xdigit:]]{64})([[:space:]]|$) ]] &&
-                [ "${BASH_REMATCH[1],,}" != "$(file_hash "$actual")" ]; then
-                reason=""
-            fi
             if [ -n "$reason" ]; then
                 result_row known
                 known=$((known + 1)); case_known=$((case_known + 1))
