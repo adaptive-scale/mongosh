@@ -6,6 +6,7 @@ Usage: python3 tests/parity/process.py [shell-binary] [--strict] [--uri REPLICA_
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,21 @@ def eval_code(binary, home, code):
     return run(binary, home, "--eval", code)
 
 
+@contextmanager
+def started(binary, home, *args):
+    """A shell that is running, and that does not outlive the block."""
+    with subprocess.Popen(
+        [binary, *args], cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+
+
 def ready_line(process):
     with selectors.DefaultSelector() as selector:
         selector.register(process.stdout, selectors.EVENT_READ)
@@ -54,21 +70,12 @@ def interrupt(binary, home, signum, *, script_file=False, uri=None, source=None)
     if script_file:
         (home / "interrupt.js").write_text(source, encoding="utf-8")
         args = ["--file", "interrupt.js"]
-    with subprocess.Popen(
-        [binary, uri or "--nodb", "--quiet", *args],
-        cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as process:
-        try:
-            first = ready_line(process)
-            # READY is printed immediately before entering the blocking call.
-            time.sleep(0.1)
-            process.send_signal(signum)
-            stdout, stderr = process.communicate(timeout=10)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+    with started(binary, home, uri or "--nodb", "--quiet", *args) as process:
+        first = ready_line(process)
+        # READY is printed immediately before entering the blocking call.
+        time.sleep(0.1)
+        process.send_signal(signum)
+        stdout, stderr = process.communicate(timeout=10)
     return subprocess.CompletedProcess(process.args, process.returncode, first + stdout, stderr)
 
 
@@ -245,26 +252,17 @@ def disconnected_stdout(binary, home, args, stdin=None):
 
 
 def broken_pipe(binary, home):
-    with subprocess.Popen(
-        [binary, "--nodb", "--quiet", "--eval",
-         "print('READY'); sleep(150); for (let i = 0; i < 100000; i++) print('line' + i);"],
-        cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as process:
+    source = "print('READY'); sleep(150); for (let i = 0; i < 100000; i++) print('line' + i);"
+    with started(binary, home, "--nodb", "--quiet", "--eval", source) as process:
+        first = ready_line(process)
+        process.stdout.close()
         try:
-            first = ready_line(process)
-            process.stdout.close()
-            try:
-                _, stderr = process.communicate(timeout=8)
-                status = process.returncode
-            except subprocess.TimeoutExpired:
-                process.kill()
-                _, stderr = process.communicate()
-                status = "timeout"
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+            _, stderr = process.communicate(timeout=8)
+            status = process.returncode
+        except subprocess.TimeoutExpired:
+            process.kill()
+            _, stderr = process.communicate()
+            status = "timeout"
     return subprocess.CompletedProcess(process.args, status, first, stderr)
 
 
@@ -307,8 +305,7 @@ void c.getDB().dropDatabase();
 def quit_during_read(binary, home, uri):
     """Quit from a timer while a tailable cursor waits, and check that nothing holds up the exit."""
     collection = f"db.getSiblingDB('parity_tail_{home.name}').c"
-    with subprocess.Popen(
-        [binary, uri, "--quiet", "--eval", f"""
+    source = f"""
 const c = {collection};
 c.getDB().createCollection('c', {{capped: true, size: 8192}});
 c.insertOne({{_id: 1}});
@@ -317,17 +314,12 @@ const cursor = c.find({{}}, {{}}, options).maxAwaitTimeMS(5000).disableBlockWarn
 cursor.next();
 setTimeout(() => {{ print('READY'); quit(7); }}, 100);
 cursor.next();
-"""], cwd=home, env=environment(home), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as process:
-        try:
-            first = ready_line(process)
-            started = time.monotonic()
-            stdout, stderr = process.communicate(timeout=15)
-            prompt = time.monotonic() - started < 1.5
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+"""
+    with started(binary, home, uri, "--quiet", "--eval", source) as process:
+        first = ready_line(process)
+        begun = time.monotonic()
+        stdout, stderr = process.communicate(timeout=15)
+        prompt = time.monotonic() - begun < 1.5
     connected(binary, home, uri, f"void {collection}.getDB().dropDatabase();")
     return subprocess.CompletedProcess(
         process.args, process.returncode, first + stdout + f"prompt {prompt}\n".encode(), stderr)
@@ -336,8 +328,7 @@ cursor.next();
 def idle_stream(binary, home, uri):
     """Insert the only event of a stream while forEach waits for it."""
     collection = f"db.getSiblingDB('parity_idle_{home.name}').c"
-    with subprocess.Popen(
-        [binary, uri, "--quiet", "--eval", f"""
+    source = f"""
 const c = {collection};
 const stream = c.watch([], {{maxAwaitTimeMS: 50}});
 stream.tryNext();
@@ -345,17 +336,12 @@ print('READY');
 stream.forEach(event => {{ print(event.documentKey._id); return false; }});
 print('closed', stream.isClosed());
 void c.getDB().dropDatabase();
-"""], cwd=home, env=environment(home), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as process:
-        try:
-            first = ready_line(process)
-            time.sleep(0.5)
-            connected(binary, home, uri, f"{collection}.insertOne({{_id: 'late'}})")
-            stdout, stderr = process.communicate(timeout=15)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+"""
+    with started(binary, home, uri, "--quiet", "--eval", source) as process:
+        first = ready_line(process)
+        time.sleep(0.5)
+        connected(binary, home, uri, f"{collection}.insertOne({{_id: 'late'}})")
+        stdout, stderr = process.communicate(timeout=15)
     return subprocess.CompletedProcess(process.args, process.returncode, first + stdout, stderr)
 
 
