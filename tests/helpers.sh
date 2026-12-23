@@ -106,7 +106,7 @@ assert_not_contains() {
 }
 
 # Assert that command exits with 0
-# Usage: assert_success "$output" "$exit_code" "test description"
+# Usage: assert_exit_success "$exit_code" "test description"
 assert_exit_success() {
     local exit_code="$1"
     local description="$2"
@@ -117,20 +117,6 @@ assert_exit_success() {
     else
         TESTS_FAILED=$((TESTS_FAILED + 1))
         echo -e "  ${RED}FAIL${NC} $description (exit code: $exit_code)"
-    fi
-}
-
-# Assert that command exits with non-zero
-assert_exit_failure() {
-    local exit_code="$1"
-    local description="$2"
-    TESTS_TOTAL=$((TESTS_TOTAL + 1))
-    if [ "$exit_code" -ne 0 ]; then
-        TESTS_PASSED=$((TESTS_PASSED + 1))
-        echo -e "  ${GREEN}PASS${NC} $description"
-    else
-        TESTS_FAILED=$((TESTS_FAILED + 1))
-        echo -e "  ${RED}FAIL${NC} $description (expected non-zero exit code)"
     fi
 }
 

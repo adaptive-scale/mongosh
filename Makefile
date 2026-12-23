@@ -34,7 +34,7 @@ help:
 	@echo "Targets:"
 	@echo "  build               Build $(BINARY) for the current platform (target/release/$(BINARY))"
 	@echo "  install             Install $(BINARY) into ~/.cargo/bin"
-	@echo "  test                Run the Rust unit tests"
+	@echo "  test                Run the unit tests"
 	@echo "  lint                Check formatting and run Clippy"
 	@echo "  vendor-check        Check that the patch series reproduce the vendored crates"
 	@echo "  e2e                 Run the end-to-end shell tests (needs MongoDB, see tests/.env.example)"
@@ -62,6 +62,7 @@ install:
 
 test:
 	cargo test
+	python3 tests/parity/test_results.py
 
 lint:
 	cargo fmt --check

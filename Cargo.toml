@@ -27,6 +27,7 @@ icu_list = "2.4"
 icu_locale = "2.4"
 icu_locale_core = "2.4"
 icu_plurals = "2.4"
+# Not used directly: without "logging", ICU prints data errors to stderr in debug builds.
 icu_provider = { version = "2.4", features = ["logging"] }
 icu_segmenter = "2.4"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }

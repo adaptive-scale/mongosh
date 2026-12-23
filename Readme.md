@@ -246,7 +246,7 @@ sh.status()
 
 ```bash
 make build                          # release build for this machine
-make test                           # Rust unit tests
+make test                           # unit tests
 make lint                           # formatting and Clippy
 make vendor-check                   # vendored crates match their patch series
 make e2e                            # end-to-end tests (needs MongoDB: copy tests/.env.example to tests/.env)
