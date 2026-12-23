@@ -114,7 +114,7 @@ fn home() -> Option<String> {
 fn user_info<'js>(ctx: Ctx<'js>, options: Value<'js>, _error: Value<'js>) -> Result<Object<'js>> {
     let encoding = options.as_object().map(|options| options.get::<_, Value>("encoding")).transpose()?;
     let encoding = Encoding::from_name(encoding.as_ref());
-    let text = |text: String| super::fs::encoded(&ctx, text.into_bytes(), encoding);
+    let text = |text: String| encoding.to_value(&ctx, text.into_bytes());
     #[cfg(unix)]
     let (uid, gid, name, home, shell) = {
         // SAFETY: these calls cannot fail and take no pointers.
@@ -192,7 +192,7 @@ fn set_priority<'js>(pid: u32, priority: i32, error: Value<'js>) -> Result<i32> 
     // SAFETY: the call takes and returns only numbers.
     let code = match unsafe { libc::setpriority(libc::PRIO_PROCESS as _, pid as _, priority) } {
         0 => return Ok(0),
-        _ => super::fs::code_of(&std::io::Error::last_os_error()),
+        _ => errno::of(&std::io::Error::last_os_error()),
     };
     #[cfg(not(unix))]
     let code = {
@@ -221,11 +221,7 @@ pub(super) fn os<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()> {
         "getInterfaceAddresses" => interfaces;
         "getLoadAvg" => |target: Value<'js>| {
             let load = System::load_average().map_or([0.0; 3], |load| [load.one, load.five, load.fifteen]);
-            bytes::write(&target, |bytes| {
-                for (target, value) in bytes.as_chunks_mut().0.iter_mut().zip(load) {
-                    *target = value.to_ne_bytes();
-                }
-            })
+            bytes::write_numbers(&target, load.map(f64::to_ne_bytes))
         };
         "getOSInformation" => || information().to_vec();
         "getPriority" => get_priority;

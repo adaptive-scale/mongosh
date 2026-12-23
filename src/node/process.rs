@@ -4,11 +4,15 @@ use std::{sync::LazyLock, time::Instant};
 
 use rquickjs::{function::Opt, qjs, Ctx, Function, Object, Result, Value};
 
-#[cfg(not(unix))]
-use super::errno;
 use super::{
-    binding::{fs, functions},
-    NodeState,
+    binding::{
+        fs::{
+            failure::{During, Failure},
+            files,
+        },
+        functions,
+    },
+    builtin, errno, NodeState, PUBLIC_MODULES,
 };
 use crate::{
     js::{number::to_i32, state},
@@ -79,11 +83,9 @@ fn environment(ctx: Ctx<'_>) -> Result<Object<'_>> {
     Ok(output)
 }
 
-fn change_directory<'js>(ctx: Ctx<'js>, directory: String) -> Result<Value<'js>> {
-    match std::env::set_current_dir(&directory) {
-        Ok(()) => Ok(Value::new_undefined(ctx)),
-        Err(error) => fs::path_error(&ctx, &error, "chdir", process::cwd().as_ref(), Some(directory.as_ref())),
-    }
+/// Returns the error, if any. The script throws it.
+fn change_directory(directory: String) -> Option<Failure> {
+    std::env::set_current_dir(&directory).between("chdir", process::cwd().as_ref(), directory.as_ref()).err()
 }
 
 /// The resident memory and the engine's own figures in bytes, in the order of
@@ -105,6 +107,16 @@ fn memory(ctx: Ctx<'_>) -> Vec<f64> {
         usage.assume_init()
     };
     vec![resident.unwrap_or_default() as f64, usage.malloc_size as f64, usage.memory_used_size as f64, 0.0, 0.0]
+}
+
+/// The memory that this process can still use, and the limit on it or zero.
+fn system_memory() -> (u64, u64) {
+    let Ok(mut system) = sysinfo::System::new() else { return (0, 0) };
+    system.refresh_memory();
+    match system.cgroup_limits() {
+        Some(limits) if limits.total_memory < system.total_memory() => (limits.free_memory, limits.total_memory),
+        _ => (system.available_memory(), 0),
+    }
 }
 
 /// The figures of `process.resourceUsage()` in its order. Times are in
@@ -189,7 +201,7 @@ pub(super) fn kill(pid: i32, signal: i32) -> i32 {
         if unsafe { libc::kill(pid, signal) } == 0 {
             return 0;
         }
-        fs::code_of(&std::io::Error::last_os_error())
+        errno::of(&std::io::Error::last_os_error())
     }
     #[cfg(not(unix))]
     {
@@ -212,6 +224,8 @@ pub(super) fn methods<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()> 
             vec![elapsed.as_secs(), u64::from(elapsed.subsec_nanos())]
         };
         "memory" => memory;
+        "availableMemory" => || system_memory().0 as f64;
+        "constrainedMemory" => || system_memory().1 as f64;
         "resources" => resources;
         "uptime" => || START.elapsed().as_secs_f64();
         "cwd" => process::cwd;
@@ -224,14 +238,24 @@ pub(super) fn methods<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()> 
     Ok(())
 }
 
+/// `process.getBuiltinModule()`: a module by name, or undefined.
+fn public_builtin(ctx: Ctx<'_>, id: String) -> Result<Value<'_>> {
+    let name = id.strip_prefix("node:").unwrap_or(&id);
+    if PUBLIC_MODULES.contains(&name) {
+        builtin(&ctx, name)
+    } else {
+        Ok(Value::new_undefined(ctx))
+    }
+}
+
 /// Finish the shell's `process` object. `realm` is the loader for builtins.
 pub(super) fn complete<'js>(ctx: &Ctx<'js>, process: Object<'js>, realm: Object<'js>) -> Result<()> {
     let functions = Object::new(ctx.clone())?;
     functions!(ctx, functions;
         "write" => write;
-        "isTerminal" => fs::files::is_terminal;
+        "isTerminal" => files::is_terminal;
         "terminalSize" => terminal_size;
-        "builtin" => super::modules::public_builtin;
+        "builtin" => public_builtin;
     );
     let complete = super::script(ctx, "process")?;
     let emit_exit: Function = complete.call((functions, process, realm))?;

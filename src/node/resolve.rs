@@ -88,7 +88,6 @@ pub(super) fn resolve<'js>(ctx: Ctx<'js>, kind: Kind, request: &str, directory: 
         ResolveError::Json(error) => object!(ctx;
             "code" => "ERR_INVALID_PACKAGE_CONFIG",
             "path" => error.path.to_string_lossy().into_owned(),
-            "message" => error.message,
         ),
         _ => object!(ctx; "code" => "MODULE_NOT_FOUND"),
     };

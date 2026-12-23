@@ -4,14 +4,14 @@
     "use strict";
     const { require, internalBinding, primordials } = node;
     const {
-        Error, FunctionPrototypeCall, ObjectAssign, ObjectDefineProperty, ObjectFreeze, ObjectSetPrototypeOf, Proxy,
-        ReflectDefineProperty, String, SymbolToStringTag, TypeError,
+        Error, FunctionPrototypeCall, Number, NumberIsNaN, ObjectAssign, ObjectDefineProperty,
+        ObjectFreeze, ObjectGetOwnPropertyDescriptor, ObjectSetPrototypeOf, Proxy, ReflectDefineProperty, String, SymbolToStringTag, TypeError,
     } = primordials;
     const EventEmitter = require("events");
     const { codes } = require("internal/errors");
-    const { parseFileMode, validateString } = require("internal/validators");
-    const { emitWarning, emitWarningSync } = require("internal/process/warning");
-    const { wrapProcessMethods, hrtime, hrtimeBigInt } = require("internal/process/per_thread");
+    const { parseFileMode, validateInteger, validateString } = require("internal/validators");
+    const { emitWarning } = require("internal/process/warning");
+    const { wrapProcessMethods, hrtime, hrtimeBigInt, ref, unref } = require("internal/process/per_thread");
     const methods = internalBinding("process_methods");
 
     // The chain that Node uses: process -> an object named "process" -> EventEmitter.
@@ -79,8 +79,21 @@
         return stream;
     });
 
+    // The shell keeps the exit code. Node's rules decide what it can be.
+    const { get: getExitCode, set: setExitCode } = ObjectGetOwnPropertyDescriptor(process, "exitCode");
+    ObjectDefineProperty(process, "exitCode", {
+        __proto__: null, enumerable: true, configurable: true, get: getExitCode,
+        set(code) {
+            if (code !== null && code !== undefined) {
+                const number = typeof code === "string" && code !== "" ? Number(code) : code;
+                validateInteger(NumberIsNaN(number) ? code : number, "code");
+            }
+            FunctionPrototypeCall(setExitCode, process, code);
+        },
+    });
+
     hrtime.bigint = hrtimeBigInt;
-    const { exit, kill, cpuUsage, resourceUsage, memoryUsage } = wrapProcessMethods(methods);
+    const { exit, kill, cpuUsage, resourceUsage, memoryUsage, loadEnvFile } = wrapProcessMethods(methods);
     ObjectAssign(process, {
         title: "mongosh",
         env,
@@ -93,9 +106,12 @@
             inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: true, tls_sni: true, tls_ocsp: true, tls: true,
             openssl_is_boringssl: false, cached_builtins: true, require_module: true, quic: false, typescript: false,
         }),
-        exit, kill, cpuUsage, resourceUsage, memoryUsage, hrtime, emitWarning, emitWarningSync,
-        reallyExit: methods.reallyExit,
-        _kill: methods._kill,
+        exit, kill, cpuUsage, resourceUsage, memoryUsage, hrtime, loadEnvFile, ref, unref,
+        emitWarning: (warning, ...details) => emitWarning(warning, ...details),
+        reallyExit: (...args) => methods.reallyExit(...args),
+        _kill: (...args) => methods._kill(...args),
+        availableMemory: () => methods.availableMemory(),
+        constrainedMemory: () => methods.constrainedMemory(),
         abort: methods.abort,
         uptime: methods.uptime,
         cwd: methods.cwd,
@@ -110,9 +126,12 @@
         },
         binding(name) { throw new Error(`No such module: ${name}`); },
         getActiveResourcesInfo: () => [],
-        setUncaughtExceptionCaptureCallback() {},
+        // mongosh loads the `domain` module, which rules this out.
+        setUncaughtExceptionCaptureCallback(callback) {
+            throw new codes.ERR_DOMAIN_CANNOT_SET_UNCAUGHT_EXCEPTION_CAPTURE();
+        },
         hasUncaughtExceptionCaptureCallback: () => false,
-        setSourceMapsEnabled() {},
+        setSourceMapsEnabled(enabled) {},
     });
     const credentials = internalBinding("credentials");
     if (credentials.implementsPosixCredentials) {

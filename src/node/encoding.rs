@@ -4,8 +4,9 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine as _,
 };
-use rquickjs::{Ctx, IntoJs, Result, Value};
+use rquickjs::{Ctx, IntoJs, Object, Result, Value};
 
+use super::bytes;
 use crate::js::text;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,6 +92,26 @@ impl Encoding {
                 return Text::Utf16(bytes.as_chunks().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect())
             }
         })
+    }
+
+    /// The bytes of a string in this encoding, or those of a buffer.
+    pub(crate) fn bytes_of(self, value: &Value<'_>) -> Result<Vec<u8>> {
+        match value.as_string() {
+            Some(text) => text::with_code_units(text, |units| self.encode(units)),
+            None => bytes::to_vec(value),
+        }
+    }
+
+    /// Bytes as Node's library expects them: text, or a Buffer.
+    pub(crate) fn to_value<'js>(self, ctx: &Ctx<'js>, data: Vec<u8>) -> Result<Value<'js>> {
+        if self != Self::Buffer {
+            return self.decode(&data).into_js(ctx);
+        }
+        // A Buffer is a Uint8Array with another prototype.
+        let buffer: Object = super::internal(ctx, "internal/buffer")?;
+        let array = bytes::array(ctx, data)?;
+        array.as_object().set_prototype(Some(&buffer.get::<_, Object>("FastBuffer")?.get("prototype")?))?;
+        array.into_js(ctx)
     }
 
     pub(crate) fn encode(self, units: &[u16]) -> Vec<u8> {

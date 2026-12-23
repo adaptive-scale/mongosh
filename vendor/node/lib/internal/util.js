@@ -723,9 +723,8 @@ function setOwnProperty(obj, key, value) {
 let internalGlobal;
 function getInternalGlobal() {
   if (internalGlobal == null) {
-    // Lazy-load to avoid a circular dependency.
-    const { runInNewContext } = require('vm');
-    internalGlobal = runInNewContext('this', undefined, { contextName: 'internal' });
+    // mongo-sh has one realm. Scripts cannot change what the primordials hold.
+    internalGlobal = { RegExp: primordials.RegExp };
   }
   return internalGlobal;
 }

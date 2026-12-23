@@ -6,7 +6,7 @@ use digest::{Digest, KeyInit, Mac};
 use hmac::SimpleHmac;
 use rquickjs::{Class, Ctx, Exception, Function, IntoJs, Object, Result, TypedArray, Value};
 
-use super::{fs::text_bytes, functions, plain_class};
+use super::{functions, plain_class};
 use crate::{
     js::number::{to_u32, to_u64, to_usize},
     node::{bytes, encoding::Encoding},
@@ -129,7 +129,7 @@ fn copy_hash<'js>(ctx: Ctx<'js>, hasher: Class<'js, Hasher>) -> Result<Class<'js
 fn update_hash<'js>(hasher: Class<'js, Hasher>, data: Value<'js>, encoding: Value<'js>) -> Result<()> {
     let mut hasher = hasher.try_borrow_mut()?;
     if data.is_string() {
-        hasher.0.update(&text_bytes(&data, Encoding::from_name(Some(&encoding)))?);
+        hasher.0.update(&Encoding::from_name(Some(&encoding)).bytes_of(&data)?);
         return Ok(());
     }
     bytes::read(&data, |data| hasher.0.update(data))
@@ -175,7 +175,7 @@ fn prepare<'js>(ctx: &Ctx<'js>, kind: &str, arguments: &[Value<'js>]) -> Result<
             Box::new(move || {
                 let invalid = |details: &str| ("ERR_CRYPTO_INVALID_SCRYPT_PARAMS", details.to_owned());
                 if 128.0 * cost * block > memory {
-                    return Err(invalid(": memory limit exceeded"));
+                    return Err(invalid(": error:030000AC:digital envelope routines::memory limit exceeded"));
                 }
                 if cost < 2.0 || !to_u64(cost).is_power_of_two() {
                     return Err(invalid(""));
@@ -243,7 +243,7 @@ fn derive_later<'js>(ctx: Ctx<'js>, kind: String, arguments: Vec<Value<'js>>, ca
 
 fn random_fill<'js>(ctx: Ctx<'js>, buffer: Value<'js>, offset: usize, length: usize) -> Result<()> {
     bytes::write(&buffer, |target| {
-        let range = super::fs::range(target.len(), offset, length);
+        let range = bytes::range(target.len(), offset, length);
         fill(&mut target[range])
     })?
     .map_err(|()| Exception::throw_message(&ctx, "the system has no random bytes"))

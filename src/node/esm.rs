@@ -1,4 +1,4 @@
-//! ES modules. `js/modules.js` decides what a name refers to and what to
+//! ES modules. `js/esm.js` decides what a name refers to and what to
 //! compile. This module connects those answers to the engine's loader.
 
 use rquickjs::{
@@ -8,7 +8,7 @@ use rquickjs::{
     CatchResultExt, CaughtError, Ctx, Function, IntoJs, Module, Object, Result, Value,
 };
 
-use super::{modules, resolve};
+use super::{loader, resolve};
 use crate::source::SourceFrame;
 
 pub(crate) struct Modules;
@@ -26,7 +26,7 @@ impl Resolver for Modules {
         _: Option<ImportAttributes<'js>>,
     ) -> Result<String> {
         resolve::clear_cache();
-        modules::es_modules(ctx)?.get::<_, Function>("resolve")?.call((name, base))
+        loader::es_modules(ctx)?.get::<_, Function>("resolve")?.call((name, base))
     }
 }
 
@@ -37,8 +37,7 @@ impl Loader for Modules {
         name: &str,
         attributes: Option<ImportAttributes<'js>>,
     ) -> Result<Module<'js, Declared>> {
-        let loaded: Object =
-            modules::es_modules(ctx)?.get::<_, Function>("load")?.call((name, type_of(attributes)?))?;
+        let loaded: Object = loader::es_modules(ctx)?.get::<_, Function>("load")?.call((name, type_of(attributes)?))?;
         let source: String = loaded.get("source")?;
         SourceFrame::remember(ctx, name, &source)?;
         let module = Module::declare(ctx.clone(), name, source)?;

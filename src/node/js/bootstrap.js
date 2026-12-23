@@ -35,43 +35,35 @@
         source(`internal/per_context/${id}`)(
             perContext, primordials, privateSymbols, perIsolateSymbols);
     }
-    const { ArrayPrototypeIncludes, ObjectDefineProperty, ReflectApply, SafeMap } = primordials;
+    const { ArrayPrototypeIncludes, ObjectAssign, ObjectDefineProperty, ReflectApply, SafeMap } = primordials;
 
     /** A class for something that Node has and mongo-sh does not. */
     const unavailable = name => class {
         constructor() { throw new primordials.Error(`${name} is not available in mongo-sh`); }
     };
-    const parts = {
-        unavailable, native, process, primordials, privateSymbols, perIsolateSymbols, perContext, internalBinding,
-        require: requireBuiltin,
-    };
-    const additions = native.script("bindings")(parts);
-    // The larger bindings have scripts of their own.
-    const separate = {
-        __proto__: null, fs: "files", fs_dir: "files", fs_event_wrap: "files", crypto: "codecs", zlib: "codecs",
-        pipe_wrap: "processes", process_wrap: "processes", spawn_sync: "processes", stream_wrap: "processes",
-        tcp_wrap: "processes", tty_wrap: "processes", udp_wrap: "processes",
+    /** What the scripts in `binding` and `library` can use. */
+    const realm = {
+        unavailable, process, primordials, privateSymbols, perIsolateSymbols, perContext, internalBinding,
+        require: requireBuiltin, script: native.script,
+        timerFunctions: native.timerFunctions, queueMicrotask: native.queueMicrotask,
     };
 
+    const smallBindings = native.script("bindings")(realm);
     const bindings = new SafeMap();
     function internalBinding(name) {
         let binding = bindings.get(name);
         if (binding === undefined) {
             binding = createBinding(name);
             bindings.set(name, binding);
-            if (additions[name] === undefined && separate[name] !== undefined) {
-                primordials.ObjectAssign(additions, native.script(separate[name])(parts));
-            }
-            const add = additions[name];
-            if (add !== undefined) primordials.ObjectAssign(binding, add(binding));
+            const script = native.script(`binding/${name}`);
+            ObjectAssign(binding, script === undefined ? smallBindings[name]?.(binding) : script(realm, binding));
         }
         return binding;
     }
 
-    const isPublic = id => ArrayPrototypeIncludes(publicModules, id);
-    const options = { __proto__: null, "--stack-trace-limit": 10, "--network-family-autoselection": true };
     const modules = new SafeMap();
     const replace = (id, exports) => modules.set(id, { exports, id, loaded: true });
+    const options = { __proto__: null, "--stack-trace-limit": 10, "--network-family-autoselection": true };
     replace("internal/bootstrap/realm", { BuiltinModule: { exists: hasSource } });
     replace("internal/options", {
         getOptionValue: name => options[name],
@@ -84,22 +76,23 @@
         addSerializeCallback() {}, addDeserializeCallback() {}, addAfterUserSerializeDeserializeSnapshot() {},
         setDeserializeMainFunction() {},
     };
+    replace("internal/v8/startup_snapshot", { ...startupSnapshot, namespace: startupSnapshot });
     // Node reads the text of a failed `assert()` call from V8.
     replace("internal/errors/error_source", { getErrorSourceExpression: native.callExpression, getErrorSourceLocation() {} });
     replace("internal/util/trace_sigint", {
-        setTraceSigInt() { throw new primordials.Error("util.setTraceSigInt() is not available in mongo-sh"); },
+        setTraceSigInt(enable) { throw new primordials.Error("util.setTraceSigInt() is not available in mongo-sh"); },
     });
     // Child processes name these, but only use them to pass sockets around.
     replace("dgram", { Socket: class Socket {} });
     replace("internal/dgram", { kStateSymbol: primordials.Symbol("state symbol") });
     replace("internal/socket_list", { SocketListSend: class {}, SocketListReceive: class {} });
-    replace("internal/v8/startup_snapshot", { ...startupSnapshot, namespace: startupSnapshot });
 
     function requireBuiltin(id) {
         const cached = modules.get(id);
         if (cached !== undefined) return cached.exports;
-        if (id === "net") {
-            replace(id, native.script("net")({ require: requireBuiltin, internalBinding }));
+        const replacement = native.script(`library/${id}`);
+        if (replacement !== undefined) {
+            replace(id, replacement(realm));
             return requireBuiltin(id);
         }
         const module = { exports: {}, id, loaded: false };
@@ -128,23 +121,18 @@
             __proto__: null, enumerable: true, get: () => requireBuiltin("timers/promises")[name],
         });
     }
-    const realm = { require: requireBuiltin, internalBinding, primordials };
-    // Terminal streams other than those of `process` are not available.
-    const createTty = () => {
-        const { isTTY } = internalBinding("tty_wrap");
-        return {
-            isatty: fd => primordials.NumberIsInteger(fd) && fd >= 0 && fd <= 2147483647 && isTTY(fd),
-            ReadStream: unavailable("tty.ReadStream"),
-            WriteStream: unavailable("tty.WriteStream"),
-        };
-    };
-    let crypto, tty;
+
+    /** What scripts get for a public module. */
     function requirePublic(id) {
-        if (id === "timers") return timers;
-        if (id === "crypto") return crypto ??= native.script("crypto")(realm);
-        if (id === "tty") return tty ??= createTty();
-        return requireBuiltin(id === "sys" ? "util" : id);
+        switch (id) {
+            case "module": return native.moduleClass();
+            case "process": return process;
+            case "sys": return requireBuiltin("util");
+            case "timers": return timers;
+            default: return requireBuiltin(id);
+        }
     }
+    const isPublic = id => ArrayPrototypeIncludes(publicModules, id);
 
     return { require: requireBuiltin, requirePublic, internalBinding, isPublic, primordials };
 })

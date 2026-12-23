@@ -53,11 +53,7 @@ fn components(url: &Url) -> [u32; 9] {
 /// Store the components where the JavaScript side reads them and return the text.
 fn publish(output: &Value<'_>, url: Url) -> Result<String> {
     let components = components(&url);
-    bytes::write(output, |bytes| {
-        for (target, value) in bytes.as_chunks_mut().0.iter_mut().zip(components) {
-            *target = value.to_ne_bytes();
-        }
-    })?;
+    bytes::write_numbers(output, components.map(u32::to_ne_bytes))?;
     Ok(url.into())
 }
 
@@ -187,7 +183,9 @@ pub(super) fn url<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()> {
 
 /// `encoding_binding.toASCII` and `toUnicode`, used by the legacy `url.parse()`.
 pub(super) fn to_ascii(ctx: Ctx<'_>, input: String) -> Result<Value<'_>> {
-    idna::domain_to_ascii(&input).unwrap_or_default().into_js(&ctx)
+    // Names that are plain ASCII already are accepted as they are.
+    let lenient = |_| if input.is_ascii() { input.to_ascii_lowercase() } else { String::new() };
+    idna::domain_to_ascii(&input).unwrap_or_else(lenient).into_js(&ctx)
 }
 
 pub(super) fn to_unicode(input: String) -> String {

@@ -15,7 +15,8 @@ mod bytes;
 mod encoding;
 mod errno;
 mod esm;
-mod modules;
+mod globals;
+mod loader;
 mod process;
 mod resolve;
 mod sources;
@@ -23,9 +24,9 @@ mod sources;
 mod tests;
 
 pub(crate) use esm::Modules;
-pub(crate) use modules::register;
+pub(crate) use globals::register;
 pub(crate) use process::emit_exit;
-use sources::script;
+use sources::{find_script, script};
 
 /// The builtin modules that scripts can load.
 const PUBLIC_MODULES: &[&str] = &[
@@ -39,10 +40,12 @@ const PUBLIC_MODULES: &[&str] = &[
     "events",
     "fs",
     "fs/promises",
+    "module",
     "os",
     "path",
     "path/posix",
     "path/win32",
+    "process",
     "punycode",
     "querystring",
     "stream",
@@ -59,7 +62,6 @@ const PUBLIC_MODULES: &[&str] = &[
 ];
 
 /// The other builtin modules of Node.js. Their names never refer to a package.
-/// The loader provides `module` and `process` itself.
 const OTHER_MODULES: &[&str] = &[
     "_http_agent",
     "_http_client",
@@ -87,10 +89,8 @@ const OTHER_MODULES: &[&str] = &[
     "https",
     "inspector",
     "inspector/promises",
-    "module",
     "net",
     "perf_hooks",
-    "process",
     "readline",
     "readline/promises",
     "repl",
@@ -178,9 +178,10 @@ fn create_realm<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         "source" => Function::new(ctx.clone(), library)?,
         "hasSource" => Function::new(ctx.clone(), |id: String| sources::has_library(&id))?,
         "createBinding" => Function::new(ctx.clone(), binding::create)?,
-        "script" => Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String| script(&ctx, &name))?,
+        "script" => Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String| find_script(&ctx, &name))?,
         "adoptBuffers" => Function::new(ctx.clone(), crate::bson_bindings::buffer::adopt)?,
         "callExpression" => Function::new(ctx.clone(), crate::diagnostics::call_expression)?,
+        "moduleClass" => Function::new(ctx.clone(), loader::module_class)?,
         "publicModules" => PUBLIC_MODULES.to_vec(),
         "timerFunctions" => node.timer_functions.clone(),
         "queueMicrotask" => node.queue_microtask.clone(),

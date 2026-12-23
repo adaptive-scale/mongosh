@@ -1,5 +1,7 @@
 //! System error codes with the names, numbers and messages of libuv.
 
+use std::io;
+
 /// libuv's number for an error: the negated `errno`, or its own number where
 /// the platform has none.
 macro_rules! errors {
@@ -92,6 +94,32 @@ errors! {
     ENODATA -4024 "no data available";
     EUNATCH -4023 "protocol driver not attached" (target_vendor = "apple");
     ENOEXEC -4022 "exec format error";
+}
+
+/// libuv's number for an I/O error.
+pub(crate) fn of(error: &io::Error) -> i32 {
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        return -code;
+    }
+    use io::ErrorKind;
+    let name = match error.kind() {
+        ErrorKind::NotFound => "ENOENT",
+        ErrorKind::PermissionDenied => "EPERM",
+        ErrorKind::AlreadyExists => "EEXIST",
+        ErrorKind::InvalidInput => "EINVAL",
+        ErrorKind::NotADirectory => "ENOTDIR",
+        ErrorKind::IsADirectory => "EISDIR",
+        ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
+        ErrorKind::ReadOnlyFilesystem => "EROFS",
+        ErrorKind::StorageFull => "ENOSPC",
+        ErrorKind::CrossesDevices => "EXDEV",
+        ErrorKind::ResourceBusy => "EBUSY",
+        ErrorKind::BrokenPipe => "EPIPE",
+        ErrorKind::Unsupported => "ENOTSUP",
+        _ => "UNKNOWN",
+    };
+    number(name)
 }
 
 /// The name and message of an error number.

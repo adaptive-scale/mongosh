@@ -5,7 +5,7 @@
 //! it without running JavaScript in between, because JavaScript could detach
 //! or resize the buffer.
 
-use std::{ptr::NonNull, slice};
+use std::{ops::Range, ptr::NonNull, slice};
 
 use rquickjs::{qjs, ArrayBuffer, Ctx, Exception, Object, Result, TypedArray, Value};
 
@@ -140,6 +140,24 @@ pub(crate) fn read_and_write<T>(
         }
         Ok(run(input, slice::from_raw_parts_mut(target.data.as_ptr(), target.len)))
     }
+}
+
+/// Write numbers to the start of a typed array, in the byte order of the system.
+pub(crate) fn write_numbers<const N: usize>(
+    value: &Value<'_>,
+    numbers: impl IntoIterator<Item = [u8; N]>,
+) -> Result<()> {
+    write(value, |bytes| {
+        for (target, number) in bytes.as_chunks_mut().0.iter_mut().zip(numbers) {
+            *target = number;
+        }
+    })
+}
+
+/// The part of a buffer that an offset and a count cover.
+pub(crate) fn range(length: usize, offset: usize, count: usize) -> Range<usize> {
+    let start = offset.min(length);
+    start..start.saturating_add(count).min(length)
 }
 
 /// Copy between two buffers that may share memory, and return the count.

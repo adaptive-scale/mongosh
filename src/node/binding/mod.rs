@@ -9,6 +9,7 @@ mod constants;
 mod crypto;
 pub(super) mod fs;
 mod os;
+mod string_decoder;
 mod text;
 mod url;
 mod util;
@@ -55,7 +56,7 @@ pub(super) fn create<'js>(ctx: Ctx<'js>, name: String) -> Result<Object<'js>> {
     let binding = Object::new(ctx.clone())?;
     match name.as_str() {
         "buffer" => buffer::buffer(&ctx, &binding)?,
-        "constants" => return constants::merged(&ctx, binding),
+        "constants" => constants::constants(&ctx, &binding)?,
         "credentials" => os::credentials(&ctx, &binding)?,
         "crypto" => crypto::crypto(&ctx, &binding)?,
         "encoding_binding" => text::encoding(&ctx, &binding)?,
@@ -68,7 +69,7 @@ pub(super) fn create<'js>(ctx: Ctx<'js>, name: String) -> Result<Object<'js>> {
         ),
         "process_methods" => super::process::methods(&ctx, &binding)?,
         "process_wrap" => child::processes(&ctx, &binding)?,
-        "string_decoder" => buffer::string_decoder(&ctx, &binding)?,
+        "string_decoder" => string_decoder::string_decoder(&ctx, &binding)?,
         "tty_wrap" => functions!(ctx, binding;
             "isTTY" => fs::files::is_terminal;
         ),

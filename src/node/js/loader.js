@@ -61,8 +61,6 @@
     }
 
     function loadBuiltin(id) {
-        if (id === "module") return Module;
-        if (id === "process") return process;
         if (isPublic(id)) return requirePublic(id);
         const error = new Error(`The Node.js module '${id}' is not available in mongo-sh`);
         error.code = "ERR_UNSUPPORTED_BUILTIN_MODULE";
@@ -106,7 +104,7 @@
     }
 
     /** The error for a broken package, or undefined when nothing was found. */
-    function packageError({ code, directory, subpath, target, path: file, message }, request, base) {
+    function packageError({ code, directory, subpath, target, path: file }, request, base) {
         switch (code) {
             case "ERR_PACKAGE_PATH_NOT_EXPORTED":
                 return new codes.ERR_PACKAGE_PATH_NOT_EXPORTED(directory + path.sep, subpath, base);
@@ -115,7 +113,7 @@
             case "ERR_INVALID_PACKAGE_TARGET":
                 return new codes.ERR_INVALID_PACKAGE_TARGET(directory + path.sep, subpath, target, false, base);
             case "ERR_INVALID_PACKAGE_CONFIG":
-                return new codes.ERR_INVALID_PACKAGE_CONFIG(file, base, message);
+                return new codes.ERR_INVALID_PACKAGE_CONFIG(`${file}.`, base, undefined);
         }
         return undefined;
     }
@@ -139,7 +137,7 @@
         throw packageError(failure ?? {}, request, base) ?? notFound(request, parent);
     };
 
-    Module._load = (request, parent) => {
+    Module._load = (request, parent, isMain) => {
         const builtin = builtinId(request);
         if (builtin !== undefined && StringPrototypeStartsWith(request, "node:")) return loadBuiltin(builtin);
         const filename = Module._resolveFilename(request, parent);
@@ -167,6 +165,12 @@
         }
         return module.exports;
     };
+
+    /** Call the function that a CommonJS file compiles to. */
+    function runModule(module, run, filename) {
+        const { exports } = module;
+        return ReflectApply(run, exports, [exports, makeRequire(module), module, filename, path.dirname(filename)]);
+    }
 
     ObjectAssign(Module.prototype, {
         load(filename) {
@@ -196,8 +200,7 @@
             }
         },
         _compile(content, filename) {
-            const run = native.compile(content, filename);
-            return ReflectApply(run, this.exports, [this.exports, makeRequire(this), this, filename, path.dirname(filename)]);
+            return runModule(this, native.compile(content, filename), filename);
         },
     });
     ObjectDefineProperty(Module.prototype, "constructor", { __proto__: null, get: () => Module });
@@ -233,7 +236,7 @@
             requireModule(module, filename);
             return;
         }
-        ReflectApply(run, module.exports, [module.exports, makeRequire(module), module, filename, path.dirname(filename)]);
+        runModule(module, run, filename);
     };
     Module._extensions[".json"] = (module, filename) => {
         const content = native.readSource(filename);
@@ -292,7 +295,7 @@
         }
         return requireFrom(file);
     };
-    Module.findSourceMap = () => undefined;
+    Module.findSourceMap = sourceURL => undefined;
     Module.syncBuiltinESMExports = () => {};
     Module.Module = Module;
 

@@ -44,6 +44,11 @@ pub(super) fn library<'js>(ctx: &Ctx<'js>, id: &str) -> Result<Option<Function<'
 }
 
 /// One of mongo-sh's own scripts, which each evaluate to a function.
+pub(super) fn find_script<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Option<Function<'js>>> {
+    find(SCRIPTS, name).map(|range| load(ctx, range)).transpose()
+}
+
+/// A script that must exist.
 pub(super) fn script<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Function<'js>> {
-    load(ctx, find(SCRIPTS, name).ok_or(Error::Unknown)?)
+    find_script(ctx, name)?.ok_or(Error::Unknown)
 }
