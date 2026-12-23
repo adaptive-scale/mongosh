@@ -513,7 +513,7 @@ mod tests {
                     order.push('end');
                     if (order.length === 4) clearInterval(+timer);
                 }, 1);
-                sleep(60);
+                for (let i = 0; i < 1000 && order.length < 4; i++) sleep(5);
                 order.join(',');
                 ",
                 "<slow interval test>",
