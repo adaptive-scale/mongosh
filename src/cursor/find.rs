@@ -2,7 +2,7 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Coerced, Ctx, Error, Function, Object, Result, Value,
+    Coerced, Ctx, Function, Object, Result, Value,
 };
 
 use super::{argument, assert_number, call, format_sort, new_abstract, open_batch, set_defined, truthy};
@@ -190,8 +190,8 @@ pub(super) fn set_max_time<'js>(This(cursor): This<Object<'js>>, value: Value<'j
 
 fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let flag = argument(ctx, &args, 0);
-    if flag.as_number() == Some(4.0) {
+    let number = argument(ctx, &args, 0);
+    if number.as_number() == Some(4.0) {
         return Err(errors::coded(
             ctx,
             ErrorClass::MongoshUnimplementedError,
@@ -199,17 +199,17 @@ fn add_option<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>
             "the slaveOk option is not supported.",
         ));
     }
-    let flag = flag.get::<Coerced<String>>()?.0;
-    let name = match flag.as_str() {
+    let number = number.get::<Coerced<String>>()?.0;
+    let name = match number.as_str() {
         "2" => "tailable",
         "8" => "oplogReplay",
         "16" => "noCursorTimeout",
         "32" => "awaitData",
         "64" => return Ok(cursor),
         "128" => "allowPartialResults",
-        _ => return Err(errors::invalid(ctx, format!("Unknown option flag number: {flag}."))),
+        _ => return Err(errors::invalid(ctx, format!("Unknown option flag number: {number}."))),
     };
-    call(&cursor, "_set", (name, true))
+    flag(cursor, name)
 }
 
 fn allow_disk_use<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -261,9 +261,37 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     run_read(&cursor, command)
 }
 
+/// Set a query option to the first argument.
+fn option<'js>(cursor: Object<'js>, Rest(args): Rest<Value<'js>>, name: &str) -> Result<Object<'js>> {
+    call(&cursor, "_set", (name, argument(cursor.ctx(), &args, 0)))
+}
+
+fn flag<'js>(cursor: Object<'js>, name: &str) -> Result<Object<'js>> {
+    call(&cursor, "_set", (name, true))
+}
+
+fn is_tailable(This(cursor): This<Object<'_>>) -> Result<bool> {
+    truthy(&cursor.get::<_, Object>("_options")?.get("tailable")?)
+}
+
+fn read_concern<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+    let ctx = cursor.ctx();
+    let concern = object!(ctx; "level" => argument(ctx, &args, 0));
+    call(&cursor, "_set", ("readConcern", concern))
+}
+
+fn max_scan(ctx: Ctx<'_>) -> Result<()> {
+    Err(errors::coded(
+        &ctx,
+        ErrorClass::MongoshDeprecatedError,
+        ErrorCode::Deprecated,
+        "`maxScan()` was removed because it was deprecated in MongoDB 4.0",
+    ))
+}
+
 fn reject_tailable(cursor: &Object<'_>, operation: &str) -> Result<()> {
     call::<()>(cursor, "_assertNotStarted", ())?;
-    if truthy(&cursor.get::<_, Object>("_options")?.get("tailable")?)? {
+    if is_tailable(This(cursor.clone()))? {
         let message = format!("Tailable cursor does not support {operation}");
         return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoTailableCursorError, message));
     }
@@ -343,22 +371,22 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_set"(2) => set;
         "_setBatchSize"(1) => set_batch;
         "_setMaxTimeMS"(1) => set_max_time;
-        "_tailable"(0) => |This(cursor): This<Object<'js>>| Ok::<_, Error>(cursor.get::<_, Object>("_options")?.get::<_, Coerced<bool>>("tailable")?.0);
+        "_tailable"(0) => is_tailable;
         "addOption"(1) => add_option, "Sets a legacy query flag by number, such as tailable (2) or noCursorTimeout (16).";
         "allowDiskUse"(1) => allow_disk_use, "Lets the server write temporary files for a blocking sort. Defaults to true when called without an argument.";
-        "allowPartialResults"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("allowPartialResults", true)), "Returns partial results from a sharded cluster when some shards are unavailable.";
+        "allowPartialResults"(0) => |This(cursor)| flag(cursor, "allowPartialResults"), "Returns partial results from a sharded cluster when some shards are unavailable.";
     }
     class.describe("batchSize", super::documentation::BATCH_SIZE);
     class.describe("close", super::documentation::CLOSE);
     crate::js::methods! { in class;
-        "collation"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("collation", argument(cursor.ctx(), &args, 0))), "Sets the collation used to compare strings in the query.";
-        "comment"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("comment", argument(cursor.ctx(), &args, 0))), "Attaches a comment to the query; it shows up in logs and the profiler.";
+        "collation"(1) => |This(cursor), args| option(cursor, args, "collation"), "Sets the collation used to compare strings in the query.";
+        "comment"(1) => |This(cursor), args| option(cursor, args, "comment"), "Attaches a comment to the query; it shows up in logs and the profiler.";
         "count"(0) => |This(cursor): This<Object<'js>>| call::<Value>(&cursor, "size", ()), "Counts the documents matching the query, honouring skip and limit.";
         "explain"(1) => explain, "Returns the query plan for the cursor. Accepts a verbosity mode.";
     }
     class.describe("forEach", super::documentation::FOR_EACH);
     class.describe("hasNext", "Returns true when another document is available. May block on a tailable cursor.");
-    crate::js::methods! { in class; "hint"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("hint", argument(cursor.ctx(), &args, 0))), "Forces the query to use the given index (name or key pattern)."; }
+    crate::js::methods! { in class; "hint"(1) => |This(cursor), args| option(cursor, args, "hint"), "Forces the query to use the given index (name or key pattern)."; }
     for (name, description) in [
         ("isClosed", super::documentation::IS_CLOSED),
         ("isExhausted", super::documentation::IS_EXHAUSTED),
@@ -369,23 +397,23 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     crate::js::methods! { in class; "limit"(1) => |This(cursor), args| integer_option(cursor, args, "limit"), "Sets the maximum number of documents the cursor returns."; }
     class.describe("map", super::documentation::MAP);
     crate::js::methods! { in class;
-        "max"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("max", argument(cursor.ctx(), &args, 0))), "Sets the exclusive upper index bound for the query. Requires hint().";
+        "max"(1) => |This(cursor), args| option(cursor, args, "max"), "Sets the exclusive upper index bound for the query. Requires hint().";
         "maxAwaitTimeMS"(1) => max_await, "Sets how long a tailable awaitData cursor waits for new documents on each getMore.";
-        "maxScan"(0) => |This(cursor): This<Object<'js>>| -> Result<()> { Err(errors::coded(cursor.ctx(), ErrorClass::MongoshDeprecatedError, ErrorCode::Deprecated, "`maxScan()` was removed because it was deprecated in MongoDB 4.0")) };
+        "maxScan"(0) => max_scan;
     }
     class.describe("maxTimeMS", "Sets a time limit in milliseconds for the query on the server.");
-    crate::js::methods! { in class; "min"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("min", argument(cursor.ctx(), &args, 0))), "Sets the inclusive lower index bound for the query. Requires hint()."; }
+    crate::js::methods! { in class; "min"(1) => |This(cursor), args| option(cursor, args, "min"), "Sets the inclusive lower index bound for the query. Requires hint()."; }
     class.describe("next", super::documentation::NEXT);
-    crate::js::methods! { in class; "noCursorTimeout"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("noCursorTimeout", true)), "Keeps the server from closing the cursor after ten idle minutes."; }
+    crate::js::methods! { in class; "noCursorTimeout"(0) => |This(cursor)| flag(cursor, "noCursorTimeout"), "Keeps the server from closing the cursor after ten idle minutes."; }
     class.describe("objsLeftInBatch", super::documentation::OBJS_LEFT_IN_BATCH);
-    crate::js::methods! { in class; "oplogReplay"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("oplogReplay", true)), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4."; }
+    crate::js::methods! { in class; "oplogReplay"(0) => |This(cursor)| flag(cursor, "oplogReplay"), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4."; }
     class.describe("pretty", super::documentation::PRETTY);
     crate::js::methods! { in class;
-        "projection"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("projection", argument(cursor.ctx(), &args, 0))), "Sets which fields the returned documents include.";
-        "readConcern"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("readConcern", object!(cursor.ctx(); "level" => argument(cursor.ctx(), &args, 0)))), "Sets the read concern level for the query.";
+        "projection"(1) => |This(cursor), args| option(cursor, args, "projection"), "Sets which fields the returned documents include.";
+        "readConcern"(1) => read_concern, "Sets the read concern level for the query.";
         "readPref"(3) => set_pref, "Sets the read preference used to route the query.";
-        "returnKey"(1) => |This(cursor): This<Object<'js>>, Rest(args)| call::<Object>(&cursor, "_set", ("returnKey", argument(cursor.ctx(), &args, 0))), "When passed true, returns only the index keys of the matching documents.";
-        "showRecordId"(0) => |This(cursor): This<Object<'js>>| call::<Object>(&cursor, "_set", ("showRecordId", true)), "Adds a $recordId field with the storage engine record id to each document.";
+        "returnKey"(1) => |This(cursor), args| option(cursor, args, "returnKey"), "When passed true, returns only the index keys of the matching documents.";
+        "showRecordId"(0) => |This(cursor)| flag(cursor, "showRecordId"), "Adds a $recordId field with the storage engine record id to each document.";
         "size"(0) => size, "Counts the documents matching the query after applying skip and limit.";
         "skip"(1) => |This(cursor), args| integer_option(cursor, args, "skip"), "Sets how many documents to skip before returning results.";
         "sort"(1) => sort, "Sets the order in which matching documents are returned.";
