@@ -187,21 +187,16 @@ impl Terminal<'_> {
     /// Read an input and evaluate it.
     fn step(&mut self) -> Input<()> {
         let line = self.read_line()?;
-        match line.trim() {
-            ".editor" => {
-                let source = read_editor_mode(&mut self.editor)?;
-                eval_and_print(self.engine, &source, None);
-                Ok(())
-            }
-            "" => {
-                eval_and_print(self.engine, &line, None);
-                Ok(())
-            }
+        let source = match line.trim() {
+            ".editor" => read_editor_mode(&mut self.editor)?,
+            "" => line,
             _ => {
                 let input = read_pending(&mut self.editor, line)?;
-                self.evaluate(input)
+                return self.evaluate(input);
             }
-        }
+        };
+        eval_and_print(self.engine, &source, None);
+        Ok(())
     }
 
     fn evaluate(&mut self, mut input: PendingInput) -> Input<()> {

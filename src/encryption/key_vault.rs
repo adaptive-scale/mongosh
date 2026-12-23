@@ -70,32 +70,25 @@ fn is_plain_object(value: &Value<'_>) -> bool {
     value.is_object() && !value.is_array() && !value.is_function()
 }
 
-fn create_key<'js>(
-    This(vault): This<Object<'js>>,
-    Param(provider): Param<'js>,
-    Param(second): Param<'js>,
-    Param(names): Param<'js>,
-) -> Result<Value<'js>> {
-    let ctx = vault.ctx();
-    errors::required("KeyVault.createKey", &[&provider])?;
-    let is_local = provider.as_string().is_some_and(|name| name.to_string().is_ok_and(|name| name == "local"));
+const KEY_OPTIONS: &[&str] = &["masterKey", "keyAltNames", "keyMaterial"];
+
+/// The options in the arguments of `createKey()` after the provider. The second is
+/// an object with options, a master key, or the names that older shells had there.
+fn key_options<'js>(is_local: bool, second: Value<'js>, names: Value<'js>) -> Result<Object<'js>> {
+    let ctx = second.ctx().clone();
     let options = Object::new(ctx.clone())?;
-    if is_plain_object(&second) {
-        let object = second.as_object().expect("checked above");
-        let mut is_options = false;
-        for name in ["masterKey", "keyAltNames", "keyMaterial"] {
-            is_options |= object.contains_key(name)?;
-        }
-        if is_options {
-            copy(object, &options, &["masterKey", "keyAltNames", "keyMaterial"])?;
+    if let Some(object) = second.as_object().filter(|_| is_plain_object(&second)) {
+        let known = KEY_OPTIONS.iter().map(|name| object.contains_key(*name)).collect::<Result<Vec<_>>>()?;
+        if known.contains(&true) {
+            copy(object, &options, KEY_OPTIONS)?;
         } else {
-            options.set("masterKey", second.clone())?;
+            options.set("masterKey", object.clone())?;
         }
     } else if let Some(text) = second.as_string() {
         // The legacy shell required an empty master key here.
         if !is_local || !text.to_string()?.is_empty() {
             return Err(errors::coded(
-                ctx,
+                &ctx,
                 ErrorClass::MongoshInvalidInputError,
                 ErrorCode::Deprecated,
                 "KeyVault.createKey does not support providing masterKey as string anymore. For AWS please use createKey(\"aws\", { region: ..., key: ... })",
@@ -104,18 +97,30 @@ fn create_key<'js>(
     } else if second.is_array() {
         if !is_local {
             return Err(errors::invalid(
-                ctx,
+                &ctx,
                 "KeyVault.createKey requires masterKey to be given as second argument if KMS is not local",
             ));
         }
         if truthy(&names)? {
-            return Err(errors::invalid(ctx, "KeyVault.createKey was supplied with an array for the masterKey and keyAltNames - either specify keyAltNames as second argument or set undefined for masterKey"));
+            return Err(errors::invalid(&ctx, "KeyVault.createKey was supplied with an array for the masterKey and keyAltNames - either specify keyAltNames as second argument or set undefined for masterKey"));
         }
         options.set("keyAltNames", second)?;
     }
     if truthy(&names)? {
         options.set("keyAltNames", names)?;
     }
+    Ok(options)
+}
+
+fn create_key<'js>(
+    This(vault): This<Object<'js>>,
+    Param(provider): Param<'js>,
+    Param(second): Param<'js>,
+    Param(names): Param<'js>,
+) -> Result<Value<'js>> {
+    errors::required("KeyVault.createKey", &[&provider])?;
+    let is_local = provider.as_string().is_some_and(|name| name.to_string().is_ok_and(|name| name == "local"));
+    let options = key_options(is_local, second, names)?;
     super::client::create_data_key(&vault.get("_clientEncryption")?, provider, options.as_value())
 }
 
