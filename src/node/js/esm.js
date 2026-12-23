@@ -5,7 +5,7 @@
     const { require, internalBinding, primordials } = node;
     const {
         ArrayPrototypeIndexOf, ArrayPrototypePush, JSONParse, JSONStringify, ObjectKeys,
-        ObjectPrototypeHasOwnProperty, PromisePrototypeThen, StringPrototypeIndexOf, StringPrototypeIsWellFormed,
+        ObjectPrototypeHasOwnProperty, PromisePrototypeThen, StringPrototypeEndsWith, StringPrototypeIndexOf, StringPrototypeIsWellFormed,
         StringPrototypeReplaceAll, StringPrototypeSlice, StringPrototypeSplit, StringPrototypeStartsWith,
         decodeURIComponent,
     } = primordials;
@@ -156,22 +156,19 @@
         return { source, meta: { ...location, main: false, resolve: request => resolve(`${request}`, url), url } };
     }
 
-    function load(url, type) {
-        if (StringPrototypeStartsWith(url, "node:")) {
-            const exports = loadBuiltin(StringPrototypeSlice(url, 5));
-            return synthetic(exports, ObjectKeys(exports), false);
-        }
-        if (StringPrototypeStartsWith(url, "data:")) {
-            const comma = StringPrototypeIndexOf(url, ",");
-            const header = StringPrototypeSlice(url, 5, comma);
-            const body = decodeURIComponent(StringPrototypeSlice(url, comma + 1));
-            const source = primordials.StringPrototypeEndsWith(header, ";base64") ? require("buffer").Buffer.from(body, "base64").toString() : body;
-            const mime = StringPrototypeSplit(header, ";")[0];
-            const format = mime === "application/json" ? "json" : mime === "text/javascript" ? "module" : undefined;
-            if (format === undefined) throw new codes.ERR_UNKNOWN_MODULE_FORMAT(mime, url);
-            checkType(url, format, type);
-            return format === "json" ? synthetic(JSONParse(source), [], false) : ecmaScript(url, source);
-        }
+    function loadData(url, type) {
+        const comma = StringPrototypeIndexOf(url, ",");
+        const header = StringPrototypeSlice(url, 5, comma);
+        const mime = StringPrototypeSplit(header, ";")[0];
+        const format = mime === "application/json" ? "json" : mime === "text/javascript" ? "module" : undefined;
+        if (format === undefined) throw new codes.ERR_UNKNOWN_MODULE_FORMAT(mime, url);
+        const body = decodeURIComponent(StringPrototypeSlice(url, comma + 1));
+        const source = StringPrototypeEndsWith(header, ";base64") ? require("buffer").Buffer.from(body, "base64").toString() : body;
+        checkType(url, format, type);
+        return format === "json" ? synthetic(JSONParse(source), [], false) : ecmaScript(url, source);
+    }
+
+    function loadFile(url, type) {
         const file = fileURLToPath(url);
         const extension = path.extname(file);
         let format = native.format(file);
@@ -183,13 +180,24 @@
             format = native.isModuleSyntax(source) ? "module" : "commonjs";
         }
         checkType(url, format, type);
-        if (format === "json") return synthetic(JSONParse(native.readSource(file)), [], false);
-        if (format === "module") return ecmaScript(url, source ?? native.readSource(file), file);
-        if (format !== "commonjs") throw new codes.ERR_UNKNOWN_FILE_EXTENSION(extension, file);
-        // Node finds the names of the exports without running the file. Here
-        // the file runs now, a little before the modules that import it.
-        const exports = Module._load(file);
-        return synthetic(exports, namesOf(exports), true);
+        switch (format) {
+            case "json": return synthetic(JSONParse(native.readSource(file)), [], false);
+            case "module": return ecmaScript(url, source ?? native.readSource(file), file);
+            case "commonjs": {
+                // Node finds the names of the exports without running the file. Here
+                // the file runs now, a little before the modules that import it.
+                const exports = Module._load(file);
+                return synthetic(exports, namesOf(exports), true);
+            }
+            default: throw new codes.ERR_UNKNOWN_FILE_EXTENSION(extension, file);
+        }
+    }
+
+    function load(url, type) {
+        if (StringPrototypeStartsWith(url, "data:")) return loadData(url, type);
+        if (!StringPrototypeStartsWith(url, "node:")) return loadFile(url, type);
+        const exports = loadBuiltin(StringPrototypeSlice(url, 5));
+        return synthetic(exports, ObjectKeys(exports), false);
     }
 
     let wrappers = 0;
