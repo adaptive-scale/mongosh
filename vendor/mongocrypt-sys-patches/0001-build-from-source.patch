@@ -10,10 +10,10 @@ index fcb60a83000e1b54a7a3952cf82f8c6f13141012..e227de54128637867d425d206c2c8193
 +[build-dependencies.cc]
 +version = "1.2"
 diff --git a/build.rs b/build.rs
-index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..2bdaca4be2e513d074af5f77607fca3ce19914f5 100644
+index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..549d527bf96d6df0bdc005c3593dcb796cee4350 100644
 --- a/build.rs
 +++ b/build.rs
-@@ -1,10 +1,153 @@
+@@ -1,10 +1,156 @@
 -use std::env;
 +//! Compile libmongocrypt, and the libbson that it needs, from the sources in
 +//! `vendor`. This replaces their CMake builds, which would need OpenSSL. The
@@ -99,7 +99,10 @@ index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..2bdaca4be2e513d074af5f77607fca3c
 +        .define("MONGOCRYPT_STATIC_DEFINE", None)
 +        .define("MONGOCRYPT_LITTLE_ENDIAN", None)
 +        .define("MLIB_USER", None);
-+    if !target.windows {
++    if target.windows {
++        // libbson prints 64-bit numbers with the standard formats, not Microsoft's.
++        build.define("__USE_MINGW_ANSI_STDIO", "1");
++    } else {
 +        build
 +            .define("MLIB_HAVE_STRINGS_H", None)
 +            // For the POSIX clocks and strerror_l() in the headers of musl and macOS.
