@@ -1,12 +1,7 @@
 [
-  'fetch function',
-  'Headers function',
-  'Request function',
-  'Response function',
-  'FormData function',
-  'WebSocket function',
-  'EventSource undefined',
-  'CloseEvent function'
+  'MessageChannel function',
+  'MessagePort function',
+  'MessageEvent function',
+  'BroadcastChannel function'
 ]
-200 [ [ 'a', '1' ] ]
 [exit 0]

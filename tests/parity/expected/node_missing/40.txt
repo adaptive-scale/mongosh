@@ -1,2 +1,2 @@
-ERR_DLOPEN_FAILED
+true
 [exit 0]

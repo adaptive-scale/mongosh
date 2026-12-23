@@ -68,7 +68,7 @@ pub(super) fn read_all(fd: i32) -> io::Result<Vec<u8>> {
     })
 }
 
-pub(super) fn write_all(fd: i32, data: &[u8]) -> io::Result<()> {
+pub(in crate::node::binding) fn write_all(fd: i32, data: &[u8]) -> io::Result<()> {
     with(fd, |mut file| file.write_all(data))
 }
 

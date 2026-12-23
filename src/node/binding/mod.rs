@@ -12,8 +12,10 @@ mod crypto;
 pub(super) mod fs;
 mod histogram;
 mod os;
+mod pipe;
 mod string_decoder;
 mod text;
+pub(super) mod tty;
 mod url;
 mod util;
 mod zlib;
@@ -84,9 +86,7 @@ pub(super) fn create<'js>(ctx: Ctx<'js>, name: String) -> Result<Object<'js>> {
         "process_methods" => super::process::methods(&ctx, &binding)?,
         "process_wrap" => child::processes(&ctx, &binding)?,
         "string_decoder" => string_decoder::string_decoder(&ctx, &binding)?,
-        "tty_wrap" => functions!(ctx, binding;
-            "isTTY" => fs::files::is_terminal;
-        ),
+        "tty_wrap" => tty::terminals(&ctx, &binding)?,
         "types" => util::types(&ctx, &binding)?,
         "url" => url::url(&ctx, &binding)?,
         "uv" => constants::uv(&ctx, &binding)?,

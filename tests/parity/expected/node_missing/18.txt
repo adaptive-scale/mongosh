@@ -1,7 +1,2 @@
-[
-  'MessageChannel function',
-  'MessagePort function',
-  'MessageEvent function',
-  'BroadcastChannel function'
-]
+object function true
 [exit 0]

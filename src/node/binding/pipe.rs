@@ -9,19 +9,22 @@ use tokio::{
     sync::{watch, Mutex},
 };
 
-use super::{super::plain_class, CHUNK};
+use super::plain_class;
 use crate::{
     node::{bytes, errno},
     runtime,
     scheduler::pending,
 };
 
+/// How much to read from a pipe at once.
+pub(super) const CHUNK: usize = 64 * 1024;
+
 pub(super) enum End {
     Read(Box<dyn AsyncRead + Send + Unpin>),
     Write(ChildStdin),
 }
 
-/// Our end of a pipe to a child.
+/// Our end of a pipe to a child, or the input of a terminal.
 pub(super) struct ChildPipe {
     end: Arc<Mutex<Option<End>>>,
     closed: watch::Sender<bool>,

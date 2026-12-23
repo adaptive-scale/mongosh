@@ -144,46 +144,43 @@ node_import_script:1  mongosh rejects import() in scripts and --eval; mongo-sh s
 node_missing:1  [exit 1] the modules http, https and http2 are not included
 node_missing:2  [exit 1] the modules net, tls and dgram are not included
 node_missing:3  [exit 1] the modules dns and dns/promises are not included
-node_missing:4  [exit 1] the module async_hooks, with AsyncLocalStorage, is not included
-node_missing:5  [exit 1] the module perf_hooks is not included
-node_missing:6  [exit 1] the module readline is not included
-node_missing:7  [exit 1] the module vm is not included
-node_missing:8  [exit 1] the module v8 is not included
-node_missing:9  [exit 1] the modules worker_threads and cluster are not included
-node_missing:10  [exit 1] the module stream/consumers is not included
-node_missing:11  [exit 1] the module stream/web is not included
-node_missing:12  [exit 1] the modules node:sqlite, node:test and node:sea are not included
-node_missing:13  [exit 1] the modules domain, repl, inspector, wasi and console are not included
-node_missing:14  [exit 1] the deprecated modules _http_*, _stream_* and _tls_* are not included
-node_missing:15  [exit 1] the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
-node_missing:16  [exit 1] the globals Blob and File are absent
-node_missing:17  the globals for web streams and compression streams are absent
-node_missing:18  the globals MessageChannel, MessagePort, MessageEvent and BroadcastChannel are absent
-node_missing:19  the global classes of performance measurements are absent
-node_missing:20  [exit 1] Web Crypto has only getRandomValues() and randomUUID()
-node_missing:21  [exit 1] WebAssembly is absent
-node_missing:22  [exit 1] the globals navigator and Navigator are absent
-node_missing:23  [exit 1] the global URLPattern is absent
-node_missing:24  [exit 1] authenticated ciphers are not included
-node_missing:25  [exit 1] crypto lists no ciphers and has no getCipherInfo()
-node_missing:26  [exit 1] signatures and key pairs are not included
-node_missing:27  [exit 1] RSA encryption is not included
-node_missing:28  [exit 1] elliptic-curve key exchange is not included
-node_missing:29  [exit 1] Diffie-Hellman and prime numbers are not included
-node_missing:30  [exit 1] certificates are not supported
-node_missing:31  [exit 1] Argon2 is not included
-node_missing:32  [exit 1] crypto.generateKeySync() and the OpenSSL constants are not included
-node_missing:33  child_process.fork() is not available
-node_missing:34  [exit 1] a child process gets only the three standard streams
-node_missing:35  [exit 1] fs.watch() is not available
-node_missing:36  [exit 1] fs.watchFile() is not available
-node_missing:37  tty.ReadStream and tty.WriteStream cannot be created
-node_missing:38  process lacks reports, finalization, execve, dlopen, user changes and thread times
-node_missing:39  the module "module" lacks hooks, the compile cache, source maps and findPackageJSON
-node_missing:40  native addons cannot be loaded
-node_missing:41  mongosh hides db, print and the other shell globals inside modules; mongo-sh shows them
-node_missing:42  a CommonJS file that an ES module imports runs before the other modules it imports
-node_missing:43  [exit 1] TypeScript files are not supported
+node_missing:4  [exit 1] the module vm is not included
+node_missing:5  [exit 1] the module v8 is not included
+node_missing:6  [exit 1] the modules worker_threads and cluster are not included
+node_missing:7  [exit 1] the module stream/consumers is not included
+node_missing:8  [exit 1] the module stream/web is not included
+node_missing:9  [exit 1] the modules node:sqlite, node:test and node:sea are not included
+node_missing:10  [exit 1] the modules domain, repl, inspector, wasi and console are not included
+node_missing:11  [exit 1] the deprecated modules _http_*, _stream_* and _tls_* are not included
+node_missing:12  [exit 1] the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
+node_missing:13  [exit 1] the globals Blob and File are absent
+node_missing:14  the globals for web streams and compression streams are absent
+node_missing:15  the globals MessageChannel, MessagePort, MessageEvent and BroadcastChannel are absent
+node_missing:16  [exit 1] Web Crypto has only getRandomValues() and randomUUID()
+node_missing:17  [exit 1] WebAssembly is absent
+node_missing:18  [exit 1] the globals navigator and Navigator are absent
+node_missing:19  [exit 1] the global URLPattern is absent
+node_missing:20  [exit 1] authenticated ciphers are not included
+node_missing:21  [exit 1] crypto lists no ciphers and has no getCipherInfo()
+node_missing:22  [exit 1] signatures and key pairs are not included
+node_missing:23  [exit 1] RSA encryption is not included
+node_missing:24  [exit 1] elliptic-curve key exchange is not included
+node_missing:25  [exit 1] Diffie-Hellman and prime numbers are not included
+node_missing:26  [exit 1] certificates are not supported
+node_missing:27  [exit 1] Argon2 is not included
+node_missing:28  [exit 1] crypto.generateKeySync() and the OpenSSL constants are not included
+node_missing:29  child_process.fork() is not available
+node_missing:30  [exit 1] a child process gets only the three standard streams
+node_missing:31  [exit 1] fs.watch() is not available
+node_missing:32  [exit 1] fs.watchFile() is not available
+node_missing:33  [exit 1] histograms lack moving averages, sliding windows and statistical tests
+node_missing:34  process lacks reports, finalization, execve, dlopen, user changes and thread times
+node_missing:35  the module "module" lacks hooks, the compile cache, source maps and findPackageJSON
+node_missing:36  native addons cannot be loaded
+node_missing:37  mongosh hides db, print and the other shell globals inside modules; mongo-sh shows them
+node_missing:38  a CommonJS file that an ES module imports runs before the other modules it imports
+node_missing:39  [exit 1] TypeScript files are not supported
+node_missing:40  async hooks do not see promises
 node_module_edges:3  QuickJS words the failed conversion of a module namespace to text differently
 node_module_edges:4  QuickJS words a missing export differently
 node_process:5  [exit 3] mongosh ignores process.exitCode in --eval; mongo-sh exits with it

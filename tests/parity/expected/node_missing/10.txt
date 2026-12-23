@@ -1,2 +1,2 @@
-ab
+function function function function function
 [exit 0]

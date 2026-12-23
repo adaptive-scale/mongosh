@@ -1,2 +1,2 @@
-5
+m true
 [exit 0]

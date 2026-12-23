@@ -1,2 +1,2 @@
-2 6 false
+ab
 [exit 0]

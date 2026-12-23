@@ -136,6 +136,7 @@ pub(crate) fn confirm(ctx: &Ctx<'_>, question: &str) -> JsResult<bool> {
 
 pub(crate) fn exit_process(code: i32) -> ! {
     crate::terminal_color::reset_title();
+    crate::node::restore_terminal();
     let _ = std::io::stdout().flush();
     crate::session_log::close();
     if let Some(cleanup) = CLEANUP.get() {

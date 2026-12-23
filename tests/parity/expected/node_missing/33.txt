@@ -1,2 +1,4 @@
-exit 1
+5
+function
+
 [exit 0]

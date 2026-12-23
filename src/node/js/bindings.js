@@ -3,7 +3,7 @@
 (function (realm) {
     "use strict";
     const { unavailable, process, perIsolateSymbols, internalBinding, require: requireBuiltin } = realm;
-    const { ArrayBufferIsView, ArrayPrototypeMap, Error, Float64Array, Int32Array, SafeMap, Uint32Array, Uint8Array } = realm.primordials;
+    const { ArrayBufferIsView, ArrayPrototypeMap, Int32Array, SafeMap, Uint32Array, Uint8Array } = realm.primordials;
 
     function checkInput(input) {
         if (internalBinding("types").isAnyArrayBuffer(input) || ArrayBufferIsView(input)) return input;
@@ -79,10 +79,6 @@
             kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3, kLastWriteErr: 4,
         }),
         tcp_wrap: () => ({ TCP: class TCP {} }),
-        tty_wrap: () => ({
-            // The streams of `process` do not come from here.
-            TTY: class TTY { constructor() { throw new Error("tty.ReadStream and tty.WriteStream are not available in mongo-sh"); } },
-        }),
         udp_wrap: () => ({ UDP: class UDP {} }),
         fs_event_wrap: () => ({ FSEvent: unavailable("fs.watch()") }),
     };

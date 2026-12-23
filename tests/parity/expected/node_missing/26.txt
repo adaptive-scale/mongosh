@@ -1,2 +1,2 @@
-64 true
+function false
 [exit 0]

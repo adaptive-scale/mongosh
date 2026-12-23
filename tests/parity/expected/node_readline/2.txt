@@ -1,0 +1,11 @@
+[
+  'Interface',
+  'clearLine',
+  'clearScreenDown',
+  'createInterface',
+  'cursorTo',
+  'emitKeypressEvents',
+  'moveCursor',
+  'promises'
+] [ 'Interface', 'Readline', 'createInterface' ] true
+[exit 0]

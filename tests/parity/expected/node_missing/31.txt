@@ -1,2 +1,2 @@
-70cf494f70004cc0d90b784c0309dd8a
+function
 [exit 0]

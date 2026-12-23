@@ -81,6 +81,11 @@ pub(crate) fn begin<'js>(ctx: &Ctx<'js>, callback: Function<'js>, kept: Vec<Valu
     Completion(id)
 }
 
+/// Forget an operation. Its worker can still finish, but nothing hears of it.
+pub(crate) fn abandon(ctx: &Ctx<'_>, id: u64) {
+    state::<Operations>(ctx).0.borrow_mut().remove(&id);
+}
+
 /// Choose whether an operation keeps a script running.
 pub(crate) fn set_referenced(ctx: &Ctx<'_>, id: u64, referenced: bool) {
     if let Some(operation) = state::<Operations>(ctx).0.borrow_mut().get_mut(&id) {

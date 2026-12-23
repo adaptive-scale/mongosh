@@ -1,2 +1,2 @@
-function true 0 function
+function function false
 [exit 0]

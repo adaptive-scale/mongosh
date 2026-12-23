@@ -10,7 +10,7 @@ use super::{
             failure::{During, Failure},
             files,
         },
-        functions,
+        functions, tty,
     },
     builtin, errno, NodeState, PUBLIC_MODULES,
 };
@@ -160,20 +160,6 @@ fn write(fd: i32, chunk: Value<'_>) -> Result<()> {
     Ok(())
 }
 
-/// The columns and rows of the terminal.
-fn terminal_size() -> Vec<u16> {
-    #[cfg(unix)]
-    {
-        let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
-        // SAFETY: the call only writes to this structure, which is valid when zeroed.
-        let (status, size) = unsafe { (libc::ioctl(1, libc::TIOCGWINSZ, size.as_mut_ptr()), size.assume_init()) };
-        if status == 0 && size.ws_col > 0 {
-            return vec![size.ws_col, size.ws_row];
-        }
-    }
-    vec![80, 24]
-}
-
 #[allow(clippy::useless_conversion, reason = "macOS uses 16 bits for modes")]
 fn umask(mask: Opt<Option<u32>>) -> u32 {
     #[cfg(unix)]
@@ -254,7 +240,7 @@ pub(super) fn complete<'js>(ctx: &Ctx<'js>, process: Object<'js>, realm: Object<
     functions!(ctx, functions;
         "write" => write;
         "isTerminal" => files::is_terminal;
-        "terminalSize" => terminal_size;
+        "terminalSize" => tty::size;
         "builtin" => public_builtin;
     );
     let complete = super::script(ctx, "process")?;

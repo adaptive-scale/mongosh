@@ -1,0 +1,4 @@
+RangeError ERR_INVALID_FD "fd" must be a positive integer: -1 undefined
+RangeError ERR_INVALID_FD "fd" must be a positive integer: a undefined
+SystemError ERR_TTY_INIT_FAILED TTY initialization failed: uv_tty_init returned EINVAL (invalid argument) uv_tty_init
+[exit 0]

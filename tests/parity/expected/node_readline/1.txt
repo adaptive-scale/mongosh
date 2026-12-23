@@ -1,0 +1,23 @@
+"\u001b[3;2H"
+true
+"\u001b[1D\u001b[2B"
+true
+"\u001b[2K"
+true
+"\u001b[0J"
+true
+[ 'a', 'bc', 'd' ]
+"ok? "
+answer yes
+"p> "
+line no
+closed
+"n? "
+42
+"\u001b[4G\u001b[0K"
+["a",{"sequence":"a","name":"a","ctrl":false,"meta":false,"shift":false}]
+[null,{"sequence":"\u001b[A","name":"up","ctrl":false,"meta":false,"shift":false,"code":"[A"}]
+["\u0003",{"sequence":"\u0003","name":"c","ctrl":true,"meta":false,"shift":false}]
+[null,{"sequence":"\u001b[1;5C","name":"right","ctrl":true,"meta":false,"shift":false,"code":"[C"}]
+["é",{"sequence":"é","ctrl":false,"meta":false,"shift":false}]
+[exit 0]

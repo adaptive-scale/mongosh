@@ -10,7 +10,11 @@ use tokio::{
     sync::mpsc,
 };
 
-use super::{functions, plain_class};
+use super::{
+    functions,
+    pipe::{ChildPipe, End, CHUNK},
+    plain_class,
+};
 use crate::{
     js::{
         number::{to_u64, to_usize},
@@ -21,14 +25,9 @@ use crate::{
     scheduler::pending,
 };
 
-mod pipe;
 mod program;
 
-use pipe::{ChildPipe, End};
 use program::{Exit, Program};
-
-/// How much to read from a pipe at once.
-const CHUNK: usize = 64 * 1024;
 
 /// Signal a child that has not been waited for, so its id is still its own.
 fn signal(child: &mut Child, signal: i32) -> i32 {

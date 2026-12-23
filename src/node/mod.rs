@@ -23,6 +23,7 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use binding::tty::restore as restore_terminal;
 pub(crate) use esm::Modules;
 pub(crate) use globals::register;
 pub(crate) use loader::resolve_path;
@@ -51,6 +52,8 @@ const PUBLIC_MODULES: &[&str] = &[
     "process",
     "punycode",
     "querystring",
+    "readline",
+    "readline/promises",
     "stream",
     "stream/promises",
     "string_decoder",
@@ -92,8 +95,6 @@ const OTHER_MODULES: &[&str] = &[
     "inspector",
     "inspector/promises",
     "net",
-    "readline",
-    "readline/promises",
     "repl",
     "stream/consumers",
     "stream/web",

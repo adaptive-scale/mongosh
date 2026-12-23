@@ -1,2 +1,2 @@
-object function true
+64 true
 [exit 0]
