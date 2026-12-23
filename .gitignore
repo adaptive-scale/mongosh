@@ -19,6 +19,3 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
-
-# Test credentials
-tests/.env

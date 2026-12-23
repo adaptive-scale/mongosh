@@ -1,0 +1,3 @@
+MongoInvalidArgumentError Selector must be a valid JavaScript object
+[ { _id: 1, reused: false } ]
+[exit 0]

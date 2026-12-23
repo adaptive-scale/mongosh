@@ -112,8 +112,6 @@ CURSOR_BATCHES = {
 
 
 class MongoFixture(socketserver.ThreadingTCPServer):
-    daemon_threads = True
-
     def __init__(self, variant):
         self.variant = variant
         self.requests = []
@@ -435,6 +433,8 @@ def run(binary, variant):
         finally:
             server.shutdown()
             thread.join()
+            # Wait until the last requests of the shell are read.
+            server.server_close()
         if server.errors:
             raise RuntimeError(server.errors[0])
         outcome = [status, stdout, stderr]

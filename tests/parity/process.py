@@ -5,6 +5,7 @@ Usage: python3 tests/parity/process.py [shell-binary] [--strict] [--uri REPLICA_
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 import resource
@@ -146,6 +147,82 @@ def broken_pipe(binary, home):
     return subprocess.CompletedProcess(process.args, status, first, stderr)
 
 
+def full_disk(binary, home):
+    """Print to a device that has no space left."""
+    with open("/dev/full", "wb") as output:
+        return subprocess.run([binary, "--nodb", "--quiet", "--eval", "print(1); print(2)"], cwd=home,
+                              env=environment(home), stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.PIPE,
+                              timeout=20)
+
+
+def connected(binary, home, uri, code):
+    return subprocess.run([binary, uri, "--quiet", "--eval", code], cwd=home, env=environment(home),
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+
+
+def quit_with_open_work(binary, home, uri):
+    """Quit during a transaction and count what is left of it on the server."""
+    collection = f"db.getSiblingDB('parity_quit_{home.name}').c"
+    connected(binary, home, uri, f"""
+const c = {collection};
+c.insertMany([{{_id: 1}}, {{_id: 2}}]);
+const session = db.getMongo().startSession();
+session.startTransaction();
+session.getDatabase(c.getDB().getName()).c.updateOne({{_id: 1}}, {{$set: {{locked: true}}}});
+globalThis.cursor = c.find().batchSize(1);
+cursor.next();
+quit(0);
+""")
+    return connected(binary, home, uri, f"""
+const c = {collection};
+const idle = {{type: 'idleCursor', ns: c.getFullName()}};
+print('cursors', db.getSiblingDB('admin').aggregate([
+    {{$currentOp: {{idleCursors: true, allUsers: true}}}}, {{$match: idle}}]).toArray().length);
+print('modified', c.updateOne({{_id: 1}}, {{$set: {{free: true}}}}, {{maxTimeMS: 2000}}).modifiedCount);
+void c.getDB().dropDatabase();
+""")
+
+
+def idle_stream(binary, home, uri):
+    """Insert the only event of a stream while forEach waits for it."""
+    collection = f"db.getSiblingDB('parity_idle_{home.name}').c"
+    with subprocess.Popen(
+        [binary, uri, "--quiet", "--eval", f"""
+const c = {collection};
+const stream = c.watch([], {{maxAwaitTimeMS: 50}});
+stream.tryNext();
+print('READY');
+stream.forEach(event => {{ print(event.documentKey._id); return false; }});
+print('closed', stream.isClosed());
+void c.getDB().dropDatabase();
+"""], cwd=home, env=environment(home), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            first = ready_line(process)
+            time.sleep(0.5)
+            connected(binary, home, uri, f"{collection}.insertOne({{_id: 'late'}})")
+            stdout, stderr = process.communicate(timeout=15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    return subprocess.CompletedProcess(process.args, process.returncode, first + stdout, stderr)
+
+
+def connect_later(binary, home, uri):
+    """Use a connection that a script made in a shell started without one."""
+    (home / "connect.js").write_text(f"db = connect({json.dumps(uri)});\n", encoding="utf-8")
+    return run(binary, home, "--shell", "connect.js", stdin=b"use parity_empty\nshow collections\ndb.getName()\n")
+
+
+def banner(binary, home, uri):
+    """List the labels of the lines printed before the first prompt."""
+    result = subprocess.run([binary, uri], cwd=home, env=environment(home), input=b"", capture_output=True, timeout=20)
+    labels = [label for label in (b"Connecting to:", b"Using MongoDB:") if label in result.stdout]
+    result.stdout = b" ".join(labels)
+    return result
+
+
 def piped_history(binary, home):
     reference = home / ".mongodb/mongosh/mongosh_repl_history"
     native = home / ".mongodb/mongo-sh/repl_history"
@@ -213,7 +290,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
     parser.add_argument("--strict", action="store_true", help="fail on known differences too")
-    parser.add_argument("--uri", help="replica set URI for blocking MongoDB-operation interrupt cases")
+    parser.add_argument("--uri", help="replica set URI for the cases that need a server")
     args = parser.parse_args()
     binary = args.shell.resolve()
     # The candidate can abort in a depth probe. Avoid creating a core file.
@@ -280,6 +357,8 @@ print('after sleep');
         ("closed stdout in piped REPL", lambda home: disconnected_stdout(binary, home,
          ["--nodb", "--quiet"], b"// no result to print\n"),
          success(b""), None),
+        ("full disk", lambda home: full_disk(binary, home), success(None),
+         (1, None, (b"mongo-sh: cannot write output: No space left on device (os error 28)\n",))),
         ("closed stdout for --help", lambda home: disconnected_stdout(binary, home, ["--help"]),
          success(b""), None),
         ("closed stdout for --version", lambda home: disconnected_stdout(binary, home, ["--version"]),
@@ -322,6 +401,16 @@ print('after sleep');
             ("SIGINT during change-stream next", lambda home: interrupt_database_wait(binary, home, args.uri,
              "const stream = c.watch().disableBlockWarnings(); stream.tryNext(); print('READY'); stream.next();"
              "print('DONE');", script_file=True), interrupted, None),
+            ("quit during a transaction", lambda home: quit_with_open_work(binary, home, args.uri),
+             success(b"cursors 0\nmodified 1\n"), None),
+            ("forEach on an idle change stream", lambda home: idle_stream(binary, home, args.uri),
+             success(b"READY\nlate\nclosed true\n"), None),
+            ("connection made by a script in a shell without one", lambda home: connect_later(binary, home, args.uri),
+             success(b"rs0 [direct: primary] test> switched to db parity_empty\n"
+                     b"rs0 [direct: primary] parity_empty> \nrs0 [direct: primary] parity_empty> parity_empty\n"
+                     b"rs0 [direct: primary] parity_empty> "), None),
+            ("banner of an interactive shell", lambda home: banner(binary, home, args.uri),
+             success(b"Connecting to: Using MongoDB:"), None),
         ])
 
     failures = 0

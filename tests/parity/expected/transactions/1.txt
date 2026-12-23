@@ -1,0 +1,3 @@
+rollback 0
+[ 'seen outside', null ] { _id: 'committed', ready: true }
+[exit 0]

@@ -29,6 +29,7 @@
 #   PARITY_URI         server to test against       (default: mongodb://127.0.0.1:27717)
 #   PARITY_USER/PASS   credentials                  (default: admin / password)
 #   PARITY_CONTAINER   container with real mongosh  (default: mongo-sh-parity; --record only)
+#   PARITY_REFERENCE   mongosh to record, copied into that container (default: its own)
 #   PARITY_JOBS        snippets run in parallel     (default: 8)
 #   PARITY_SHOW_KNOWN  print full diffs for known differences when set to 1
 #   PARITY_LANE        case group (default: replica and offline)
@@ -115,13 +116,14 @@ mkdir -p "$tmp/home"
 trap 'rm -rf "$tmp"' EXIT
 
 REFERENCE_FIXTURES=/tmp/parity-fixtures
+REFERENCE_SHELL=mongosh
 PORT="$(printf '%s' "$URI" | sed -E 's/.*:([0-9]+).*/\1/')"
 
 reference() {
-    docker exec -i "$CONTAINER" mongosh --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
+    docker exec -i "$CONTAINER" "$REFERENCE_SHELL" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
 }
 reference_cli() {
-    docker exec -i "$CONTAINER" mongosh "$@"
+    docker exec -i "$CONTAINER" "$REFERENCE_SHELL" "$@"
 }
 candidate_cli() {
     HOME="$tmp/home" "$BIN" "$@"
@@ -251,6 +253,10 @@ drop_scratch_databases() {
 }
 
 if [ "$mode" = record ]; then
+    if [ -n "${PARITY_REFERENCE:-}" ]; then
+        REFERENCE_SHELL=/tmp/parity-mongosh
+        docker cp "$PARITY_REFERENCE" "$CONTAINER:$REFERENCE_SHELL" > /dev/null || exit 2
+    fi
     docker exec "$CONTAINER" rm -rf "$REFERENCE_FIXTURES"
     docker cp "${DIR}/fixtures" "$CONTAINER:$REFERENCE_FIXTURES" > /dev/null
     if [ "$needs_server" = 1 ]; then drop_scratch_databases reference; fi

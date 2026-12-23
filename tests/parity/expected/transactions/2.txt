@@ -1,0 +1,2 @@
+custom label 1
+[exit 0]

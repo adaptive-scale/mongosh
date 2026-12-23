@@ -1,0 +1,167 @@
+{ '$set': { score: 200, 'addr.zip': '10002' } } 1 1 {
+  _id: 1,
+  score: 200,
+  level: 5,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10002' }
+}
+{ '$unset': { level: '' } } 1 1 {
+  _id: 1,
+  score: 100,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$inc': { score: 50, level: -2, added: 1 } } 1 1 {
+  _id: 1,
+  score: 150,
+  level: 3,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' },
+  added: 1
+}
+{ '$mul': { score: 3 } } 1 1 {
+  _id: 1,
+  score: 300,
+  level: 5,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$min': { score: 50, level: 9 } } 1 1 {
+  _id: 1,
+  score: 50,
+  level: 5,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$max': { score: 50, level: 9 } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 9,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$rename': { level: 'rank' } } 1 1 {
+  _id: 1,
+  score: 100,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' },
+  rank: 5
+}
+{ '$push': { tags: 'd' } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'b', 'c', 'd' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{
+  '$push': { tags: { '$each': [ 'z', 'y' ], '$position': 0, '$slice': 4 } }
+} 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'z', 'y', 'a', 'b' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$push': { tags: { '$each': [], '$sort': -1 } } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'c', 'b', 'a' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$pull': { tags: 'b' } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{
+  '$pull': { tags: { '$in': [ 'a', 'c' ] } }
+} 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'b' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$pullAll': { tags: [ 'a' ] } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$pop': { tags: 1 } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'b' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$addToSet': { tags: 'a' } } 1 0 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{
+  '$addToSet': { tags: { '$each': [ 'a', 'z' ] } }
+} 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'b', 'c', 'z' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$bit': { level: { xor: 1 } } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 4,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$set': { 'tags.$[tag]': 'B' } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'B', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$set': { status: 'active' }, '$inc': { level: 2 } } 1 1 {
+  _id: 1,
+  score: 100,
+  level: 7,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' },
+  status: 'active'
+}
+{ '$setOnInsert': { created: true } } 1 0 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+{ '$set': { score: 100 } } 1 0 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  tags: [ 'a', 'b', 'c' ],
+  addr: { city: 'NYC', zip: '10001' }
+}
+[
+  {
+    '$set': { total: { '$add': [ '$score', '$level' ] } }
+  },
+  { '$unset': 'tags' }
+] 1 1 {
+  _id: 1,
+  score: 100,
+  level: 5,
+  addr: { city: 'NYC', zip: '10001' },
+  total: 105
+}
+[exit 0]

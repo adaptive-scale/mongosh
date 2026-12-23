@@ -33,3 +33,11 @@
 --quiet --eval 1 'mongodb://127.0.0.1:__PORT__/?replicaSet=wrong&serverSelectionTimeoutMS=500'
 ###
 --quiet --eval 1 'mongodb://127.0.0.1:__PORT__/?tls=true&serverSelectionTimeoutMS=500'
+###
+--quiet --eval 1 'mongodb://trial-user:first/second@127.0.0.1:1/?serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://trial-user:first?second@127.0.0.1:1/?serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://trial-user:first#second@127.0.0.1:1/?serverSelectionTimeoutMS=100'
+###
+--quiet --eval 1 'mongodb://trial-user:first@second@127.0.0.1:1/?serverSelectionTimeoutMS=100'

@@ -29,3 +29,24 @@ db = db.getSiblingDB('__DB__'); const b = db.c.initializeOrderedBulkOp(); try { 
 db = db.getSiblingDB('__DB__'); const b = db.c.initializeUnorderedBulkOp(); b.insert({ _id: 1 }); b.find({ _id: 1 }).upsert().updateOne({ $set: { a: 1 } }); print(JSON.stringify(b.toJSON())); b.execute(); try { b.execute() } catch (e) { print(e.name, e.message) } b.getOperations()
 ###
 db = db.getSiblingDB('__DB__'); const s = db.getMongo().startSession(); const c = s.getDatabase(db.getName()).c; db.c.insertOne({ _id: 0 }); s.startTransaction(); try { c.initializeUnorderedBulkOp().execute() } catch (e) { print(e.name, e.message) } try { print(c.bulkWrite([{ insertOne: { document: { _id: 5 } } }, { updateOne: { filter: { _id: 0 }, update: { $set: { a: 1 } } } }]).insertedCount) } catch (e) { print(e.name, e.message) } s.abortTransaction(); db.c.countDocuments()
+###
+// A batch counts the array keys of its documents, and an oversized document stops the whole insert.
+const c = db.getSiblingDB("__DB__").c;
+const payload = "x".repeat(430);
+const documents = Array.from({length: 40000}, (_, i) => ({_id: i, payload}));
+print(Object.keys(c.insertMany(documents).insertedIds).length, c.countDocuments());
+for (const ordered of [true, false]) {
+    try {
+        c.insertMany([{_id: "before"}, {_id: "too large", payload: "x".repeat(16 * 1024 * 1024)}], {ordered});
+    } catch (error) {
+        print(ordered, error.name, c.countDocuments({_id: "before"}));
+    }
+}
+###
+const c = db.getSiblingDB("__DB__").c;
+const bulk = c.initializeOrderedBulkOp();
+const finder = bulk.find({_id: 1}).upsert();
+finder.updateOne({$set: {reused: false}});
+try { finder.updateOne({$set: {reused: true}}); } catch (error) { print(error.name, error.message); }
+bulk.execute();
+print(c.find().toArray());

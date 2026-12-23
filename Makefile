@@ -26,7 +26,7 @@ PARITY_IMAGE     ?= mongo:8.0.32
 # replica, failpoint, standalone, secondary or sharded
 PARITY_DEPLOYMENT ?= replica
 
-.PHONY: help build install verify test lint vendor-check e2e parity parity-record parity-server parity-server-stop \
+.PHONY: help build install verify test lint vendor-check parity parity-record parity-server parity-server-stop \
         build-image release release-dry gh-release image image-push image-alpine image-alpine-push clean
 
 ## help: Show this help message
@@ -40,7 +40,6 @@ help:
 	@echo "  test                Run the unit tests"
 	@echo "  lint                Check formatting and run Clippy"
 	@echo "  vendor-check        Check that the patch series reproduce the vendored crates"
-	@echo "  e2e                 Run the end-to-end shell tests (needs MongoDB, see tests/.env.example)"
 	@echo "  parity              Compare $(BINARY) with the recorded output of the real mongosh"
 	@echo "  parity-record       Re-record that output from the real mongosh (Docker)"
 	@echo "  parity-server       Start the MongoDB + mongosh container the parity suite uses"
@@ -76,10 +75,6 @@ lint:
 
 vendor-check:
 	python3 scripts/vendor-patches.py
-
-# End-to-end shell tests against a live MongoDB instance
-e2e: build
-	bash tests/run_all.sh
 
 # Output parity with the real mongosh (see tests/parity/parity.sh)
 parity:

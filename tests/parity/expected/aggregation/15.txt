@@ -1,0 +1,20 @@
+[ { name: 'Alice' }, { name: 'Bob' } ]
+[
+  { _id: 'eng', total: 230, average: 115, count: 2 },
+  { _id: 'sales', total: 175, average: 87.5, count: 2 }
+]
+[ { _id: 2, dept: 'eng', name: 'Bob', salary: 110, tags: [] } ]
+[ { matched: 3 } ]
+[
+  { _id: 1, tags: 'a' },
+  { _id: 1, tags: 'b' },
+  { _id: 2 },
+  { _id: 3, tags: 'c' },
+  { _id: 4 }
+]
+[ { _id: 'eng', count: 2 }, { _id: 'sales', count: 2 } ]
+[
+  { cheap: [ { n: 2 } ], all: [ { n: 4 } ] }
+]
+[ { _id: 1, n: 2 } ]
+[exit 0]

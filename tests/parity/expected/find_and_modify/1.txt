@@ -1,0 +1,22 @@
+{ _id: 1, name: 'Alice', score: 10, city: 'NYC' }
+{ _id: 1, name: 'Alice', score: 100, city: 'NYC' }
+{ _id: 3, name: 'Charlie', score: 30, city: 'NYC', tagged: true }
+{ score: 21 }
+null
+null
+{ _id: 6, name: 'Yuri' }
+{ _id: 4, name: 'Diana', score: 15, city: 'LA' }
+{ _id: 4, name: 'Diana', score: 200 }
+{ _id: 7, name: 'Frank' }
+{ _id: 4, name: 'Diana', score: 200 }
+{ name: 'Bob' }
+{ _id: 1, name: 'Alice', score: 100, city: 'NYC', status: 'done' }
+{ _id: 1, status: 'done' }
+MongoServerError BSON field 'findAndModify.writeConcern' is the wrong type 'string', expected type 'object'
+[
+  { _id: 3, name: 'Charlie', score: 30, city: 'NYC', tagged: true },
+  { _id: 5, name: 'Zara' },
+  { _id: 6, name: 'Yuri' },
+  { _id: 7, name: 'Frank' }
+]
+[exit 0]

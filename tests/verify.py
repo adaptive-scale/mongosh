@@ -74,12 +74,6 @@ def connected(program):
     return suite
 
 
-def end_to_end(run):
-    with run.deployment("replica") as address:
-        run.command("bash", "tests/run_all.sh", MONGOSH=str(run.shell), MONGO_URI=f"mongodb://{address}",
-                    MONGO_USER="admin", MONGO_PASS="password")
-
-
 def tls(run):
     # The suite uses the six ports after the base.
     ports = free_ports(6, {LOOPBACK, run.bind})
@@ -97,7 +91,6 @@ def legacy(run):
 SUITES = {
     **{f"parity-{shard}": parity("replica", "default", PARITY_SHARD=f"{shard}/{PARITY_SHARDS}")
        for shard in range(1, PARITY_SHARDS + 1)},
-    "e2e": end_to_end,
     "legacy": legacy,
     "tls": tls,
     "sharded": parity("sharded", "sharded"),

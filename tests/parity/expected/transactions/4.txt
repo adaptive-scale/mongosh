@@ -1,0 +1,4 @@
+updated 1
+inside { _id: 1, ok: true } outside 1
+aborted 1
+[exit 0]

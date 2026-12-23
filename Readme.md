@@ -250,7 +250,6 @@ make verify                         # every check below, on servers of its own i
 make test                           # unit tests
 make lint                           # formatting and Clippy
 make vendor-check                   # vendored crates match their patch series
-make e2e                            # end-to-end tests (needs MongoDB: copy tests/.env.example to tests/.env)
 make parity                         # compare with recorded mongosh output (see below)
 bash tests/tls/run.sh               # every TLS option against TLS servers in Docker
 bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS server
@@ -261,7 +260,7 @@ bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
-`MONGOSH=mongosh bash tests/run_all.sh` runs the end-to-end tests against the real mongosh. Set `MONGO_COMPAT_CLIENT_IMAGE` to run the compatibility check with a built image, and pass server images as arguments to choose the versions.
+Set `MONGO_COMPAT_CLIENT_IMAGE` to run the compatibility check with a built image, and pass server images as arguments to choose the versions.
 
 ### Parity suite
 
@@ -271,7 +270,7 @@ bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 make parity-server                                # MongoDB 8.0 and mongosh in Docker (single-node replica set)
 make parity                                       # run the default suite
 bash tests/parity/parity.sh --show collection:12  # one snippet with both outputs
-bash tests/parity/parity.sh --record my_case      # record a new case from the container's mongosh
+PARITY_REFERENCE=/path/to/mongosh-2.14.4 bash tests/parity/parity.sh --record my_case  # record a new case
 make parity-server-stop
 ```
 
@@ -298,6 +297,7 @@ src/
   lexer.rs              source preparation, multi-line input
   repl.rs               read-eval-print loop, input and history
   shell.rs              shell commands, script evaluation, tab completion
+  handles.rs            connection, database, collection and session objects and their state
   active.rs             the current database, cursor and caches
   settings.rs           startup options and the saved configuration
   state_file.rs         atomic writes of the shell's own files
@@ -329,7 +329,7 @@ src/
   pattern.rs            regular expressions compiled on first use
   tls/                  TLS configuration, certificate stores
 vendor/                 patched MongoDB driver and rustyline
-tests/                  end-to-end, parity, TLS and compatibility tests
+tests/                  parity, TLS and compatibility tests
 ```
 
 The patches are listed in [`vendor/mongodb/MONGO_SH_PATCHES.md`](vendor/mongodb/MONGO_SH_PATCHES.md) and [`vendor/rustyline/MONGO_SH_PATCHES.md`](vendor/rustyline/MONGO_SH_PATCHES.md).

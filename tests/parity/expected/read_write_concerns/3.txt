@@ -1,0 +1,10 @@
+insert MongoWriteConcernError 100
+out MongoWriteConcernError 100
+merge MongoWriteConcernError 100
+create MongoWriteConcernError 100
+createIndex MongoWriteConcernError 100
+runCommand MongoWriteConcernError 100
+createUser MongoWriteConcernError 100
+dropUser MongoWriteConcernError 100
+1 [ 'c', 'copy', 'created' ]
+[exit 0]

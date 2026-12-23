@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: Invalid connection string
+[exit 1]

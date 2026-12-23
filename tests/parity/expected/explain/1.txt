@@ -1,0 +1,7 @@
+find queryPlanner queryPlanner+executionStats
+all plans 2 []
+aggregate queryPlanner
+count queryPlanner queryPlanner+executionStats
+updates queryPlanner explain-one queryPlanner+executionStats
+unchanged [ 10, 20, 30 ]
+[exit 0]

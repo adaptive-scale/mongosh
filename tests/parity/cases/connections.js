@@ -192,3 +192,19 @@ try {
 } finally {
     void d.dropUser("wave");
 }
+###
+// A failed login leaves the connection as it was.
+const uri = db.getMongo().getURI();
+const mongo = new Mongo(uri + (uri.includes("?") ? "&" : "/?") + "readConcernLevel=local");
+mongo.setReadConcern("majority");
+const before = mongo.getURI();
+try { mongo.getDB("admin").auth("missing-user", "invalid"); } catch (error) { print(error.name, error.codeName); }
+print(mongo.getURI() === before, mongo.getReadConcern(), mongo.getDB("admin").runCommand({ping: 1}).ok);
+mongo.close();
+###
+const secret = "parity-password:with@reserved";
+try {
+    new Mongo("mongodb://trial-user:" + encodeURIComponent(secret) + "@/");
+} catch (error) {
+    print(error.name, error.message.includes(secret), error.message.includes(encodeURIComponent(secret)));
+}

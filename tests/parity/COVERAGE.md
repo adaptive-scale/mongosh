@@ -2,7 +2,8 @@
 
 Every case is named after the feature it covers. The transcripts in `expected/`
 come from mongosh 2.14.4 on MongoDB 8.0.32, except for some older cases that
-were recorded with 2.12.0. A failing case is a regression, an open bug, or an
+were recorded with 2.12.0. The server image has another mongosh, so set
+`PARITY_REFERENCE` to the documented version when recording. A failing case is a regression, an open bug, or an
 intentional change that needs an entry with a reason in `known-differences.txt`.
 
 ## Cases
@@ -11,11 +12,11 @@ intentional change that needs an entry with a reason in `known-differences.txt`.
 | --- | --- |
 | BSON types and their methods | `bson`, `bson_constructors`, `bson_methods`, `bson_values`, `bson_parsing`, `bson_arguments`, `bson_coercion`, `bson_edges`, `bson_helpers`, `bson_rounding`, `bson_vectors`, `bson_instanceof` |
 | Conversion to and from BSON and EJSON | `bson_encoding`, `bson_getters`, `ejson`, `roundtrip`, `map_compat`, `document_limits`, `depth_limits` |
-| CRUD and bulk writes | `crud`, `crud_results`, `crud_options`, `crud_option_values`, `crud_validation`, `crud_explain_bulk`, `bulk`, `bulk_ordering`, `client_bulk`, `queries` |
-| Cursors, aggregation and change streams | `cursor`, `cursor_methods`, `cursor_state`, `aggregation`, `aggregation_wire`, `change_streams`, `async_results` |
+| CRUD and bulk writes | `crud`, `crud_results`, `crud_options`, `crud_option_values`, `crud_validation`, `crud_explain_bulk`, `bulk`, `bulk_ordering`, `client_bulk`, `find_and_modify`, `queries`, `query_operators`, `update_operators`, `read_write_concerns` |
+| Cursors, aggregation and change streams | `cursor`, `cursor_methods`, `cursor_state`, `aggregation`, `aggregation_wire`, `change_streams`, `async_results`, `explain` |
 | Collections and indexes | `collection`, `collection_management`, `collection_types`, `indexes` |
 | Databases, users and server commands | `database`, `admin_helpers`, `admin_errors`, `legacy_admin`, `command_database`, `command_replies`, `server_commands`, `server_helpers`, `server_results`, `server_arguments` |
-| Sessions, transactions and connections | `sessions`, `session_state`, `collection_sessions`, `connections`, `uri` |
+| Sessions, transactions and connections | `sessions`, `session_state`, `transactions`, `collection_sessions`, `connections`, `uri` |
 | Argument validation | `api_arguments`, `method_argument_types`, `option_types`, `operation_validation`, `operation_results`, `sharding_arguments` |
 | Replication and sharding helpers | `replication_info`, `sharding_on_replica_set`, `mongos_*`, `secondary_*`, `standalone_*` |
 | JavaScript syntax, builtins and engine messages | `language`, `syntax`, `strict_syntax`, `declarations`, `builtins`, `builtin_inspection`, `array_callbacks`, `async_callbacks`, `engine_messages`, `intl`, `locale` |
@@ -41,10 +42,12 @@ sharded, secondary and standalone cases need such a deployment.
 
 ## Checks outside the transcripts
 
+`make verify` runs these too, except the two that need a mongosh binary.
+
 | Script | What it checks | Needs |
 | --- | --- | --- |
 | `terminal.py` | Editing, completion, colors, Ctrl+C, timers at an idle prompt, prompts, `.editor`, startup files, settings and history, in a real terminal | `--uri` for the connected checks |
-| `process.py` | Invalid argument and file bytes, piped input, signals, closed stdout and recursion depth | `--uri` for the interrupted operations |
+| `process.py` | Invalid argument and file bytes, piped input, signals, closed or full stdout, recursion depth, and what quitting leaves on the server | `--uri` for the connected checks |
 | `wire_trials.py` | The commands sent and the topology changes handled, against a scripted server | Nothing |
 | `transaction_sequence.py` | Transaction commands and session shutdown compared with a real mongosh | A mongosh binary and a replica set |
 | `replica_trials.py` | Elections, pauses and restarts, compared with a real mongosh | Docker |

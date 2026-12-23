@@ -1,0 +1,12 @@
+insert MongoWriteConcernError 100
+insert with its own concern succeeded
+createCollection MongoWriteConcernError 100
+createView MongoWriteConcernError 100
+createIndex MongoWriteConcernError 100
+out MongoWriteConcernError 100
+drop MongoWriteConcernError 100
+runCommand succeeded
+commit MongoWriteConcernError 100
+commit succeeded
+[ { _id: 'default' }, { _id: 'override' }, { _id: 'raw' } ] [ 'c', 'created', 'system.views', 'view' ]
+[exit 0]

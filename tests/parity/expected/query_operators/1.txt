@@ -1,0 +1,22 @@
+{ val: { '$gt': 30 } } d,e
+{ val: { '$gte': 30 } } c,d,e
+{ val: { '$lt': 20 } } a
+{ val: { '$lte': 20 } } a,b
+{ val: { '$ne': 20 } } a,c,d,e
+{ val: { '$in': [ 10, 30, 50 ] } } a,c,e
+{ val: { '$nin': [ 10, 30, 50 ] } } b,d
+{ val: { '$gt': 10, '$lt': 40 } } b,c
+{ '$and': [ { val: { '$gte': 20 } }, { active: true } ] } b,d
+{ '$or': [ { val: 10 }, { val: 50 } ] } a,e
+{ '$nor': [ { val: 10 }, { active: false } ] } b,d
+{ val: { '$not': { '$gt': 30 } } } a,b,c
+{ opt: { '$exists': true } } b,d,e
+{ opt: { '$exists': false } } a,c
+{ opt: null } a,c,e
+{ opt: { '$type': 'null' } } e
+{ val: { '$mod': [ 20, 0 ] } } b,d
+{ '$expr': { '$eq': [ '$_id', 'c' ] } } c
+{ '$where': 'this.val > 40' } e
+{ _id: { '$regex': '^[AB]', '$options': 'i' } } a,b
+{ _id: /^[^a-c]/ } d,e
+[exit 0]

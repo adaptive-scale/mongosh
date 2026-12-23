@@ -1,0 +1,5 @@
+every document in order [ 1, 2, 3 ]
+until false [ 1 ]
+callback failed
+until an error [ 1 ]
+[exit 0]

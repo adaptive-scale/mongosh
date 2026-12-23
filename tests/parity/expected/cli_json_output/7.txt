@@ -1,0 +1,6 @@
+{
+  "message": "\ud800 broken",
+  "stack": "@(shell eval):245\n  if (_fs === \"returned\") return _srv;else if (_fs === \"threw\") throw _srv;\n                                                                ^\n\n",
+  "name": "Error"
+}
+[exit 1]
