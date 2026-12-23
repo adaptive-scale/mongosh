@@ -1,0 +1,14 @@
+[ 'collection', 'encryptedFields' ] parity_enterprise_encryption_2.patients [ 4, 4 ]
+[ 'enxcol_.patients.ecoc', 'enxcol_.patients.esc', 'keys', 'patients' ]
+2
+{
+  acknowledged: true,
+  insertedId: 1
+}
+1-2 30 1
+6
+Can only execute encrypted equality queries with an encrypted equality index
+[ '_id_', '__safeContent___1' ]
+true
+[ 'keys' ]
+[exit 0]

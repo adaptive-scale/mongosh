@@ -19,9 +19,11 @@ import threading
 
 
 SCRIPT = Path(__file__).with_name("deployment.sh")
-KINDS = ("replica", "failpoint", "standalone", "secondary", "sharded")
+KINDS = ("replica", "enterprise", "failpoint", "standalone", "secondary", "sharded")
 # The recorded transcripts come from this version.
 IMAGE = os.environ.get("PARITY_IMAGE", "mongo:8.0.32")
+# Its licence allows evaluation and development.
+ENTERPRISE_IMAGE = "mongodb/mongodb-enterprise-server:8.0-ubi9"
 LOOPBACK = "127.0.0.1"
 # Ports published on these are reachable on the loopback address as well.
 LOCAL = (LOOPBACK, "0.0.0.0")
@@ -37,11 +39,14 @@ def container_ports(kind, ports):
     return ports if kind == "secondary" else [SERVER_PORT]
 
 
-def start(kind, name, ports, bind=LOOPBACK, image=IMAGE):
+def start(kind, name, ports, bind=LOOPBACK, image=None):
+    image = image or (ENTERPRISE_IMAGE if kind == "enterprise" else IMAGE)
+    # The Enterprise image has another user, and already runs as that one.
+    user = [] if kind == "enterprise" else ["--user", "mongodb"]
     inner = container_ports(kind, ports)
     publish = [option for port, target in zip(ports, inner, strict=True) for option in ("-p", f"{bind}:{port}:{target}")]
     subprocess.run(
-        ["docker", "run", "-d", "--init", "--name", name, "--user", "mongodb", *publish, "--entrypoint", "sleep", image,
+        ["docker", "run", "-d", "--init", "--name", name, *user, *publish, "--entrypoint", "sleep", image,
          "infinity"], check=True, stdout=subprocess.DEVNULL)
     with SCRIPT.open() as script:
         subprocess.run(["docker", "exec", "-i", name, "bash", "-s", kind, *map(str, inner)], stdin=script, check=True)
@@ -138,7 +143,7 @@ def main():
     parser.add_argument("--name", default="mongo-sh-parity")
     parser.add_argument("--port", type=int, default=27717, help="published port; a secondary gets the next one")
     parser.add_argument("--bind", default=LOOPBACK, help="host address to publish on (default: %(default)s)")
-    parser.add_argument("--image", default=IMAGE, help="server image (default: %(default)s)")
+    parser.add_argument("--image", help=f"server image (default: {IMAGE}, or {ENTERPRISE_IMAGE})")
     args = parser.parse_args()
     ports = [args.port, args.port + 1] if args.kind == "secondary" else [args.port]
     start(args.kind, args.name, ports, args.bind, args.image)

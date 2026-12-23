@@ -2,7 +2,7 @@
 # Start one kind of MongoDB deployment. Runs inside a container of the official
 # mongo image and returns once the deployment accepts logins; see deployment.py.
 #
-# Usage: deployment.sh replica|failpoint|standalone|sharded <port>
+# Usage: deployment.sh replica|enterprise|failpoint|standalone|sharded <port>
 #        deployment.sh secondary <primary port> <secondary port>
 set -euo pipefail
 
@@ -30,7 +30,7 @@ initiate() {
 }
 
 case "$kind" in
-    replica)
+    replica|enterprise)
         server data "$port" --replSet rs0 --keyFile keyfile
         initiate rs0 "$port" "{_id: 0, host: 'localhost:$port'}" "$create_admin"
         ;;
