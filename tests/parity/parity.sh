@@ -117,8 +117,10 @@ for name in "${cases[@]}"; do
 done
 
 tmp="$(mktemp -d)" || exit 2
-mkdir -p "$tmp/home"
 trap 'rm -rf "$tmp"' EXIT
+# The settings of the shells that clean up. Every case has its own directory.
+home="$tmp/home"
+mkdir "$home"
 
 REFERENCE_FIXTURES=/tmp/parity-fixtures
 REFERENCE_SHELL=mongosh
@@ -132,13 +134,13 @@ reference_nodb() {
         "$CONTAINER" "$REFERENCE_SHELL" --nodb --quiet "$@"
 }
 candidate_nodb() {
-    (cd "${DIR}/fixtures/$NODB_CWD" && HOME="$tmp/home" NODE_PATH="${DIR}/fixtures/node/node-path" "$BIN" --nodb --quiet "$@")
+    (cd "${DIR}/fixtures/$NODB_CWD" && HOME="$home" NODE_PATH="${DIR}/fixtures/node/node-path" "$BIN" --nodb --quiet "$@")
 }
 reference_cli() {
     docker exec -i "$CONTAINER" "$REFERENCE_SHELL" "$@"
 }
 candidate_cli() {
-    HOME="$tmp/home" "$BIN" "$@"
+    HOME="$home" "$BIN" "$@"
 }
 
 # Expand the placeholders of a .cli snippet for one of the two shells.
@@ -155,10 +157,10 @@ cli_words() {
     fi
     printf '%s' "${text//__AUTH__/$auth}"
 }
-# The candidate gets a private home so its saved settings and history never
-# touch (or depend on) the developer's own.
+# The candidate gets a private home for each case, so its saved settings and
+# history never touch (or depend on) another case or the developer's own.
 candidate() {
-    HOME="$tmp/home" "$BIN" "$URI" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
+    HOME="$home" "$BIN" "$URI" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
 }
 
 # Values that legitimately differ between two runs are replaced by markers.
@@ -212,7 +214,8 @@ case_directive() {
 }
 
 run_one() {
-    local runner="$1" name="$2" i="$3" out="$4" status directive NODB_CWD=.
+    local runner="$1" name="$2" i="$3" out="$4" status directive NODB_CWD=. home="$tmp/$2/home"
+    mkdir -p "$home"
     directive="$(case_directive "$name")"
     if [[ "$directive" = nodb* ]]; then
         runner="${runner}_nodb"
@@ -287,7 +290,7 @@ if [ "$mode" = record ]; then
         REFERENCE_SHELL=/tmp/parity-mongosh
         docker cp "$PARITY_REFERENCE" "$CONTAINER:$REFERENCE_SHELL" > /dev/null || exit 2
     fi
-    docker exec "$CONTAINER" rm -rf "$REFERENCE_FIXTURES"
+    docker exec --user root "$CONTAINER" rm -rf "$REFERENCE_FIXTURES"
     docker cp "${DIR}/fixtures" "$CONTAINER:$REFERENCE_FIXTURES" > /dev/null
     if [ "$needs_server" = 1 ]; then drop_scratch_databases reference; fi
     for name in "${cases[@]}"; do
