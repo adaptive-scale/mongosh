@@ -1,0 +1,8 @@
+sync
+micro
+tick
+immediate
+file
+inner tick
+inner immediate
+[exit 0]

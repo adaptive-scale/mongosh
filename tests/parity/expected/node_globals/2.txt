@@ -1,0 +1,7 @@
+DataCloneError 25 function max() { [native code] } could not be cloned. true
+DataCloneError 25 Symbol(s) could not be cloned. true
+DataCloneError 25 [object WeakMap] could not be cloned. true
+DataCloneError 25 [object Promise] could not be cloned. true
+{ x: 1 }
+TypeError ERR_MISSING_ARGS The "The value argument must be specified" argument must be specified
+[exit 0]

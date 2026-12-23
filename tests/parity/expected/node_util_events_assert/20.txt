@@ -1,0 +1,3 @@
+ € � utf8 YWJj 61
+TypeError ERR_UNKNOWN_ENCODING Unknown encoding: zz
+[exit 0]

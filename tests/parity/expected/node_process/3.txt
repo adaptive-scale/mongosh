@@ -1,0 +1,2 @@
+2 bigint 2 [ 'rss', 'heapTotal', 'heapUsed', 'external', 'arrayBuffers' ] number number number  1 2 object
+[exit 0]

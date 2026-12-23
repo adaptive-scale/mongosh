@@ -1,0 +1,5 @@
+Error ERR_UNHANDLED_ERROR Unhandled error. ('text') text
+Error ERR_UNHANDLED_ERROR Unhandled error. (undefined) 
+Error ERR_UNHANDLED_ERROR Unhandled error. ({ a: 1 }) { a: 1 }
+ERR_INVALID_ARG_TYPE The "listener" argument must be of type function. Received type number (5)
+[exit 0]

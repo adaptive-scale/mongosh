@@ -1,0 +1,12 @@
+./a 
+[
+  'a',     'a/b',
+  'a/b/c', 'a/f',
+  'l',     'l/b',
+  'l/b/c', 'l/f'
+] [ [ 'a', true, false, true ], [ 'l', false, true, true ] ] a true true
+SystemError ERR_FS_EISDIR Path is a directory: rm returned EISDIR (is a directory) .
+Error ENOTEMPTY ENOTEMPTY: directory not empty, rmdir '.'
+Error EISDIR EISDIR: illegal operation on a directory, unlink './a'
+[ 'b', 'f' ]
+[exit 0]

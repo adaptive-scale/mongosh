@@ -1,0 +1,2 @@
+5 0 Proxy [ { a: 1 }, {} ] ENOENT false
+[exit 0]

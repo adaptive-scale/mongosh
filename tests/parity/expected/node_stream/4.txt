@@ -1,0 +1,4 @@
+0
+ENOENT ENOENT: no such file or directory, open '/no/file'
+closed
+[exit 0]

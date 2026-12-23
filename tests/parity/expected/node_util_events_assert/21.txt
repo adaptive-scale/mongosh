@@ -1,0 +1,2 @@
+true linux Linux number /tmp number LE [ 'uid', 'gid', 'username', 'homedir', 'shell' ] 2 /dev/null EOL,arch,availableParallelism,constants,cpus,devNull,endianness,freemem,getPriority,homedir,hostname,loadavg,machine,networkInterfaces,platform,release,setPriority,tmpdir,totalmem,type,uptime,userInfo,version
+[exit 0]

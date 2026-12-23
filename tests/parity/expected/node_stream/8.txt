@@ -1,0 +1,4 @@
+no newline
+ 1 true
+written
+[exit 0]

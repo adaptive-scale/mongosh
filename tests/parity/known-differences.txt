@@ -21,9 +21,7 @@ api_surface:6  legacy Binary alias constructors expose a different prototype
 api_surface:7  shell globals, DBQuery and EJSON omit help metadata
 api_surface:8  Mongo lacks connect and platforms and nested help metadata is absent
 api_surface:9  collection and connection methods advertise different arities
-api_surface:11  structuredClone is absent
-api_surface:12  URL and URLSearchParams are absent
-api_surface:13  Node web globals are absent
+api_surface:13  fetch, Blob, WebAssembly and navigator are absent
 api_surface:14  hostname, pwd and cd are exposed in eval mode
 api_surface:15  console.groupCollapsed and console.dirxml are absent
 array_callbacks:1  QuickJS rejects null as an Array.sort comparator according to ECMA-262
@@ -118,7 +116,7 @@ engine_messages:5  QuickJS and Node.js support different recent language feature
 engine_messages:10  QuickJS words destructuring, iteration and operand errors differently
 engine_messages:11  QuickJS words destructuring, iteration and operand errors differently
 engine_messages:12  QuickJS words destructuring, iteration and operand errors differently
-engine_messages:13  dynamic import fails with a different error because neither shell supports it
+engine_messages:13  mongosh rejects import() outside its prompt; mongo-sh accepts it in scripts too
 engine_messages:14  QuickJS words destructuring, iteration and operand errors differently
 engine_messages:15  QuickJS reports the same source location for both calls in a chained call and cannot identify the failing callee
 engine_messages:16  QuickJS words built-in errors differently from V8
@@ -141,6 +139,10 @@ inspect_proxies:8  class and bound function string representations differ
 inspect_proxies:9  print has a different function name
 inspect_proxies:14  JSON.stringify uses different wording for the BigInt TypeError
 method_argument_types:6  mongosh leaks internal TypeErrors for missing arguments; mongo-sh names the argument
+node_crypto_zlib:7  ciphers are not included; the error names the missing function
+node_import_script:1  mongosh rejects import() in scripts and --eval; mongo-sh supports it
+node_process:5  mongosh ignores process.exitCode in --eval; mongo-sh exits with it
+node_util_events_assert:16  mongosh's code rewriter leaves only "(0)" of the failed assert(0) in the message
 operation_results:20  Map insertion errors omit ERR_INVALID_ARG_TYPE
 operation_results:21  setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 operation_validation:5  stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
@@ -174,7 +176,6 @@ server_results:12  QuickJS's caught TypeError message does not include the sourc
 server_results:19  the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
 sharding_on_replica_set:6  listShards and reconfigForPSASet advertise different arities
 shell:29  mongosh rejects top-level await in --eval; mongo-sh accepts it
-shell_modes:6  mongo-sh has no Node.js module object
 shell_modes:7  mongosh ignores exit codes requested from timer callbacks; mongo-sh honors them
 shell_modes:8  mongosh suspends async functions at implicitly awaited calls; mongo-sh runs those calls synchronously
 syntax:1  the async rewriter hoists block functions too early; mongo-sh follows the language specification

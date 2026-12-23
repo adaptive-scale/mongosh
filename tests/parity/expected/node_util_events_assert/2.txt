@@ -1,0 +1,7 @@
+{ a: { b: { c: [Object] } } } { a: [Object] } {
+  a: { b: { c: { d: 1 } } }
+} 'x' [ 1, <1 empty item>, 3 ] {
+  a: 1,
+  b: 'x'
+} Map(1) { [33m1[39m => { a: [33m2[39m } }
+[exit 0]

@@ -1,0 +1,2 @@
+https://h.test/a/x?y=1&z=%C3%A9+%26#q true false true null
+[exit 0]

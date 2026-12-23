@@ -1,0 +1,4 @@
+3 null <Buffer 6f 75 74 0a> err
+ 3  number
+null ENOENT spawnSync no-such-cmd ENOENT spawnSync no-such-cmd no-such-cmd [] 
+[exit 0]

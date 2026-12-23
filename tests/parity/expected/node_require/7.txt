@@ -1,0 +1,2 @@
+{ kind: 'cjs', inner: 'inner', self: { x: 1 } } 1.2.3 scoped-main/lib/entry.js { scoped: true }
+[exit 0]

@@ -1,0 +1,5 @@
+x "\u001b[31mx\u001b[39m" a� true true {
+  values: [Object: null prototype] { f: true, bar: 'b' },
+  positionals: [ 'pos' ]
+}
+[exit 0]

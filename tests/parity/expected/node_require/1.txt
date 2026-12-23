@@ -1,0 +1,2 @@
+Cannot find module 'a'|Require stack: MODULE_NOT_FOUND 1
+[exit 0]

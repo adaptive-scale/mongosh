@@ -1,0 +1,4 @@
+line one
+liné two
+ <Buffer 6c 69 6e 65 20 6f 6e 65 0a 6c 69 6e c3 a9 20 74 77 6f 0a> 00ff10 19 18
+[exit 0]

@@ -1,0 +1,8 @@
+{
+  root: '/',
+  dir: '/home/u',
+  base: 'file.tar.gz',
+  ext: '.gz',
+  name: 'file.tar'
+} /d/n.e /a true
+[exit 0]

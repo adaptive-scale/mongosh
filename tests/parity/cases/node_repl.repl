@@ -1,0 +1,13 @@
+// parity: nodb
+fs.existsSync("/")
+const fsp = require("fs/promises")
+fsp.readFile("/no/x")
+path.join("a", "b")
+Buffer.from("x")
+require("util").inspect({a: 1})
+const {EventEmitter} = require("events"); const ee = new EventEmitter(); ee.on("a", v => print("got", v)); ee.emit("a", 1)
+fs.readFile("/no/x", (e) => print("callback", e.code)); sleep(100)
+import("path").then(m => m.sep)
+require("nope")
+var os = 5
+os

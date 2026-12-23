@@ -1,0 +1,4 @@
+InvalidCharacterError The string to be decoded is not correctly encoded. 5
+InvalidCharacterError Invalid character 5
+hi bnVsbA==
+[exit 0]

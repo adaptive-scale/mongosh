@@ -1,0 +1,2 @@
+/b/c/ /x/z a/c b  .c /a/b false ../../d / :
+[exit 0]

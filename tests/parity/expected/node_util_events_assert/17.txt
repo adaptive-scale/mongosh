@@ -1,0 +1,39 @@
+ok
+AssertionError ERR_ASSERTION deepStrictEqual Expected values to be strictly deep-equal:
++ actual - expected
+
+  {
+    a: 1,
+    b: {
+      c: [
+        1,
++       2
+-       3
+      ]
+    }
+  }
+
+ok
+AssertionError ERR_ASSERTION notDeepStrictEqual Expected "actual" not to be strictly deep-equal to:
+
+{
+  a: 1
+}
+
+AssertionError ERR_ASSERTION deepStrictEqual Expected values to be strictly deep-equal:
++ actual - expected
+
+  Set(1) {
++   1
+-   2
+  }
+
+ok
+AssertionError ERR_ASSERTION strictEqual Expected values to be strictly equal:
++ actual - expected
+
++ 'a\nb\nc'
+- 'a\nx\nc'
+      ^
+
+[exit 0]
