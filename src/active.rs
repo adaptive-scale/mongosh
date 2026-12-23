@@ -52,7 +52,7 @@ pub(crate) fn sharding<'js>(ctx: &Ctx<'js>) -> Option<Object<'js>> {
 
 /// Select a database. `it` continues the current cursor only within one database.
 pub(crate) fn set_database<'js>(ctx: &Ctx<'js>, database: Database<'js>) -> Result<()> {
-    if self::database(ctx).as_ref() != Some(&database) {
+    if self::database(ctx).as_deref() != Some(&*database) {
         js::state::<Active>(ctx).cursor.take();
     }
     js::state::<Active>(ctx).database.replace(Some(database.clone()));
