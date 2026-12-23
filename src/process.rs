@@ -14,19 +14,28 @@ pub(crate) fn before_exit(cleanup: fn()) {
 }
 
 pub(crate) fn write_text(text: &str, to_stderr: bool) {
+    write_bytes(text.as_bytes(), to_stderr);
+}
+
+pub(crate) fn write_bytes(bytes: &[u8], to_stderr: bool) {
     // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
     if to_stderr {
         let mut err = std::io::stderr().lock();
-        let _ = err.write_all(text.as_bytes());
+        let _ = err.write_all(bytes);
         let _ = err.flush();
     } else {
-        write_stdout(format_args!("{text}"));
+        let mut out = std::io::stdout().lock();
+        check_output(out.write_all(bytes).and_then(|()| out.flush()));
     }
 }
 
 pub(crate) fn write_stdout(text: fmt::Arguments<'_>) {
     let mut out = std::io::stdout().lock();
-    let Err(error) = out.write_fmt(text).and_then(|()| out.flush()) else { return };
+    check_output(out.write_fmt(text).and_then(|()| out.flush()));
+}
+
+fn check_output(result: std::io::Result<()>) {
+    let Err(error) = result else { return };
     // A closed pipe means the reader has seen enough. Any other failure loses
     // output the user asked for, and a script must not look successful then.
     if error.kind() == std::io::ErrorKind::BrokenPipe {

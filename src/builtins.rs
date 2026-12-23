@@ -61,7 +61,7 @@ fn atob<'js>(ctx: Ctx<'js>, Opt(input): Opt<Value<'js>>) -> Result<String> {
     }
     let alphabet = std::str::from_utf8(&bytes).expect("validated ASCII");
     let text = JsString::from_str(ctx, alphabet)?;
-    Ok(from_base64(text)?.into_iter().map(char::from).collect())
+    Ok(from_base64(&text)?.into_iter().map(char::from).collect())
 }
 
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

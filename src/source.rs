@@ -26,21 +26,26 @@ impl SourceFrame {
         source: &str,
         is_file: bool,
     ) -> Result<Class<'js, Self>> {
-        let frame = Class::instance(
-            ctx.clone(),
-            Self {
-                filename: filename.to_owned(),
-                source: source.to_owned(),
-                map: SourceMap::default(),
-                syntax_error: false,
-            },
-        )?;
-        let sources = state::<Sources>(ctx);
-        sources.last.replace(Some(frame.clone()));
-        if is_file {
-            sources.files.borrow_mut().insert(filename.to_owned(), frame.clone());
-        }
+        let frame = if is_file { Self::remember(ctx, filename, source)? } else { Self::create(ctx, filename, source)? };
+        state::<Sources>(ctx).last.replace(Some(frame.clone()));
         Ok(frame)
+    }
+
+    /// Keep the source of a file for error locations, without making it current.
+    pub(crate) fn remember<'js>(ctx: &Ctx<'js>, filename: &str, source: &str) -> Result<Class<'js, Self>> {
+        let frame = Self::create(ctx, filename, source)?;
+        state::<Sources>(ctx).files.borrow_mut().insert(filename.to_owned(), frame.clone());
+        Ok(frame)
+    }
+
+    fn create<'js>(ctx: &Ctx<'js>, filename: &str, source: &str) -> Result<Class<'js, Self>> {
+        let frame = Self {
+            filename: filename.to_owned(),
+            source: source.to_owned(),
+            map: SourceMap::default(),
+            syntax_error: false,
+        };
+        Class::instance(ctx.clone(), frame)
     }
 }
 

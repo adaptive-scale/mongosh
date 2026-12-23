@@ -37,7 +37,7 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
             }
             if obj.get::<_, Value>("toHexString")?.is_function() {
                 let hex: Value = call(obj, "toHexString", ())?;
-                let bytes = from_hex(to_js_string(&ctx, Some(hex))?)?;
+                let bytes = from_hex(&to_js_string(&ctx, Some(hex))?)?;
                 id = TypedArray::new(ctx.clone(), bytes)?.into_value();
             }
         }
@@ -297,7 +297,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         if !input.as_string().is_some_and(|text| text.to_string().is_ok_and(|text| text.encode_utf16().count() == 16)) {
             return Err(bson_error(&ctx, "base64 string must be 16 characters"));
         }
-        let bytes = from_base64(to_js_string(&ctx, Some(input))?)?;
+        let bytes = from_base64(&to_js_string(&ctx, Some(input))?)?;
         let data = TypedArray::new(ctx.clone(), bytes)?;
         constructor(&ctx, "ObjectId")?.construct::<_, Object>((data,))
     })?;

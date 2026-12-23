@@ -47,17 +47,19 @@ pub(crate) fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
     with_code_units(&value, <[u16]>::to_vec)
 }
 
-pub(crate) fn from_base64(text: JsString<'_>) -> Result<Vec<u8>> {
-    let mut output = Vec::new();
+/// Accept both alphabets, skip other characters and stop at padding, as Node does.
+pub(crate) fn decode_base64(units: &[u16]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(units.len() / 4 * 3);
     let mut accumulator = 0u16;
     let mut bits = 0;
-    for unit in code_units(text)? {
+    for &unit in units {
         let sextet = match u8::try_from(unit) {
             Ok(c @ b'A'..=b'Z') => c - b'A',
             Ok(c @ b'a'..=b'z') => c - b'a' + 26,
             Ok(c @ b'0'..=b'9') => c - b'0' + 52,
             Ok(b'+' | b'-') => 62,
             Ok(b'/' | b'_') => 63,
+            Ok(b'=') => break,
             _ => continue,
         };
         accumulator = (accumulator << 6) | u16::from(sextet);
@@ -67,7 +69,11 @@ pub(crate) fn from_base64(text: JsString<'_>) -> Result<Vec<u8>> {
             output.push((accumulator >> bits).to_le_bytes()[0]);
         }
     }
-    Ok(output)
+    output
+}
+
+pub(crate) fn from_base64(text: &JsString<'_>) -> Result<Vec<u8>> {
+    with_code_units(text, decode_base64)
 }
 
 /// The value of a hexadecimal digit, given as a byte or a UTF-16 code unit.
@@ -80,15 +86,14 @@ pub(crate) fn hex_digit(unit: impl Into<u16>) -> Option<u8> {
     }
 }
 
-pub(crate) fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let units = code_units(text)?;
+/// Decode pairs of digits up to the first one that is invalid.
+pub(crate) fn decode_hex(units: &[u16]) -> Vec<u8> {
     let (pairs, _) = units.as_chunks::<2>();
-    for pair in pairs {
-        let (Some(high), Some(low)) = (hex_digit(pair[0]), hex_digit(pair[1])) else { break };
-        bytes.push(high * 16 + low);
-    }
-    Ok(bytes)
+    pairs.iter().map_while(|pair| Some(hex_digit(pair[0])? * 16 + hex_digit(pair[1])?)).collect()
+}
+
+pub(crate) fn from_hex(text: &JsString<'_>) -> Result<Vec<u8>> {
+    with_code_units(text, decode_hex)
 }
 
 #[cfg(test)]
@@ -100,7 +105,7 @@ mod tests {
     fn base64_input_is_read_as_leniently_as_in_node() {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
-            let decode = |text| from_base64(JsString::from_str(ctx.clone(), text).unwrap()).unwrap();
+            let decode = |text| from_base64(&JsString::from_str(ctx.clone(), text).unwrap()).unwrap();
             assert_eq!(decode("Z!m_\n="), [102, 111]);
             assert!(decode("Z").is_empty());
         });
