@@ -197,8 +197,9 @@ fn boundaries<'js>(ctx: Ctx<'js>, text: rquickjs::String<'js>, granularity: Stri
     }
 }
 
-pub(super) fn register<'js>(ctx: &Ctx<'js>, intl: &Object<'js>) -> Result<()> {
-    let native = object!(ctx; "defaultLocale" => Function::new(ctx.clone(), || default_locale().to_string())?);
+/// Add the text services to `Intl`. Returns the helpers that the other services share.
+pub(super) fn register<'js>(ctx: &Ctx<'js>, intl: &Object<'js>) -> Result<Object<'js>> {
+    let native = object!(ctx; "defaultLocale" => default_locale().to_string());
     native.set(
         "locale",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String, transform: Option<String>| {

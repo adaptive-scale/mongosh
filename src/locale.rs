@@ -57,7 +57,7 @@ fn digits(options: &Value<'_>, key: &str, fallback: i16, max: i16) -> Result<i16
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     register_date_strings(ctx)?;
     let intl = Object::new(ctx.clone())?;
-    text::register(ctx, &intl)?;
+    let helpers = text::register(ctx, &intl)?;
 
     let native = object!(ctx; "numberFormat" => Function::new(ctx.clone(), number::formatter)?);
     native.set(
@@ -89,7 +89,7 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     extra::register(ctx, &native)?;
     let initialize: Function = ctx.eval(include_str!("locale/formatters.js"))?;
-    initialize.call::<_, ()>((intl.clone(), native, default_locale().to_string()))?;
+    initialize.call::<_, ()>((intl.clone(), native, helpers))?;
     ctx.globals().prop("Intl", Property::from(intl).configurable().writable())
 }
 
