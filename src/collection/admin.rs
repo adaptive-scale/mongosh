@@ -142,17 +142,8 @@ pub(super) fn map_reduce_command<'js>(
     reduce: Value<'js>,
     options: Value<'js>,
 ) -> Result<Object<'js>> {
-    let ctx = collection.ctx();
     if crate::js::nullish(&options) {
         return Err(errors::nullish_property(&options, "out"));
-    }
-    let options = if options.is_string() {
-        object!(ctx; "out" => options)
-    } else {
-        assign(ctx, (Object::new(ctx.clone())?, options))?
-    };
-    if options.get::<_, Value>("out")?.is_undefined() {
-        return Err(invalid(ctx, "Missing 'out' option"));
     }
     map_reduce_with_options(collection, map, reduce, options)
 }
@@ -169,9 +160,17 @@ fn map_reduce_with_options<'js>(
     collection: &Collection<'js>,
     map: Value<'js>,
     reduce: Value<'js>,
-    options: Object<'js>,
+    options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
+    let options = if options.is_string() {
+        object!(ctx; "out" => options)
+    } else {
+        assign(ctx, (Object::new(ctx.clone())?, options))?
+    };
+    if options.get::<_, Value>("out")?.is_undefined() {
+        return Err(invalid(ctx, "Missing 'out' option"));
+    }
     assign(
         ctx,
         (
@@ -190,14 +189,6 @@ fn map_reduce<'js>(
     let ctx = collection.ctx();
     warn_map_reduce(ctx);
     required(ctx, "mapReduce", &[map.clone(), reduce.clone(), options.clone()], 3)?;
-    let options = if options.is_string() {
-        object!(ctx; "out" => options)
-    } else {
-        assign(ctx, (Object::new(ctx.clone())?, options))?
-    };
-    if options.get::<_, Value>("out")?.is_undefined() {
-        return Err(invalid(ctx, "Missing 'out' option"));
-    }
     let command = map_reduce_with_options(&collection, map, reduce, options)?;
     let finalize: Value = command.get("finalize")?;
     if !finalize.is_undefined() && typeof_name(&finalize) != "object" {
