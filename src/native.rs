@@ -31,6 +31,7 @@ mod cursors;
 mod deadline;
 mod encryption;
 mod errors;
+mod proxy;
 mod read_preference;
 mod registry;
 mod request;

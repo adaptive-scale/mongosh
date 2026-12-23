@@ -108,6 +108,7 @@ pub(crate) fn connect<'js>(
         crate::oidc::prepare(credential, sign_in, &settings)
             .map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     }
+    super::proxy::apply(&mut options);
     crate::tls::apply(&mut options, &tls).map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         options.server_api = Some(server_api(ctx, &api)?);

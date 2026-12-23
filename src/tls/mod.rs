@@ -24,8 +24,8 @@ mod cert_store;
 mod keychain;
 
 use std::{
-    path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    path::PathBuf,
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 use mongodb::options::{ClientOptions, RustlsClientConfig, Tls, TlsOptions};
@@ -327,6 +327,13 @@ pub(crate) struct Settings {
     pub allow_invalid_hostnames: bool,
 }
 
+/// Reading the store of macOS takes noticeable time, so this happens once.
+fn system_certificates() -> Vec<CertificateDer<'static>> {
+    static CERTIFICATES: LazyLock<Vec<CertificateDer<'static>>> =
+        LazyLock::new(|| rustls_native_certs::load_native_certs().certs);
+    CERTIFICATES.clone()
+}
+
 fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<ClientConfig, String> {
     let provider = crypto_provider(process.fips);
     let builder = ClientConfig::builder_with_provider(provider.clone())
@@ -345,11 +352,9 @@ fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<Client
         }
         if settings.ca_file.is_none() || settings.trust_public_authorities {
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            if let Some(certs) =
-                std::env::var_os("SSL_CERT_FILE").and_then(|path| keys::load_ca_file(Path::new(&path)).ok())
-            {
-                roots.add_parsable_certificates(certs);
-            }
+            // SSL_CERT_FILE and SSL_CERT_DIR replace the operating system's. What
+            // cannot be read is left out, because the list above often suffices.
+            roots.add_parsable_certificates(system_certificates());
         }
         let mut builder = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider);
         if let Some(path) = &settings.crl_file {

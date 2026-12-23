@@ -22,7 +22,7 @@ use security_framework::{
 
 use super::Selector;
 
-pub fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
+pub(super) fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
     let not_found = || "Could not find a matching certificate".to_string();
     // The search fails with errSecItemNotFound when there is no identity.
     let results = ItemSearchOptions::new()
