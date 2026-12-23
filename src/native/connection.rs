@@ -1,6 +1,9 @@
 //! MongoDB connection preparation and handle publication.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use mongodb::{
     bson,
@@ -28,7 +31,8 @@ pub(super) struct ClientEntry {
     pub(super) client: Client,
     pub(super) prompt_topology: Arc<Mutex<Option<Topology>>>,
     pub(super) cursors: Registry<CursorId, CursorEntry>,
-    pub(super) cursor_operations: usize,
+    /// Held by every cursor operation in progress.
+    pub(super) in_use: Rc<()>,
 }
 
 pub(crate) struct ConnectionInfo<'js> {
@@ -104,7 +108,7 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         let mut s = s.borrow_mut();
         let id = ClientId(s.new_id());
         s.clients
-            .insert(id, ClientEntry { client, prompt_topology, cursors: Registry::default(), cursor_operations: 0 });
+            .insert(id, ClientEntry { client, prompt_topology, cursors: Registry::default(), in_use: Rc::new(()) });
         id
     });
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
@@ -331,19 +335,18 @@ fn uri_parse_error<'js>(
 }
 
 pub(crate) fn client_close(id: ClientId) {
-    let Some(ClientEntry { client, cursors, cursor_operations, .. }) =
-        STATE.with(|state| state.borrow_mut().clients.remove(&id))
+    let Some(ClientEntry { client, cursors, in_use, .. }) = STATE.with(|state| state.borrow_mut().clients.remove(&id))
     else {
         return;
     };
     drop_driver_resource(cursors);
-    if cursor_operations == 0 {
+    if Rc::strong_count(&in_use) == 1 {
         shutdown_client(client);
     } else {
         // A callback invoked by a cursor operation can close its own client.
         // The driver can finish closing once that operation releases its handle.
         let closing = runtime::shared().spawn(async move { client.shutdown().await });
-        STATE.with(|state| state.borrow_mut().closing.push(closing));
+        STATE.with(|state| state.borrow_mut().closing.push((in_use, closing)));
     }
 }
 

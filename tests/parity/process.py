@@ -183,6 +183,35 @@ void c.getDB().dropDatabase();
 """)
 
 
+def quit_during_read(binary, home, uri):
+    """Quit from a timer while a tailable cursor waits, and check that nothing holds up the exit."""
+    collection = f"db.getSiblingDB('parity_tail_{home.name}').c"
+    with subprocess.Popen(
+        [binary, uri, "--quiet", "--eval", f"""
+const c = {collection};
+c.getDB().createCollection('c', {{capped: true, size: 8192}});
+c.insertOne({{_id: 1}});
+const options = {{tailable: true, awaitData: true, signal: new AbortController().signal}};
+const cursor = c.find({{}}, {{}}, options).batchSize(1).maxAwaitTimeMS(5000).disableBlockWarnings();
+cursor.next();
+setTimeout(() => {{ print('READY'); quit(7); }}, 100);
+cursor.next();
+"""], cwd=home, env=environment(home), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            first = ready_line(process)
+            started = time.monotonic()
+            stdout, stderr = process.communicate(timeout=15)
+            prompt = time.monotonic() - started < 1.5
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    connected(binary, home, uri, f"void {collection}.getDB().dropDatabase();")
+    return subprocess.CompletedProcess(
+        process.args, process.returncode, first + stdout + f"prompt {prompt}\n".encode(), stderr)
+
+
 def idle_stream(binary, home, uri):
     """Insert the only event of a stream while forEach waits for it."""
     collection = f"db.getSiblingDB('parity_idle_{home.name}').c"
@@ -403,6 +432,8 @@ print('after sleep');
              "print('DONE');", script_file=True), interrupted, None),
             ("quit during a transaction", lambda home: quit_with_open_work(binary, home, args.uri),
              success(b"cursors 0\nmodified 1\n"), None),
+            ("quit from a timer during a read", lambda home: quit_during_read(binary, home, args.uri),
+             (7, b"READY\nprompt True\n", ()), None),
             ("forEach on an idle change stream", lambda home: idle_stream(binary, home, args.uri),
              success(b"READY\nlate\nclosed true\n"), None),
             ("connection made by a script in a shell without one", lambda home: connect_later(binary, home, args.uri),
