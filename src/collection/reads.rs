@@ -5,12 +5,13 @@ use rquickjs::{
 
 use super::{run_read, text, CommandMode};
 use crate::{
+    class_builder::ClassBuilder,
     classes::ShellClass,
     command::{wire_fields, Accept, Fields, OperationOptions},
     handles::Collection,
     js::{
-        array, assign, call, method, nullish, object, object_or_empty as or_object, pick, property as get, truthy,
-        typeof_name, without, Param,
+        array, assign, call, nullish, object, object_or_empty as or_object, pick, property as get, truthy, typeof_name,
+        without, Param,
     },
 };
 
@@ -221,12 +222,15 @@ fn distinct<'js>(
     run_read::<Object>(&collection, command, resolved)?.get("values")
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "find", 3, find)?;
-    method(proto, "findOne", 3, find_one)?;
-    method(proto, "aggregate", 0, aggregate)?;
-    method(proto, "count", 2, count)?;
-    method(proto, "countDocuments", 2, count_documents)?;
-    method(proto, "estimatedDocumentCount", 1, estimated_count)?;
-    method(proto, "distinct", 3, distinct).map(drop)
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
+        "find"(3) => find, "Returns a cursor over the documents that match a query.";
+        "findOne"(3) => find_one, "Returns the first document that matches a query, or null.";
+        "aggregate"(0) => aggregate, "Runs an aggregation pipeline over the collection and returns a cursor.";
+        "count"(2) => count, "Deprecated. Counts documents matching a query; use countDocuments instead.";
+        "countDocuments"(2) => count_documents, "Counts the documents that match a query.";
+        "estimatedDocumentCount"(1) => estimated_count, "Returns a fast count of all documents from collection metadata.";
+        "distinct"(3) => distinct, "Returns the distinct values of a field among matching documents.";
+    }
+    Ok(())
 }

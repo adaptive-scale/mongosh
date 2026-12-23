@@ -172,31 +172,15 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
         "_setBatchSize"(1) => find::set_batch;
         "_setMaxTimeMS"(1) => find::set_max_time;
         "_addStage"(1) => add_stage;
-        "explain"(1) => explain;
-        "projection"(1) => projection;
-        "skip"(1) => skip;
-        "sort"(2) => sort;
+        "explain"(1) => explain, "Returns the execution plan of the aggregation pipeline.";
+        "projection"(1) => projection, "Appends a $project stage to the pipeline.";
+        "skip"(1) => skip, "Appends a $skip stage to the pipeline.";
+        "sort"(2) => sort, "Appends a $sort stage to the pipeline.";
     }
-    class.describe_all(&[
-        ("batchSize", super::documentation::BATCH_SIZE),
-        ("close", super::documentation::CLOSE),
-        ("explain", "Returns the execution plan of the aggregation pipeline."),
-        ("forEach", super::documentation::FOR_EACH),
-        ("hasNext", super::documentation::HAS_NEXT),
-        ("isClosed", super::documentation::IS_CLOSED),
-        ("isExhausted", super::documentation::IS_EXHAUSTED),
-        ("itcount", super::documentation::ITCOUNT),
-        ("map", super::documentation::MAP),
-        ("maxTimeMS", "Sets a time limit in milliseconds for the pipeline on the server."),
-        ("next", super::documentation::NEXT),
-        ("objsLeftInBatch", super::documentation::OBJS_LEFT_IN_BATCH),
-        ("pretty", super::documentation::PRETTY),
-        ("projection", "Appends a $project stage to the pipeline."),
-        ("skip", "Appends a $skip stage to the pipeline."),
-        ("sort", "Appends a $sort stage to the pipeline."),
-        ("toArray", super::documentation::TO_ARRAY),
-        ("tryNext", super::documentation::TRY_NEXT),
-    ]);
+    class.describe_all(super::documentation::READING);
+    class.describe_all(super::documentation::RESULTS);
+    class.describe("maxTimeMS", "Sets a time limit in milliseconds for the pipeline on the server.");
+    class.sort_help();
     class.finish(5, aggregation).map(drop)
 }
 
@@ -207,20 +191,13 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
         "_setBatchSize"(1) => find::set_batch;
         "_setMaxTimeMS"(1) => find::set_max_time;
     }
+    class.describe_all(super::documentation::READING);
     class.describe_all(&[
         ("batchSize", "Sets how many documents the server returns per batch."),
-        ("close", super::documentation::CLOSE),
         ("forEach", "Calls a function for each document."),
-        ("hasNext", super::documentation::HAS_NEXT),
-        ("isClosed", super::documentation::IS_CLOSED),
-        ("isExhausted", super::documentation::IS_EXHAUSTED),
-        ("itcount", super::documentation::ITCOUNT),
         ("maxTimeMS", "Sets a time limit in milliseconds for each getMore."),
-        ("next", super::documentation::NEXT),
-        ("objsLeftInBatch", super::documentation::OBJS_LEFT_IN_BATCH),
-        ("toArray", super::documentation::TO_ARRAY),
-        ("tryNext", super::documentation::TRY_NEXT),
     ]);
+    class.sort_help();
     class.finish(4, run_command).map(drop)
 }
 

@@ -337,6 +337,13 @@ fn tailable<'js>(This(cursor): This<Object<'js>>, Param(options): Param<'js>) ->
 pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = super::cursor_class(ctx, ShellClass::Cursor, "Collection Cursor")?;
 
+    class.describe_all(super::documentation::READING);
+    class.describe_all(super::documentation::RESULTS);
+    class.describe_all(&[
+        ("hasNext", "Returns true when another document is available. May block on a tailable cursor."),
+        ("maxTimeMS", "Sets a time limit in milliseconds for the query on the server."),
+        ("tryNext", "Returns the next document if one is ready, without waiting on a tailable cursor."),
+    ]);
     crate::js::methods! { in class;
         "_command"(0) => command;
         "_open"(0) => open;
@@ -347,40 +354,18 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "addOption"(1) => add_option, "Sets a legacy query flag by number, such as tailable (2) or noCursorTimeout (16).";
         "allowDiskUse"(1) => allow_disk_use, "Lets the server write temporary files for a blocking sort. Defaults to true when called without an argument.";
         "allowPartialResults"(0) => |This(cursor)| flag(cursor, "allowPartialResults"), "Returns partial results from a sharded cluster when some shards are unavailable.";
-    }
-    class.describe("batchSize", super::documentation::BATCH_SIZE);
-    class.describe("close", super::documentation::CLOSE);
-    crate::js::methods! { in class;
         "collation"(1) => |This(cursor), args| option(cursor, args, "collation"), "Sets the collation used to compare strings in the query.";
         "comment"(1) => |This(cursor), args| option(cursor, args, "comment"), "Attaches a comment to the query; it shows up in logs and the profiler.";
         "count"(0) => |This(cursor): This<Object<'js>>| call::<Value>(&cursor, "size", ()), "Counts the documents matching the query, honouring skip and limit.";
         "explain"(1) => explain, "Returns the query plan for the cursor. Accepts a verbosity mode.";
-    }
-    class.describe("forEach", super::documentation::FOR_EACH);
-    class.describe("hasNext", "Returns true when another document is available. May block on a tailable cursor.");
-    crate::js::methods! { in class; "hint"(1) => |This(cursor), args| option(cursor, args, "hint"), "Forces the query to use the given index (name or key pattern)."; }
-    for (name, description) in [
-        ("isClosed", super::documentation::IS_CLOSED),
-        ("isExhausted", super::documentation::IS_EXHAUSTED),
-        ("itcount", super::documentation::ITCOUNT),
-    ] {
-        class.describe(name, description);
-    }
-    crate::js::methods! { in class; "limit"(1) => |This(cursor), args| integer_option(cursor, args, "limit"), "Sets the maximum number of documents the cursor returns."; }
-    class.describe("map", super::documentation::MAP);
-    crate::js::methods! { in class;
+        "hint"(1) => |This(cursor), args| option(cursor, args, "hint"), "Forces the query to use the given index (name or key pattern).";
+        "limit"(1) => |This(cursor), args| integer_option(cursor, args, "limit"), "Sets the maximum number of documents the cursor returns.";
         "max"(1) => |This(cursor), args| option(cursor, args, "max"), "Sets the exclusive upper index bound for the query. Requires hint().";
         "maxAwaitTimeMS"(1) => max_await, "Sets how long a tailable awaitData cursor waits for new documents on each getMore.";
         "maxScan"(0) => max_scan;
-    }
-    class.describe("maxTimeMS", "Sets a time limit in milliseconds for the query on the server.");
-    crate::js::methods! { in class; "min"(1) => |This(cursor), args| option(cursor, args, "min"), "Sets the inclusive lower index bound for the query. Requires hint()."; }
-    class.describe("next", super::documentation::NEXT);
-    crate::js::methods! { in class; "noCursorTimeout"(0) => |This(cursor)| flag(cursor, "noCursorTimeout"), "Keeps the server from closing the cursor after ten idle minutes."; }
-    class.describe("objsLeftInBatch", super::documentation::OBJS_LEFT_IN_BATCH);
-    crate::js::methods! { in class; "oplogReplay"(0) => |This(cursor)| flag(cursor, "oplogReplay"), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4."; }
-    class.describe("pretty", super::documentation::PRETTY);
-    crate::js::methods! { in class;
+        "min"(1) => |This(cursor), args| option(cursor, args, "min"), "Sets the inclusive lower index bound for the query. Requires hint().";
+        "noCursorTimeout"(0) => |This(cursor)| flag(cursor, "noCursorTimeout"), "Keeps the server from closing the cursor after ten idle minutes.";
+        "oplogReplay"(0) => |This(cursor)| flag(cursor, "oplogReplay"), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4.";
         "projection"(1) => |This(cursor), args| option(cursor, args, "projection"), "Sets which fields the returned documents include.";
         "readConcern"(1) => read_concern, "Sets the read concern level for the query.";
         "readPref"(3) => set_pref, "Sets the read preference used to route the query.";
@@ -391,8 +376,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "sort"(1) => sort, "Sets the order in which matching documents are returned.";
         "tailable"(1) => tailable, "Makes the cursor tailable so it stays open on a capped collection.";
     }
-    class.describe("toArray", super::documentation::TO_ARRAY);
-    class.describe("tryNext", "Returns the next document if one is ready, without waiting on a tailable cursor.");
+    class.sort_help();
     class.proto.set("showDiskLoc", class.proto.get::<_, Function>("showRecordId")?)?;
     class.finish(4, new_find).map(drop)
 }

@@ -124,85 +124,11 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Collection, "Collection Class")?.manual("js-collection");
     Collection::reveal(&class.proto)?;
     class.printable(|This(collection): This<Collection>| collection.full_name())?;
-    let proto = &class.proto;
-    reads::register(proto)?;
-    writes::register(proto)?;
-    indexes::register(proto)?;
-    admin::register(proto)?;
-    bulk::register(proto)?;
-    explain::register(proto)?;
-    class.describe_all(METHODS);
+    reads::register(&mut class)?;
+    writes::register(&mut class)?;
+    indexes::register(&mut class)?;
+    admin::register(&mut class)?;
+    bulk::register(&mut class)?;
+    explain::register(&mut class)?;
     class.finish(3, constructor).map(drop)
 }
-
-const METHODS: &[(&str, &str)] = &[
-    ("aggregate", "Runs an aggregation pipeline over the collection and returns a cursor."),
-    ("bulkWrite", "Runs a list of insert, update, replace and delete operations in one call."),
-    ("count", "Deprecated. Counts documents matching a query; use countDocuments instead."),
-    ("countDocuments", "Counts the documents that match a query."),
-    ("deleteMany", "Deletes every document that matches the filter."),
-    ("deleteOne", "Deletes the first document that matches the filter."),
-    ("distinct", "Returns the distinct values of a field among matching documents."),
-    ("estimatedDocumentCount", "Returns a fast count of all documents from collection metadata."),
-    ("find", "Returns a cursor over the documents that match a query."),
-    ("findAndModify", "Finds one document and updates, replaces or removes it, returning it."),
-    ("findOne", "Returns the first document that matches a query, or null."),
-    ("renameCollection", "Renames the collection, optionally dropping an existing target."),
-    ("findOneAndDelete", "Deletes one matching document and returns it."),
-    ("findOneAndReplace", "Replaces one matching document and returns the old or new version."),
-    ("findOneAndUpdate", "Updates one matching document and returns the old or new version."),
-    ("insert", "Deprecated. Inserts one or more documents; use insertOne or insertMany."),
-    ("insertMany", "Inserts an array of documents."),
-    ("insertOne", "Inserts a single document."),
-    ("isCapped", "Returns true if the collection is capped."),
-    ("remove", "Deprecated. Removes matching documents; use deleteOne or deleteMany."),
-    ("replaceOne", "Replaces the first document that matches the filter."),
-    ("update", "Deprecated. Updates matching documents; use updateOne or updateMany."),
-    ("updateMany", "Applies an update to every document that matches the filter."),
-    ("updateOne", "Applies an update to the first document that matches the filter."),
-    ("compactStructuredEncryptionData", "Compacts the metadata of a Queryable Encryption collection."),
-    ("convertToCapped", "Converts the collection to a capped collection of the given size in bytes."),
-    ("createIndexes", "Creates one index per key pattern in the given array."),
-    ("createIndex", "Creates an index on the given key pattern."),
-    ("ensureIndex", "Deprecated alias of createIndex."),
-    ("getIndexes", "Returns the index definitions of the collection."),
-    ("getIndexSpecs", "Alias of getIndexes."),
-    ("getIndices", "Alias of getIndexes."),
-    ("getIndexKeys", "Returns the key pattern of each index."),
-    ("dropIndexes", "Drops the given indexes, or all but the _id index when called without arguments."),
-    ("dropIndex", "Drops one index by name or key pattern."),
-    ("totalIndexSize", "Returns the total size of all indexes in bytes."),
-    ("reIndex", "Rebuilds all indexes on a standalone server."),
-    ("getDB", "Returns the database this collection belongs to."),
-    ("getMongo", "Returns the connection this collection uses."),
-    ("dataSize", "Returns the uncompressed size of the documents in bytes."),
-    ("storageSize", "Returns the storage allocated to the collection in bytes."),
-    ("totalSize", "Returns the storage size plus the total index size in bytes."),
-    ("drop", "Drops the collection and its indexes."),
-    ("exists", "Returns the collection info document if the collection exists, otherwise null."),
-    ("getFullName", "Returns the namespace as database.collection."),
-    ("getName", "Returns the collection name."),
-    ("runCommand", "Runs a database command with the collection name as its target."),
-    ("explain", "Returns an object whose methods explain an operation instead of running it."),
-    ("stats", "Returns storage and index statistics for the collection."),
-    ("latencyStats", "Returns read, write and command latency histograms."),
-    ("initializeOrderedBulkOp", "Starts a bulk operation whose writes run in order and stop on the first error."),
-    ("initializeUnorderedBulkOp", "Starts a bulk operation whose writes may run in any order."),
-    ("getPlanCache", "Returns an interface to the query plan cache of the collection."),
-    ("mapReduce", "Deprecated. Runs a map-reduce job; use an aggregation instead."),
-    ("validate", "Checks the collection data and indexes for correctness."),
-    ("getShardVersion", "Returns the shard version of the collection (sharded clusters)."),
-    ("getShardDistribution", "Reports how the data of a sharded collection is spread across shards."),
-    ("getShardLocation", "Returns the shards that hold the collection."),
-    ("watch", "Opens a change stream on the collection."),
-    ("hideIndex", "Hides an index from the query planner."),
-    ("unhideIndex", "Makes a hidden index visible to the query planner again."),
-    ("analyzeShardKey", "Returns metrics for judging a shard key candidate."),
-    ("configureQueryAnalyzer", "Turns query sampling for the collection on or off."),
-    ("checkMetadataConsistency", "Returns a cursor over sharding metadata inconsistencies for the collection."),
-    ("getSearchIndexes", "Returns the Atlas Search indexes of the collection."),
-    ("createSearchIndex", "Creates one Atlas Search index."),
-    ("createSearchIndexes", "Creates several Atlas Search indexes."),
-    ("dropSearchIndex", "Drops an Atlas Search index by name."),
-    ("updateSearchIndex", "Replaces the definition of an Atlas Search index."),
-];

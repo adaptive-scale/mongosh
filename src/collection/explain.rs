@@ -10,8 +10,8 @@ use crate::{
     errors,
     handles::Collection,
     js::{
-        assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, property as get, truthy,
-        without, Param, ShellSymbol,
+        assign, call, hidden, method, nullish, object, object_or_empty as or_object, property as get, truthy, without,
+        Param, ShellSymbol,
     },
 };
 
@@ -172,9 +172,19 @@ fn cursor_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
         .map(drop)
 }
 
-pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
-    let ctx = collection.ctx();
-    cursor_class(ctx)?;
+/// Call a method of the collection with the `explain` option.
+fn explain_modify<'js>(
+    explain: &Object<'js>,
+    method: &str,
+    mut arguments: Vec<Value<'js>>,
+    options: Value<'js>,
+) -> Result<Value<'js>> {
+    arguments.push(modify_options(explain, options)?.into_value());
+    let collection = owner(explain)?;
+    call(&collection, method, (Rest(arguments),))
+}
+
+fn explainable_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class =
         ClassBuilder::new(ctx, ShellClass::Explainable, "Explainable Class")?.manual("db.collection.explain");
     class.printable(|This(explain): This<Object<'js>>| {
@@ -182,74 +192,53 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
         let name: String = call(&collection, "getFullName", ())?;
         Ok::<_, Error>(format!("Explainable({name})"))
     })?;
-    let proto = &class.proto;
-    method(proto, "_explain", 1, explain_command)?;
-    method(proto, "getCollection", 0, |This(explain): This<Object<'js>>| owner(&explain))?;
-    method(proto, "getVerbosity", 0, |This(explain): This<Object<'js>>| verbosity(&explain))?;
-    method(proto, "setVerbosity", 1, move |This(explain): This<Object<'js>>, Param(value): Param<'js>| {
-        explain.set("_verbosity", explain_verbosity_value(value)?)
-    })?;
-    method(proto, "find", 3, find)?;
-    method(proto, "aggregate", 0, aggregate)?;
-    method(proto, "count", 2, count)?;
-    method(proto, "distinct", 3, distinct)?;
-    method(proto, "findAndModify", 1, move |This(e): This<Object<'js>>, Param(opts): Param<'js>| {
-        let collection = owner(&e)?;
-        call::<Value>(&collection, "findAndModify", (modify_options(&e, opts)?,))
-    })?;
-    method(
-        proto,
-        "findOneAndDelete",
-        2,
-        move |This(e): This<Object<'js>>, Param(filter): Param<'js>, Param(opts): Param<'js>| {
-            let collection = owner(&e)?;
-            call::<Value>(&collection, "findOneAndDelete", (filter, modify_options(&e, opts)?))
-        },
-    )?;
-    for key in ["findOneAndReplace", "findOneAndUpdate"] {
-        method(
-            proto,
-            key,
-            3,
-            move |This(e): This<Object<'js>>,
-                  Param(filter): Param<'js>,
-                  Param(update): Param<'js>,
-                  Param(opts): Param<'js>| {
-                let collection = owner(&e)?;
-                call::<Value>(&collection, key, (filter, update, modify_options(&e, opts)?))
-            },
-        )?;
+    crate::js::methods! { in class;
+        "_explain"(1) => explain_command;
+        "getCollection"(0) => |This(explain): This<Object<'js>>| owner(&explain), "Returns the collection being explained.";
+        "getVerbosity"(0) => |This(explain): This<Object<'js>>| verbosity(&explain), "Returns the current explain verbosity.";
+        "setVerbosity"(1) => |This(explain): This<Object<'js>>, Param(value): Param<'js>| {
+            explain.set("_verbosity", explain_verbosity_value(value)?)
+        }, "Sets the explain verbosity: queryPlanner, executionStats or allPlansExecution.";
+        "find"(3) => find, "Explains a find. Cursor modifiers such as sort() and limit() can be chained.";
+        "aggregate"(0) => aggregate, "Explains an aggregation pipeline.";
+        "count"(2) => count, "Explains a count.";
+        "distinct"(3) => distinct, "Explains a distinct.";
+        "findAndModify"(1) => |This(explain): This<Object<'js>>, Param(options): Param<'js>| {
+            explain_modify(&explain, "findAndModify", vec![], options)
+        }, "Explains a findAndModify.";
+        "findOneAndDelete"(2) => |This(explain): This<Object<'js>>, Param(filter): Param<'js>, Param(options): Param<'js>| {
+            explain_modify(&explain, "findOneAndDelete", vec![filter], options)
+        }, "Explains a findOneAndDelete.";
+        "findOneAndReplace"(3) => |This(explain): This<Object<'js>>, Param(filter): Param<'js>, Param(update): Param<'js>, Param(options): Param<'js>| {
+            explain_modify(&explain, "findOneAndReplace", vec![filter, update], options)
+        }, "Explains a findOneAndReplace.";
+        "findOneAndUpdate"(3) => |This(explain): This<Object<'js>>, Param(filter): Param<'js>, Param(update): Param<'js>, Param(options): Param<'js>| {
+            explain_modify(&explain, "findOneAndUpdate", vec![filter, update], options)
+        }, "Explains a findOneAndUpdate.";
+        "remove"(2) => remove, "Explains a delete.";
+        "update"(3) => update, "Explains an update.";
+        "mapReduce"(3) => map_reduce, "Explains a map-reduce job.";
     }
-    method(proto, "remove", 2, remove)?;
-    method(proto, "update", 3, update)?;
-    method(proto, "mapReduce", 3, map_reduce)?;
-    class.describe_all(METHODS);
-    class.finish(
-        3,
-        |ctx: Ctx<'js>, mongo: Value<'js>, collection: Value<'js>, verbosity: Value<'js>| -> Result<Object<'js>> {
-            let explain = Object::new(ctx)?;
-            hide(&explain, "_mongo", mongo)?;
-            hide(&explain, "_collection", collection)?;
-            hide(&explain, "_verbosity", verbosity)?;
-            Ok(explain)
-        },
-    )?;
-    method(collection, "explain", 1, explain).map(drop)
+    class
+        .finish(
+            3,
+            |ctx: Ctx<'js>, mongo: Value<'js>, collection: Value<'js>, verbosity: Value<'js>| -> Result<Object<'js>> {
+                let explain = Object::new(ctx)?;
+                hidden(&explain, "_mongo", mongo)?;
+                hidden(&explain, "_collection", collection)?;
+                hidden(&explain, "_verbosity", verbosity)?;
+                Ok(explain)
+            },
+        )
+        .map(drop)
 }
 
-const METHODS: &[(&str, &str)] = &[
-    ("getCollection", "Returns the collection being explained."),
-    ("getVerbosity", "Returns the current explain verbosity."),
-    ("setVerbosity", "Sets the explain verbosity: queryPlanner, executionStats or allPlansExecution."),
-    ("find", "Explains a find. Cursor modifiers such as sort() and limit() can be chained."),
-    ("aggregate", "Explains an aggregation pipeline."),
-    ("count", "Explains a count."),
-    ("distinct", "Explains a distinct."),
-    ("findAndModify", "Explains a findAndModify."),
-    ("findOneAndDelete", "Explains a findOneAndDelete."),
-    ("findOneAndReplace", "Explains a findOneAndReplace."),
-    ("findOneAndUpdate", "Explains a findOneAndUpdate."),
-    ("remove", "Explains a delete."),
-    ("update", "Explains an update."),
-    ("mapReduce", "Explains a map-reduce job."),
-];
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    let ctx = class.proto.ctx();
+    cursor_class(ctx)?;
+    explainable_class(ctx)?;
+    crate::js::methods! { in class;
+        "explain"(1) => explain, "Returns an object whose methods explain an operation instead of running it.";
+    }
+    Ok(())
+}

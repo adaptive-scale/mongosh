@@ -1,6 +1,6 @@
 //! Legacy bulk builder and its public result classes.
 
-use rquickjs::{function::This, object::Accessor, Array, Ctx, Error, Exception, Object, Result, Value};
+use rquickjs::{function::This, object::Accessor, Array, Ctx, Error, Exception, IntoJs, Object, Result, Value};
 
 use super::{
     build_batches, bulk_insert_document, bulk_write, check_bulk_update, execute_batches, insert_many, plan,
@@ -272,96 +272,74 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ShellClass::DriverBulkWriteResult.define(ctx, ctor)
 }
 
+/// Set a field of the statement that the next update or delete queues.
+fn set_option<'js>(finder: Object<'js>, name: &str, value: impl IntoJs<'js>) -> Result<Object<'js>> {
+    finder.get::<_, Object>("_statement")?.set(name, value)?;
+    Ok(finder)
+}
+
+fn finder_delete<'js>(finder: Object<'js>, limit: i32) -> Result<Object<'js>> {
+    let selector: Value = finder.get("_selector")?;
+    if selector.is_undefined() {
+        return Err(errors::argument(finder.ctx(), "Selector must be a valid JavaScript object"));
+    }
+    let payload = object!(finder.ctx(); "q" => selector, "limit" => limit);
+    call(&finder, "_push", ("delete", payload))
+}
+
 fn finder_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::BulkFindOp, "Bulk Find Operation")?.manual("js-bulk");
     class.printable(|| "BulkFindOp")?;
-    let proto = &class.proto;
-    method(proto, "_push", 2, finder_push)?;
-    for method_name in ["collation", "arrayFilters", "hint"] {
-        method(proto, method_name, 1, move |This(finder): This<Object<'js>>, Param(value): Param<'js>| {
-            if method_name == "hint" {
-                required("BulkFindOp.hint", &[&value])?;
-            }
-            finder.get::<_, Object>("_statement")?.set(method_name, value)?;
-            Ok::<_, Error>(finder)
-        })?;
+    crate::js::methods! { in class;
+        "_push"(2) => finder_push;
+        "arrayFilters"(1) => |This(finder), Param(filters)| set_option(finder, "arrayFilters", filters), "Sets the array filters for the following update.";
+        "collation"(1) => |This(finder), Param(collation)| set_option(finder, "collation", collation), "Sets the collation for the following operation.";
+        "hint"(1) => |This(finder), Param(index)| {
+            required("BulkFindOp.hint", &[&index])?;
+            set_option(finder, "hint", index)
+        }, "Sets the index to use for the following operation.";
+        "upsert"(0) => |This(finder)| set_option(finder, "upsert", true), "Makes the following update or replace an upsert.";
+        "delete"(0) => |This(finder)| finder_delete(finder, 0), "Queues a delete of every matching document.";
+        "deleteOne"(0) => |This(finder)| finder_delete(finder, 1), "Queues a delete of the first matching document.";
+        "remove"(0) => |This(finder): This<Object<'js>>| call::<Object>(&finder, "delete", ()), "Alias of delete.";
+        "removeOne"(0) => |This(finder): This<Object<'js>>| call::<Object>(&finder, "deleteOne", ()), "Alias of deleteOne.";
+        "replaceOne"(1) => |This(finder), Param(update)| finder_update(finder, update, "replaceOne"), "Queues a replacement of the first matching document.";
+        "updateOne"(1) => |This(finder), Param(update)| finder_update(finder, update, "updateOne"), "Queues an update of the first matching document.";
+        "update"(1) => |This(finder), Param(update)| finder_update(finder, update, "update"), "Queues an update of every matching document.";
     }
-    method(proto, "upsert", 0, |This(finder): This<Object<'js>>| {
-        finder.get::<_, Object>("_statement")?.set("upsert", true)?;
-        Ok::<_, Error>(finder)
-    })?;
-    for (method_name, limit) in [("delete", 0), ("deleteOne", 1)] {
-        method(proto, method_name, 0, move |This(finder): This<Object<'js>>| {
-            let selector: Value = finder.get("_selector")?;
-            if selector.is_undefined() {
-                return Err(errors::argument(finder.ctx(), "Selector must be a valid JavaScript object"));
-            }
-            let payload = object!(finder.ctx(); "q" => selector, "limit" => limit);
-            call::<Object>(&finder, "_push", ("delete", payload))
-        })?;
-    }
-    for (alias, target) in [("remove", "delete"), ("removeOne", "deleteOne")] {
-        method(proto, alias, 0, move |This(finder): This<Object<'js>>| call::<Object>(&finder, target, ()))?;
-    }
-    for method_name in ["replaceOne", "updateOne", "update"] {
-        method(proto, method_name, 1, move |This(finder), Param(update): Param<'js>| {
-            finder_update(finder, update, method_name)
-        })?;
-    }
-    class.describe_all(FIND_METHODS);
     class.finish(2, finder).map(drop)
 }
 
-pub(in crate::collection) fn register<'js>(collection: &Object<'js>) -> Result<()> {
-    let ctx = collection.ctx();
+fn bulk_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let mut class = ClassBuilder::new(ctx, ShellClass::Bulk, "Bulk Operations Builder")?.manual("js-bulk");
+    class.printable(|This(bulk): This<Object<'js>>| call::<Value>(&bulk, "toJSON", ()))?;
+    crate::js::methods! { in class;
+        "insert"(1) => bulk_insert, "Queues an insert.";
+        "find"(1) => bulk_find, "Selects the documents the next queued update or delete applies to.";
+        "execute"(1) => execute, "Runs the queued operations and returns a BulkWriteResult.";
+        "getOperations"(0) => operations, "Returns the batches that were sent, after execute().";
+        "toJSON"(0) => to_json, "Returns the number of queued operations and batches.";
+        "toString"(0) => |This(bulk): This<Object<'js>>| json_string(call(&bulk, "toJSON", ())?), "Returns toJSON() as a string.";
+    }
+    class.finish(2, bulk_constructor).map(drop)
+}
+
+fn start_bulk<'js>(collection: &Collection<'js>, ordered: bool) -> Result<Object<'js>> {
+    ShellClass::Bulk.construct(collection.ctx(), (collection.clone(), ordered))
+}
+
+pub(in crate::collection) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    let ctx = class.proto.ctx();
     write_error(ctx)?;
     result(ctx)?;
     finder_class(ctx)?;
-    let mut class = ClassBuilder::new(ctx, ShellClass::Bulk, "Bulk Operations Builder")?.manual("js-bulk");
-    class.printable(|This(bulk): This<Object<'js>>| call::<Value>(&bulk, "toJSON", ()))?;
-    let proto = &class.proto;
-    method(proto, "toJSON", 0, to_json)?;
-    method(proto, "toString", 0, |This(bulk): This<Object<'js>>| json_string(call(&bulk, "toJSON", ())?))?;
-    method(proto, "insert", 1, bulk_insert)?;
-    method(proto, "find", 1, bulk_find)?;
-    method(proto, "execute", 1, execute)?;
-    method(proto, "getOperations", 0, operations)?;
-    class.describe_all(BULK_METHODS);
-    class.finish(2, bulk_constructor)?;
-    method(collection, "insertMany", 2, move |This(c), Param(docs): Param<'js>, Param(opts): Param<'js>| {
-        insert_many(c, docs, opts, false)
-    })?;
-    method(collection, "insert", 2, move |This(c), Param(docs): Param<'js>, Param(opts): Param<'js>| {
-        insert_many(c, docs, opts, true)
-    })?;
-    method(collection, "bulkWrite", 2, bulk_write)?;
-    for (name, ordered) in [("initializeOrderedBulkOp", true), ("initializeUnorderedBulkOp", false)] {
-        method(collection, name, 0, move |This(collection): This<Collection<'js>>| {
-            ShellClass::Bulk.construct::<Object>(collection.ctx(), (collection.clone(), ordered))
-        })?;
+    bulk_class(ctx)?;
+    crate::js::methods! { in class;
+        "insertMany"(2) => |This(collection), documents, options| insert_many(collection, documents, options, false), "Inserts an array of documents.";
+        "insert"(2) => |This(collection), documents, options| insert_many(collection, documents, options, true), "Deprecated. Inserts one or more documents; use insertOne or insertMany.";
+        "bulkWrite"(2) => bulk_write, "Runs a list of insert, update, replace and delete operations in one call.";
+        "initializeOrderedBulkOp"(0) => |This(collection): This<Collection<'js>>| start_bulk(&collection, true), "Starts a bulk operation whose writes run in order and stop on the first error.";
+        "initializeUnorderedBulkOp"(0) => |This(collection): This<Collection<'js>>| start_bulk(&collection, false), "Starts a bulk operation whose writes may run in any order.";
     }
     Ok(())
 }
-
-const FIND_METHODS: &[(&str, &str)] = &[
-    ("arrayFilters", "Sets the array filters for the following update."),
-    ("collation", "Sets the collation for the following operation."),
-    ("delete", "Queues a delete of every matching document."),
-    ("deleteOne", "Queues a delete of the first matching document."),
-    ("hint", "Sets the index to use for the following operation."),
-    ("remove", "Alias of delete."),
-    ("removeOne", "Alias of deleteOne."),
-    ("replaceOne", "Queues a replacement of the first matching document."),
-    ("updateOne", "Queues an update of the first matching document."),
-    ("update", "Queues an update of every matching document."),
-    ("upsert", "Makes the following update or replace an upsert."),
-];
-
-const BULK_METHODS: &[(&str, &str)] = &[
-    ("insert", "Queues an insert."),
-    ("find", "Selects the documents the next queued update or delete applies to."),
-    ("execute", "Runs the queued operations and returns a BulkWriteResult."),
-    ("getOperations", "Returns the batches that were sent, after execute()."),
-    ("toJSON", "Returns the number of queued operations and batches."),
-    ("toString", "Returns toJSON() as a string."),
-];

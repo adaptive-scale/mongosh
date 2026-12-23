@@ -7,11 +7,12 @@ use super::{
     run_write_explain,
 };
 use crate::{
+    class_builder::ClassBuilder,
     collection::string_equals,
     command::{session_of, wire_fields, write_concern, Accept, Fields, OperationOptions},
     errors::required,
     handles::Collection,
-    js::{assign, call, method, nullish, object, set_defined, truthy, Param},
+    js::{assign, call, nullish, object, set_defined, truthy, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -185,27 +186,18 @@ fn legacy_modify<'js>(This(collection): This<Collection<'js>>, Param(options): P
     call(&collection, method, (query, update, reduced))
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(
-        proto,
-        "findOneAndDelete",
-        2,
-        move |This(collection), Param(filter): Param<'js>, Param(options): Param<'js>| {
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
+        "findOneAndDelete"(2) => |This(collection), Param(filter): Param<'js>, Param(options): Param<'js>| {
             modify_method(collection, filter, None, options, "findOneAndDelete")
-        },
-    )?;
-    for method_name in ["findOneAndReplace", "findOneAndUpdate"] {
-        method(
-            proto,
-            method_name,
-            3,
-            move |This(collection),
-                  Param(filter): Param<'js>,
-                  Param(update): Param<'js>,
-                  Param(options): Param<'js>| {
-                modify_method(collection, filter, Some(update), options, method_name)
-            },
-        )?;
+        }, "Deletes one matching document and returns it.";
+        "findOneAndReplace"(3) => |This(collection), Param(filter): Param<'js>, Param(update): Param<'js>, Param(options): Param<'js>| {
+            modify_method(collection, filter, Some(update), options, "findOneAndReplace")
+        }, "Replaces one matching document and returns the old or new version.";
+        "findOneAndUpdate"(3) => |This(collection), Param(filter): Param<'js>, Param(update): Param<'js>, Param(options): Param<'js>| {
+            modify_method(collection, filter, Some(update), options, "findOneAndUpdate")
+        }, "Updates one matching document and returns the old or new version.";
+        "findAndModify"(1) => legacy_modify, "Finds one document and updates, replaces or removes it, returning it.";
     }
-    method(proto, "findAndModify", 1, legacy_modify).map(drop)
+    Ok(())
 }

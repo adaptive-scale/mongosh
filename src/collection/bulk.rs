@@ -147,8 +147,8 @@ fn execute_batches<'js>(
 
 fn insert_many<'js>(
     collection: Collection<'js>,
-    docs: Value<'js>,
-    options: Value<'js>,
+    Param(docs): Param<'js>,
+    Param(options): Param<'js>,
     legacy: bool,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();

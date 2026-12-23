@@ -66,12 +66,30 @@ impl<'js> ClassBuilder<'js> {
     }
 
     /// Describe a method. The help lists methods in the order they are described.
+    /// A second description of a method replaces the first.
     pub(crate) fn describe(&mut self, method: &'static str, description: &'static str) {
-        self.help.methods.push((method, description));
+        match self.help.methods.iter_mut().find(|(name, _)| *name == method) {
+            Some(entry) => entry.1 = description,
+            None => self.help.methods.push((method, description)),
+        }
     }
 
     pub(crate) fn describe_all(&mut self, methods: &[(&'static str, &'static str)]) {
-        self.help.methods.extend_from_slice(methods);
+        for (method, description) in methods {
+            self.describe(method, description);
+        }
+    }
+
+    /// List the methods by name in the help.
+    pub(crate) fn sort_help(&mut self) {
+        self.help.methods.sort_unstable();
+    }
+
+    /// Make a method available under a second name.
+    pub(crate) fn alias(&mut self, name: &'static str, method: &str, description: &'static str) -> Result<()> {
+        self.proto.set(name, self.proto.get::<_, Function>(method)?)?;
+        self.describe(name, description);
+        Ok(())
     }
 
     /// Create the constructor and make it available to the rest of the shell.

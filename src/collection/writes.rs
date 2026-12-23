@@ -11,7 +11,7 @@ use crate::{
     errors::{self, invalid, required},
     handles::Collection,
     js::{
-        argument, array, assign, call, define, method, nullish, number::to_index, object, object_or_empty as or_object,
+        argument, array, assign, call, define, nullish, number::to_index, object, object_or_empty as or_object,
         property as get, set_defined, truthy, without, Builtin, Param,
     },
 };
@@ -213,9 +213,9 @@ fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'j
 
 fn update_method<'js>(
     collection: Collection<'js>,
-    filter: Value<'js>,
-    update: Value<'js>,
-    options: Value<'js>,
+    Param(filter): Param<'js>,
+    Param(update): Param<'js>,
+    Param(options): Param<'js>,
     method: &str,
 ) -> Result<Object<'js>> {
     let replacement = method == "replaceOne";
@@ -317,8 +317,8 @@ fn delete<'js>(
 
 fn delete_method<'js>(
     collection: Collection<'js>,
-    filter: Value<'js>,
-    options: Value<'js>,
+    Param(filter): Param<'js>,
+    Param(options): Param<'js>,
     single: bool,
 ) -> Result<Object<'js>> {
     let method = if single { "deleteOne" } else { "deleteMany" };
@@ -377,8 +377,8 @@ fn result_class<'js>(
         .map(drop)
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    let ctx = proto.ctx();
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    let ctx = class.proto.ctx();
     result_class(ctx, ShellClass::InsertOneResult, &["acknowledged", "insertedId"], &[0, 1], 2)?;
     result_class(ctx, ShellClass::InsertManyResult, &["acknowledged", "insertedIds"], &[0, 1], 2)?;
     result_class(
@@ -389,27 +389,15 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         5,
     )?;
     result_class(ctx, ShellClass::DeleteResult, &["acknowledged", "deletedCount"], &[0, 1], 2)?;
-    method(proto, "insertOne", 2, insert_one)?;
-    for method_name in ["updateOne", "updateMany", "replaceOne"] {
-        method(
-            proto,
-            method_name,
-            3,
-            move |This(collection),
-                  Param(filter): Param<'js>,
-                  Param(update): Param<'js>,
-                  Param(options): Param<'js>| {
-                update_method(collection, filter, update, options, method_name)
-            },
-        )?;
+    crate::js::methods! { in class;
+        "insertOne"(2) => insert_one, "Inserts a single document.";
+        "updateOne"(3) => |This(collection), filter, update, options| update_method(collection, filter, update, options, "updateOne"), "Applies an update to the first document that matches the filter.";
+        "updateMany"(3) => |This(collection), filter, update, options| update_method(collection, filter, update, options, "updateMany"), "Applies an update to every document that matches the filter.";
+        "replaceOne"(3) => |This(collection), filter, update, options| update_method(collection, filter, update, options, "replaceOne"), "Replaces the first document that matches the filter.";
+        "update"(3) => legacy_update, "Deprecated. Updates matching documents; use updateOne or updateMany.";
+        "deleteOne"(2) => |This(collection), filter, options| delete_method(collection, filter, options, true), "Deletes the first document that matches the filter.";
+        "deleteMany"(2) => |This(collection), filter, options| delete_method(collection, filter, options, false), "Deletes every document that matches the filter.";
+        "remove"(2) => remove, "Deprecated. Removes matching documents; use deleteOne or deleteMany.";
     }
-    method(proto, "update", 3, legacy_update)?;
-    method(proto, "deleteOne", 2, move |This(collection), Param(filter): Param<'js>, Param(options): Param<'js>| {
-        delete_method(collection, filter, options, true)
-    })?;
-    method(proto, "deleteMany", 2, move |This(collection), Param(filter): Param<'js>, Param(options): Param<'js>| {
-        delete_method(collection, filter, options, false)
-    })?;
-    method(proto, "remove", 2, remove)?;
-    modify::register(proto)
+    modify::register(class)
 }

@@ -9,10 +9,7 @@ use crate::{
     classes::ShellClass,
     errors::{self, invalid, required},
     handles::Collection,
-    js::{
-        array, assign, call, hidden as hide, method, nullish, object, object_or_empty as or_object, truthy, Builtin,
-        Param,
-    },
+    js::{array, assign, call, hidden as hide, nullish, object, object_or_empty as or_object, truthy, Builtin, Param},
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -110,9 +107,9 @@ fn create_indexes<'js>(
 
 fn create_index<'js>(
     collection: Collection<'js>,
-    keys: Value<'js>,
-    options: Value<'js>,
-    quorum: Value<'js>,
+    Param(keys): Param<'js>,
+    Param(options): Param<'js>,
+    Param(quorum): Param<'js>,
     legacy: bool,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
@@ -298,106 +295,86 @@ fn plan_list<'js>(This(plan): This<Object<'js>>, Param(pipeline): Param<'js>) ->
     call(&reads::aggregation_cursor(&collection, stages, Object::new(ctx.clone())?)?, "toArray", ())
 }
 
-fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
+fn plan_cache_class<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let title = "An interface to access the query plan cache object and associated PlanCache methods for a collection.";
     let mut class = ClassBuilder::new(ctx, ShellClass::PlanCache, title)?.manual("js-plan-cache/");
     class.printable(|This(plan): This<Object<'js>>| {
         Ok::<_, Error>(format!("PlanCache for collection {}.", plan_collection(&plan)?.name()))
     })?;
-    let proto = &class.proto;
-    method(proto, "clear", 0, |This(plan): This<Object<'js>>| {
-        let empty = Value::new_undefined(plan.ctx().clone());
-        clear_plans(&plan, None, empty.clone(), empty)
-    })?;
-    method(
-        proto,
-        "clearPlansByQuery",
-        3,
-        move |This(plan): This<Object<'js>>,
-              Param(query): Param<'js>,
-              Param(projection): Param<'js>,
-              Param(sort): Param<'js>| { clear_plans(&plan, Some(query), projection, sort) },
-    )?;
-    method(proto, "list", 1, plan_list)?;
-    for (method_name, removed) in [("planCacheQueryShapes", "listQueryShapes"), ("getPlansByQuery", "getPlansByQuery")]
-    {
-        method(proto, method_name, 0, move |ctx: Ctx<'js>| -> Result<Value<'js>> {
-            Err(errors::deprecated(
-                &ctx,
-                format!("PlanCache.{removed} was deprecated, please use PlanCache.list instead"),
-            ))
-        })?;
+    crate::js::methods! { in class;
+        "clear"(0) => |This(plan): This<Object<'js>>| {
+            let empty = Value::new_undefined(plan.ctx().clone());
+            clear_plans(&plan, None, empty.clone(), empty)
+        }, "Removes cached query plan(s) for a collection.";
+        "clearPlansByQuery"(3) => |This(plan): This<Object<'js>>, Param(query): Param<'js>, Param(projection): Param<'js>, Param(sort): Param<'js>| {
+            clear_plans(&plan, Some(query), projection, sort)
+        }, "Removes cached query plan(s) for a collection of the specified query shape.";
+        "list"(1) => plan_list, "Lists cached query plan(s) for a collection.";
+        "planCacheQueryShapes"(0) => |ctx: Ctx<'js>| -> Result<()> { Err(removed_plan_method(&ctx, "listQueryShapes")) };
+        "getPlansByQuery"(0) => |ctx: Ctx<'js>| -> Result<()> { Err(removed_plan_method(&ctx, "getPlansByQuery")) }, "Deprecated. Please use PlanCache.list instead";
     }
-    proto.set("listQueryShapes", proto.get::<_, Function>("planCacheQueryShapes")?)?;
-    class.describe_all(PLAN_METHODS);
-    class.finish(1, |ctx: Ctx<'js>, collection: Value<'js>| -> Result<Object<'js>> {
-        let plan = Object::new(ctx)?;
-        hide(&plan, "_collection", collection)?;
-        Ok(plan)
-    })?;
-    method(collection, "getPlanCache", 0, |This(c): This<Collection<'js>>| {
-        ShellClass::PlanCache.construct::<Object>(c.ctx(), (c.clone(),))
-    })
-    .map(drop)
+    class.alias("listQueryShapes", "planCacheQueryShapes", "Deprecated. Please use PlanCache.list instead")?;
+    class
+        .finish(1, |ctx: Ctx<'js>, collection: Value<'js>| -> Result<Object<'js>> {
+            let plan = Object::new(ctx)?;
+            hide(&plan, "_collection", collection)?;
+            Ok(plan)
+        })
+        .map(drop)
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "createIndexes", 3, create_indexes)?;
-    for (key, legacy) in [("createIndex", false), ("ensureIndex", true)] {
-        method(
-            proto,
-            key,
-            3,
-            move |This(c), Param(keys): Param<'js>, Param(options): Param<'js>, Param(quorum): Param<'js>| {
-                create_index(c, keys, options, quorum, legacy)
-            },
-        )?;
-    }
-    method(proto, "getIndexes", 0, get_indexes)?;
-    for alias in ["getIndexSpecs", "getIndices"] {
-        proto.set(alias, proto.get::<_, Function>("getIndexes")?)?;
-    }
-    method(proto, "getIndexKeys", 0, |This(c): This<Collection<'js>>| project(&call(&c, "getIndexes", ())?, "key"))?;
-    method(proto, "dropIndexes", 1, drop_indexes)?;
-    method(proto, "dropIndex", 1, drop_index)?;
-    method(proto, "_setIndexHidden", 2, set_hidden)?;
-    for (key, hidden) in [("hideIndex", true), ("unhideIndex", false)] {
-        method(proto, key, 1, move |This(c): This<Collection<'js>>, Param(index): Param<'js>| {
-            call::<Value>(&c, "_setIndexHidden", (index, hidden))
-        })?;
-    }
-    method(proto, "totalIndexSize", 0, total_index_size)?;
-    method(proto, "reIndex", 0, |This(c): This<Collection<'js>>| {
-        run::<Value>(&c, object!(c.ctx(); "reIndex" => c.name()), false)
-    })?;
-    method(proto, "getSearchIndexes", 2, search_indexes)?;
-    method(proto, "createSearchIndex", 3, create_search_index)?;
-    method(proto, "createSearchIndexes", 1, create_search_indexes)?;
-    method(proto, "dropSearchIndex", 1, move |This(c): This<Collection<'js>>, Param(index): Param<'js>| {
-        required("Collection.dropSearchIndex", &[&index])?;
-        run::<Value>(&c, object!(c.ctx(); "dropSearchIndex" => c.name(), "name" => index), false)?;
-        Ok::<_, Error>(())
-    })?;
-    method(
-        proto,
-        "updateSearchIndex",
-        2,
-        move |This(c): This<Collection<'js>>, Param(index): Param<'js>, Param(definition): Param<'js>| {
-            run::<Value>(
-                &c,
-                object!(c.ctx(); "updateSearchIndex" => c.name(), "name" => index, "definition" => definition),
-                false,
-            )?;
-            Ok::<_, Error>(())
-        },
-    )?;
-    plan_cache(proto.ctx(), proto)
+fn removed_plan_method(ctx: &Ctx<'_>, method: &str) -> Error {
+    errors::deprecated(ctx, format!("PlanCache.{method} was deprecated, please use PlanCache.list instead"))
 }
 
-const PLAN_METHODS: &[(&str, &str)] = &[
-    ("clear", "Removes cached query plan(s) for a collection."),
-    ("clearPlansByQuery", "Removes cached query plan(s) for a collection of the specified query shape."),
-    ("list", "Lists cached query plan(s) for a collection."),
-    ("listQueryShapes", "Deprecated. Please use PlanCache.list instead"),
-    ("getPlansByQuery", "Deprecated. Please use PlanCache.list instead"),
-];
+fn hide_index<'js>(collection: &Collection<'js>, index: Value<'js>, hidden: bool) -> Result<Value<'js>> {
+    call(collection, "_setIndexHidden", (index, hidden))
+}
+
+fn drop_search_index<'js>(This(collection): This<Collection<'js>>, Param(index): Param<'js>) -> Result<()> {
+    required("Collection.dropSearchIndex", &[&index])?;
+    let command = object!(collection.ctx(); "dropSearchIndex" => collection.name(), "name" => index);
+    run::<Value>(&collection, command, false).map(drop)
+}
+
+fn update_search_index<'js>(
+    This(collection): This<Collection<'js>>,
+    Param(index): Param<'js>,
+    Param(definition): Param<'js>,
+) -> Result<()> {
+    let command = object!(collection.ctx();
+        "updateSearchIndex" => collection.name(), "name" => index, "definition" => definition);
+    run::<Value>(&collection, command, false).map(drop)
+}
+
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    plan_cache_class(class.proto.ctx())?;
+    crate::js::methods! { in class;
+        "createIndexes"(3) => create_indexes, "Creates one index per key pattern in the given array.";
+        "createIndex"(3) => |This(collection), keys, options, quorum| create_index(collection, keys, options, quorum, false), "Creates an index on the given key pattern.";
+        "ensureIndex"(3) => |This(collection), keys, options, quorum| create_index(collection, keys, options, quorum, true), "Deprecated alias of createIndex.";
+        "getIndexes"(0) => get_indexes, "Returns the index definitions of the collection.";
+        "getIndexKeys"(0) => |This(collection): This<Collection<'js>>| project(&call(&collection, "getIndexes", ())?, "key"), "Returns the key pattern of each index.";
+        "dropIndexes"(1) => drop_indexes, "Drops the given indexes, or all but the _id index when called without arguments.";
+        "dropIndex"(1) => drop_index, "Drops one index by name or key pattern.";
+        "_setIndexHidden"(2) => set_hidden;
+        "hideIndex"(1) => |This(collection): This<Collection<'js>>, Param(index): Param<'js>| hide_index(&collection, index, true), "Hides an index from the query planner.";
+        "unhideIndex"(1) => |This(collection): This<Collection<'js>>, Param(index): Param<'js>| hide_index(&collection, index, false), "Makes a hidden index visible to the query planner again.";
+        "totalIndexSize"(0) => total_index_size, "Returns the total size of all indexes in bytes.";
+        "reIndex"(0) => |This(collection): This<Collection<'js>>| {
+            run::<Value>(&collection, object!(collection.ctx(); "reIndex" => collection.name()), false)
+        }, "Rebuilds all indexes on a standalone server.";
+        "getSearchIndexes"(2) => search_indexes, "Returns the Atlas Search indexes of the collection.";
+        "createSearchIndex"(3) => create_search_index, "Creates one Atlas Search index.";
+        "createSearchIndexes"(1) => create_search_indexes, "Creates several Atlas Search indexes.";
+        "dropSearchIndex"(1) => drop_search_index, "Drops an Atlas Search index by name.";
+        "updateSearchIndex"(2) => update_search_index, "Replaces the definition of an Atlas Search index.";
+        "getPlanCache"(0) => |This(collection): This<Collection<'js>>| {
+            ShellClass::PlanCache.construct::<Object>(collection.ctx(), (collection.clone(),))
+        }, "Returns an interface to the query plan cache of the collection.";
+    }
+    for name in ["getIndexSpecs", "getIndices"] {
+        class.alias(name, "getIndexes", "Alias of getIndexes.")?;
+    }
+    Ok(())
+}

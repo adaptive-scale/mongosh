@@ -2,11 +2,12 @@ use rquickjs::{function::This, Array, Ctx, Exception, Object, Result, Value};
 
 use super::{indexes, run, string_equals, text};
 use crate::{
+    class_builder::ClassBuilder,
     command::{run_on, Target},
     errors::{self, invalid, required, ArgumentType as Arg, ErrorClass},
     handles::Collection,
     js::{
-        assign, call, method, object, object_or_empty as or_object, pick, property as get, recover, truthy,
+        assign, call, object, object_or_empty as or_object, pick, property as get, recover, set_defined, truthy,
         typeof_name, Param,
     },
 };
@@ -187,63 +188,68 @@ fn watch<'js>(
     WatchArguments::parse(pipeline, options)?.open(&collection.database(), WatchTarget::Collection(collection.name()))
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "getDB", 0, |This(c): This<Collection<'js>>| c.database())?;
-    method(proto, "getMongo", 0, |This(c): This<Collection<'js>>| c.mongo())?;
-    method(proto, "getName", 0, |This(c): This<Collection<'js>>| c.name())?;
-    method(proto, "getFullName", 0, |This(c): This<Collection<'js>>| c.full_name())?;
-    method(proto, "drop", 1, drop_collection)?;
-    method(proto, "exists", 0, exists)?;
-    method(proto, "isCapped", 0, is_capped)?;
-    method(proto, "renameCollection", 2, rename)?;
-    method(proto, "convertToCapped", 1, move |This(c): This<Collection<'js>>, Param(size): Param<'js>| {
-        let command = object!(c.ctx(); "convertToCapped" => c.name());
-        if !size.is_undefined() {
-            command.set("size", size)?;
-        }
-        run::<Value>(&c, command, false)
-    })?;
-    method(proto, "runCommand", 2, run_command)?;
-    method(proto, "validate", 1, validate)?;
-    method(proto, "compactStructuredEncryptionData", 0, |ctx: Ctx<'js>| -> Result<Value<'js>> {
-        Err(invalid(
-            &ctx,
-            "The \"compactStructuredEncryptionData\" command requires Mongo instance configured with auto encryption.",
-        ))
-    })?;
-    method(proto, "_aggregatedStats", 1, aggregated_stats)?;
-    method(proto, "stats", 1, stats::stats)?;
-    for (method_name, key) in [("dataSize", "size"), ("storageSize", "storageSize"), ("totalSize", "totalSize")] {
-        method(proto, method_name, 0, move |This(c): This<Collection<'js>>| size_stat(&c, key))?;
+fn convert_to_capped<'js>(This(collection): This<Collection<'js>>, Param(size): Param<'js>) -> Result<Value<'js>> {
+    let command = object!(collection.ctx(); "convertToCapped" => collection.name());
+    set_defined(&command, "size", size)?;
+    run(&collection, command, false)
+}
+
+/// Run an admin command that names the collection, with the options as its other fields.
+fn admin_command<'js>(collection: &Collection<'js>, name: &str, options: Value<'js>) -> Result<Value<'js>> {
+    let ctx = collection.ctx();
+    admin_run(collection, assign(ctx, (object!(ctx; name => full_name_method(collection)?), options))?)
+}
+
+fn analyze_shard_key<'js>(
+    This(collection): This<Collection<'js>>,
+    Param(key): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
+    required("Collection.analyzeShardKey", &[&key])?;
+    let ctx = collection.ctx();
+    let options = assign(ctx, (object!(ctx; "key" => key), options))?;
+    admin_command(&collection, "analyzeShardKey", options.into_value())
+}
+
+fn configure_analyzer<'js>(This(collection): This<Collection<'js>>, Param(options): Param<'js>) -> Result<Value<'js>> {
+    required("Collection.configureQueryAnalyzer", &[&options])?;
+    admin_command(&collection, "configureQueryAnalyzer", options)
+}
+
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
+        "getDB"(0) => |This(collection): This<Collection<'js>>| collection.database(), "Returns the database this collection belongs to.";
+        "getMongo"(0) => |This(collection): This<Collection<'js>>| collection.mongo(), "Returns the connection this collection uses.";
+        "getName"(0) => |This(collection): This<Collection<'js>>| collection.name(), "Returns the collection name.";
+        "getFullName"(0) => |This(collection): This<Collection<'js>>| collection.full_name(), "Returns the namespace as database.collection.";
+        "drop"(1) => drop_collection, "Drops the collection and its indexes.";
+        "exists"(0) => exists, "Returns the collection info document if the collection exists, otherwise null.";
+        "isCapped"(0) => is_capped, "Returns true if the collection is capped.";
+        "renameCollection"(2) => rename, "Renames the collection, optionally dropping an existing target.";
+        "convertToCapped"(1) => convert_to_capped, "Converts the collection to a capped collection of the given size in bytes.";
+        "runCommand"(2) => run_command, "Runs a database command with the collection name as its target.";
+        "validate"(1) => validate, "Checks the collection data and indexes for correctness.";
+        "compactStructuredEncryptionData"(0) => |ctx: Ctx<'js>| -> Result<()> {
+            Err(invalid(&ctx, "The \"compactStructuredEncryptionData\" command requires Mongo instance configured with auto encryption."))
+        }, "Compacts the metadata of a Queryable Encryption collection.";
+        "_aggregatedStats"(1) => aggregated_stats;
+        "stats"(1) => stats::stats, "Returns storage and index statistics for the collection.";
+        "dataSize"(0) => |This(collection): This<Collection<'js>>| size_stat(&collection, "size"), "Returns the uncompressed size of the documents in bytes.";
+        "storageSize"(0) => |This(collection): This<Collection<'js>>| size_stat(&collection, "storageSize"), "Returns the storage allocated to the collection in bytes.";
+        "totalSize"(0) => |This(collection): This<Collection<'js>>| size_stat(&collection, "totalSize"), "Returns the storage size plus the total index size in bytes.";
+        "latencyStats"(1) => latency_stats, "Returns read, write and command latency histograms.";
+        "mapReduce"(3) => map_reduce, "Deprecated. Runs a map-reduce job; use an aggregation instead.";
+        "watch"(2) => watch, "Opens a change stream on the collection.";
+        "getShardVersion"(0) => |This(collection): This<Collection<'js>>| {
+            admin_command(&collection, "getShardVersion", Value::new_undefined(collection.ctx().clone()))
+        }, "Returns the shard version of the collection (sharded clusters).";
+        "getShardDistribution"(0) => shard_distribution, "Reports how the data of a sharded collection is spread across shards.";
+        "getShardLocation"(0) => shard_location, "Returns the shards that hold the collection.";
+        "analyzeShardKey"(2) => analyze_shard_key, "Returns metrics for judging a shard key candidate.";
+        "configureQueryAnalyzer"(1) => configure_analyzer, "Turns query sampling for the collection on or off.";
+        "checkMetadataConsistency"(1) => |This(collection): This<Collection<'js>>, Param(options): Param<'js>| {
+            indexes::command_cursor(&collection, crate::database::metadata_command(collection.ctx(), collection.name(), options)?)
+        }, "Returns a cursor over sharding metadata inconsistencies for the collection.";
     }
-    method(proto, "latencyStats", 1, latency_stats)?;
-    method(proto, "mapReduce", 3, map_reduce)?;
-    method(proto, "watch", 2, watch)?;
-    method(proto, "getShardVersion", 0, |This(c): This<Collection<'js>>| {
-        admin_run(&c, object!(c.ctx(); "getShardVersion" => full_name_method(&c)?))
-    })?;
-    method(proto, "getShardDistribution", 0, shard_distribution)?;
-    method(proto, "getShardLocation", 0, shard_location)?;
-    method(
-        proto,
-        "analyzeShardKey",
-        2,
-        move |This(c): This<Collection<'js>>, Param(key): Param<'js>, Param(options): Param<'js>| {
-            let ctx = c.ctx();
-            required("Collection.analyzeShardKey", &[&key])?;
-            admin_run(
-                &c,
-                assign(ctx, (object!(ctx; "analyzeShardKey" => full_name_method(&c)?, "key" => key), options))?,
-            )
-        },
-    )?;
-    method(proto, "configureQueryAnalyzer", 1, move |This(c): This<Collection<'js>>, Param(options): Param<'js>| {
-        let ctx = c.ctx();
-        required("Collection.configureQueryAnalyzer", &[&options])?;
-        admin_run(&c, assign(ctx, (object!(ctx; "configureQueryAnalyzer" => full_name_method(&c)?), options))?)
-    })?;
-    method(proto, "checkMetadataConsistency", 1, move |This(c): This<Collection<'js>>, Param(options): Param<'js>| {
-        indexes::command_cursor(&c, crate::database::metadata_command(c.ctx(), c.name(), options)?)
-    })
-    .map(drop)
+    Ok(())
 }
