@@ -134,6 +134,10 @@ def main():
     if unknown := set(args.suites) - {*CARGO, *SUITES}:
         parser.error(f"unknown suites: {' '.join(sorted(unknown))}")
     selected = args.suites or [*CARGO, *SUITES]
+    try:
+        free_ports(1, {LOOPBACK, args.bind})
+    except OSError as error:
+        parser.error(f"cannot publish ports on {args.bind}: {error.strerror}")
 
     args.logs.mkdir(parents=True, exist_ok=True)
     shell = args.shell or ROOT / "target/debug/mongo-sh"

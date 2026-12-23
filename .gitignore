@@ -19,3 +19,6 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Test credentials that older checkouts can still have
+tests/.env

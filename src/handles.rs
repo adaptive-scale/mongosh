@@ -38,7 +38,8 @@ pub(crate) trait State<'js>: JsClass<'js> {
     }
 }
 
-/// A shell object together with its state. It dereferences to the object.
+/// A shell object together with its state. It dereferences to the object, or to
+/// the proxy that a script put around it.
 pub(crate) struct Handle<'js, S: State<'js>> {
     object: Object<'js>,
     state: Class<'js, S>,
@@ -51,7 +52,11 @@ impl<'js, S: State<'js>> Handle<'js, S> {
 
     /// The handle behind a value or its proxy, if the value is of this kind.
     pub(crate) fn find(value: Value<'js>) -> Option<Self> {
-        proxy_target(value)?.into_object()?.into_class().ok().map(Self::from)
+        let target = proxy_target(value.clone())?;
+        let handle = Self::from(target.clone().into_object()?.into_class().ok()?);
+        // Calls through a script's own proxy have to keep reaching it.
+        let object = value.into_object().filter(|object| *object.as_value() != target);
+        Some(Self { object: object.unwrap_or(handle.object), state: handle.state })
     }
 }
 
@@ -69,7 +74,7 @@ impl<'js, S: State<'js>> Clone for Handle<'js, S> {
 
 impl<'js, S: State<'js>> PartialEq for Handle<'js, S> {
     fn eq(&self, other: &Self) -> bool {
-        self.object == other.object
+        self.state.as_inner() == other.state.as_inner()
     }
 }
 

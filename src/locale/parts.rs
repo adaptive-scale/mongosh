@@ -7,6 +7,17 @@ use writeable::{Part, PartsWrite, Writeable};
 
 use crate::js::object;
 
+/// The part a character forms when it stands next to a number or a currency.
+fn separate_part(ch: char) -> Option<&'static str> {
+    match ch {
+        '-' | '\u{2212}' => Some("minusSign"),
+        '+' => Some("plusSign"),
+        '(' | ')' | '\u{61c}' | '\u{200e}' | '\u{200f}' => Some("literal"),
+        _ if ch.is_whitespace() => Some("literal"),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct PartSink {
     text: String,
@@ -66,17 +77,34 @@ impl Formatted {
 
     /// Name the text around the number as the currency. ICU does not mark it.
     pub(super) fn mark_currency(&mut self) {
-        let around = |ch: char| ch.is_whitespace() || matches!(ch, '(' | ')');
         for (kind, text) in std::mem::take(&mut self.parts) {
-            let currency = text.trim_matches(around);
+            let currency = text.trim_matches(|ch| separate_part(ch).is_some());
             if kind != "literal" || currency.is_empty() {
                 self.push(kind, &text);
                 continue;
             }
-            let start = text.len() - text.trim_start_matches(around).len();
+            let start = text.len() - text.trim_start_matches(|ch| separate_part(ch).is_some()).len();
             self.push(kind, &text[..start]);
             self.push("currency", currency);
             self.push(kind, &text[start + currency.len()..]);
+        }
+    }
+
+    /// Give every sign a part of its own. ICU joins it with direction marks,
+    /// and leaves it in the text around some amounts.
+    pub(super) fn split_signs(&mut self) {
+        for (kind, text) in std::mem::take(&mut self.parts) {
+            if !matches!(kind, "literal" | "minusSign" | "plusSign") {
+                self.push(kind, &text);
+                continue;
+            }
+            let mut rest = text.as_str();
+            while let Some(first) = rest.chars().next() {
+                let part = separate_part(first).unwrap_or(kind);
+                let end = rest.find(|ch| separate_part(ch).unwrap_or(kind) != part).unwrap_or(rest.len());
+                self.push(part, &rest[..end]);
+                rest = &rest[end..];
+            }
         }
     }
 

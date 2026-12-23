@@ -1,6 +1,6 @@
 //! Driver cursor ownership and batched reads.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, rc::Rc, time::Duration};
 
 use futures_util::{future::join_all, StreamExt};
 use mongodb::{
@@ -166,32 +166,26 @@ fn with_optional_session<T>(
     }
 }
 
-struct CursorOperation(ClientId);
+/// A cursor operation in progress. It counts as a holder of the client's `in_use`.
+struct CursorOperation {
+    client: ClientId,
+    _in_use: Rc<()>,
+}
 
 impl CursorOperation {
     fn begin(client: ClientId) -> Option<Self> {
         STATE.with(|state| {
-            state.borrow_mut().clients.get_mut(&client)?.cursor_operations += 1;
-            Some(Self(client))
+            let in_use = state.borrow().clients.get(&client)?.in_use.clone();
+            Some(Self { client, _in_use: in_use })
         })
     }
 
     fn check_connection(&self, ctx: &Ctx<'_>) -> JsResult<()> {
-        if client_is_open(self.0) {
+        if client_is_open(self.client) {
             Ok(())
         } else {
             Err(closed_connection(ctx))
         }
-    }
-}
-
-impl Drop for CursorOperation {
-    fn drop(&mut self) {
-        STATE.with(|state| {
-            if let Some(client) = state.borrow_mut().clients.get_mut(&self.0) {
-                client.cursor_operations -= 1;
-            }
-        });
     }
 }
 

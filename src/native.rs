@@ -7,6 +7,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     future::{Future, IntoFuture},
+    rc::Rc,
     time::Duration,
 };
 
@@ -53,8 +54,8 @@ struct State {
     next_id: u32,
     clients: HashMap<ClientId, connection::ClientEntry>,
     sessions: Registry<SessionId, ClientSession>,
-    /// Clients that finish closing in the background.
-    closing: Vec<JoinHandle<()>>,
+    /// Clients that finish closing in the background, with their `in_use`.
+    closing: Vec<(Rc<()>, JoinHandle<()>)>,
 }
 
 impl State {
@@ -105,15 +106,18 @@ async fn end_server_work(state: State) {
     for client in clients.values_mut() {
         cursors::close_all(client.cursors.available_mut(), &mut sessions).await;
     }
-    // Cursors dropped earlier may still have to tell the server. A client waits
-    // for that when it shuts down, and for every handle that is still held.
+    // Cursors dropped earlier may still have to tell the server, and a client
+    // waits for that when it shuts down. It also waits for operations in
+    // progress. One that called back into the script to exit never finishes, so
+    // its client is left alone.
     drop(sessions);
-    let clients = clients.into_values().map(|entry| {
+    let idle = |in_use: &Rc<()>| Rc::strong_count(in_use) == 1;
+    let clients = clients.into_values().filter(|entry| idle(&entry.in_use)).map(|entry| {
         drop(entry.cursors);
         entry.client.shutdown().into_future()
     });
     join_all(clients.collect::<Vec<_>>()).await;
-    join_all(closing).await;
+    join_all(closing.into_iter().filter(|(in_use, _)| idle(in_use)).map(|(_, closing)| closing)).await;
 }
 
 fn drop_driver_resource(resource: impl Sized) {

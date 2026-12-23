@@ -1,5 +1,8 @@
 # Snippets with known differences between mongo-sh and mongosh.
-# Format: <case>:<snippet number>  <reason>
+# Format: <case>:<snippet number>  [exit <status>] <reason>
+#
+# The exit status is only given where mongo-sh ends with another one than
+# mongosh. A snippet that ends in any other way still fails.
 #
 # The parity run reports these separately instead of failing on them, and
 # flags an entry as stale once its snippet matches again.
@@ -9,9 +12,9 @@
 admin_helpers:9  QuickJS TypeErrors omit the name of the absent database method
 admin_helpers:10  show dbs exposes sizeOnDisk as Long instead of a number
 api_arguments:1  mongosh silently ignores a Map here; mongo-sh uses its entries
-api_arguments:2  mongosh rejects flag 16 because of a misspelled option name; mongo-sh accepts it
-api_arguments:3  mongosh has no DBQuery.Option; mongo-sh keeps this legacy shell helper
-api_arguments:10  mongosh silently ignores a Map here; mongo-sh uses its entries
+api_arguments:2  [exit 0] mongosh rejects flag 16 because of a misspelled option name; mongo-sh accepts it
+api_arguments:3  [exit 0] mongosh has no DBQuery.Option; mongo-sh keeps this legacy shell helper
+api_arguments:10  [exit 0] mongosh silently ignores a Map here; mongo-sh uses its entries
 api_arguments:25  mongosh fails on a minified internal name; mongo-sh gives a readable result
 api_arguments:29  mongosh fails on a minified internal name; mongo-sh gives a readable result
 api_arguments:33  mongo-sh does not support client-side field level encryption
@@ -24,43 +27,43 @@ api_surface:9  collection and connection methods advertise different arities
 api_surface:13  fetch, Blob, WebAssembly and navigator are absent
 api_surface:14  hostname, pwd and cd are exposed in eval mode
 api_surface:15  console.groupCollapsed and console.dirxml are absent
-array_callbacks:1  QuickJS rejects null as an Array.sort comparator according to ECMA-262
+array_callbacks:1  [exit 1] QuickJS rejects null as an Array.sort comparator according to ECMA-262
 array_callbacks:2  mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
 array_callbacks:3  mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
-array_callbacks:4  mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
+array_callbacks:4  [exit 1] mongosh's replacement Array.prototype.map builds its result with the receiver's constructor
 array_callbacks:5  mongosh's replacement Array.prototype.filter does not preserve subclasses
 array_callbacks:6  mongosh's replacement Map.prototype.forEach ignores entries added during iteration
 array_callbacks:7  mongosh's replacement array methods are anonymous and advertise different arities
 array_callbacks:8  mongosh's replacement array methods are anonymous and advertise different arities
 array_callbacks:9  mongosh's replacement array methods word invalid-callback errors differently
-async_callbacks:1  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
-async_callbacks:2  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:1  [exit 0] mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:2  [exit 0] mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
 async_callbacks:3  mongosh drops the constructed object when an implicitly awaited call runs in a constructor function
-async_callbacks:4  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:4  [exit 0] mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
 async_callbacks:5  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
-async_callbacks:6  mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
-async_callbacks:7  mongosh's rewriter cannot run implicitly awaited calls in generators (_de is not defined)
+async_callbacks:6  [exit 0] mongosh rejects an implicitly awaited call here with ASYNC-10012; mongo-sh runs calls synchronously
+async_callbacks:7  [exit 0] mongosh's rewriter cannot run implicitly awaited calls in generators (_de is not defined)
 async_callbacks:8  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:9  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:10  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:11  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:12  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:13  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
-async_callbacks:14  mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
-async_callbacks:15  mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
-async_callbacks:16  mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
-async_callbacks:17  mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+async_callbacks:14  [exit 0] mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+async_callbacks:15  [exit 0] mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+async_callbacks:16  [exit 0] mongosh's rewriter produces invalid code for implicitly awaited calls in class fields and static blocks
+async_callbacks:17  [exit 0] mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
 async_callbacks:18  mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
-async_callbacks:19  mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
+async_callbacks:19  [exit 0] mongosh's object-to-primitive conversion sees a Promise; mongo-sh converts the value
 async_callbacks:20  mongosh finishes the setter after the assignment has completed; mongo-sh finishes it first
-async_callbacks:21  mongosh's rewriter breaks proxy traps that wait for a call
+async_callbacks:21  [exit 0] mongosh's rewriter breaks proxy traps that wait for a call
 async_callbacks:22  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:23  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:24  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
 async_callbacks:25  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
 async_callbacks:26  mongosh's callback returns a Promise, which leaks into the result; mongo-sh returns the value
 async_callbacks:27  mongosh's comparison or predicate returns a Promise, which it treats as truthy or NaN; mongo-sh uses the real result
-async_callbacks:28  mongosh's rewriter breaks labelled continue from an inner loop
+async_callbacks:28  [exit 0] mongosh's rewriter breaks labelled continue from an inner loop
 bson_getters:9  mongosh forwards the nested Proxy rejection to the outer catch
 bson_instanceof:2  BSON arrays use the shell realm in mongo-sh and the driver realm in mongosh
 bson_values:6  an unsupported Timestamp method omits its name in the TypeError
@@ -69,28 +72,28 @@ builtin_inspection:4  QuickJS does not expose a non-consuming preview of native 
 builtin_inspection:5  QuickJS does not expose a non-consuming preview of native Set iterator values
 builtins:3  QuickJS and V8 round large Number conversions to non-decimal radices differently
 builtins:8  the Readme documents that QuickJS words engine errors differently
-cli:4  mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
+cli:4  [exit 0] mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
 cli:5  the "stack" of an error reported with --json is the engine's own stack trace
 cli:33  the usage text printed after a bad option lists mongo-sh's own options
 cli_globals:1  edit reports a different name and the sp namespace is absent
 cli_globals:2  rs and sh accessors throw without a database
 cli_json_output:6  the "stack" of an error reported with --json is the engine's own stack trace
 cli_json_output:7  the "stack" of an error reported with --json is the engine's own stack trace
-cli_modes:18  --oidcFlows is unimplemented
-cli_modes:19  --oidcRedirectUri is unimplemented
+cli_modes:18  [exit 1] --oidcFlows is unimplemented
+cli_modes:19  [exit 1] --oidcRedirectUri is unimplemented
 cli_modes:20  --oidcTrustedEndpoint is unimplemented
-cli_modes:21  --oidcIdTokenAsAccessToken is unimplemented
-cli_modes:22  --oidcDumpTokens is unimplemented
-cli_modes:23  --oidcNoNonce is unimplemented
-cli_modes:24  --kmsURL is unimplemented
+cli_modes:21  [exit 1] --oidcIdTokenAsAccessToken is unimplemented
+cli_modes:22  [exit 1] --oidcDumpTokens is unimplemented
+cli_modes:23  [exit 1] --oidcNoNonce is unimplemented
+cli_modes:24  [exit 1] --kmsURL is unimplemented
 cli_modes:25  --keyVaultNamespace is unimplemented
 cli_modes:26  --awsAccessKeyId is unimplemented
 cli_modes:27  --awsSecretAccessKey is unimplemented
 cli_modes:28  --awsSessionToken is unimplemented
 cli_modes:29  --sspiHostnameCanonicalization is unimplemented
 cli_modes:30  --sspiRealmOverride is unimplemented
-cli_option_values:6  mongo-sh has no async rewriter to expose
-cli_uri_options:2  eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
+cli_option_values:6  [exit 1] mongo-sh has no async rewriter to expose
+cli_uri_options:2  [exit 1] eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 cli_uri_options:4  accessing rs without a database throws during an equality comparison
 cli_uris:1  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
 cli_uris:2  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
@@ -110,7 +113,7 @@ connections:7  unauthorized write errors expose a different command field order
 connections:8  a failed login resets the read concern in mongosh; mongo-sh keeps it
 crud:5  printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
 crud:6  printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
-cursor:32  mongosh rejects top-level `for await` in --eval; mongo-sh accepts it
+cursor:32  [exit 0] mongosh rejects top-level `for await` in --eval; mongo-sh accepts it
 cursor:45  mongosh's itcount() stops at the first falsy value that map() returns; mongo-sh counts every document
 engine_messages:5  QuickJS and Node.js support different recent language features; QuickJS has no WebAssembly
 engine_messages:10  QuickJS words destructuring, iteration and operand errors differently
@@ -127,9 +130,9 @@ error_display:9  QuickJS exposes the native error stack through a prototype acce
 help_metadata:2  several globals and connect.prototype are absent in eval mode
 help_metadata:4  help is a named function with apply and a different top-level attribute list
 help_metadata:5  snippet() is unavailable
-inspect:64  mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
-inspect:65  mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
-inspect_prototypes:1  mongosh throws while formatting an object that inherits from Date.prototype
+inspect:64  [exit 0] mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
+inspect:65  [exit 0] mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
+inspect_prototypes:1  [exit 0] mongosh throws while formatting an object that inherits from Date.prototype
 inspect_prototypes:5  QuickJS does not expose a non-consuming preview of native Map iterator entries
 inspect_prototypes:6  QuickJS does not expose a non-consuming preview of native Map iterator keys
 inspect_prototypes:7  QuickJS does not expose a non-consuming preview of native Set iterator values
@@ -141,59 +144,59 @@ inspect_proxies:14  JSON.stringify uses different wording for the BigInt TypeErr
 method_argument_types:6  mongosh leaks internal TypeErrors for missing arguments; mongo-sh names the argument
 node_async:19  mongosh awaits every print(), so promise callbacks run between two of them; mongo-sh prints synchronously
 node_async:20  mongosh ends --eval and scripts without waiting for timers and callbacks; mongo-sh waits for them
-node_crypto_zlib:7  ciphers are not included; the error names the missing function
-node_crypto_zlib:15  the SHAKE and BLAKE2 hashes are not included
+node_crypto_zlib:7  [exit 1] ciphers are not included; the error names the missing function
+node_crypto_zlib:15  [exit 1] the SHAKE and BLAKE2 hashes are not included
 node_globals:14  mongosh's structuredClone() creates errors of another realm, which fail instanceof
 node_import_script:1  mongosh rejects import() in scripts and --eval; mongo-sh supports it
-node_missing:1  the modules http, https and http2 are not included
-node_missing:2  the modules net, tls and dgram are not included
-node_missing:3  the modules dns and dns/promises are not included
-node_missing:4  the module async_hooks, with AsyncLocalStorage, is not included
-node_missing:5  the module perf_hooks is not included
-node_missing:6  the module readline is not included
-node_missing:7  the module vm is not included
-node_missing:8  the module v8 is not included
-node_missing:9  the modules worker_threads and cluster are not included
-node_missing:10  the module stream/consumers is not included
-node_missing:11  the module stream/web is not included
-node_missing:12  the modules node:sqlite, node:test and node:sea are not included
-node_missing:13  the modules domain, repl, inspector, wasi and console are not included
-node_missing:14  the deprecated modules _http_*, _stream_* and _tls_* are not included
-node_missing:15  the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
-node_missing:16  the globals Blob and File are absent
+node_missing:1  [exit 1] the modules http, https and http2 are not included
+node_missing:2  [exit 1] the modules net, tls and dgram are not included
+node_missing:3  [exit 1] the modules dns and dns/promises are not included
+node_missing:4  [exit 1] the module async_hooks, with AsyncLocalStorage, is not included
+node_missing:5  [exit 1] the module perf_hooks is not included
+node_missing:6  [exit 1] the module readline is not included
+node_missing:7  [exit 1] the module vm is not included
+node_missing:8  [exit 1] the module v8 is not included
+node_missing:9  [exit 1] the modules worker_threads and cluster are not included
+node_missing:10  [exit 1] the module stream/consumers is not included
+node_missing:11  [exit 1] the module stream/web is not included
+node_missing:12  [exit 1] the modules node:sqlite, node:test and node:sea are not included
+node_missing:13  [exit 1] the modules domain, repl, inspector, wasi and console are not included
+node_missing:14  [exit 1] the deprecated modules _http_*, _stream_* and _tls_* are not included
+node_missing:15  [exit 1] the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
+node_missing:16  [exit 1] the globals Blob and File are absent
 node_missing:17  the globals for web streams and compression streams are absent
 node_missing:18  the globals MessageChannel, MessagePort, MessageEvent and BroadcastChannel are absent
 node_missing:19  the global classes of performance measurements are absent
-node_missing:20  Web Crypto has only getRandomValues() and randomUUID()
-node_missing:21  WebAssembly is absent
-node_missing:22  the globals navigator and Navigator are absent
-node_missing:23  the global URLPattern is absent
-node_missing:24  authenticated ciphers are not included
-node_missing:25  crypto lists no ciphers and has no getCipherInfo()
-node_missing:26  signatures and key pairs are not included
-node_missing:27  RSA encryption is not included
-node_missing:28  elliptic-curve key exchange is not included
-node_missing:29  Diffie-Hellman and prime numbers are not included
-node_missing:30  certificates are not supported
-node_missing:31  Argon2 is not included
-node_missing:32  crypto.generateKeySync() and the OpenSSL constants are not included
+node_missing:20  [exit 1] Web Crypto has only getRandomValues() and randomUUID()
+node_missing:21  [exit 1] WebAssembly is absent
+node_missing:22  [exit 1] the globals navigator and Navigator are absent
+node_missing:23  [exit 1] the global URLPattern is absent
+node_missing:24  [exit 1] authenticated ciphers are not included
+node_missing:25  [exit 1] crypto lists no ciphers and has no getCipherInfo()
+node_missing:26  [exit 1] signatures and key pairs are not included
+node_missing:27  [exit 1] RSA encryption is not included
+node_missing:28  [exit 1] elliptic-curve key exchange is not included
+node_missing:29  [exit 1] Diffie-Hellman and prime numbers are not included
+node_missing:30  [exit 1] certificates are not supported
+node_missing:31  [exit 1] Argon2 is not included
+node_missing:32  [exit 1] crypto.generateKeySync() and the OpenSSL constants are not included
 node_missing:33  child_process.fork() is not available
-node_missing:34  a child process gets only the three standard streams
-node_missing:35  fs.watch() is not available
-node_missing:36  fs.watchFile() is not available
+node_missing:34  [exit 1] a child process gets only the three standard streams
+node_missing:35  [exit 1] fs.watch() is not available
+node_missing:36  [exit 1] fs.watchFile() is not available
 node_missing:37  tty.ReadStream and tty.WriteStream cannot be created
 node_missing:38  process lacks reports, finalization, execve, dlopen, user changes and thread times
 node_missing:39  the module "module" lacks hooks, the compile cache, source maps and findPackageJSON
 node_missing:40  native addons cannot be loaded
 node_missing:41  mongosh hides db, print and the other shell globals inside modules; mongo-sh shows them
 node_missing:42  a CommonJS file that an ES module imports runs before the other modules it imports
-node_missing:43  TypeScript files are not supported
+node_missing:43  [exit 1] TypeScript files are not supported
 node_module_edges:3  QuickJS words the failed conversion of a module namespace to text differently
 node_module_edges:4  QuickJS words a missing export differently
-node_process:5  mongosh ignores process.exitCode in --eval; mongo-sh exits with it
+node_process:5  [exit 3] mongosh ignores process.exitCode in --eval; mongo-sh exits with it
 node_process:16  mongosh does not show what print() writes while it exits
-node_process:17  mongosh ignores an error that an exit listener throws
-node_process:20  mongosh's emitWarning() refuses the errors of its own scripts
+node_process:17  [exit 1] mongosh ignores an error that an exit listener throws
+node_process:20  [exit 0] mongosh's emitWarning() refuses the errors of its own scripts
 node_util_events_assert:16  mongosh's code rewriter leaves only "(0)" of the failed assert(0) in the message
 node_util_events_assert:33  QuickJS cannot show the entries of an iterator without advancing it
 operation_results:20  Map insertion errors omit ERR_INVALID_ARG_TYPE
@@ -212,30 +215,30 @@ runtime_globals:1  web and standard global availability differs
 runtime_globals:2  global descriptors and shell-specific helpers differ
 runtime_globals:3  public help availability, metadata, and callable arities differ
 runtime_globals:9  numeric ObjectId validity and legacy binary subtype coercion differ
-scripting:1  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:1  [exit 0] mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
 scripting:2  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:3  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:4  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
-scripting:5  mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:3  [exit 0] mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:4  [exit 0] mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
+scripting:5  [exit 0] mongosh cursors support only for-of and async iteration; mongo-sh cursors are also synchronously iterable
 scripting:6  mongosh exposes the private fields of its collection objects
-scripting:7  mongosh cannot serialize its driver objects to JSON; mongo-sh returns an empty object
-scripting:15  mongosh rejects top-level await in --eval; mongo-sh accepts it
+scripting:7  [exit 0] mongosh cannot serialize its driver objects to JSON; mongo-sh returns an empty object
+scripting:15  [exit 0] mongosh rejects top-level await in --eval; mongo-sh accepts it
 server_commands:3  DBQuery.Option exposes legacy bit flags
 server_helpers:4  invalid Atlas Search requests surface different error codes
 server_results:2  mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 server_results:3  mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 server_results:4  mongosh ends a mapped cursor at the first null or falsy result and loses the remaining documents; mongo-sh returns them all
 server_results:12  QuickJS's caught TypeError message does not include the source text of the callee
-server_results:19  the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
+server_results:19  [exit 0] the async rewriter breaks generators that iterate a cursor; mongo-sh runs them
 sharding_on_replica_set:6  listShards and reconfigForPSASet advertise different arities
-shell:29  mongosh rejects top-level await in --eval; mongo-sh accepts it
-shell_modes:7  mongosh ignores exit codes requested from timer callbacks; mongo-sh honors them
+shell:29  [exit 0] mongosh rejects top-level await in --eval; mongo-sh accepts it
+shell_modes:7  [exit 6] mongosh ignores exit codes requested from timer callbacks; mongo-sh honors them
 shell_modes:8  mongosh suspends async functions at implicitly awaited calls; mongo-sh runs those calls synchronously
 syntax:1  the async rewriter hoists block functions too early; mongo-sh follows the language specification
 syntax:2  the async rewriter loses the return value when finally runs a call; mongo-sh returns it
-syntax:3  the async rewriter breaks optional chain short-circuiting; mongo-sh follows the language specification
-syntax:4  the async rewriter fails on this valid class; mongo-sh runs it
-syntax:5  the async rewriter fails on this valid class; mongo-sh runs it
+syntax:3  [exit 0] the async rewriter breaks optional chain short-circuiting; mongo-sh follows the language specification
+syntax:4  [exit 0] the async rewriter fails on this valid class; mongo-sh runs it
+syntax:5  [exit 0] the async rewriter fails on this valid class; mongo-sh runs it
 syntax:6  function.caller exposes the async rewriter wrapper, which mongo-sh does not have
 syntax:7  QuickJS does not expose legacy own arguments and caller properties on ordinary functions
 syntax:8  the async rewriter makes a class print as its first method; mongo-sh prints the class source

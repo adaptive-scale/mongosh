@@ -10,6 +10,7 @@ Every deployment has the administrator admin / password.
 import argparse
 import asyncio
 from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import socket
@@ -22,6 +23,8 @@ KINDS = ("replica", "failpoint", "standalone", "secondary", "sharded")
 # The recorded transcripts come from this version.
 IMAGE = os.environ.get("PARITY_IMAGE", "mongo:8.0.32")
 LOOPBACK = "127.0.0.1"
+# Ports published on these are reachable on the loopback address as well.
+LOCAL = (LOOPBACK, "0.0.0.0")
 SERVER_PORT = 27017
 
 
@@ -50,6 +53,8 @@ def remove(name):
 
 def free_ports(count, addresses):
     """Find consecutive ports that are free on every address."""
+    if "0.0.0.0" in addresses:
+        addresses = {"0.0.0.0"}
     while True:
         with socket.create_server((LOOPBACK, 0)) as probe:
             first = probe.getsockname()[1]
@@ -60,8 +65,11 @@ def free_ports(count, addresses):
                 for port in ports:
                     listeners.append(socket.create_server((address, port)))
             return ports
-        except (OSError, OverflowError):
+        except OverflowError:
             continue
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
         finally:
             for listener in listeners:
                 listener.close()
@@ -93,7 +101,7 @@ def forwarded(ports, bind):
 
     The transcripts and certificates name the loopback address.
     """
-    if bind == LOOPBACK:
+    if bind in LOCAL:
         yield
         return
     loop = asyncio.new_event_loop()

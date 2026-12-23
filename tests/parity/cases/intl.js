@@ -78,3 +78,8 @@ const t=f=>{try{f();print("ok")}catch(e){print(e.name,e.message)}};
 for (const [c,o] of [["Collator",{usage:"x"}],["PluralRules",{type:"x"}],["ListFormat",{type:"x"}],["ListFormat",{style:"x"}],["RelativeTimeFormat",{numeric:"x"}],["DateTimeFormat",{month:"x"}],["DateTimeFormat",{dateStyle:"x"}],["Segmenter",{granularity:"x"}],["DisplayNames",{type:"x"}],["PluralRules",{minimumFractionDigits:101}]]) t(()=>new Intl[c]("en",o));
 for (const [l,o,v] of [["en-US",{currencySign:"accounting"},-5],["de",{},5],["en",{currencyDisplay:"name"},5],["en",{currencyDisplay:"code"},5],["fr",{},-1234.5],["ja",{currency:"JPY"},5]])
 print(JSON.stringify(new Intl.NumberFormat(l,{style:"currency",currency:"EUR",...o}).formatToParts(v)));
+###
+const codes = text => Array.from(text, ch => ch.codePointAt(0) < 127 ? ch : 'U+' + ch.codePointAt(0).toString(16)).join(' ');
+const show = (locale, options) => [-5, 5].forEach(value => print(locale, new Intl.NumberFormat(locale, options).formatToParts(value).map(part => part.type + ': ' + codes(part.value)).join(' | ')));
+for (const locale of ['he-IL', 'ar-EG', 'ar', 'nl', 'de-CH', 'en']) show(locale, { style: 'currency', currency: 'USD' });
+show('de', { style: 'currency', currency: 'USD', currencyDisplay: 'name' }); show('he');

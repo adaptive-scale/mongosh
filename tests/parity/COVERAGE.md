@@ -69,7 +69,8 @@ SHA-256 fingerprints of the normalized expected and actual output. A missing
 transcript is an infrastructure failure with exit status 2; unexpected
 differences use exit status 1.
 
-A known-difference entry whose snippet matches again is reported as stale.
+A known difference may change its output but not its exit status, so a crash is
+still noticed. An entry whose snippet matches again is reported as stale.
 
 Generated fuzz matrices, timings, randomized values and results that depend on
 server ordering are not part of the transcripts.

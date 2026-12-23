@@ -40,11 +40,11 @@ Each figure is the median of 15 runs. The two shells were measured a day apart o
 
 The [parity suite](tests/parity) replays snippets, command lines and interactive sessions, and compares stdout, stderr and exit codes with output recorded from the real mongosh (2.12.0 and 2.14.4). Values that change between runs, such as generated IDs, are normalized first.
 
-Results of the default suite at commit `beebef8`, against MongoDB 8.0.32:
+Results of the default suite at commit `79e9bd1`, against MongoDB 8.0.32:
 
 | Result | Snippets |
 |---|---|
-| Identical output | 1,722 of 1,904 |
+| Identical output | 1,725 of 1,907 |
 | Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 182 |
 | Open mismatches | 0 |
 
