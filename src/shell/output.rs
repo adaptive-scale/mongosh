@@ -32,7 +32,7 @@ pub(crate) fn bold(text: &str, color: bool) -> String {
     }
 }
 
-pub(crate) fn tint(text: &str, code: u8, color: bool) -> String {
+fn tint(text: &str, code: u8, color: bool) -> String {
     if color {
         format!("\x1b[{code}m{text}\x1b[39m")
     } else {
@@ -269,7 +269,7 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, disp
     typed(ctx, kind, printable, opts)
 }
 
-pub(crate) fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String>> {
+fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String>> {
     if value.is_undefined() {
         return Ok(None);
     }

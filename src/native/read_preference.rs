@@ -60,7 +60,7 @@ pub(crate) fn parse_read_preference<'js>(
     let max_staleness =
         obj.get::<_, Value>("maxStalenessSeconds")?.as_number().filter(|n| *n > 0.0).map(Duration::from_secs_f64);
     let hedge = parse_hedge(ctx, conv, obj, ErrorClass::MongoServerError)?;
-    #[allow(deprecated)]
+    #[expect(deprecated, reason = "the server ignores hedged reads since 8.0, but scripts can still ask for them")]
     let options = if tag_sets.is_some() || max_staleness.is_some() || hedge.is_some() {
         Some(ReadPreferenceOptions::builder().tag_sets(tag_sets).max_staleness(max_staleness).hedge(hedge).build())
     } else {

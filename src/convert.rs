@@ -272,7 +272,7 @@ fn is_exact(long: i64) -> bool {
 }
 
 /// Measure the document or array produced by BSON serialization.
-pub(crate) fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usize> {
+fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usize> {
     use output::MeasuredValue;
     let ctx = value.ctx();
     let marker = 0;

@@ -177,7 +177,7 @@ impl std::fmt::Display for StartupError {
 
 /// Parse `subject=<name>` or `thumbprint=<hex>`, as mongosh does
 /// (`/^(?<key>\w+)=(?<value>.+)/`, then the key must be one of the two).
-pub(crate) fn parse_selector(spec: &str) -> Result<Selector, StartupError> {
+fn parse_selector(spec: &str) -> Result<Selector, StartupError> {
     let invalid = || StartupError {
         name: "MongoshInvalidInputError",
         message: "--tlsCertificateSelector needs to include subject or thumbprint".to_string(),
@@ -301,7 +301,7 @@ pub(crate) struct Settings {
     pub allow_invalid_hostnames: bool,
 }
 
-pub(crate) fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<ClientConfig, String> {
+fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<ClientConfig, String> {
     let provider = crypto_provider(process.fips);
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&process.disabled_protocols.versions())
