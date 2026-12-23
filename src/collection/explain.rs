@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    classes::{ClassBuilder, ShellClass},
-    js::ShellSymbol,
-};
+use crate::{class_builder::ClassBuilder, classes::ShellClass, js::ShellSymbol};
 
 fn owner<'js>(explain: &Object<'js>) -> Result<Object<'js>> {
     explain.get("_collection")

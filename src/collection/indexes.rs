@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     errors::{self, ErrorClass, ErrorCode},
     js::Builtin,
 };

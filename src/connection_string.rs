@@ -245,18 +245,6 @@ impl ConnString {
         self.render(self.username.as_ref().map(|_| "<credentials>".to_string()), true)
     }
 
-    /// Whether mongosh would ask for the TLS key password: the key in
-    /// tlsCertificateKeyFile is encrypted and no password was given.
-    pub fn tls_key_needs_password(&self) -> bool {
-        if self.has("tlsCertificateKeyFilePassword") {
-            return false;
-        }
-        let Some(path) = self.get("tlsCertificateKeyFile") else {
-            return false;
-        };
-        std::fs::read(percent_decode(path)).is_ok_and(|data| crate::tls::has_encrypted_key(&data))
-    }
-
     pub fn set_tls_key_password(&mut self, password: &str) {
         self.set("tlsCertificateKeyFilePassword", &percent_encode(password));
     }

@@ -7,7 +7,7 @@ use rquickjs::{
 
 use super::{argument, assign, call, command_result, mongo, run_raw, truthy, CommandTarget};
 use crate::{
-    classes::ClassBuilder,
+    class_builder::ClassBuilder,
     errors::{self, ErrorClass, ErrorCode},
     js::{object, Builtin},
     sharding,

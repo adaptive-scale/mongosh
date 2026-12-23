@@ -9,7 +9,8 @@ use rquickjs::{
 };
 
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     errors::{self, ErrorClass},
     js::{argument, call, callback_value, json_string, object, set_defined, truthy, Builtin, ShellSymbol},
 };

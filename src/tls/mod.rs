@@ -42,7 +42,17 @@ use rustls::{
 
 use crate::connection_string::{percent_decode, ConnString};
 
-pub use keys::has_encrypted_key;
+/// Whether mongosh would ask for the TLS key password: the key in
+/// tlsCertificateKeyFile is encrypted and no password was given.
+pub fn key_needs_password(connection: &ConnString) -> bool {
+    if connection.has("tlsCertificateKeyFilePassword") {
+        return false;
+    }
+    let Some(path) = connection.get("tlsCertificateKeyFile") else {
+        return false;
+    };
+    std::fs::read(percent_decode(path)).is_ok_and(|data| keys::has_encrypted_key(&data))
+}
 
 // --------------------------------------------------------------------
 // Process-wide options (command line only)

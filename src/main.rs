@@ -4,6 +4,7 @@ mod active;
 mod bson_bindings;
 mod bson_kind;
 mod builtins;
+mod class_builder;
 mod classes;
 mod cli;
 mod collection;
@@ -109,7 +110,7 @@ fn prepare_connection(cli: &cli::Cli) -> Result<Option<connection_string::ConnSt
     if cli.password_prompt && has_username || connection.needs_password() {
         connection.password = Some(crate::process::read_password("Enter password: ").map_err(prompt_error)?);
     }
-    if connection.tls_key_needs_password() {
+    if tls::key_needs_password(&connection) {
         let password = rpassword::prompt_password("Enter TLS key file password: ").map_err(prompt_error)?;
         connection.set_tls_key_password(&password);
     }

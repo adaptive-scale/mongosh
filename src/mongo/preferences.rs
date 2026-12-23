@@ -7,7 +7,8 @@ use rquickjs::{
 
 use super::lifecycle::end_sessions;
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     errors,
     js::{argument, call, object, truthy, Builtin},
     process,

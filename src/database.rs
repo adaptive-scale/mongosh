@@ -9,7 +9,8 @@ use rquickjs::{
 
 use crate::{
     bson_bindings,
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     help,
     js::{argument, assign, call, object, object_or_empty as object_default, pick, truthy, without, ShellSymbol},

@@ -8,7 +8,8 @@ use rquickjs::{
 
 use super::{argument, assign, call, command_result, mongo, pick, run_raw, truthy, without, CommandTarget};
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     js::object,
 };

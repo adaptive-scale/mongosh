@@ -3,7 +3,8 @@
 use rquickjs::{function::Rest, object::Accessor, Atom, Coerced, Constructor, Ctx, Object, Result, Value};
 
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     errors::{validate_argument, ArgumentType},
     js::{argument, call, Builtin},
     settings::{self, defaults, legacy_batch_size, save_user_config, user},

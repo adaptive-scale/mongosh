@@ -18,7 +18,7 @@ pub(crate) mod long;
 pub(crate) mod scalars;
 pub(crate) mod timestamp;
 
-pub(crate) use aliases::DOCUMENTED_GLOBALS;
+pub(crate) use aliases::{alias, DOCUMENTED_GLOBALS};
 
 pub(crate) const BSON_MAJOR_VERSION: i32 = 7;
 

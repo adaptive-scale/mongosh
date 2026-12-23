@@ -2,8 +2,8 @@
 
 use rquickjs::{function::IntoJsFunc, object::Property, Ctx, Function, Object, Result};
 
-use super::ShellClass;
 use crate::{
+    classes::ShellClass,
     help::{self, ClassHelp},
     js::ShellSymbol,
 };

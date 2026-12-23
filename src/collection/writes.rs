@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    classes::{ClassBuilder, ShellClass},
-    errors,
-    js::Builtin,
-};
+use crate::{class_builder::ClassBuilder, classes::ShellClass, errors, js::Builtin};
 
 mod modify;
 

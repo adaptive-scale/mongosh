@@ -6,9 +6,6 @@ use rquickjs::{function::IntoArgs, Constructor, Ctx, FromJs, IntoJs, Object, Res
 
 use crate::js;
 
-mod builder;
-pub(crate) use builder::ClassBuilder;
-
 macro_rules! shell_classes {
     ($($name:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

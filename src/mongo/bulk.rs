@@ -8,7 +8,8 @@ use rquickjs::{
 use write_batch::MAX_BSON_BYTES;
 
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     command::{self, Operation, Session, WriteConcern},
     errors::{self, ErrorClass},
     js::{argument, assign, call, nullish, object, pick, truthy, typeof_name, Builtin},

@@ -146,13 +146,14 @@ fn legacy_uuid<'js>(
     binary::decoded_binary(&ctx, text, Value::new_int(ctx.clone(), 3), false)
 }
 
-fn bsonsize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<f64> {
-    let document = argument(&ctx, &args, 0);
-    validate_argument(&document, &[Arg::Object], 0, "bsonsize")?;
-    crate::convert::encoded_size(&document, true).map(|size| size as f64)
-}
-
-fn alias<'js, P, F>(ctx: &Ctx<'js>, name: &str, length: usize, class: Option<&str>, binding: F) -> Result<Function<'js>>
+/// A global function that can also be called with `new`.
+pub(crate) fn alias<'js, P, F>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    length: usize,
+    class: Option<&str>,
+    binding: F,
+) -> Result<Function<'js>>
 where
     F: IntoJsFunc<'js, P> + 'js,
 {
@@ -215,7 +216,6 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     ] {
         global.set(name, alias(ctx, "", 1, None, move |ctx, args| legacy_uuid(ctx, args, name, order))?)?;
     }
-    global.set("bsonsize", alias(ctx, "bsonsize", 1, None, bsonsize)?)?;
 
     Ok(())
 }

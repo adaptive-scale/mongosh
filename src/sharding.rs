@@ -7,7 +7,8 @@ use rquickjs::{
 };
 
 use crate::{
-    classes::{ClassBuilder, ShellClass},
+    class_builder::ClassBuilder,
+    classes::ShellClass,
     database::{mongo, of_helper as database},
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
     js::{argument, call, object, truthy, Builtin},

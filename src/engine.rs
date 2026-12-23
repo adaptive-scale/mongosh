@@ -44,6 +44,7 @@ impl Engine {
                 ("locale formatting", crate::locale::register),
                 ("value formatting", crate::inspect::register),
                 ("BSON", bson_bindings::register),
+                ("BSON size", crate::convert::register),
                 ("errors", errors::register),
                 ("error display", crate::diagnostics::register),
                 ("source locations", crate::source::register),

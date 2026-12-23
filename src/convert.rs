@@ -15,13 +15,14 @@ use mongodb::bson::{
     Bson, Document,
 };
 use rquickjs::{
-    object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol, TypedArray,
-    Value,
+    function::Rest, object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol,
+    TypedArray, Value,
 };
 
 use crate::{
-    bson_bindings::{binary, buffer, constructor, long, object_id_from_bytes, timestamp},
-    js::{nullish, property, stack::StackBudget, truthy, Builtin, Intrinsics},
+    bson_bindings::{alias, binary, buffer, constructor, long, object_id_from_bytes, timestamp},
+    errors::{validate_argument, ArgumentType},
+    js::{argument, nullish, property, stack::StackBudget, truthy, Builtin, Intrinsics},
 };
 
 mod encode;
@@ -287,6 +288,16 @@ pub(crate) fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usi
         Some(MeasuredValue::Document(size) | MeasuredValue::Array(size)) => Ok(size.0),
         _ => Err(Exception::throw_type(ctx, "expected a document (plain object)")),
     }
+}
+
+fn bsonsize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> JsResult<f64> {
+    let document = argument(&ctx, &args, 0);
+    validate_argument(&document, &[ArgumentType::Object], 0, "bsonsize")?;
+    encoded_size(&document, true).map(|size| size as f64)
+}
+
+pub(crate) fn register(ctx: &Ctx<'_>) -> JsResult<()> {
+    ctx.globals().set("bsonsize", alias(ctx, "bsonsize", 1, None, bsonsize)?)
 }
 
 /// The field rules shared by owned command documents and borrowed batches.
