@@ -22,9 +22,11 @@ IMAGE_ALPINE_TAGS       := $(foreach r,$(IMAGE_REGISTRIES),-t $(r)/$(IMAGE_NAME)
 # Reference MongoDB + mongosh used by the parity suite.
 PARITY_CONTAINER ?= mongo-sh-parity
 PARITY_PORT      ?= 27717
-PARITY_IMAGE     ?= mongo:8.0
+PARITY_IMAGE     ?= mongo:8.0.32
+# replica, failpoint, standalone, secondary or sharded
+PARITY_DEPLOYMENT ?= replica
 
-.PHONY: help build install test lint vendor-check e2e parity parity-record parity-server parity-server-stop \
+.PHONY: help build install verify test lint vendor-check e2e parity parity-record parity-server parity-server-stop \
         build-image release release-dry gh-release image image-push image-alpine image-alpine-push clean
 
 ## help: Show this help message
@@ -34,6 +36,7 @@ help:
 	@echo "Targets:"
 	@echo "  build               Build $(BINARY) for the current platform (target/release/$(BINARY))"
 	@echo "  install             Install $(BINARY) into ~/.cargo/bin"
+	@echo "  verify              Build the shell and run every check below (Docker)"
 	@echo "  test                Run the unit tests"
 	@echo "  lint                Check formatting and run Clippy"
 	@echo "  vendor-check        Check that the patch series reproduce the vendored crates"
@@ -60,6 +63,9 @@ build:
 install:
 	cargo install --path . --locked
 
+verify:
+	python3 tests/verify.py $(SUITES)
+
 test:
 	cargo test
 	python3 tests/parity/test_results.py
@@ -83,18 +89,8 @@ parity:
 parity-record:
 	bash tests/parity/parity.sh --record
 
-# A single-node replica set with authentication, plus the real mongosh.
 parity-server:
-	docker run -d --name $(PARITY_CONTAINER) -p 127.0.0.1:$(PARITY_PORT):27017 \
-		-e MONGO_INITDB_ROOT_USERNAME=admin -e MONGO_INITDB_ROOT_PASSWORD=password $(PARITY_IMAGE) \
-		bash -c 'openssl rand -base64 756 > /tmp/keyfile && chmod 400 /tmp/keyfile && chown mongodb:mongodb /tmp/keyfile && exec docker-entrypoint.sh mongod --replSet rs0 --keyFile /tmp/keyfile --bind_ip_all'
-	@echo "waiting for mongod..."
-	@for i in $$(seq 1 60); do \
-		docker exec $(PARITY_CONTAINER) mongosh --quiet -u admin -p password --eval 'db.runCommand({ping: 1}).ok' 2>/dev/null | grep -q 1 && break; \
-		sleep 1; \
-	done
-	docker exec $(PARITY_CONTAINER) mongosh --quiet -u admin -p password \
-		--eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "localhost:27017"}]})'
+	python3 tests/deployment.py $(PARITY_DEPLOYMENT) --name $(PARITY_CONTAINER) --port $(PARITY_PORT) --image $(PARITY_IMAGE)
 
 parity-server-stop:
 	docker rm -f $(PARITY_CONTAINER)

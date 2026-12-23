@@ -246,6 +246,7 @@ sh.status()
 
 ```bash
 make build                          # release build for this machine
+make verify                         # every check below, on servers of its own in Docker
 make test                           # unit tests
 make lint                           # formatting and Clippy
 make vendor-check                   # vendored crates match their patch series
@@ -255,6 +256,8 @@ bash tests/tls/run.sh               # every TLS option against TLS servers in Do
 bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS server
 bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
+
+`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
@@ -272,7 +275,7 @@ bash tests/parity/parity.sh --record my_case      # record a new case from the c
 make parity-server-stop
 ```
 
-Cases for other deployments are grouped in lanes: set `PARITY_LANE` to `sharded`, `secondary`, `standalone` or `failpoint` and point `PARITY_URI` at such a server. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`COVERAGE.md`](tests/parity/COVERAGE.md) describes the cases and the terminal tests.
+Cases for other deployments are grouped in lanes: `make parity-server PARITY_DEPLOYMENT=sharded` starts such a server, and `PARITY_LANE=sharded` selects its cases. The other lanes are `secondary`, `standalone` and `failpoint`. The header of [`parity.sh`](tests/parity/parity.sh) lists every option, and [`COVERAGE.md`](tests/parity/COVERAGE.md) describes the cases and the terminal tests.
 
 ### Releases
 

@@ -32,6 +32,7 @@
 #   PARITY_JOBS        snippets run in parallel     (default: 8)
 #   PARITY_SHOW_KNOWN  print full diffs for known differences when set to 1
 #   PARITY_LANE        case group (default: replica and offline)
+#   PARITY_SHARD       part of the selected cases to run, such as 2/3
 #   PARITY_RESULTS     optional path for versioned JSON results
 #   PARITY_FRESH_SERVER  compare against a disposable server, skipping database cleanup
 #   PARITY_PROGRESS   show case start times and durations
@@ -92,6 +93,11 @@ if [ ${#cases[@]} -eq 0 ]; then
             done ;;
         *) echo "Unknown parity lane: $LANE" >&2; exit 2 ;;
     esac
+fi
+if [ -n "${PARITY_SHARD:-}" ]; then
+    shard=()
+    for ((i = ${PARITY_SHARD%/*} - 1; i < ${#cases[@]}; i += ${PARITY_SHARD#*/})); do shard+=("${cases[i]}"); done
+    cases=("${shard[@]}")
 fi
 if [ ${#cases[@]} -eq 0 ]; then echo "No cases selected" >&2; exit 2; fi
 needs_server=0
