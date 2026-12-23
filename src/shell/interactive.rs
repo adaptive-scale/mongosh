@@ -188,6 +188,10 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
             lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
         }
     }
+    if let Some(notice) = crate::updates::notice(ctx) {
+        lines.push(String::new());
+        lines.push(format!("  {notice}"));
+    }
     lines.push(String::new());
     lines.join("\n")
 }

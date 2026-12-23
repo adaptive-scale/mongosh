@@ -183,6 +183,9 @@ fn startup(engine: &Engine, options: &Options) {
     engine.context().with(|ctx| {
         if !options.quiet {
             process::print_line!("{}", shell::interactive::banner(&ctx));
+            if options.stdin_tty {
+                crate::updates::check(&ctx);
+            }
         }
         if !options.norc {
             if let Some(rc) =

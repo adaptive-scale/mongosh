@@ -20,6 +20,7 @@ mod engine;
 mod errors;
 mod handles;
 mod help;
+mod http;
 mod inspect;
 mod js;
 mod lexer;
@@ -45,6 +46,7 @@ mod state_file;
 mod streams;
 mod terminal_color;
 mod tls;
+mod updates;
 mod warnings;
 mod write_batch;
 

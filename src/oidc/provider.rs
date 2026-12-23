@@ -1,7 +1,5 @@
 //! The requests to an identity provider.
 
-use std::time::Duration;
-
 use reqwest::{redirect::Policy, Client, Response};
 use serde::{de::DeserializeOwned, Deserialize};
 use url::Url;
@@ -10,8 +8,7 @@ use super::{
     tokens::{TokenReply, Tokens},
     OidcError, Result,
 };
-
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::http::describe;
 
 /// Tokens only travel over HTTPS, except to a provider on this machine.
 pub(super) fn check_url(url: &str, name: &str) -> Result<()> {
@@ -31,31 +28,11 @@ pub(super) fn check_url(url: &str, name: &str) -> Result<()> {
     }
 }
 
-/// An error with everything that caused it.
-fn describe(error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        let cause_text = cause.to_string();
-        if !text.contains(&cause_text) {
-            text = format!("{text}: {cause_text}");
-        }
-        source = cause.source();
-    }
-    text
-}
-
 pub(super) struct Http(Client);
 
 impl Http {
     pub(super) fn new(tls: &crate::tls::Settings) -> std::result::Result<Self, String> {
-        let client = Client::builder()
-            .use_preconfigured_tls(crate::tls::web_config(tls)?)
-            .redirect(Policy::none())
-            .timeout(REQUEST_TIMEOUT)
-            .user_agent(concat!("mongo-sh/", env!("CARGO_PKG_VERSION")))
-            .build();
-        client.map(Self).map_err(|error| describe(&error))
+        crate::http::client(tls, Policy::none()).map(Self)
     }
 }
 
