@@ -80,6 +80,11 @@ def enterprise(run):
                     PATH=f"{programs}{os.pathsep}{os.environ['PATH']}")
 
 
+def oidc(run):
+    """Signing in, with a provider and a server on the loopback address."""
+    run.command(*PYTHON, "tests/oidc/run.py", run.shell, "--container", run.container)
+
+
 def connected(program):
     """A Python suite that takes the shell and the URI of a replica set."""
     def suite(run):
@@ -121,7 +126,7 @@ SUITES = {
     "results": script(*PYTHON, "tests/parity/test_results.py"),
 }
 # These only run when they are named.
-OPTIONAL = {"enterprise": enterprise}
+OPTIONAL = {"enterprise": enterprise, "oidc": oidc}
 
 
 def execute(suite, run):

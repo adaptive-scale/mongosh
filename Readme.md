@@ -97,9 +97,9 @@ These parts of Node.js are not available. A module or `crypto` function that is 
 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
-- **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing. mongosh snippets are not available.
+- **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing.
 - **Automatic encryption needs a file from MongoDB.** mongosh includes MongoDB's `crypt_shared` library, whose licence does not allow that here. See [Field level encryption](#field-level-encryption).
-- **Not included:** OIDC authentication. No telemetry is collected.
+- **Not included:** mongosh snippets and telemetry.
 - **Log files:** each session writes a structured log to `~/.mongodb/mongo-sh/<id>_log`, as mongosh does. It has the commands you enter, except those that can hold a password. `log.getPath()` shows the file, and `config.set("disableLogging", true)` turns logging off. Unlike mongosh, it does not list every shell method that a command calls.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
@@ -191,13 +191,29 @@ Settings and command history are stored in `~/.mongodb/mongo-sh`. `~/.mongoshrc.
 
 ## Authentication
 
-SCRAM (user name and password), X.509 and AWS IAM are supported in every default build. Kerberos is a build option. For X.509, pass a client certificate as described under [TLS](#tls).
+SCRAM (user name and password), X.509, AWS IAM and OpenID Connect are supported in every default build. Kerberos is a build option. For X.509, pass a client certificate as described under [TLS](#tls).
 
 ### AWS IAM
 
 Set `authMechanism=MONGODB-AWS&authSource=%24external` in the connection string. Credentials come from the AWS SDK credential chain: the workload's environment or a shared credentials profile.
 
 To pass temporary credentials explicitly, put the access key and secret in the URI userinfo, and the session token in `--awsIamSessionToken` or as `AWS_SESSION_TOKEN` in `authMechanismProperties`. Builds with `--no-default-features` leave out AWS IAM.
+
+### OpenID Connect
+
+`--authenticationMechanism MONGODB-OIDC` opens your browser to sign in with the identity provider of the server, as mongosh does. The tokens stay in memory: every connection of the session shares them, and the shell refreshes them when the provider allows that.
+
+| Option | Setting | Notes |
+|---|---|---|
+| `--oidcFlows` | | `auth-code` (the default) uses the browser of this machine. `device-auth` shows an address and a code for a browser on any device, such as when you work over SSH. With `auth-code,device-auth`, the second is used when the browser does not open. |
+| `--browser` | `browser` | Command that opens the browser, or `false` for none. |
+| `--oidcRedirectUri` | `oidcRedirectURI` | Where the provider sends the browser after you sign in. The shell listens there. Default: `http://localhost:27097/redirect`. |
+| `--oidcTrustedEndpoint` | `oidcTrustedEndpoints` | Without this, only MongoDB Atlas and servers on your own machine get your token. The option trusts the servers of the connection string; the setting has a list of host names. |
+| `--oidcIdTokenAsAccessToken` | | For providers whose access tokens are not JSON Web Tokens. |
+| `--oidcNoNonce` | | For providers that do not support a nonce. |
+| `--oidcDumpTokens` | | Prints the claims of the tokens, to find configuration problems. `=include-secrets` prints the tokens too. |
+
+The certificate of the provider must chain to a Mozilla root CA or to `--tlsCAFile`. Workloads on Azure, Google Cloud and Kubernetes can use `authMechanismProperties=ENVIRONMENT:azure`, `gcp` or `k8s` instead of a browser.
 
 ### Kerberos
 
@@ -307,7 +323,7 @@ bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS 
 bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
-`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. `make verify SUITES=enterprise` checks automatic encryption. It only runs when you name it, because it downloads the image of MongoDB Enterprise, whose licence limits it to evaluation and development. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
+`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. `make verify SUITES=enterprise` checks automatic encryption, and `SUITES=oidc` checks OpenID Connect. They only run when you name them, because they download the image of MongoDB Enterprise, whose licence limits it to evaluation and development. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
 
 mongo-sh is built with a patched MongoDB driver and rustyline, with files from the Node.js library, and with MongoDB's C libraries libmongocrypt and libbson, which need a C compiler. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 
