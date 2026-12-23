@@ -9,9 +9,12 @@ use rquickjs::{
 use super::{
     argument, bson_error, call, class, constructor, describe, method, nullish, option, show, static_method, tagged,
 };
-use crate::js::{
-    number::{to_i64, to_index, to_u32, to_u64},
-    Builtin,
+use crate::{
+    errors::{nullish_property, unreadable},
+    js::{
+        number::{to_i64, to_index, to_u32, to_u64},
+        Builtin,
+    },
 };
 
 #[derive(Clone, Copy)]
@@ -142,31 +145,32 @@ fn from_bigint<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     Long { bits: value.clone().to_i64()?.cast_unsigned(), unsigned }.object(&ctx)
 }
 
+/// The arguments after the text: whether the number is unsigned, which can be
+/// left out, and its radix.
+fn parse_options<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> Result<(bool, f64)> {
+    let unsigned = argument(ctx, args, 1);
+    let (unsigned, radix) = if unsigned.is_number() {
+        (false, unsigned)
+    } else {
+        (unsigned.get::<Coerced<bool>>()?.0, argument(ctx, args, 2))
+    };
+    Ok((unsigned, if nullish(&radix) { 10.0 } else { radix.get::<Coerced<f64>>()?.0 }))
+}
+
 fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let text = argument(&ctx, &args, 0);
-    let unsigned = argument(&ctx, &args, 1);
-    let (radix, unsigned) = if unsigned.is_number() {
-        (unsigned, false)
-    } else {
-        (argument(&ctx, &args, 2), unsigned.get::<Coerced<bool>>()?.0)
-    };
-    let radix = if nullish(&radix) { 10.0 } else { radix.get::<Coerced<f64>>()?.0 };
+    let (unsigned, radix) = parse_options(&ctx, &args)?;
     if radix < 2.0 || radix > 36.0 {
         return Err(bson_error(&ctx, "radix"));
     }
     let Some(text) = text.as_string() else {
-        let message = if nullish(&text) {
-            let name = if text.is_null() { "null" } else { "undefined" };
-            format!("Cannot read properties of {name} (reading 'length')")
-        } else if let Some(object) = text.as_object() {
+        if let Some(object) = text.as_object() {
             if object.get::<_, Value>("length")?.as_number() == Some(0.0) {
                 return Err(bson_error(&ctx, "empty string"));
             }
-            if text.is_array() { "e.substring is not a function" } else { "e.indexOf is not a function" }.into()
-        } else {
-            "e.indexOf is not a function".into()
-        };
-        return Err(Exception::throw_type(&ctx, &message));
+        }
+        let missing = if text.is_array() { "e.substring is not a function" } else { "e.indexOf is not a function" };
+        return Err(unreadable(&text, "length", missing));
     };
     let units = crate::js::text::code_units(text.clone())?;
     let first_digit = units.iter().take_while(|&&unit| unit == u16::from(b'-')).count();
@@ -204,7 +208,7 @@ fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
         return call(ctor.as_inner().as_inner(), method, (value, unsigned));
     }
     if nullish(&value) {
-        return Err(crate::errors::nullish_property(&value, "low"));
+        return Err(nullish_property(&value, "low"));
     }
     let object: Object = Builtin::Object.get::<Function>(&ctx)?.call((value,))?;
     let unsigned = if unsigned.is_bool() { unsigned } else { object.get("unsigned")? };
@@ -214,19 +218,10 @@ fn from_value<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
 fn from_string_strict<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
     let Some(text) = input.as_string() else {
-        let message = if nullish(&input) {
-            let value = if input.is_null() { "null" } else { "undefined" };
-            format!("Cannot read properties of {value} (reading 'trim')")
-        } else {
-            "e.trim is not a function".into()
-        };
-        return Err(Exception::throw_type(&ctx, &message));
+        return Err(unreadable(&input, "trim", "e.trim is not a function"));
     };
     let text = text.to_string()?;
-    let option = argument(&ctx, &args, 1);
-    let (radix, unsigned) =
-        if option.is_number() { (option, false) } else { (argument(&ctx, &args, 2), option.get::<Coerced<bool>>()?.0) };
-    let radix = if nullish(&radix) { 10.0 } else { radix.get::<Coerced<f64>>()?.0 };
+    let (unsigned, radix) = parse_options(&ctx, &args)?;
     if text.trim_matches(|ch: char| (ch.is_whitespace() && ch != '\u{85}') || ch == '\u{feff}') != text {
         return Err(bson_error(&ctx, format!("Input: '{text}' contains leading and/or trailing whitespace")));
     }
@@ -260,9 +255,7 @@ fn from_bytes<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
 fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: bool) -> Result<Object<'js>> {
     let input = argument(&ctx, &args, 0);
     if nullish(&input) {
-        let name = if input.is_null() { "null" } else { "undefined" };
-        let index = if little_endian { 0 } else { 4 };
-        return Err(Exception::throw_type(&ctx, &format!("Cannot read properties of {name} (reading '{index}')")));
+        return Err(nullish_property(&input, if little_endian { "0" } else { "4" }));
     }
     let bytes: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
     let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;

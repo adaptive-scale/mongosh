@@ -9,7 +9,7 @@ use std::fmt::Write;
 use rquickjs::{function::This, object::Property, Constructor, Ctx, Function, Object, Result, TypedArray};
 
 use super::constructor;
-use crate::js::ShellSymbol;
+use crate::js::{bytes, ShellSymbol};
 
 pub(super) fn register(bson: &Object<'_>) -> Result<()> {
     let ctx = bson.ctx();
@@ -66,7 +66,7 @@ pub(crate) fn from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<TypedArray
 
 fn inspect(This(value): This<TypedArray<'_, u8>>) -> String {
     const MAX_BYTES: usize = 50;
-    let bytes = crate::js::bytes(&value);
+    let bytes = bytes(&value);
     let mut output = String::from("<Buffer");
     for byte in bytes.iter().take(MAX_BYTES) {
         write!(output, " {byte:02x}").expect("writing to a String succeeds");

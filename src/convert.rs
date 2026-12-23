@@ -12,17 +12,16 @@ use mongodb::bson::{
     oid::ObjectId,
     raw::{RawBson, RawDocumentBuf},
     spec::ElementType,
-    Bson, Document,
+    Bson, Document, Regex,
 };
 use rquickjs::{
-    function::Rest, object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol,
-    TypedArray, Value,
+    function::Rest, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol, TypedArray, Value,
 };
 
 use crate::{
     bson_bindings::{alias, binary, buffer, constructor, long, object_id_from_bytes, timestamp},
     errors::{validate_argument, ArgumentType},
-    js::{argument, nullish, property, stack::StackBudget, throw_error, truthy, Builtin, Intrinsics},
+    js::{argument, define, nullish, property, stack::StackBudget, throw_error, truthy, Builtin, Intrinsics},
 };
 
 mod encode;
@@ -154,7 +153,7 @@ impl<'js> Conv<'js> {
             }
             let value = self.decode_value(value)?;
             // Define an own field without invoking a setter on the prototype.
-            obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
+            define(&obj, key.as_str(), value)?;
         }
         if reference.complete() {
             self.decode_db_ref(obj)
@@ -181,6 +180,21 @@ impl<'js> Conv<'js> {
 
     fn promotes_long(&self, value: i64) -> bool {
         self.decoding.promote_values && self.decoding.promote_longs && is_exact(value)
+    }
+
+    fn decode_regexp(&self, regexp: &Regex) -> JsResult<Value<'js>> {
+        // BSON's legacy 's' maps to JavaScript's global flag when decoding.
+        let flags = regexp.options.chars().filter_map(|flag| match flag {
+            's' => Some('g'),
+            'i' | 'm' => Some(flag),
+            _ => None,
+        });
+        let flags: String = flags.collect();
+        if flags.char_indices().any(|(index, flag)| flags[..index].contains(flag)) {
+            let message = format!("Invalid flags supplied to RegExp constructor '{flags}'");
+            return Err(Exception::throw_syntax(&self.ctx, &message));
+        }
+        self.server_regexp_ctor.construct((regexp.pattern.as_str(), flags))
     }
 
     fn decode_value(&self, value: &Bson) -> JsResult<Value<'js>> {
@@ -219,29 +233,7 @@ impl<'js> Conv<'js> {
             Bson::Binary(bin) => binary::from_bson(ctx, bin)?,
             Bson::MinKey => constructor(ctx, "MinKey")?.construct(())?,
             Bson::MaxKey => constructor(ctx, "MaxKey")?.construct(())?,
-            Bson::RegularExpression(re) => {
-                // BSON's legacy 's' maps to JavaScript's global flag when decoding.
-                let options: String = re
-                    .options
-                    .chars()
-                    .filter_map(|flag| match flag {
-                        's' => Some('g'),
-                        'i' | 'm' => Some(flag),
-                        _ => None,
-                    })
-                    .collect();
-                let mut seen = Vec::new();
-                for flag in options.chars() {
-                    if seen.contains(&flag) {
-                        return Err(Exception::throw_syntax(
-                            ctx,
-                            &format!("Invalid flags supplied to RegExp constructor '{options}'"),
-                        ));
-                    }
-                    seen.push(flag);
-                }
-                self.server_regexp_ctor.construct((re.pattern.as_str(), options))?
-            }
+            Bson::RegularExpression(re) => self.decode_regexp(re)?,
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
                 let scope = self.decode_document(&cws.scope)?;

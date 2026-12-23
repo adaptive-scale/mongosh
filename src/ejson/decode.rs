@@ -9,7 +9,9 @@ use rquickjs::{
 use super::{construct, ejson_number_tag, OptionMode};
 use crate::{
     bson_bindings::{self, bson_error},
-    js::{argument, call, instance_of, nullish, property as get_field, stack::StackBudget, state, truthy, Builtin},
+    js::{
+        argument, call, define, instance_of, nullish, property as get_field, stack::StackBudget, state, truthy, Builtin,
+    },
 };
 
 fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
@@ -176,6 +178,30 @@ fn dbref_like(object: &Object<'_>) -> Result<bool> {
         && (!object.contains_key("$db")? || object.get::<_, Value>("$db")?.is_string()))
 }
 
+fn decode_reference<'js>(object: &Object<'js>) -> Result<Option<Value<'js>>> {
+    let ctx = object.ctx();
+    let pointer: Value = object.get("$dbPointer")?;
+    if !dbref_like(object)? && !truthy(&pointer)? {
+        return Ok(None);
+    }
+    let reference = if object.get::<_, Coerced<bool>>("$ref")?.0 { object.clone().into_value() } else { pointer };
+    let Some(reference) = reference.as_object() else { return Ok(None) };
+    if instance_of(reference, &bson(ctx, "DBRef")?)? {
+        return Ok(Some(reference.clone().into_value()));
+    }
+    let fields = Object::new(ctx.clone())?;
+    for entry in reference.props::<String, Value>() {
+        let (name, field) = entry?;
+        match name.as_str() {
+            "$ref" | "$id" | "$db" => {}
+            name if name.starts_with('$') => return Ok(None),
+            _ => define(&fields, name, field)?,
+        }
+    }
+    let part = |name| reference.get::<_, Value>(name);
+    construct(ctx, "DBRef", (part("$ref")?, part("$id")?, part("$db")?, fields)).map(Some)
+}
+
 fn deserialize_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<Value<'js>> {
     StackBudget::check(ctx)?;
     if let Some(number) = value.as_number() {
@@ -215,35 +241,7 @@ fn deserialize_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>)
         }
         return construct(ctx, "Code", (code, scope));
     }
-    let pointer: Value = obj.get("$dbPointer")?;
-    if dbref_like(obj)? || truthy(&pointer)? {
-        let ptr = if obj.get::<_, Coerced<bool>>("$ref")?.0 { value.clone() } else { pointer };
-        if let Some(reference) = ptr.as_object() {
-            if instance_of(reference, &bson(ctx, "DBRef")?)? {
-                return Ok(ptr);
-            }
-            let fields = Object::new(ctx.clone())?;
-            for entry in reference.props::<String, Value>() {
-                let (name, field) = entry?;
-                match name.as_str() {
-                    "$ref" | "$id" | "$db" => continue,
-                    name if name.starts_with('$') => return Ok(value),
-                    _ => fields.prop(name, Property::from(field).writable().enumerable().configurable())?,
-                }
-            }
-            return construct(
-                ctx,
-                "DBRef",
-                (
-                    reference.get::<_, Value>("$ref")?,
-                    reference.get::<_, Value>("$id")?,
-                    reference.get::<_, Value>("$db")?,
-                    fields,
-                ),
-            );
-        }
-    }
-    Ok(value)
+    Ok(decode_reference(obj)?.unwrap_or(value))
 }
 
 fn reviver<'js>(

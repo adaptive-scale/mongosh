@@ -4,7 +4,7 @@ use mongodb::bson::{decimal128::ParseError, Decimal128};
 use regex::Regex;
 use rquickjs::{
     function::{Rest, This},
-    Ctx, Error, Exception, Object, Result, TypedArray, Value,
+    Ctx, Error, Object, Result, TypedArray, Value,
 };
 
 use super::super::{
@@ -24,36 +24,36 @@ fn digit_count(digits: &str) -> i32 {
     i32::try_from(digits.len()).expect("the string has a limited length")
 }
 
-fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
+/// The coefficient and the exponent of a number such as `1.5E+3`.
+fn split_exponent(input: &str) -> std::result::Result<(&str, i32), DecimalError> {
     static COEFFICIENT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$").unwrap());
     static POWER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+$").unwrap());
+    let Some((base, power)) = input.split_once(['e', 'E']) else { return Ok((input, 0)) };
+    let coefficient = base.trim_start_matches(['+', '-']);
+    if !coefficient.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+        return Err(DecimalError::Invalid);
+    }
+    if power.is_empty() || matches!(power, "+" | "-") {
+        return Err(DecimalError::Reason("missing exponent power"));
+    }
+    if coefficient.is_empty() {
+        return Err(DecimalError::Reason("missing exponent base"));
+    }
+    if !COEFFICIENT.is_match(base) || !POWER.is_match(power) {
+        return Err(DecimalError::Invalid);
+    }
+    let limit = if power.starts_with('-') { i32::MIN } else { i32::MAX };
+    Ok((base, power.parse().unwrap_or(limit)))
+}
+
+fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
     let invalid = || decimal_error(ctx, input, &DecimalError::Invalid);
     let reason = |reason| decimal_error(ctx, input, &DecimalError::Reason(reason));
     if input.len() >= MAX_LENGTH {
         return Err(invalid());
     }
-    let (base, exponent) = match input.split_once(['e', 'E']) {
-        Some((base, power)) => {
-            let coefficient = base.trim_start_matches(['+', '-']);
-            if !coefficient.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
-                return Err(invalid());
-            }
-            if power.is_empty() || matches!(power, "+" | "-") {
-                return Err(reason("missing exponent power"));
-            }
-            if coefficient.is_empty() {
-                return Err(reason("missing exponent base"));
-            }
-            if !COEFFICIENT.is_match(base) || !POWER.is_match(power) {
-                return Err(invalid());
-            }
-            let power =
-                power.parse::<i32>().unwrap_or_else(|_| if power.starts_with('-') { i32::MIN } else { i32::MAX });
-            (base, power)
-        }
-        None => (input, 0),
-    };
+    let (base, exponent) = split_exponent(input).map_err(|error| decimal_error(ctx, input, &error))?;
     if input.is_empty() || base.trim_start_matches(['+', '-']) == "." {
         return Err(invalid());
     }
@@ -101,21 +101,15 @@ fn decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'j
     tagged(&ctx, "bytes", bytes)
 }
 
-fn decimal_string_input(ctx: &Ctx<'_>, input: Value<'_>) -> Result<String> {
+fn decimal_string_input(input: Value<'_>) -> Result<String> {
     let Some(text) = input.as_string() else {
-        let message = if input.is_null() || input.is_undefined() {
-            let name = if input.is_null() { "null" } else { "undefined" };
-            format!("Cannot read properties of {name} (reading 'length')")
-        } else {
-            "e.match is not a function".into()
-        };
-        return Err(Exception::throw_type(ctx, &message));
+        return Err(crate::errors::unreadable(&input, "length", "e.match is not a function"));
     };
     text.to_string()
 }
 
 fn decimal_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let text = decimal_string_input(&ctx, argument(&ctx, &args, 0))?;
+    let text = decimal_string_input(argument(&ctx, &args, 0))?;
     constructor(&ctx, "Decimal128")?.construct((decimal_bytes(&ctx, &text)?,))
 }
 
@@ -233,7 +227,7 @@ impl<'a> DecimalText<'a> {
 }
 
 fn decimal_with_rounding<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let text = decimal_string_input(&ctx, argument(&ctx, &args, 0))?;
+    let text = decimal_string_input(argument(&ctx, &args, 0))?;
     let normalized = if text.len() >= MAX_LENGTH {
         Err(DecimalError::Invalid)
     } else if matches!(text.trim_start_matches(['+', '-']).to_ascii_lowercase().as_str(), "nan" | "inf" | "infinity") {

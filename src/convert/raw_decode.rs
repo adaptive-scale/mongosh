@@ -8,6 +8,7 @@ use rquickjs::{object::Property, Array, Exception, Object, Result as JsResult, V
 use super::{is_exact, Conv, DbRefFields};
 use crate::{
     bson_bindings::{binary, buffer, constructor},
+    js::define,
     js::stack::StackBudget,
 };
 
@@ -156,7 +157,7 @@ impl<'js> Conv<'js> {
                 reference.observe(key, value.element_type());
             }
             let value = self.raw_value(value, unique, content.field(key, value))?;
-            obj.prop(key, Property::from(value).writable().enumerable().configurable())?;
+            define(&obj, key, value)?;
         }
         if reference.complete() {
             self.decode_db_ref(obj)

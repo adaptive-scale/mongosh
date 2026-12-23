@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     errors::{validate_argument, ArgumentType as Arg},
-    js::Builtin,
+    js::{object, Builtin},
 };
 
 mod date;
@@ -32,13 +32,7 @@ fn register_boundary<'js>(bson: &Object<'js>, name: &'static str, key: &'static 
 fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let pattern = argument(&ctx, &args, 0);
     let Some(pattern_string) = pattern.as_string() else {
-        let message = if nullish(&pattern) {
-            let value = if pattern.is_null() { "null" } else { "undefined" };
-            format!("Cannot read properties of {value} (reading 'indexOf')")
-        } else {
-            "e.indexOf is not a function".into()
-        };
-        return Err(rquickjs::Exception::throw_type(&ctx, &message));
+        return Err(crate::errors::unreadable(&pattern, "indexOf", "e.indexOf is not a function"));
     };
     let options = argument(&ctx, &args, 1);
     let mut flags: Vec<_> = if nullish(&options) { Vec::new() } else { js_string(&ctx, options)?.chars().collect() };
@@ -60,9 +54,7 @@ fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
             return Err(bson_error(&ctx, format!("The regular expression option [{flag}] is not supported")));
         }
     }
-    let regex = Object::new(ctx)?;
-    regex.set("pattern", pattern)?;
-    regex.set("options", options)?;
+    let regex = object!(&ctx; "pattern" => pattern, "options" => options);
     Ok(regex)
 }
 

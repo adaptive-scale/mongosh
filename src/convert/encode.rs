@@ -62,10 +62,6 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         Self { size_helper: true, ..Self::new(conv) }
     }
 
-    fn type_error<T>(&self, msg: &str) -> JsResult<T> {
-        Err(Exception::throw_type(&self.conv.ctx, msg))
-    }
-
     /// Throw a `BSONError`, the class the BSON library reports problems with.
     fn bson_error<T>(&self, msg: &str) -> JsResult<T> {
         Err(bson_error(&self.conv.ctx, msg))
@@ -217,11 +213,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             let pair = pair?;
             let key: Value = pair.get(0)?;
             let Some(key_string) = key.as_string() else {
-                if key.is_null() || key.is_undefined() {
-                    let name = if key.is_null() { "null" } else { "undefined" };
-                    return self.type_error(&format!("Cannot read properties of {name} (reading 'length')"));
-                }
-                return self.type_error("argument must be a string");
+                return Err(crate::errors::unreadable(&key, "length", "argument must be a string"));
             };
             let key = bson_string(key_string)?;
             super::output::check_key(&self.conv.ctx, &key)?;
