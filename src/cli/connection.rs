@@ -59,7 +59,7 @@ fn set_mechanism_property(conn: &mut ConnString, key: &str, value: &str) -> Resu
     if value.contains(',') {
         return Err(AddressError::InvalidInput(format!("{key} cannot contain a comma")));
     }
-    let previous = conn.get(OPTION).map(percent_decode).unwrap_or_default();
+    let previous = conn.get(OPTION).map_or_default(percent_decode);
     let mut properties: Vec<&str> = previous
         .split(',')
         .filter(|property| !property.is_empty())

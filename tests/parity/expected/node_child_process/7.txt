@@ -1,0 +1,6 @@
+spawned number
+exit 4 null
+close 4 typed end
+done
+
+[exit 0]

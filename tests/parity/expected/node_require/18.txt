@@ -1,0 +1,5 @@
+Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:nope
+Error MODULE_NOT_FOUND Cannot find module 'nope:fs'
+Error MODULE_NOT_FOUND Cannot find module 'test'
+Error ERR_UNKNOWN_BUILTIN_MODULE No such built-in module: node:FS
+[exit 0]

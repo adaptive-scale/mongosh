@@ -1,0 +1,2 @@
+ENOENT spawn no-such-cmd ENOENT ""
+[exit 0]

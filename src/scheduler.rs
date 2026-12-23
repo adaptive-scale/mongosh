@@ -1,7 +1,7 @@
 //! QuickJS jobs, timers and rejection handling for the shell's execution modes.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     future::Future,
     time::{Duration, Instant},
 };
@@ -17,9 +17,25 @@ use crate::{
     process, runtime,
 };
 
+pub(crate) mod pending;
 mod ticks;
 pub(crate) mod timers;
 pub(crate) use ticks::next_tick;
+
+/// How long to sleep when only outside work can wake the shell.
+const OUTSIDE_WORK: Duration = Duration::from_secs(3600);
+const OUTSIDE_WORK_AT_PROMPT: Duration = Duration::from_millis(20);
+
+thread_local! {
+    /// How many jobs run inside each other, and how many outer ones have run.
+    static JOBS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+/// A number that changes with each job, but not while a job waits and runs
+/// others. Within one turn, a module's evaluation may still be on the stack.
+pub(crate) fn turn() -> u32 {
+    JOBS.get().1
+}
 
 pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
     while run_job(ctx) {}
@@ -30,15 +46,19 @@ pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
 /// the jobs behind it.
 pub(crate) fn run_job(ctx: &Ctx<'_>) -> bool {
     let mut job_context = std::ptr::null_mut();
+    let (depth, turn) = JOBS.get();
+    JOBS.set((depth + 1, if depth == 0 { turn.wrapping_add(1) } else { turn }));
     // SAFETY: QuickJS sets the context of the job it ran and leaves the exception of
     // a failed job pending there. Release it so later code does not see it.
-    unsafe {
+    let ran = unsafe {
         let status = qjs::JS_ExecutePendingJob(qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), &mut job_context);
         if status < 0 {
             qjs::JS_FreeValue(job_context, qjs::JS_GetException(job_context));
         }
         status != 0
-    }
+    };
+    JOBS.set((depth, JOBS.get().1));
+    ran
 }
 
 pub(crate) fn drain_repl_jobs(ctx: &Ctx<'_>) -> JsResult<()> {
@@ -72,13 +92,35 @@ fn timer_turn<'js>(
     if ticks::run_next_ticks(ctx)? {
         return Ok(Some(Duration::ZERO));
     }
-    timers::run_due(ctx, cutoff, || {
+    let after_callback = || {
         timer_checkpoint(ctx)?;
         match stop_on_failure {
             Some(state) => Ok(state.try_borrow()?.first_failure().is_none()),
             None => Ok(true),
         }
+    };
+    if pending::run_finished(ctx, after_callback)? {
+        return Ok(Some(Duration::ZERO));
+    }
+    let delay = timers::run_due(ctx, cutoff, after_callback)?;
+    if delay.is_some() || !pending::is_waiting(ctx) {
+        return Ok(delay);
+    }
+    // Only outside work remains. `wait` wakes when it reports back.
+    Ok(match cutoff {
+        None => Some(OUTSIDE_WORK),
+        Some(cutoff) => cutoff.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()),
     })
+}
+
+/// How long the prompt may wait for a key before it runs waiting work.
+pub(crate) fn idle_delay(ctx: &Ctx<'_>) -> JsResult<Option<Duration>> {
+    let timer = timers::idle_delay(ctx)?;
+    if !pending::is_waiting(ctx) {
+        return Ok(timer);
+    }
+    // The line editor watches only the terminal, so look for results often.
+    Ok(Some(timer.map_or(OUTSIDE_WORK_AT_PROMPT, |delay| delay.min(OUTSIDE_WORK_AT_PROMPT))))
 }
 
 pub(crate) fn run_idle_tasks(ctx: &Ctx<'_>) -> JsResult<()> {
@@ -121,6 +163,7 @@ pub(crate) fn wait_with_signal<'js, T>(
                 Some(delay) => tokio::select! {
                     biased;
                     result = &mut future => Some(result),
+                    () = pending::finished() => None,
                     _ = tokio::time::sleep(delay) => None,
                 },
                 None => Some(future.as_mut().await),
@@ -133,11 +176,18 @@ pub(crate) fn wait_with_signal<'js, T>(
     }
 }
 
+/// Sleep until the delay passes or outside work reports back.
 fn wait(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
-    if !delay.is_zero() {
-        runtime::sleep_for(ctx, delay)?;
+    if delay.is_zero() {
+        return Ok(());
     }
-    Ok(())
+    runtime::block_on(async {
+        tokio::select! {
+            () = pending::finished() => {}
+            () = tokio::time::sleep(delay) => {}
+        }
+    })
+    .map_err(|_| runtime::throw_interrupted(ctx))
 }
 
 /// Keep the pipe REPL alive briefly at EOF, as the reference does while it
@@ -204,6 +254,7 @@ js_state!(Trackers);
 
 pub(crate) fn register(ctx: &Ctx<'_>) -> JsResult<()> {
     ticks::register(ctx)?;
+    pending::register(ctx)?;
     install(ctx, Trackers::default())
 }
 
@@ -298,7 +349,7 @@ impl<'js> ScriptTasks<'js> {
             if failure.is_some() {
                 return Ok(failure);
             }
-            if !ticks::has_next_ticks(ctx) && !timers::keep_script_alive(ctx)? {
+            if !ticks::has_next_ticks(ctx) && !timers::keep_script_alive(ctx)? && !pending::keep_script_alive(ctx) {
                 return Ok(None);
             }
             if let Some(delay) = timer_turn(ctx, None, Some(&self.state))? {
@@ -365,7 +416,7 @@ pub(crate) fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
             return Ok(());
         }
         let next_wake = next_timer.map_or(remaining, |next| next.min(remaining));
-        runtime::sleep_for(ctx, next_wake)?;
+        wait(ctx, next_wake)?;
     }
 }
 

@@ -64,11 +64,40 @@ mongo-sh works with MongoDB 3.6 and later. The [compatibility check](tests/compa
 - **Shell** — `use`, `show dbs|collections|users|roles|profile|logs|log`, `it`, `help`, `load()`, `print`/`printjson`, `config`, `--eval`, script files, `--json`, `--shell`, `--nodb`, `~/.mongoshrc.js`, command history, tab completion, multi-line input, Ctrl-C to interrupt a running operation.
 - **Errors** — the same error classes, codes and messages (`MongoServerError`, `MongoBulkWriteError`, `MongoshInvalidInputError: [COMMON-10001] …`), on stderr with exit code 1 in scripts.
 
+### Node.js modules
+
+Scripts can use `require()` and `import()` with local files, npm packages in `node_modules`, and these Node.js modules: `assert`, `buffer`, `child_process`, `crypto`, `diagnostics_channel`, `events`, `fs`, `module`, `os`, `path`, `process`, `punycode`, `querystring`, `stream`, `string_decoder`, `timers`, `tty`, `url`, `util` and `zlib`. As in mongosh, they are also global variables, next to `Buffer`, `URL`, `TextEncoder`, `structuredClone` and the other usual globals.
+
+```js
+const { groupBy } = require("lodash");
+fs.writeFileSync("users.json", JSON.stringify(db.users.find().toArray()));
+```
+
+These modules are Node.js 24's own library files, on top of a native layer written in Rust. They load when a script first uses them, so they do not slow down the start of the shell. The differences from mongosh:
+
+- Modules can see the globals of the shell, such as `db` and `print`. mongosh hides them.
+- `import()` also works in scripts and `--eval`. mongosh supports it only at the prompt.
+- A script or `--eval` ends when its timers, callbacks and child processes have finished. mongosh stops them at the end of the script, unless the last value is a promise that waits for them.
+- An imported CommonJS file runs just before the ES module that imports it, instead of in the order of the imports.
+
+These parts of Node.js are not available. A module or `crypto` function that is missing throws an error that names it, so a package that loads such a module at the start does not work. The case [`node_missing`](tests/parity/cases/node_missing.js) has one test for each part.
+
+| Area | Not available |
+| --- | --- |
+| Networking | `http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`, `fetch` and its classes, `WebSocket` |
+| Threads and processes | `worker_threads`, `cluster`, `MessageChannel`, `BroadcastChannel`, `child_process.fork()`, more than the three standard streams for a child process |
+| Cryptography | Ciphers, signatures, key pairs, key exchange, prime numbers, certificates, Argon2, SHAKE and BLAKE2 hashes, and Web Crypto except `getRandomValues()` and `randomUUID()`. With `--tlsFIPSMode`, all of `crypto` |
+| Files and terminals | `fs.watch()`, `fs.watchFile()`, `readline`, `tty.ReadStream` and `tty.WriteStream` |
+| Web APIs | `Blob`, `File`, web streams, `Performance` classes, `URLPattern`, `navigator`, `WebAssembly` |
+| Runtime | `async_hooks` with `AsyncLocalStorage`, `perf_hooks`, `vm`, `v8`, `inspector`, `repl`, `domain`, `wasi`, `console` as a module, `node:sqlite`, `node:test`, `node:sea` |
+| Loading code | Native addons, TypeScript files, `module.register()` and the other loader hooks |
+| `process` | `report`, `finalization`, `execve()`, `dlopen()`, changing the user or group, `threadCpuUsage()` |
+
 ### Where it differs
 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
-- **Limited Node.js APIs.** Use `load()` for local scripts, and `fs.readFileSync(path, "utf8")` or the legacy `cat(path)` for text files. npm packages, other Node built-in modules, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available.
+- **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing. mongosh snippets are not available.
 - **Not included:** client-side field level encryption, OIDC authentication, the `edit` command and the `log` global. No telemetry is collected.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
@@ -83,7 +112,7 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 ### From source
 
-Requires Rust 1.94.1 or later and a C compiler (QuickJS is compiled from source).
+Requires Rust 1.99 or later and a C compiler (QuickJS is compiled from source).
 
 ```bash
 git clone https://github.com/adaptive-scale/mongosh.git
@@ -170,7 +199,7 @@ To pass temporary credentials explicitly, put the access key and secret in the U
 
 ### Kerberos
 
-Kerberos needs a build with the `kerberos` feature; the Alpine image includes it. To build it locally, install Clang and your platform's GSSAPI development package, then run `cargo build --release --locked --features kerberos`.
+Kerberos needs a build with the `kerberos` feature; the Alpine image includes it. To build it locally, install Clang and your platform's GSSAPI development package, then run `make vendor` and `cargo build --release --locked --features kerberos`.
 
 On Unix, get a ticket with `kinit` or point `KRB5CCNAME` at a credential cache. Put the principal in the URI userinfo, set `authMechanism=GSSAPI&authSource=%24external`, and connect using the host name in the server's service principal. If the service name is not `mongodb`, set `SERVICE_NAME` in `authMechanismProperties` or pass `--gssapiServiceName`.
 
@@ -193,7 +222,7 @@ mongosh's TLS options work on the command line and, where mongosh allows it, in 
 
 The deprecated `--ssl*` spellings of these options are accepted with mongosh's deprecation warning.
 
-**FIPS builds.** `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
+**FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
 
 TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
 
@@ -249,7 +278,8 @@ make build                          # release build for this machine
 make verify                         # every check below, on servers of its own in Docker
 make test                           # unit tests
 make lint                           # formatting and Clippy
-make vendor-check                   # vendored crates match their patch series
+make vendor                         # download and patch the libraries in vendor/
+make vendor-check                   # vendor/ matches the patches
 make parity                         # compare with recorded mongosh output (see below)
 bash tests/tls/run.sh               # every TLS option against TLS servers in Docker
 bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS server
@@ -257,6 +287,8 @@ bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
 `make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
+
+mongo-sh is built with a patched MongoDB driver and rustyline, and with files from the Node.js library. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
@@ -329,11 +361,18 @@ src/
   warnings.rs           warnings printed once per session
   pattern.rs            regular expressions compiled on first use
   tls/                  TLS configuration, certificate stores
-vendor/                 patched MongoDB driver and rustyline
+  node/                 Node.js modules
+    loader.rs, esm.rs   require() and import()
+    globals.rs          the globals that Node.js adds
+    process.rs          the process object
+    binding/            the native functions behind internalBinding()
+    js/                 the scripts of this layer, one for each binding
+build.rs                compiles the scripts of src/node to bytecode
+vendor/                 patches for the MongoDB driver, rustyline and the Node.js library
 tests/                  parity, TLS and compatibility tests
 ```
 
-The patches are listed in [`vendor/mongodb/MONGO_SH_PATCHES.md`](vendor/mongodb/MONGO_SH_PATCHES.md) and [`vendor/rustyline/MONGO_SH_PATCHES.md`](vendor/rustyline/MONGO_SH_PATCHES.md).
+The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md) and [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md).
 
 ## Coming from go-mongosh 1.x
 
@@ -347,4 +386,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE), which the release archives include.

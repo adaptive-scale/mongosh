@@ -1,0 +1,3 @@
+[stderr]
+Error: Command failed: exit 9
+[exit 1]

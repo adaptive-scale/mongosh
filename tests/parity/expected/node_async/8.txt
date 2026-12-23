@@ -1,0 +1,4 @@
+line one
+liné two
+
+[exit 0]

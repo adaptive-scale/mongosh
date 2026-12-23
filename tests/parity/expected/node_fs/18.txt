@@ -1,0 +1,3 @@
+[ 'a', 'a/b', 'a/b/c' ] [ [ 'a', true ] ] [ <Buffer 61> ]
+[ 'a' ] [ 'a/b/c' ]
+[exit 0]

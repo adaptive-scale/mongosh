@@ -25,6 +25,7 @@ mod lexer;
 mod locale;
 mod mongo;
 mod native;
+mod node;
 mod pattern;
 mod process;
 mod repl;
@@ -191,6 +192,11 @@ fn run(cli: cli::Cli) -> i32 {
     if code == 0 {
         code = engine.context().with(|ctx| runtime_globals::exit_code(&ctx));
     }
+    engine.context().with(|ctx| {
+        if let Err(error) = node::emit_exit(&ctx, code) {
+            code = shell::script::fail(&ctx, js::thrown_value(&ctx, error), json);
+        }
+    });
 
     let _ = std::io::stdout().flush();
     code

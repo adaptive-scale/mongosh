@@ -1,0 +1,7 @@
+cond/hidden.js Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './hidden.js' is not defined by "exports" in ./node_modules/cond/package.json
+cond/nope Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './nope' is not defined by "exports" in ./node_modules/cond/package.json
+./missing Error MODULE_NOT_FOUND Cannot find module './missing'
+/nowhere/x Error MODULE_NOT_FOUND Cannot find module '/nowhere/x'
+@s/none Error MODULE_NOT_FOUND Cannot find module '@s/none'
+b/none Error MODULE_NOT_FOUND Cannot find module 'b/none'
+[exit 0]

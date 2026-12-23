@@ -1,0 +1,3 @@
+null SIGTERM ETIMEDOUT spawnSync sh ETIMEDOUT
+ENOBUFS spawnSync /bin/sh ENOBUFS 65536
+[exit 0]

@@ -1,0 +1,4 @@
+"line on"
+"e\nliné"
+" two\n"
+[exit 0]

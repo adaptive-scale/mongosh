@@ -1,0 +1,62 @@
+AssertionError ERR_ASSERTION Expected values to be strictly deep-equal:
++ actual - expected
+
+  Map(1) {
++   1 => 2
+-   1 => 3
+  }
+ true deepStrictEqual
+AssertionError ERR_ASSERTION Expected values to be strictly deep-equal:
++ actual - expected
+
+  Set(1) {
++   1
+-   2
+  }
+ true deepStrictEqual
+AssertionError ERR_ASSERTION Expected values to be strictly deep-equal:
++ actual - expected
+... Skipped lines
+
+  [
+    {
+      x: 1
+    },
+    {
+...
+    {
++     x: 5
+-     x: 6
+    }
+  ]
+ true deepStrictEqual
+AssertionError ERR_ASSERTION Expected values to be strictly equal:
++ actual - expected
+
++ 'a\nb\nc'
+- 'a\nb\nd'
+         ^
+ true strictEqual
+AssertionError ERR_ASSERTION Expected values to be strictly equal:
+
+NaN !== 0
+ true strictEqual
+AssertionError ERR_ASSERTION Expected values to be partially and strictly deep-equal:
++ actual - expected
+
+  {
++   a: 1,
++   b: 2
+-   a: 2
+  }
+ true partialDeepStrictEqual
+AssertionError ERR_ASSERTION Expected values to be strictly deep-equal:
++ actual - expected
+
+  Comparison {
++   message: 'x'
+-   message: 'y'
+  }
+ true throws
+AssertionError ERR_ASSERTION Missing expected exception (TypeError): own false throws
+[exit 0]

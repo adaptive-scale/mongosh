@@ -1,0 +1,5 @@
+1 true
+got [ 1, 2 ]
+bad
+true
+[exit 0]

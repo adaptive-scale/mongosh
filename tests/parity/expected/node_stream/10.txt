@@ -1,0 +1,7 @@
+true false true 4
+write ab
+write cd
+drain
+finish
+close
+[exit 0]

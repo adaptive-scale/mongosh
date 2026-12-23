@@ -1,0 +1,5 @@
+sync
+cb null 18
+cb ENOENT ENOENT: no such file or directory, open '/no' 
+promise 19
+[exit 0]

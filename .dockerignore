@@ -1,4 +1,6 @@
 target/
 dist/
+vendor/*
+!vendor/*-patches
 .git/
 tests/.env

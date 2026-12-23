@@ -1,0 +1,2 @@
+[ '__esModule', 'default', 'detected' ] 1 hello true [object Module]
+[exit 0]

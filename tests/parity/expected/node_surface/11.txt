@@ -1,0 +1,8 @@
+decode f4
+encode f4
+escape f1
+parse f4
+stringify f4
+unescape f2
+unescapeBuffer f2
+[exit 0]

@@ -24,7 +24,7 @@ index d589a7013fb0495a819d0a3d8bff8b63cf210394..7a6a0c842b6d00ae9c7f98a28e1ab14f
              retry_writes: conn_str.retry_writes,
              server_monitoring_mode: conn_str.server_monitoring_mode,
 diff --git a/src/client/options.rs b/src/client/options.rs
-index 6f720fa552c161988347f68205a0c79cea4271dd..e45861faa0d2e9311b4a7038e9647762ab4c910d 100644
+index 6f720fa552c161988347f68205a0c79cea4271dd..06cd435362ec84ec153358b45d079a246e25e5a9 100644
 --- a/src/client/options.rs
 +++ b/src/client/options.rs
 @@ -531,6 +531,11 @@ pub struct ClientOptions {
@@ -60,7 +60,7 @@ index 6f720fa552c161988347f68205a0c79cea4271dd..e45861faa0d2e9311b4a7038e9647762
 +    /// certificates, the client certificate and certificate verification must already be part
 +    /// of it.
 +    ///
-+    /// mongo-sh patch: see `vendor/mongodb/MONGO_SH_PATCHES.md`.
++    /// mongo-sh patch: see `vendor/mongodb-patches/MONGO_SH_PATCHES.md`.
 +    #[cfg(any(feature = "rustls-tls", feature = "rustls-tls-aws-lc"))]
 +    #[serde(skip)]
 +    pub rustls_client_config: Option<RustlsClientConfig>,
@@ -68,7 +68,7 @@ index 6f720fa552c161988347f68205a0c79cea4271dd..e45861faa0d2e9311b4a7038e9647762
 +
 +/// A shared rustls client configuration for [`TlsOptions::rustls_client_config`].
 +///
-+/// mongo-sh patch: see `vendor/mongodb/MONGO_SH_PATCHES.md`.
++/// mongo-sh patch: see `vendor/mongodb-patches/MONGO_SH_PATCHES.md`.
 +#[cfg(any(feature = "rustls-tls", feature = "rustls-tls-aws-lc"))]
 +#[derive(Clone)]
 +pub struct RustlsClientConfig(pub std::sync::Arc<rustls::ClientConfig>);

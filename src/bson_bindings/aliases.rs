@@ -101,7 +101,7 @@ fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>>
     validate_argument(&hex, &[Arg::String], 0, "UUID")?;
     let text = js_string(&ctx, hex)?.replace('-', "");
     let text = rquickjs::String::from_str(ctx.clone(), &text)?;
-    ctor.construct((TypedArray::new(ctx.clone(), from_hex(text)?)?, 4))
+    ctor.construct((TypedArray::new(ctx.clone(), from_hex(&text)?)?, 4))
 }
 
 fn md5<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

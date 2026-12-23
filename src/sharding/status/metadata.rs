@@ -251,7 +251,7 @@ impl<'a, 'js> Reader<'a, 'js> {
             if let Some(key) = snapshot.keys.get(&namespace) {
                 let empty = Chunks::default();
                 let chunks = snapshot.chunks.get(key).unwrap_or(&empty);
-                let tags = snapshot.tags.get(&namespace).map(Vec::as_slice).unwrap_or_default();
+                let tags = snapshot.tags.get(&namespace).map_or_default(Vec::as_slice);
                 return render(chunks, tags);
             }
         }

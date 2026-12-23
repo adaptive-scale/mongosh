@@ -1,0 +1,12 @@
+EventEmitter {
+  _events: [Object: null prototype] {
+    x: [AsyncFunction (anonymous)],
+    error: [Function (anonymous)]
+  },
+  _eventsCount: 2,
+  _maxListeners: undefined,
+  Symbol(shapeMode): false,
+  Symbol(kCapture): true
+}
+caught async
+[exit 0]

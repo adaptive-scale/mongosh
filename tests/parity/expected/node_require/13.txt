@@ -1,0 +1,2 @@
+Error ERR_REQUIRE_ASYNC_MODULE
+[exit 0]

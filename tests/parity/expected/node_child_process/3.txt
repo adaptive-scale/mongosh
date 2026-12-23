@@ -1,0 +1,7 @@
+Error Command failed: echo bad >&2; exit 2
+bad
+ 2 null bad
+ 3
+ENOENT spawnSync no-such-cmd ENOENT
+null SIGTERM ETIMEDOUT spawnSync sleep ETIMEDOUT
+[exit 0]

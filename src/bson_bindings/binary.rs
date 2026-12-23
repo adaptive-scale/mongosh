@@ -280,7 +280,7 @@ fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js
 
 fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedArray<'js, u8>> {
     if let Some(text) = input.as_string() {
-        let bytes = if base64 { from_base64(text.clone())? } else { from_hex(text.clone())? };
+        let bytes = if base64 { from_base64(text)? } else { from_hex(text)? };
         return TypedArray::new(ctx.clone(), bytes);
     }
     let buffer = constructor(ctx, "Buffer")?;
@@ -517,7 +517,7 @@ pub(crate) fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Re
     static_method(&ctor, "createFromHexString", 1, |ctx: Ctx<'js>, Rest(args)| {
         let text = js_string(&ctx, argument(&ctx, &args, 0))?.replace('-', "");
         let text = rquickjs::String::from_str(ctx.clone(), &text)?;
-        constructor(&ctx, "UUID")?.construct::<_, Object>((TypedArray::new(ctx.clone(), from_hex(text)?)?,))
+        constructor(&ctx, "UUID")?.construct::<_, Object>((TypedArray::new(ctx.clone(), from_hex(&text)?)?,))
     })?;
     static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Rest(args)| {
         constructor(&ctx, "UUID")?.construct::<_, Object>((decode(&ctx, argument(&ctx, &args, 0), true)?,))

@@ -1,0 +1,4 @@
+<Buffer 68 69 0a> in a b|$HOME| y
+ /
+
+[exit 0]

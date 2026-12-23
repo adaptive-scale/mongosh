@@ -1,0 +1,10 @@
+ChildProcess f0 { constructor kill ref spawn unref }
+_forkChild f2
+exec f3
+execFile f4
+execFileSync f3
+execSync f2
+fork f1
+spawn f3
+spawnSync f3
+[exit 0]

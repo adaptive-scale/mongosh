@@ -1,0 +1,2 @@
+isatty f1
+[exit 0]

@@ -1,0 +1,31 @@
+AssertionError ERR_ASSERTION == true The expression evaluated to a falsy value:
+
+  (0)
+
+AssertionError ERR_ASSERTION == false msg
+AssertionError ERR_ASSERTION == true 1 == 2
+AssertionError ERR_ASSERTION strictEqual true Expected values to be strictly equal:
+
+1 !== 2
+
+AssertionError ERR_ASSERTION strictEqual false own
+
+'a' !== 'b'
+
+AssertionError ERR_ASSERTION notStrictEqual true Expected "actual" to be strictly unequal to: 1
+AssertionError ERR_ASSERTION fail true Failed
+AssertionError ERR_ASSERTION fail false f
+AssertionError ERR_ASSERTION ifError false ifError got unwanted exception: i
+AssertionError ERR_ASSERTION throws false Missing expected exception.
+AssertionError ERR_ASSERTION doesNotThrow false Got unwanted exception.
+Actual message: "d"
+AssertionError ERR_ASSERTION match true The input did not match the regular expression /b/. Input:
+
+'a'
+
+AssertionError ERR_ASSERTION != true 1 != 1
+AssertionError ERR_ASSERTION throws true The input did not match the regular expression /y/. Input:
+
+'Error: x'
+
+[exit 0]

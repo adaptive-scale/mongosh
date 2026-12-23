@@ -1,0 +1,3 @@
+flushed true
+end one two 7
+[exit 0]

@@ -1,0 +1,2 @@
+true true aGk= hi false true function
+[exit 0]

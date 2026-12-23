@@ -1,0 +1,14 @@
+Error ENOENT ENOENT: no such file or directory, lstat './no' -2 lstat
+Error ERR_FS_EISDIR Recursive option not enabled, cannot copy a directory: ./a/  
+Error ERR_FS_CP_EINVAL src and dest cannot be the same ./a  
+Error ERR_FS_CP_DIR_TO_NON_DIR Cannot overwrite non-directory ./a/f with directory ./a  
+Error ERR_FS_CP_NON_DIR_TO_DIR Cannot overwrite directory ./b with non-directory ./a/f  
+Error ERR_FS_CP_EINVAL Cannot copy ./a/ to a subdirectory of self ./a/s/q  
+SystemError ERR_FS_CP_EEXIST Target already exists: cp returned EEXIST (./b/f already exists) ./b/f 17 cp
+copied
+2
+copied
+1 ./a/f
+copied
+[ 'f', 'l', 's' ] f
+[exit 0]

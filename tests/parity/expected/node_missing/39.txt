@@ -1,0 +1,12 @@
+[
+  'SourceMap function',
+  'constants object',
+  'enableCompileCache function',
+  'findPackageJSON function',
+  'register function',
+  'registerHooks function',
+  'runMain function',
+  'stripTypeScriptTypes function',
+  'wrap function'
+]
+[exit 0]

@@ -1,0 +1,3 @@
+[stderr]
+TypeError: deep
+[exit 1]

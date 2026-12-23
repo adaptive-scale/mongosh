@@ -1,0 +1,2 @@
+{ a: [Getter: 1], b: [Setter], 'a-b': 2, Symbol(k): 1 } "a'b" `a'b"c` 'xxxxxxxxxx'... 190 more characters [ 1, 1, 1, ... 197 more items ] { b: 2, a: 1 } 123_456_789.123 { a: [ { b: [33m1[39m } ] }
+[exit 0]

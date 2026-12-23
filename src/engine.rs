@@ -23,6 +23,7 @@ impl Engine {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
         runtime.set_interrupt_handler(Some(Box::new(crate::runtime::interrupt_requested)));
         runtime.set_host_promise_rejection_tracker(Some(Box::new(scheduler::track_rejection)));
+        runtime.set_loader(crate::node::Modules, crate::node::Modules);
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
 
         context.with(|ctx| -> Result<(), String> {
@@ -62,6 +63,7 @@ impl Engine {
                 ("job queue", scheduler::register),
                 ("timers", scheduler::timers::register),
                 ("runtime globals", crate::runtime_globals::register),
+                ("Node.js modules", crate::node::register),
             ];
             for (name, register) in bindings {
                 register(&ctx).catch(&ctx).map_err(|e| format!("failed to initialize {name}: {e}"))?;

@@ -1,0 +1,4 @@
+false true number
+tick
+[ 1, 2 ]
+[exit 0]

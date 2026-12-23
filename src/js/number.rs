@@ -20,6 +20,16 @@ limited! {
     to_usize => usize;
 }
 
+/// Convert a number like JavaScript does for unsigned 32-bit integers, but
+/// limit it to the range of the type. Negative numbers count from the end.
+pub(crate) fn wrap_u32(number: f64) -> u32 {
+    if number < 0.0 {
+        to_i32(number).cast_unsigned()
+    } else {
+        to_u32(number)
+    }
+}
+
 /// The lowest byte of an integer, as typed arrays store it.
 pub(crate) fn to_byte(integer: i32) -> u8 {
     integer.to_le_bytes()[0]

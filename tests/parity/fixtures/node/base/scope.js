@@ -1,0 +1,1 @@
+module.exports = [this === module.exports, typeof require, typeof module, module.id === __filename, module.loaded, require.main === undefined, arguments.length, module.children.length, module.paths.length > 1];

@@ -1,0 +1,7 @@
+[
+  'type',   'bsize',
+  'frsize', 'blocks',
+  'bfree',  'bavail',
+  'files',  'ffree'
+] bigint true
+[exit 0]

@@ -1,0 +1,16 @@
+URL {
+  href: 'https://user:pa%20ss@example.com:8080/p/a/t/h?query=string&a=1#hash',
+  origin: 'https://example.com:8080',
+  protocol: 'https:',
+  username: 'user',
+  password: 'pa%20ss',
+  host: 'example.com:8080',
+  hostname: 'example.com',
+  port: '8080',
+  pathname: '/p/a/t/h',
+  search: '?query=string&a=1',
+  searchParams: URLSearchParams { 'query' => 'string', 'a' => '1' },
+  hash: '#hash'
+}
+https://user:pa%20ss@example.com:8080/p/a/t/h?query=string&a=1#hash https://example.com:8080 8080 1 "https://user:pa%20ss@example.com:8080/p/a/t/h?query=string&a=1#hash" https://user:pa%20ss@example.com:8080/p/a/t/h?query=string&a=1#hash
+[exit 0]

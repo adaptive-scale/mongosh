@@ -1,0 +1,36 @@
+TypeError ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL Unexpected argument 'x'. This command does not take positional arguments
+TypeError ERR_PARSE_ARGS_INVALID_OPTION_VALUE Option '--x <value>' argument missing
+TypeError ERR_PARSE_ARGS_UNKNOWN_OPTION Unknown option '--y'
+{
+  values: [Object: null prototype] { a: true, b: true, c: [ '1' ] },
+  positionals: [ '-d' ],
+  tokens: [
+    {
+      kind: 'option',
+      name: 'a',
+      rawName: '-a',
+      index: 0,
+      value: undefined,
+      inlineValue: undefined
+    },
+    {
+      kind: 'option',
+      name: 'b',
+      rawName: '-b',
+      index: 0,
+      value: undefined,
+      inlineValue: undefined
+    },
+    {
+      kind: 'option',
+      name: 'c',
+      rawName: '--c',
+      index: 1,
+      value: '1',
+      inlineValue: true
+    },
+    { kind: 'option-terminator', index: 2 },
+    { kind: 'positional', index: 3, value: '-d' }
+  ]
+}
+[exit 0]

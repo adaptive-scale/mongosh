@@ -4,7 +4,7 @@
 //! file and turning certificate checks off. mongo-sh builds the whole rustls
 //! configuration here instead, from mongosh's TLS options, and hands it to the
 //! driver through `TlsOptions::rustls_client_config` (a patch carried in
-//! vendor/mongodb).
+//! vendor/mongodb-patches).
 //!
 //! Options come from two places:
 //! - the connection string: tls, tlsCAFile, tlsCertificateKeyFile,
@@ -124,6 +124,11 @@ fn process_options() -> &'static ProcessOptions {
 // --------------------------------------------------------------------
 // FIPS
 // --------------------------------------------------------------------
+
+/// Whether --tlsFIPSMode is on.
+pub(crate) fn fips_mode() -> bool {
+    process_options().fips
+}
 
 /// Check that --tlsFIPSMode can be honored. mongosh does this at startup and
 /// exits when it cannot.

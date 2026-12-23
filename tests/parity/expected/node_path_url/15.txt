@@ -1,0 +1,11 @@
+http://a.com:8080/b;c?d=e%20f http: a.com:8080 8080 /b;c {"d":"e f"} null null
+//host/p null null null //host/p {} null null
+javascript:alert(1) javascript: null null alert(1) {} null null
+http://a%40b@c/ http: c null / {} null a@b
+x:y x: y null null {} null null
+http://a.com/b http: a.com null /b {} null null
+mailto:u@h mailto: h null null {} null u
+/p?a=1&a=2#z null null null /p {"a":["1","2"]} #z null
+http://xn--/ http: xn-- null / {} null null
+http://a/b/e http://a/b?x /c
+[exit 0]

@@ -1,0 +1,2 @@
+function function function object [ '.js', '.json', '.node' ] 
+[exit 0]

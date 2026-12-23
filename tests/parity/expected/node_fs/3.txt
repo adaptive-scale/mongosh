@@ -1,0 +1,23 @@
+Error ENOENT: no such file or directory, open '/no/x' -2 ENOENT open /no/x 
+Error EISDIR: illegal operation on a directory, read -21 EISDIR read  
+Error ENOENT: no such file or directory, scandir '/no' -2 ENOENT scandir /no 
+Error EEXIST: file already exists, mkdir '/tmp' -17 EEXIST mkdir /tmp 
+Error ENOENT: no such file or directory, unlink '/no/x' -2 ENOENT unlink /no/x 
+Error ENOENT: no such file or directory, rmdir '/no' -2 ENOENT rmdir /no 
+Error ENOENT: no such file or directory, rename '/no/a' -> '/no/b' -2 ENOENT rename /no/a /no/b
+Error ENOENT: no such file or directory, stat '/no' -2 ENOENT stat /no 
+Error ENOENT: no such file or directory, lstat '/no' -2 ENOENT lstat /no 
+Error ENOENT: no such file or directory, access '/no' -2 ENOENT access /no 
+Error ENOENT: no such file or directory, copyfile '/no' -> '/x' -2 ENOENT copyfile /no /x
+Error ENOENT: no such file or directory, lstat '/no' -2 ENOENT lstat /no 
+Error ENOENT: no such file or directory, open '/no' -2 ENOENT open /no 
+Error ENOENT: no such file or directory, open '/no/x' -2 ENOENT open /no/x 
+Error EINVAL: invalid argument, readlink '/tmp' -22 EINVAL readlink /tmp 
+Error ENOENT: no such file or directory, lstat '/no' -2 ENOENT lstat /no 
+Error EEXIST: file already exists, symlink 'a' -> '/tmp' -17 EEXIST symlink a /tmp
+Error ENOENT: no such file or directory, mkdtemp '/no/xXXXXXX' -2 ENOENT mkdtemp /no/xXXXXXX 
+Error EISDIR: illegal operation on a directory, open '/tmp' -21 EISDIR open /tmp 
+Error ENOENT: no such file or directory, open '/no' -2 ENOENT open /no 
+Error ENOENT: no such file or directory, chmod '/no' -2 ENOENT chmod /no 
+Error ENOTDIR: not a directory, open 'text.txt/x' -20 ENOTDIR open text.txt/x 
+[exit 0]

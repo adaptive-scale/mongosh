@@ -1,0 +1,10 @@
+hello world hello
+Error Z_NEED_DICT 2 Missing dictionary
+Error Z_NEED_DICT 2 Bad dictionary
+RangeError ERR_OUT_OF_RANGE  The value of "options.level" is out of range. It must be >= -1 and <= 9. Received 12
+5000
+RangeError ERR_OUT_OF_RANGE  The value of "options.chunkSize" is out of range. It must be >= 64. Received 1
+1
+raw
+20 2564639436 -3 47
+[exit 0]

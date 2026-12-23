@@ -1,0 +1,4 @@
+scrypt null <Buffer 43 29 78 77 52 e7 5d 1d>
+hkdf null <Buffer 02 b0 92 9a 9d 46 e9 23>
+fill null 0 0
+[exit 0]

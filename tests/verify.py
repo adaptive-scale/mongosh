@@ -102,7 +102,7 @@ SUITES = {
     "srv": lambda run: run.command("bash", "tests/srv/run.sh", MONGOSH=str(run.shell)),
     "wire": lambda run: run.command(*PYTHON, "tests/parity/wire_trials.py", run.shell),
     "format": script("cargo", "fmt", "--check"),
-    "vendor": script(*PYTHON, "scripts/vendor-patches.py"),
+    "vendor": script(*PYTHON, "scripts/vendor.py", "--check"),
     "results": script(*PYTHON, "tests/parity/test_results.py"),
 }
 

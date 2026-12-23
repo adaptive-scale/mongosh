@@ -1,0 +1,4 @@
+RangeError ERR_ENCODING_NOT_SUPPORTED The "nope" encoding is not supported
+TypeError ERR_ENCODING_INVALID_ENCODED_DATA The encoded data was not valid for encoding utf-8
+ €
+[exit 0]

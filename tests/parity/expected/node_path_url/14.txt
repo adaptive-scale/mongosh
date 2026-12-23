@@ -1,0 +1,2 @@
+https://測試.com:8/p https://a:b@xn--g6w251d.com:8/p?q#h URLSearchParams { 'q' => '' } URL {} C:\a b file:///C:/a%20b/c file://srv/x
+[exit 0]

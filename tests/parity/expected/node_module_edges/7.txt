@@ -1,0 +1,2 @@
+4 [ '.js', '.json', '.node', '.txt' ]
+[exit 0]

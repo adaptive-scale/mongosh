@@ -1,0 +1,16 @@
+http://a.b/y?q#h http://a.b a.b  /y ?q #h 
+http://ex.com/%7Efoo/%20b http://ex.com ex.com  /%7Efoo/%20b   
+file:///C:/a null   /C:/a   
+http://[::1]:3000/ http://[::1]:3000 [::1]:3000 3000 /   
+http://1.2.0.3/ http://1.2.0.3 1.2.0.3  /   
+http://user@h/ http://h h  /   user
+data:text/plain,hi null   text/plain,hi   
+mailto:a@b.c null   a@b.c   
+http://xn--tda.com/%C3%A4?%C3%B6#%C3%9F http://xn--tda.com xn--tda.com  /%C3%A4 ?%C3%B6 #%C3%9F 
+http://h/?a=b&a=c%20d http://h h  / ?a=b&a=c%20d  
+ERR_INVALID_URL //x/y
+ERR_INVALID_URL http://
+ERR_INVALID_URL http://a b/
+ERR_INVALID_URL http://h:99999/
+blob:http://h/1 http://h   http://h/1   
+[exit 0]

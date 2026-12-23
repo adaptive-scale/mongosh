@@ -1,0 +1,7 @@
+Uint8Array(8) [
+   0,   0, 97, 98,
+  99, 100,  0,  0
+] 2 true 8
+0
+<Buffer 01 00> <Buffer 02 00> <Buffer 01 02> 515
+[exit 0]

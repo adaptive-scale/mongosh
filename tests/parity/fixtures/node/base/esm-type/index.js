@@ -1,0 +1,1 @@
+import fs, { existsSync } from "node:fs"; import path from "path"; import * as a from "../named.js"; export default typeof fs.readFileSync; export { existsSync }; export const names = Object.keys(a); export const url = import.meta.url.split("/").pop(); export const file = path.basename(import.meta.filename);

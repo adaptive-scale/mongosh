@@ -1,0 +1,2 @@
+secret 3 <Buffer 6b 65 79> { kty: 'oct', k: 'a2V5' } true d7e32b45 true
+[exit 0]

@@ -1,0 +1,4 @@
+number false [ 'cat' ] cat null
+data one
+close 0 null
+[exit 0]

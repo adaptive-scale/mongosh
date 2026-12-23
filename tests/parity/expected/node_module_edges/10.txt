@@ -1,0 +1,3 @@
+[ 'node_modules', 'both', 'index.cjs' ]
+MODULE_NOT_FOUND
+[exit 0]

@@ -1,0 +1,4 @@
+f true 2 true
+6000
+[ 'f true false true', 'h true false true', 'l false true true' ]
+[exit 0]

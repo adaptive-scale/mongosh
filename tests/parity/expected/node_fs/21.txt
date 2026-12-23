@@ -1,0 +1,5 @@
+access ENOENT ENOENT: no such file or directory, access '/no/x'
+exists true
+stat  
+mkdtemp ENOENT: no such file or directory, mkdtemp '/no/x
+[exit 0]

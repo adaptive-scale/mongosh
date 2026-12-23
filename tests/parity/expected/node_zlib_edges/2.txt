@@ -1,0 +1,11 @@
+onetwo
+one
+Error Z_DATA_ERROR -3 incorrect header check
+TypeError ERR_TRAILING_JUNK_AFTER_STREAM_END  Trailing junk found after the end of the compressed stream
+a
+Error Z_BUF_ERROR -5 unexpected end of file
+Error Z_BUF_ERROR -5 unexpected end of file
+zlib
+Error Z_DATA_ERROR -3 incorrect data check
+Error Z_DATA_ERROR -3 invalid block type
+[exit 0]

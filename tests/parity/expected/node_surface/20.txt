@@ -1,0 +1,29 @@
+Hash f2 { _flush _transform constructor copy digest update }
+Hmac f3 { _flush _transform constructor digest update }
+KeyObject f2 { constructor equals toCryptoKey type }
+createHash f2
+createHmac f3
+createSecretKey f2
+getCiphers f0
+getCurves f0
+getFips f0
+getHashes f0
+getRandomValues f1
+hash f3
+hkdf f6
+hkdfSync f5
+pbkdf2 f6
+pbkdf2Sync f5
+prng f2
+pseudoRandomBytes f2
+randomBytes f2
+randomFill f4
+randomFillSync f1
+randomInt f3
+randomUUID f1
+randomUUIDv7 f1
+rng f2
+scrypt f4
+scryptSync f3
+timingSafeEqual f0
+[exit 0]

@@ -1,0 +1,19 @@
+> 
+> true
+> 
+> Uncaught <CR>Error: ENOENT: no such file or directory, open '/no/x'
+> a/b
+> <Buffer 78>
+> { a: 1 }
+> got 1
+true
+> callback ENOENT
+
+> /
+> Uncaught:
+<CR>Error: Cannot find module 'nope'
+Require stack:
+- <repl>
+> 
+> 5
+> [exit 0]

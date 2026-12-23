@@ -1,0 +1,6 @@
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "paths[0]" argument must be of type string. Received an instance of Object
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received undefined
+TypeError ERR_INVALID_ARG_TYPE The "pathObject" argument must be of type object. Received type string ('x')
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string. Received null
+[exit 0]

@@ -1,0 +1,4 @@
+true
+[stderr]
+Error: Digest method nope is not supported
+[exit 1]
