@@ -2,6 +2,10 @@
 /target/
 /dist/
 
+# Python bytecode
+__pycache__/
+*.pyc
+
 # Windows binaries
 *.exe
 *.exe~
