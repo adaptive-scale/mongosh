@@ -276,22 +276,26 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     });
     let timeout = deadline.map(if cursor_type.is_some() { CursorTimeout::Fetch } else { CursorTimeout::Lifetime });
     let entry = CursorEntry { driver, session, reply_kind, stream, decoding: execution.decoding, timeout };
-    let decoded = first.as_ref().map(|batch| {
+    let decode = |batch: &RawBatch| {
         // Client bulk writes collect these errors in their partial result.
         if !matches!(operation, Operation::ClientBulkWrite) {
             check_write_concern(ctx, &conv, batch.as_raw_document())?;
         }
         conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)
-    });
-    let usable = decoded.transpose().and_then(|first_batch| active.check_connection(ctx).map(|()| first_batch));
-    let first_batch = match usable {
-        Ok(first_batch) => first_batch,
+    };
+    let decoded = first.as_ref().map(decode).transpose();
+    match decoded.and_then(|first_batch| active.check_connection(ctx).map(|()| first_batch)) {
+        Ok(first_batch) => Ok(OpenedCursor { handle: register(client, entry), first_batch }),
         Err(error) => {
             // Driver resources must be dropped in the Tokio context.
             drop_driver_resource(entry);
-            return Err(error);
+            Err(error)
         }
-    };
+    }
+}
+
+/// Keep a cursor with its connection, until it is closed.
+fn register(client: ClientId, entry: CursorEntry) -> Pending<CursorId> {
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId { client, id: state.new_id() };
@@ -299,7 +303,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         client.cursors.insert(id, entry);
         id
     });
-    Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
+    Pending::new(handle, cursor_close)
 }
 
 /// Whether the cursor belongs to an explicit session that has ended.

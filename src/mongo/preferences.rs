@@ -85,6 +85,48 @@ fn write_concern<'js>(ctx: Ctx<'js>, concern: Object<'js>) -> Result<Object<'js>
     Ok(out)
 }
 
+fn expect(valid: bool, value: &Value<'_>, expected: &str) -> Result<()> {
+    if valid {
+        Ok(())
+    } else {
+        Err(errors::invalid(value.ctx(), format!("{expected}, got: {}", typeof_name(value))))
+    }
+}
+
+fn expect_positive(value: &Value<'_>, name: &str) -> Result<()> {
+    match value.as_number().filter(|number| *number < 0.0) {
+        Some(number) => {
+            let message = format!("{name} must be equal to or greather than 0, got: {number}");
+            Err(errors::invalid(value.ctx(), message))
+        }
+        None => Ok(()),
+    }
+}
+
+/// The write concern given to `setWriteConcern()`, as an object or as separate values.
+fn concern_argument<'js>(concern_or_w: Value<'js>, timeout: Value<'js>, journal: Value<'js>) -> Result<Object<'js>> {
+    let ctx = &concern_or_w.ctx().clone();
+    if let Some(concern) = concern_or_w.as_object().filter(|_| !concern_or_w.is_function()) {
+        if !timeout.is_undefined() || !journal.is_undefined() {
+            return Err(errors::invalid(ctx, "If concern is given as an object no other arguments must be specified"));
+        }
+        return Ok(concern.clone());
+    }
+    expect(concern_or_w.is_number() || concern_or_w.is_string(), &concern_or_w, "w value must be a number or string")?;
+    expect_positive(&concern_or_w, "w value")?;
+    let concern = object!(ctx; "w" => concern_or_w);
+    if !timeout.is_undefined() {
+        expect(timeout.is_number(), &timeout, "wtimeoutMS value must be a number")?;
+        expect_positive(&timeout, "wtimeoutMS")?;
+        concern.set("wtimeout", timeout)?;
+    }
+    if !journal.is_undefined() {
+        expect(journal.is_bool(), &journal, "j value must be a boolean")?;
+        concern.set("j", journal)?;
+    }
+    Ok(concern)
+}
+
 fn set_write_concern<'js>(
     This(mongo): This<Mongo<'js>>,
     Param(concern_or_w): Param<'js>,
@@ -92,44 +134,7 @@ fn set_write_concern<'js>(
     Param(journal): Param<'js>,
 ) -> Result<()> {
     let ctx = mongo.ctx();
-    let update = if let Some(concern) = concern_or_w.as_object().filter(|_| !concern_or_w.is_function()) {
-        if !timeout.is_undefined() || !journal.is_undefined() {
-            return Err(errors::invalid(ctx, "If concern is given as an object no other arguments must be specified"));
-        }
-        concern.clone()
-    } else {
-        let expect = |valid: bool, value: &Value<'_>, expected: &str| {
-            let message = || format!("{expected}, got: {}", typeof_name(value));
-            if valid {
-                Ok(())
-            } else {
-                Err(errors::invalid(ctx, message()))
-            }
-        };
-        let expect_positive = |value: &Value<'_>, name: &str| match value.as_number().filter(|number| *number < 0.0) {
-            Some(number) => {
-                Err(errors::invalid(ctx, format!("{name} must be equal to or greather than 0, got: {number}")))
-            }
-            None => Ok(()),
-        };
-        expect(
-            concern_or_w.is_number() || concern_or_w.is_string(),
-            &concern_or_w,
-            "w value must be a number or string",
-        )?;
-        expect_positive(&concern_or_w, "w value")?;
-        let concern = object!(ctx; "w" => concern_or_w);
-        if !timeout.is_undefined() {
-            expect(timeout.is_number(), &timeout, "wtimeoutMS value must be a number")?;
-            expect_positive(&timeout, "wtimeoutMS")?;
-            concern.set("wtimeout", timeout)?;
-        }
-        if !journal.is_undefined() {
-            expect(journal.is_bool(), &journal, "j value must be a boolean")?;
-            concern.set("j", journal)?;
-        }
-        concern
-    };
+    let update = concern_argument(concern_or_w, timeout, journal)?;
     let current = mongo.write_concern();
     let merged = Object::new(ctx.clone())?;
     let fsync: Value = update.get("fsync")?;

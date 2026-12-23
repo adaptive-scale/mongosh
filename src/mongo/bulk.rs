@@ -262,6 +262,19 @@ impl<'js> BulkEntry<'js> {
     }
 }
 
+/// How many operations there are. An empty list is an error, but only a list that says so.
+fn model_count(models: &Object<'_>) -> Result<u32> {
+    let length: Value = models.get("length")?;
+    if length.as_number() == Some(0.0) {
+        return Err(errors::thrown(
+            models.ctx(),
+            ErrorClass::MongoClientBulkWriteExecutionError,
+            "No client bulk write models were provided.",
+        ));
+    }
+    Ok(to_u32(length.get::<Coerced<f64>>()?.0.ceil()))
+}
+
 fn execute<'js>(
     mongo: &Mongo<'js>,
     session: Option<&crate::handles::Session<'js>>,
@@ -270,15 +283,7 @@ fn execute<'js>(
 ) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
     let models = properties(models, "length")?;
-    let length: Value = models.get("length")?;
-    if length.as_number() == Some(0.0) {
-        return Err(errors::thrown(
-            ctx,
-            ErrorClass::MongoClientBulkWriteExecutionError,
-            "No client bulk write models were provided.",
-        ));
-    }
-    let length = to_u32(length.get::<Coerced<f64>>()?.0.ceil());
+    let length = model_count(&models)?;
     let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
     let verbose = opts.get::<_, Coerced<bool>>("verboseResults")?.0;
     let ordered_option: Value = opts.get("ordered")?;
@@ -300,10 +305,9 @@ fn execute<'js>(
         return Ok(result.result);
     }
     mongo.assert_open()?;
-    let session = if let Some(session) = session {
-        Session { id: Some(session.active_id()?), in_transaction: session.in_transaction() }
-    } else {
-        Session::default()
+    let session = match session {
+        Some(session) => Session { id: Some(session.active_id()?), in_transaction: session.in_transaction() },
+        None => Session::default(),
     };
     let command = object!(ctx; "bulkWrite" => 1, "errorsOnly" => !verbose, "ordered" => ordered_option);
     let command =
@@ -324,9 +328,5 @@ fn execute<'js>(
         batch.push(entry)?;
     }
     sending.send(&batch)?;
-    let result = sending.result;
-    if result.has_errors()? {
-        return Err(result.error("Mongo client bulk write encountered errors during execution.", None)?);
-    }
-    Ok(result.result)
+    sending.result.finish()
 }
