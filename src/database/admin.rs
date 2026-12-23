@@ -2,7 +2,7 @@
 
 use rquickjs::{function::This, Array, Atom, Coerced, Error, Object, Result, Value};
 
-use super::{assign, call, command_result, pick, run_raw, truthy, without, Database, Target};
+use super::{assign, call, command_result, pick, run_raw, run_with_options, truthy, without, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
@@ -53,12 +53,6 @@ fn current_op<'js>(This(db): This<Database<'js>>, Param(options): Param<'js>) ->
 
 fn bare_command<'js>(db: Database<'js>, target: Target, command: &str, value: i32) -> Result<Value<'js>> {
     run_raw(&db, object!(db.ctx(); command => value), target)
-}
-
-fn admin_options<'js>(db: Database<'js>, Param(options): Param<'js>, method: &str) -> Result<Value<'js>> {
-    let ctx = db.ctx();
-    let cmd = assign(ctx, (object!(ctx; method => 1), options))?;
-    run_raw(&db, cmd, Target::Admin)
 }
 
 fn field<'js>(db: &Database<'js>, reply: Value<'js>, command: &str, name: &str) -> Result<Value<'js>> {
@@ -266,7 +260,7 @@ pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
         "killOp"(1) => |This(db): This<Database<'js>>, Param(value): Param<'js>| {
             run_raw::<Value>(&db, object!(db.ctx(); "killOp" => 1, "op" => value), Target::Admin)
         }, "Asks the server to stop the operation with the given id.";
-        "shutdownServer"(1) => |This(db), args| admin_options(db, args, "shutdown"), "Shuts the server down cleanly. Must be run by an authorised user.";
+        "shutdownServer"(1) => |This(db), args| run_with_options(&db, "shutdown", args, Target::Admin), "Shuts the server down cleanly. Must be run by an authorised user.";
         "fsyncLock"(0) => |This(db): This<Database<'js>>| {
             run_raw::<Value>(&db, object!(db.ctx(); "fsync" => 1, "lock" => true), Target::Admin)
         }, "Flushes data to disk and blocks writes until fsyncUnlock().";
@@ -276,7 +270,7 @@ pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
         "isMaster"(0) => is_master, "Legacy form of hello().";
         "hello"(0) => hello, "Returns the role of the server in its deployment.";
         "serverBuildInfo"(0) => |This(db)| bare_command(db, Target::Admin, "buildInfo", 1), "Returns the build details of the server.";
-        "serverStatus"(1) => |This(db), args| admin_options(db, args, "serverStatus"), "Returns an overview of the state of the server process.";
+        "serverStatus"(1) => |This(db), args| run_with_options(&db, "serverStatus", args, Target::Admin), "Returns an overview of the state of the server process.";
         "stats"(1) => stats, "Returns storage statistics for the database.";
         "hostInfo"(0) => |This(db)| bare_command(db, Target::Admin, "hostInfo", 1), "Returns information about the machine the server runs on.";
         "serverCmdLineOpts"(0) => |This(db)| bare_command(db, Target::Admin, "getCmdLineOpts", 1), "Returns the options the server was started with.";

@@ -69,6 +69,17 @@ fn run_raw<'js, T: rquickjs::FromJs<'js>>(db: &Database<'js>, command: Object<'j
     run_on(db, command.into_value(), Default::default(), target)
 }
 
+/// Run a command that takes nothing but options.
+fn run_with_options<'js>(
+    db: &Database<'js>,
+    command: &str,
+    Param(options): Param<'js>,
+    target: Target,
+) -> Result<Value<'js>> {
+    let ctx = db.ctx();
+    run_raw(db, assign(ctx, (object!(ctx; command => 1), options))?, target)
+}
+
 fn write<'js>(db: &Database<'js>, command: Object<'js>, concern: Value<'js>) -> Result<Value<'js>> {
     set_write_concern(&command, concern)?;
     run_raw(db, command, Target::Database)
@@ -118,10 +129,14 @@ fn list_collections<'js>(
     call(&new_command_cursor(&db, command, batch_options)?, "toArray", ())
 }
 
-fn collection_names<'js>(This(db): This<Database<'js>>) -> Result<Array<'js>> {
+/// The names and types of the collections.
+fn named_collections<'js>(db: &Database<'js>) -> Result<Array<'js>> {
     let ctx = db.ctx();
-    let reply: Array = call(&db, "_listCollections", (Object::new(ctx.clone())?, object!(ctx; "nameOnly" => true)))?;
-    array(ctx, reply.iter::<Object>().map(|item| item?.get::<_, Value>("name")))
+    call(db, "_listCollections", (Object::new(ctx.clone())?, object!(ctx; "nameOnly" => true)))
+}
+
+fn collection_names<'js>(This(db): This<Database<'js>>) -> Result<Array<'js>> {
+    array(db.ctx(), named_collections(&db)?.iter::<Object>().map(|item| item?.get::<_, Value>("name")))
 }
 
 fn collection_infos<'js>(
@@ -136,8 +151,7 @@ fn collection_infos<'js>(
 
 fn collection_names_with_types<'js>(This(db): This<Database<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
-    let reply: Array = call(&db, "_listCollections", (Object::new(ctx.clone())?, object!(ctx; "nameOnly" => true)))?;
-    let mut collections = reply
+    let mut collections = named_collections(&db)?
         .iter::<Object>()
         .map(|item| {
             let item = item?;

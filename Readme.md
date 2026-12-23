@@ -388,7 +388,8 @@ QuickJS evaluates user JavaScript. Everything else, from the CLI to the shell AP
 
 ```
 src/
-  main.rs               entry point and execution modes
+  main.rs               entry point
+  startup.rs            from the command line to the prompt or the scripts
   cli.rs                command-line options
   connection_string.rs  connection strings and their redacted form
   engine.rs             QuickJS setup and the shell's bindings
@@ -407,6 +408,7 @@ src/
   scheduler.rs          jobs, timers and promise rejections
   runtime.rs            the async runtime and Ctrl-C
   process.rs            terminal output, files and exit
+  system_error.rs       errors of the operating system, as Node.js reports them
   terminal_color.rs     colour support and input styling
   native.rs             driver commands, cursors, sessions, timeouts and errors
   command.rs            command routing and operation options
@@ -437,7 +439,7 @@ src/
   streams.rs            the sp global
   updates.rs            the notice about new versions
   http.rs               requests to other servers than MongoDB's
-  tls/                  TLS configuration, certificate stores
+  tls.rs                TLS configuration, certificate stores
   node/                 Node.js modules
     loader.rs, esm.rs   require() and import()
     globals.rs          the globals that Node.js adds

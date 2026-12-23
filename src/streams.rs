@@ -31,12 +31,12 @@ const METHODS: &[&str] = &[
 ];
 
 fn run<'js>(streams: &Helper<'js>, command: Object<'js>) -> Result<Object<'js>> {
-    crate::command::run_named(&streams.mongo(), "admin", command, Default::default())
+    streams.admin(command)
 }
 
 /// Every unknown property of `sp` names a processor.
-fn new_streams<'js>(ctx: Ctx<'js>, This(receiver): This<Value<'js>>, database: Database<'js>) -> Result<Object<'js>> {
-    let streams = Helper::new(&constructor_prototype(&ctx, &receiver)?, database)?;
+fn new_streams<'js>(ctx: Ctx<'js>, receiver: This<Value<'js>>, database: Database<'js>) -> Result<Object<'js>> {
+    let streams = Helper::construct(ctx.clone(), receiver, database)?;
     let lookup =
         |ProxyTarget(target): ProxyTarget<'js>, ProxyProperty(property): ProxyProperty<'js>, _: ProxyReceiver<'js>| {
             let value: Value = target.get(property.clone())?;

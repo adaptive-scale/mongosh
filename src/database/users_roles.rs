@@ -6,7 +6,7 @@ use rquickjs::{
     Coerced, Ctx, Exception, Object, Result, Value,
 };
 
-use super::{assign, run_raw, truthy, without, write, Database, Target};
+use super::{assign, run_raw, run_with_options, truthy, without, write, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
     errors::{self, required, validate_argument, ArgumentType as Arg},
@@ -232,12 +232,6 @@ fn get_principal<'js>(
     Ok(Value::new_null(ctx.clone()))
 }
 
-fn get_all<'js>(db: Database<'js>, Param(options): Param<'js>, command: &str) -> Result<Value<'js>> {
-    let ctx = db.ctx();
-    let cmd = assign(ctx, (object!(ctx; command => 1), options))?;
-    run_raw(&db, cmd, Target::Database)
-}
-
 pub(super) fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
         "createUser"(2) => |This(db), principal, write_concern| create_principal(db, principal, write_concern, "createUser", "user", &["user", "roles"]), "Creates a user in this database.";
@@ -250,7 +244,7 @@ pub(super) fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
         "grantRolesToUser"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "grantRolesToUser", "roles"), "Adds roles to a user.";
         "revokeRolesFromUser"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "revokeRolesFromUser", "roles"), "Removes roles from a user.";
         "getUser"(2) => |This(db), name, options| get_principal(db, name, options, "getUser", "user", "usersInfo", "users"), "Returns the definition of one user, or null.";
-        "getUsers"(1) => |This(db), options| get_all(db, options, "usersInfo"), "Returns the definitions of all users in this database.";
+        "getUsers"(1) => |This(db), options| run_with_options(&db, "usersInfo", options, Target::Database), "Returns the definitions of all users in this database.";
     }
     Ok(())
 }
@@ -266,7 +260,7 @@ pub(super) fn register_roles<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
         "grantPrivilegesToRole"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "grantPrivilegesToRole", "privileges"), "Adds privileges to a role.";
         "revokePrivilegesFromRole"(3) => |This(db), name, granted, write_concern| permission_change(db, name, granted, write_concern, "revokePrivilegesFromRole", "privileges"), "Removes privileges from a role.";
         "getRole"(2) => |This(db), name, options| get_principal(db, name, options, "getRole", "role", "rolesInfo", "roles"), "Returns the definition of one role, or null.";
-        "getRoles"(1) => |This(db), options| get_all(db, options, "rolesInfo"), "Returns the definitions of the roles in this database.";
+        "getRoles"(1) => |This(db), options| run_with_options(&db, "rolesInfo", options, Target::Database), "Returns the definitions of the roles in this database.";
     }
     Ok(())
 }

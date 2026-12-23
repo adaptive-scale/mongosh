@@ -6,8 +6,8 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, required, ArgumentType as Arg},
-    handles::{Database, Helper},
-    js::{call, constructor_prototype, json_string, object, strict_equal, unless_thrown, Builtin, Param},
+    handles::Helper,
+    js::{call, json_string, object, strict_equal, unless_thrown, Builtin, Param},
     process,
 };
 
@@ -17,26 +17,9 @@ fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -
     Ok(command)
 }
 
-fn new_replica_set<'js>(
-    ctx: Ctx<'js>,
-    This(receiver): This<Value<'js>>,
-    database: Database<'js>,
-) -> Result<Helper<'js>> {
-    Helper::new(&constructor_prototype(&ctx, &receiver)?, database)
-}
-
-fn printable(This(receiver): This<Helper<'_>>) -> String {
-    let database = receiver.database();
-    format!("ReplicaSet class connected to {} via db {}", database.mongo().redacted_uri(), database.name())
-}
-
-fn admin<'js, T: rquickjs::FromJs<'js>>(receiver: &Helper<'js>, cmd: Object<'js>) -> Result<T> {
-    crate::command::run_named(&receiver.mongo(), "admin", cmd, Default::default())
-}
-
 fn get_config<'js>(receiver: &Helper<'js>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    match admin::<Object>(receiver, command(ctx, "replSetGetConfig", 1)?) {
+    match receiver.admin::<Object>(command(ctx, "replSetGetConfig", 1)?) {
         Ok(reply) => {
             let config: Value = reply.get("config")?;
             if config.is_undefined() {
@@ -72,7 +55,7 @@ fn initiate<'js>(This(receiver): This<Helper<'js>>, Param(mut config): Param<'js
     if config.is_undefined() {
         config = Object::new(ctx.clone())?.into_value();
     }
-    admin(&receiver, command(ctx, "replSetInitiate", config)?)
+    receiver.admin(command(ctx, "replSetInitiate", config)?)
 }
 
 fn reconfig<'js>(
@@ -94,7 +77,7 @@ fn reconfig<'js>(
     let cmd = command(ctx, "replSetReconfig", config)?;
     let object: Object = Builtin::Object.get(ctx)?;
     call::<Object>(&object, "assign", (cmd.clone(), options))?;
-    admin(&receiver, cmd)
+    receiver.admin(cmd)
 }
 
 fn reconfig_for_psa_set<'js>(
@@ -172,7 +155,7 @@ fn check_votes<'js>(ctx: &Ctx<'js>, receiver: &Helper<'js>, index: &str, member:
 }
 
 fn status<'js>(This(receiver): This<Helper<'js>>) -> Result<Value<'js>> {
-    admin(&receiver, command(receiver.ctx(), "replSetGetStatus", 1)?)
+    receiver.admin(command(receiver.ctx(), "replSetGetStatus", 1)?)
 }
 
 fn admin_method<'js>(receiver: &Helper<'js>, name: &str) -> Result<Value<'js>> {
@@ -235,7 +218,7 @@ fn add<'js>(
         member
     };
     members.set(members.len(), member)?;
-    admin(&receiver, command(ctx, "replSetReconfig", config)?)
+    receiver.admin(command(ctx, "replSetReconfig", config)?)
 }
 
 fn add_arbiter<'js>(This(receiver): This<Helper<'js>>, Param(host): Param<'js>) -> Result<Value<'js>> {
@@ -249,7 +232,7 @@ fn remove<'js>(This(receiver): This<Helper<'js>>, Param(hostname): Param<'js>) -
     for (index, member) in members.iter::<Object>().enumerate() {
         if strict_equal(&member?.get::<_, Value>("host")?, &hostname) {
             call::<Value>(members.as_object(), "splice", (index, 1))?;
-            return admin(&receiver, command(ctx, "replSetReconfig", config)?);
+            return receiver.admin(command(ctx, "replSetReconfig", config)?);
         }
     }
     let hostname = hostname.get::<String>()?;
@@ -282,7 +265,7 @@ fn step_down_command<'js>(seconds: Value<'js>, period: Value<'js>) -> Result<Obj
 fn sync_from<'js>(This(receiver): This<Helper<'js>>, Param(host): Param<'js>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
     errors::validate_argument(&host, &[Arg::String], 0, "ReplicaSet.syncFrom")?;
-    admin(&receiver, command(ctx, "replSetSyncFrom", host)?)
+    receiver.admin(command(ctx, "replSetSyncFrom", host)?)
 }
 
 fn secondary_ok(This(receiver): This<Helper<'_>>) -> Result<()> {
@@ -292,7 +275,7 @@ fn secondary_ok(This(receiver): This<Helper<'_>>) -> Result<()> {
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::ReplicaSet, "Replica Set Class")?.manual("js-replication");
     Helper::reveal(&class.proto)?;
-    class.printable(printable)?;
+    class.printable(|This(receiver): This<Helper<'js>>| receiver.describe("ReplicaSet"))?;
     crate::js::methods! { in class;
         "initiate"(1) => initiate, "Initiates a replica set, optionally with an explicit configuration.";
         "config"(0) => |This(receiver)| get_config(&receiver), "Returns the current replica set configuration.";
@@ -308,12 +291,12 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "add"(2) => add, "Adds a member, given a host string or a member document.";
         "addArb"(1) => add_arbiter, "Adds an arbiter.";
         "remove"(1) => remove, "Removes the member with the given host.";
-        "freeze"(1) => |This(receiver): This<Helper<'js>>, Param(seconds): Param<'js>| admin::<Value>(&receiver, freeze_command(seconds)?), "Prevents this member from seeking election for the given number of seconds.";
-        "stepDown"(2) => |This(receiver): This<Helper<'js>>, Param(seconds): Param<'js>, Param(period): Param<'js>| admin::<Value>(&receiver, step_down_command(seconds, period)?), "Makes the primary step down and become a secondary.";
+        "freeze"(1) => |This(receiver): This<Helper<'js>>, Param(seconds): Param<'js>| receiver.admin::<Value>(freeze_command(seconds)?), "Prevents this member from seeking election for the given number of seconds.";
+        "stepDown"(2) => |This(receiver): This<Helper<'js>>, Param(seconds): Param<'js>, Param(period): Param<'js>| receiver.admin::<Value>(step_down_command(seconds, period)?), "Makes the primary step down and become a secondary.";
         "syncFrom"(1) => sync_from, "Changes the member this server replicates from.";
         "secondaryOk"(0) => secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
     }
-    class.finish(1, new_replica_set).map(drop)
+    class.finish(1, Helper::construct).map(drop)
 }
 
 #[cfg(test)]

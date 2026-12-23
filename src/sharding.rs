@@ -11,7 +11,7 @@ use crate::{
     command::warn_if_not_mongos,
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
     handles::{Collection, Database, Helper},
-    js::{argument, call, constructor_prototype, nullish, object, recover, truthy, Builtin, Param},
+    js::{argument, call, nullish, object, recover, truthy, Builtin, Param},
 };
 
 pub(crate) mod status;
@@ -37,19 +37,6 @@ const NAMED_ZONE_RANGE: &Signature = &[&[Arg::String], &[Arg::Object], &[Arg::Ob
 
 fn validate<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], signature: &Signature, method: &str) -> Result<()> {
     validate_arguments(ctx, args, signature, &format!("Shard.{method}"))
-}
-
-fn new_shard<'js>(ctx: Ctx<'js>, This(receiver): This<Value<'js>>, database: Database<'js>) -> Result<Helper<'js>> {
-    Helper::new(&constructor_prototype(&ctx, &receiver)?, database)
-}
-
-fn printable(This(shard): This<Helper<'_>>) -> String {
-    let database = shard.database();
-    format!("Shard class connected to {} via db {}", database.mongo().redacted_uri(), database.name())
-}
-
-fn admin<'js>(shard: &Helper<'js>, cmd: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&shard.mongo(), "admin", cmd, Default::default())
 }
 
 fn config<'js>(shard: &Helper<'js>) -> Result<Database<'js>> {
@@ -168,7 +155,7 @@ fn raw_command<'js>(shard: Helper<'js>, args: Rest<Value<'js>>, spec: RawCommand
         Some((key, Constant::Null)) => cmd.set(key, Value::new_null(ctx.clone()))?,
         None => {}
     }
-    let result = admin(&shard, cmd);
+    let result = shard.admin(cmd);
     if spec.command == "enableSharding" {
         command_not_found(ctx, result, ". Are you connected to mongos?")
     } else {
@@ -184,7 +171,7 @@ fn list_shards<'js>(This(shard): This<Helper<'js>>, Param(filter): Param<'js>) -
     if truthy(&filter)? {
         cmd.set("filter", filter)?;
     }
-    admin(&shard, cmd)?.get::<Object>()?.get("shards")
+    shard.admin::<Object>(cmd)?.get("shards")
 }
 
 fn zone_alias<'js>(
@@ -240,7 +227,7 @@ fn shard_collection<'js>(shard: Helper<'js>, Rest(args): Rest<Value<'js>>, metho
     }
     let object: Object = Builtin::Object.get(ctx)?;
     let command: Object = call(&object, "assign", (command, options))?;
-    command_not_found(ctx, admin(&shard, command), ". Are you connected to mongos?")
+    command_not_found(ctx, shard.admin(command), ". Are you connected to mongos?")
 }
 
 fn shard_and_distribute<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -297,7 +284,7 @@ fn balancer<'js>(shard: Helper<'js>, Param(timeout): Param<'js>, method: &str, c
     let ctx = shard.ctx();
     validate_argument(&timeout, &[Arg::Undefined, Arg::Number], 0, &format!("Shard.{method}"))?;
     let timeout = if timeout.is_undefined() { Value::new_int(ctx.clone(), 60000) } else { timeout };
-    admin(&shard, object!(ctx; command => 1, "maxTimeMS" => timeout))
+    shard.admin(object!(ctx; command => 1, "maxTimeMS" => timeout))
 }
 
 fn set_balancer_state<'js>(This(shard): This<Helper<'js>>, Param(enabled): Param<'js>) -> Result<Value<'js>> {
@@ -538,14 +525,14 @@ fn register_moves(class: &mut ClassBuilder<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Shard, "The Shard Class")?.manual("js-sharding");
     Helper::reveal(&class.proto)?;
-    class.printable(printable)?;
+    class.printable(|This(shard): This<Helper<'js>>| shard.describe("Shard"))?;
     register_setup(&mut class)?;
     register_zones(&mut class)?;
     register_chunks(&mut class)?;
     register_balancer(&mut class)?;
     register_moves(&mut class)?;
-    class.finish(1, new_shard).map(drop)
+    class.finish(1, Helper::construct).map(drop)
 }
