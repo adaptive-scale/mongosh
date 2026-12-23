@@ -56,6 +56,8 @@ def document(fields):
             kind, payload = 3, document(value.items())
         elif isinstance(value, list):
             kind, payload = 4, document((str(index), entry) for index, entry in enumerate(value))
+        elif isinstance(value, re.Pattern):
+            kind, payload = 11, cstring(value.pattern) + cstring("")
         else:
             raise TypeError(type(value))
         body.extend(bytes([kind]) + cstring(name) + payload)

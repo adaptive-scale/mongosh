@@ -5,18 +5,24 @@ Usage: python3 tests/parity/process.py [shell-binary] [--strict] [--uri REPLICA_
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import resource
 import selectors
+import shutil
 import signal
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlsplit
 
+from network_fixtures import running, SnippetServer, SocksProxy, UpdateServer
+from pty_fixture import spawn_terminal
 from results import write_results
-from terminal_checks import DIRECTORY, environment
+from terminal_checks import DIRECTORY, environment, PROMPT
 
 
 def run(binary, home, *args, stdin=b""):
@@ -78,6 +84,121 @@ def interrupt_database_wait(binary, home, uri, operation, *, script_file=False):
         )
         if cleanup.returncode:
             raise RuntimeError(f"interrupt fixture cleanup failed: {cleanup.stderr!r}")
+
+
+def global_configuration(binary, home, contents):
+    """Read settings that the system-wide configuration file changes, then change one of them."""
+    path = home / "mongosh.conf"
+    path.write_text(contents, encoding="utf-8")
+    code = """
+const show = () => print(config.get('displayBatchSize'), config.get('disableSchemaSampling'), config.get('inspectDepth'));
+show(); config.set('displayBatchSize', 3); show(); config.reset('displayBatchSize'); show();
+"""
+    result = subprocess.run(
+        [binary, "--nodb", "--quiet", "--eval", code], cwd=home, stdin=subprocess.DEVNULL, capture_output=True,
+        env={**environment(home), "MONGOSH_GLOBAL_CONFIG_FILE_FOR_TESTING": str(path)}, timeout=20)
+    result.stdout = result.stdout.replace(os.fsencode(home), b"<home>")
+    return result
+
+
+def through_proxy(binary, home, uri, *, use_environment, exceptions=""):
+    """Connect through a SOCKS5 proxy and tell whether it was used."""
+    with running(SocksProxy()) as proxy:
+        port = proxy.server_address[1]
+        variables = environment(home)
+        if use_environment:
+            variables |= {"ALL_PROXY": f"socks5://user:p%40ss@127.0.0.1:{port}", "NO_PROXY": exceptions}
+        else:
+            uri += ("&" if "?" in uri else "/?") + (
+                f"proxyHost=127.0.0.1&proxyPort={port}&proxyUsername=user&proxyPassword=p%40ss")
+        result = subprocess.run([binary, uri, "--quiet", "--eval", "db.runCommand({ping: 1}).ok"], cwd=home,
+                                env=variables, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        result.stdout += b"used proxy: %d\n" % (proxy.forwarded > 0)
+        return result
+
+
+def update_notice(binary, home):
+    """Start three shells: one that finds a new version, one that tells about it, and one with the check turned off."""
+    path = home / "mongosh.conf"
+    variables = {**environment(home), "MONGOSH_GLOBAL_CONFIG_FILE_FOR_TESTING": str(path)}
+    for name in ("CI", "IS_CI"):
+        variables.pop(name, None)
+    with running(UpdateServer()) as server:
+        def checked():
+            return any(file.stat().st_size for file in home.glob(".mongodb/*/update-metadata.json"))
+
+        def notice(url):
+            path.write_text(f'mongosh:\n  updateURL: "{url}"\n', encoding="utf-8")
+            with spawn_terminal([binary, "--nodb"], variables, size=(24, 200)) as terminal:
+                output = terminal.expect(PROMPT, seconds=20)
+                deadline = time.monotonic() + 5
+                while url and not checked() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+            return b"99.0.0 is available for download" in output
+
+        notices = [notice(server.url), notice(server.url), notice("")]
+        return subprocess.CompletedProcess([], 0, f"{notices} {server.requests}\n".encode(), b"")
+
+
+SNIPPET_OUTPUT = b"""> Snippet repository URL:      <server>/index
+  -->  Homepage:             https://example.com/
+
+> Call demo(n).
+> Uncaught \rReferenceError: demo is not defined (Try running `snippet install demo` first)
+> Running install...
+Finished installing snippets: demo
+42
+MongoshInvalidInputError Unknown snippet "other"
+> 44
+> Running uninstall...
+Done!
+> > undefined
+> """
+
+
+def snippets(binary, home):
+    """Install, use and remove a snippet at a prompt, and start a second shell in between."""
+    with running(SnippetServer()) as server:
+        path = home / "mongosh.conf"
+        path.write_text(f"mongosh:\n  snippetIndexSourceURLs: {server.url}/index\n  snippetRegistryURL: {server.url}\n",
+                        encoding="utf-8")
+
+        def session(*lines, arguments=()):
+            result = subprocess.run(
+                [binary, "--nodb", "--quiet", *arguments], cwd=home, capture_output=True,
+                input="".join(f"{line}\n" for line in lines).encode(),
+                env={**environment(home), "MONGOSH_GLOBAL_CONFIG_FILE_FOR_TESTING": str(path)}, timeout=60)
+            result.stdout = result.stdout.replace(server.url.encode(), b"<server>")
+            return result
+
+        install = """
+print(snippet("install", "demo")); print(demo(21));
+try { snippet("install", "other") } catch (error) { print(error.name, error.message) }
+"""
+        results = [
+            session("snippet info", "snippet help demo", "demo(20)"),
+            session(arguments=["--eval", install]),
+            session("demo(22)", "snippet uninstall demo"),
+            session("typeof demo"),
+        ]
+        # mongosh also shows its question when there is no terminal to answer it in.
+        results[-1].stdout = re.sub(rb"Installed new snippets .*\n", b"", b"".join(each.stdout for each in results))
+        return results[-1]
+
+
+def call_log(binary, home, uri):
+    """List the shell methods that a script calls, as the session log records them."""
+    code = """
+const c = db.getSiblingDB("parity_log").c;
+c.insertOne({secret: 1}); c.find({email: "a@example.com"}).toArray();
+try { db.getSiblingDB("admin").dropUser("nobody"); } catch {} [1].forEach(() => c.countDocuments({a: 1})); c.drop();
+"""
+    result = connected(binary, home, uri, code)
+    entries = [json.loads(line) for path in home.glob(".mongodb/*/*_log") for line in path.read_text().splitlines()]
+    calls = [entry["attr"] for entry in entries if entry["id"] == 1000000011]
+    result.stdout = "".join(f"{call['class']}.{call['method']} {json.dumps(call['arguments'].get('query'))}\n"
+                            for call in calls).encode()
+    return result
 
 
 def invalid_script(binary, home, mode):
@@ -192,7 +313,7 @@ const c = {collection};
 c.getDB().createCollection('c', {{capped: true, size: 8192}});
 c.insertOne({{_id: 1}});
 const options = {{tailable: true, awaitData: true, signal: new AbortController().signal}};
-const cursor = c.find({{}}, {{}}, options).batchSize(1).maxAwaitTimeMS(5000).disableBlockWarnings();
+const cursor = c.find({{}}, {{}}, options).maxAwaitTimeMS(5000).disableBlockWarnings();
 cursor.next();
 setTimeout(() => {{ print('READY'); quit(7); }}, 100);
 cursor.next();
@@ -307,6 +428,7 @@ def outcome(result):
         ("invalid UTF-8 file", b"EILSEQ"),
         ("timer rejection in sleep", b"Error: timer rejection in sleep"),
         ("timer exception in sleep", b"Error: timer exception in sleep"),
+        ("internal error", b"MongoshInternalError"),
     ] if fragment in result.stderr)
     return result.returncode, result.stdout, diagnostics or (() if not result.stderr else (result.stderr,))
 
@@ -320,6 +442,8 @@ def main():
     parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
     parser.add_argument("--strict", action="store_true", help="fail on known differences too")
     parser.add_argument("--uri", help="replica set URI for the cases that need a server")
+    parser.add_argument("--only", action="append", help="run the checks whose label contains this text")
+    parser.add_argument("--jobs", type=int, default=4, help="checks to run at once (default: 4)")
     args = parser.parse_args()
     binary = args.shell.resolve()
     # The candidate can abort in a depth probe. Avoid creating a core file.
@@ -420,8 +544,23 @@ print('after sleep');
         ("JSON.parse depth", lambda home: eval_code(binary, home,
          "const value = JSON.parse('['.repeat(100000) + ']'.repeat(100000)); print(value.length, Array.isArray(value[0]));"),
          success(b"1 true\n"), None),
+        ("system-wide configuration", lambda home: global_configuration(binary, home,
+         "net:\n  port: 1\nmongosh:\n  displayBatchSize: 7\n  inspectDepth: deep\n  other: 1\n  disableSchemaSampling: true\n"),
+         success(b'Warning: Ignoring config option "inspectDepth" from <home>/mongosh.conf: '
+                 b"inspectDepth must be a positive integer\n"
+                 b'Warning: Ignoring config option "other" from <home>/mongosh.conf: other is not a known config option\n'
+                 b"7 true 6\n3 true 6\n20 true 6\n"), None),
+        ("system-wide configuration in Extended JSON", lambda home: global_configuration(binary, home,
+         '{"displayBatchSize": {"$numberInt": "9"}, "disableSchemaSampling": true}'),
+         success(b"9 true 6\n3 true 6\n20 true 6\n"), None),
+        ("notice about a new version", lambda home: update_notice(binary, home),
+         success(b"[False, True, False] 1\n"), None),
     ]
-    offline_count = len(cases)
+    if shutil.which("npm"):
+        cases.append(("snippets", lambda home: snippets(binary, home), success(SNIPPET_OUTPUT), None))
+    else:
+        print("SKIP snippets: npm is not installed")
+    offline = {case[0] for case in cases}
     if args.uri:
         cases.extend([
             ("SIGINT during a query", lambda home: interrupt_database_wait(binary, home, args.uri,
@@ -433,7 +572,7 @@ print('after sleep');
             ("quit during a transaction", lambda home: quit_with_open_work(binary, home, args.uri),
              success(b"cursors 0\nmodified 1\n"), None),
             ("quit from a timer during a read", lambda home: quit_during_read(binary, home, args.uri),
-             (7, b"READY\nprompt True\n", ()), None),
+             (1, b"READY\nprompt True\n", ("internal error",)), (7, b"READY\nprompt True\n", ())),
             ("forEach on an idle change stream", lambda home: idle_stream(binary, home, args.uri),
              success(b"READY\nlate\nclosed true\n"), None),
             ("connection made by a script in a shell without one", lambda home: connect_later(binary, home, args.uri),
@@ -442,20 +581,40 @@ print('after sleep');
                      b"rs0 [direct: primary] parity_empty> "), None),
             ("banner of an interactive shell", lambda home: banner(binary, home, args.uri),
              success(b"Connecting to: Using MongoDB:"), None),
+            ("shell methods in the session log", lambda home: call_log(binary, home, args.uri),
+             success(b'Database.getSiblingDB null\nCollection.insertOne null\nCollection.find {"email": "<email>"}\n'
+                     b'Database.getSiblingDB null\nDatabase.dropUser null\nCollection.countDocuments {"a": 1}\n'
+                     b"Collection.drop null\n"), None),
+            ("SOCKS5 proxy in the connection string", lambda home: through_proxy(binary, home, args.uri,
+             use_environment=False), success(b"1\nused proxy: 1\n"), None),
+            ("SOCKS5 proxy in ALL_PROXY", lambda home: through_proxy(binary, home, args.uri,
+             use_environment=True), success(b"1\nused proxy: 1\n"), None),
+            ("host in NO_PROXY", lambda home: through_proxy(binary, home, args.uri,
+             use_environment=True, exceptions=urlsplit(args.uri).hostname), success(b"1\nused proxy: 1\n"),
+             success(b"1\nused proxy: 0\n")),
         ])
+
+    if args.only:
+        cases = [case for case in cases if any(text in case[0] for text in args.only)]
+
+    def attempt(case):
+        with tempfile.TemporaryDirectory() as home:
+            try:
+                return outcome(case[1](Path(home))), None
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                return None, error
 
     failures = 0
     results = []
-    for index, (label, probe, expected, known) in enumerate(cases):
-        topology = "offline" if index < offline_count else "replica"
-        with tempfile.TemporaryDirectory() as home:
-            try:
-                actual = outcome(probe(Path(home)))
-            except (RuntimeError, subprocess.TimeoutExpired) as error:
-                print(f"FAIL {label}: {error}")
-                failures += 1
-                results.append({"id": label, "outcome": "unexpected", "topology": topology})
-                continue
+    with ThreadPoolExecutor(args.jobs) as executor:
+        attempts = list(zip(cases, executor.map(attempt, cases)))
+    for (label, _, expected, known), (actual, error) in attempts:
+        topology = "offline" if label in offline else "replica"
+        if error:
+            print(f"FAIL {label}: {error}")
+            failures += 1
+            results.append({"id": label, "outcome": "unexpected", "topology": topology})
+            continue
         if actual == expected:
             status = "matched"
             suffix = " (known difference resolved)" if known and not args.strict else ""
