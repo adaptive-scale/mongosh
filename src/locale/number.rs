@@ -231,12 +231,7 @@ pub(super) fn formatter<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js
     let resolved = settings.resolved(&ctx, &locale)?;
     let format = Function::new(ctx.clone(), move |value: Value<'js>, parts: bool| {
         let ctx = value.ctx().clone();
-        let formatted = format(value, &locale, &settings)?;
-        if parts {
-            Ok::<_, Error>(formatted.array(&ctx)?.into_value())
-        } else {
-            Ok(rquickjs::String::from_str(ctx, &formatted.string())?.into_value())
-        }
+        format(value, &locale, &settings)?.into_js(&ctx, parts)
     })?;
     Ok(object!(&ctx; "resolved" => resolved, "format" => format))
 }

@@ -9,7 +9,7 @@ use icu_locale_core::Locale;
 use rquickjs::{function::This, object::Property, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
-use crate::js::{install, js_state, method, number::to_i32, state, throw_range_error, Builtin};
+use crate::js::{install, js_state, method, number::to_i32, object, state, throw_range_error, Builtin};
 
 mod date;
 mod extra;
@@ -59,8 +59,7 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let intl = Object::new(ctx.clone())?;
     text::register(ctx, &intl)?;
 
-    let native = Object::new(ctx.clone())?;
-    native.set("numberFormat", Function::new(ctx.clone(), number::formatter)?)?;
+    let native = object!(ctx; "numberFormat" => Function::new(ctx.clone(), number::formatter)?);
     native.set(
         "dateFormatter",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, selected: String, options: Value<'js>, default: String| {
@@ -85,9 +84,7 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
                     Ok(rquickjs::String::from_str(ctx, &date::display(&formatted))?.into_value())
                 }
             })?;
-            Ok::<_, rquickjs::Error>(
-                crate::js::object!(&ctx; "resolved" => resolved, "range" => range, "format" => format),
-            )
+            Ok::<_, rquickjs::Error>(object!(&ctx; "resolved" => resolved, "range" => range, "format" => format))
         })?,
     )?;
     extra::register(ctx, &native)?;
