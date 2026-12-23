@@ -15,7 +15,7 @@ use super::{
 use crate::{
     bson_bindings,
     convert::Conv,
-    errors::{self, ErrorClass},
+    errors::{self},
     js::{instance_of, number::to_u64, object},
 };
 
@@ -193,7 +193,7 @@ pub(crate) fn advance_operation_time<'js>(
 
 pub(crate) fn advance_cluster_time<'js>(ctx: &Ctx<'js>, handle: SessionId, time: &Value<'js>) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let invalid = |message| errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, message);
+    let invalid = |message| errors::argument(ctx, message);
     let time = time
         .as_object()
         .filter(|_| !time.is_function())

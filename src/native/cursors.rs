@@ -224,6 +224,14 @@ pub(crate) struct CursorOptions<'js> {
     pub signal: Option<Value<'js>>,
 }
 
+fn check_write_concern<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &RawDocument) -> JsResult<()> {
+    if !matches!(reply.get("writeConcernError"), Ok(Some(_))) {
+        return Ok(());
+    }
+    let reply = reply.try_into().map_err(|error| super::throw_driver_error(ctx, conv, MongoError::from(error)))?;
+    super::errors::check_write_concern(ctx, &reply)
+}
+
 /// Open a cursor-producing command and read its first batch. Follow-up
 /// getMores reuse the driver cursor that owns these options.
 pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js>) -> JsResult<OpenedCursor<'js>> {
@@ -268,29 +276,22 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     });
     let timeout = deadline.map(if cursor_type.is_some() { CursorTimeout::Fetch } else { CursorTimeout::Lifetime });
     let entry = CursorEntry { driver, session, reply_kind, stream, decoding: execution.decoding, timeout };
-    // Keep driver resources in the Tokio context if the first batch reports a
-    // failure or cannot be decoded and the cursor must be dropped here.
     let decoded = first.as_ref().map(|batch| {
-        let reply = batch.as_raw_document();
         // Client bulk writes collect these errors in their partial result.
-        if !matches!(operation, Operation::ClientBulkWrite) && matches!(reply.get("writeConcernError"), Ok(Some(_))) {
-            let reply =
-                reply.try_into().map_err(|error| super::throw_driver_error(ctx, &conv, MongoError::from(error)))?;
-            super::errors::check_write_concern(ctx, &reply)?;
+        if !matches!(operation, Operation::ClientBulkWrite) {
+            check_write_concern(ctx, &conv, batch.as_raw_document())?;
         }
-        conv.decode_cursor_reply(reply, reply_kind)
+        conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)
     });
-    let first_batch = match decoded.transpose() {
+    let usable = decoded.transpose().and_then(|first_batch| active.check_connection(ctx).map(|()| first_batch));
+    let first_batch = match usable {
         Ok(first_batch) => first_batch,
         Err(error) => {
+            // Driver resources must be dropped in the Tokio context.
             drop_driver_resource(entry);
             return Err(error);
         }
     };
-    if let Err(error) = active.check_connection(ctx) {
-        drop_driver_resource(entry);
-        return Err(error);
-    }
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId { client, id: state.new_id() };

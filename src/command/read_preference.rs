@@ -3,8 +3,8 @@
 use rquickjs::{function::Rest, Ctx, Object, Result, Value};
 
 use crate::{
-    errors::{self, ErrorClass},
-    js::{argument, json_string, object, truthy},
+    errors::{self},
+    js::{argument, json_string, nullish, object, truthy},
     native::ReadPreferenceMode as Mode,
 };
 
@@ -15,7 +15,7 @@ pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Val
     let mut stale = Value::new_undefined(ctx.clone());
     let mode = if let Some(object) = input.as_object().filter(|_| !input.is_function()) {
         let mode: Value = object.get("mode")?;
-        let mode = if crate::js::nullish(&mode) { object.get("readPreference")? } else { mode };
+        let mode = if nullish(&mode) { object.get("readPreference")? } else { mode };
         tag = object.get("tagSet")?;
         if !truthy(&tag)? {
             tag = object.get("tags")?;
@@ -32,33 +32,17 @@ pub(crate) fn normalize_read_preference<'js>(ctx: Ctx<'js>, Rest(args): Rest<Val
     let parsed = mode.as_string().and_then(|mode| Mode::parse(&mode.to_string().ok()?));
     let Some(parsed) = parsed else {
         let json = json_string(&ctx, mode)?;
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            format!("Invalid read preference mode {json}"),
-        ));
+        return Err(errors::argument(&ctx, format!("Invalid read preference mode {json}")));
     };
     if truthy(&tag)? && !tag.is_array() {
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            "ReadPreference tags must be an array",
-        ));
+        return Err(errors::argument(&ctx, "ReadPreference tags must be an array"));
     }
     if parsed == Mode::Primary {
         if tag.as_array().is_some_and(|tags| !tags.is_empty()) {
-            return Err(errors::thrown(
-                &ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                "Primary read preference cannot be combined with tags",
-            ));
+            return Err(errors::argument(&ctx, "Primary read preference cannot be combined with tags"));
         }
         if truthy(&hedge)? {
-            return Err(errors::thrown(
-                &ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                "Primary read preference cannot be combined with hedge",
-            ));
+            return Err(errors::argument(&ctx, "Primary read preference cannot be combined with hedge"));
         }
     }
     let pref = object!(&ctx; "mode" => mode);

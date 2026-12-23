@@ -6,7 +6,7 @@ use super::{run, run_named, Options, Session, WriteConcern};
 use crate::{
     errors,
     handles::{Database, Mongo},
-    js::{assign, object, property},
+    js::{assign, object, property, recover},
 };
 
 /// How long the reply to `hello` stays current enough for the shell's own use.
@@ -80,16 +80,13 @@ pub(crate) fn hello<'js>(mongo: &Mongo<'js>) -> Result<Object<'js>> {
     }
     let ctx = mongo.ctx();
     let ask = |command: &str| run_named(mongo, "admin", object!(ctx; command => 1), Options::default());
-    let reply: Object = match ask("hello") {
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if !errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
-                return Err(ctx.throw(error));
-            }
-            ask("isMaster")?
+    let reply: Object = recover(ctx, ask("hello"), |error| {
+        if errors::has_code_name(error, "CommandNotFound").unwrap_or(false) {
+            ask("isMaster").map(Some)
+        } else {
+            Ok(None)
         }
-        reply => reply?,
-    };
+    })?;
     mongo.remember_hello(reply.clone());
     Ok(reply)
 }
