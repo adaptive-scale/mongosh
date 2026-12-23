@@ -61,6 +61,8 @@ shell_classes! {
     Shard,
     ShellConfig,
     ShellLog,
+    StreamProcessor,
+    Streams,
     UpdateResult,
     WriteConcern,
     WriteError,

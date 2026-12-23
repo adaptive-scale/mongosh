@@ -240,6 +240,10 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
         Some("ListCommandsResult") => list_commands(value.get()?, color(ctx)),
         Some("ShowProfileResult") => show_profile(value.get()?, opts),
         Some("ShowBannerResult") => show_banner(value),
+        Some(crate::streams::LIST_TYPE) => {
+            unlimited_options(opts)?;
+            simple(ctx, value, opts)
+        }
         _ => simple(ctx, value, opts),
     }
 }
@@ -338,6 +342,10 @@ fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, json: bool) -> Res
         return write_values(values, |value| value.as_string().map_or_else(|| Ok(String::new()), display_text));
     }
     print_formatted(ctx, values, print_options(ctx, json)?)
+}
+
+pub(crate) fn print_json<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<()> {
+    print_values(ctx, vec![value], true)
 }
 
 fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {

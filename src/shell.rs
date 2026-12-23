@@ -26,7 +26,7 @@ pub(crate) mod script;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls", "edit"];
 
-fn no_database(ctx: &Ctx<'_>) -> Error {
+pub(crate) fn no_database(ctx: &Ctx<'_>) -> Error {
     errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotConnected, "No connected database")
 }
 
@@ -348,13 +348,15 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
     type Select = for<'js> fn(&Ctx<'js>) -> Option<Object<'js>>;
-    let helpers: [(&str, Select); 2] = [("rs", crate::active::replica_set), ("sh", crate::active::sharding)];
+    let helpers: [(&str, Select); 3] =
+        [("rs", crate::active::replica_set), ("sh", crate::active::sharding), ("sp", crate::active::streams)];
     for (name, helper) in helpers {
         global.prop(
             name,
-            Accessor::from(move |ctx: Ctx<'js>| {
-                get_db(ctx.clone())?;
-                helper(&ctx).ok_or_else(|| no_database(&ctx))
+            Accessor::from(move |ctx: Ctx<'js>| match helper(&ctx) {
+                Some(helper) => Ok(helper),
+                None if name == "sp" => crate::streams::disconnected(&ctx),
+                None => Err(no_database(&ctx)),
             })
             .set(move |ctx: Ctx<'js>, value: Value<'js>| {
                 ctx.globals().prop(name, Property::from(value).writable().enumerable().configurable())

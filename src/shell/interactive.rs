@@ -76,7 +76,11 @@ pub(crate) fn prompt(ctx: &Ctx<'_>) -> String {
     let Some(db) = crate::active::database(ctx) else { return "> ".to_owned() };
     let mongo = db.mongo();
     let uri = mongo.uri();
-    let host = if regex!(r"\.mongodb(-dev|-qa|-stage)?\.net(:[0-9]+)?([,/?]|$)").is_match(&uri) {
+    let is_atlas = regex!(r"\.mongodb(-dev|-qa|-stage)?\.net(:[0-9]+)?([,/?]|$)").is_match(&uri);
+    if is_atlas && regex!(r"(?i)^mongodb(\+srv)?://([^@/]*@)?atlas-stream-").is_match(&uri) {
+        return "AtlasStreamProcessing> ".to_owned();
+    }
+    let host = if is_atlas {
         "Atlas"
     } else if state::<Active>(ctx).enterprise.get() {
         "Enterprise"
@@ -326,9 +330,10 @@ fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>>
     let root = pieces.next().unwrap_or_default();
     let mut target: Value = match (root, passive_property(ctx.globals(), root)?) {
         ("db", _) => crate::active::database(ctx).into_js(ctx)?,
-        // The shell defines these two as accessors until a script assigns them.
+        // The shell defines these as accessors until a script assigns them.
         ("rs", Some(property)) if property.getter.is_some() => crate::active::replica_set(ctx).into_js(ctx)?,
         ("sh", Some(property)) if property.getter.is_some() => crate::active::sharding(ctx).into_js(ctx)?,
+        ("sp", Some(property)) if property.getter.is_some() => crate::active::streams(ctx).into_js(ctx)?,
         (_, Some(property)) => property.value,
         (_, None) => return Ok(None),
     };

@@ -57,6 +57,16 @@ impl Evaluating {
     }
 }
 
+/// Clean up after Ctrl-C. Only pressing it again stops this too.
+pub(crate) fn despite_interrupt<T>(clean_up: impl FnOnce() -> T) -> T {
+    let interrupted = INTERRUPTED.swap(false, Ordering::SeqCst);
+    let result = clean_up();
+    if interrupted {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+    }
+    result
+}
+
 impl Drop for Evaluating {
     fn drop(&mut self) {
         EVALUATING.store(false, Ordering::SeqCst);

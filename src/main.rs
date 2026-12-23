@@ -42,6 +42,7 @@ mod sharding;
 mod shell;
 mod source;
 mod state_file;
+mod streams;
 mod terminal_color;
 mod tls;
 mod warnings;
