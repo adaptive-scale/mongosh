@@ -1,0 +1,4 @@
+# Node.js release: node 24.24.0 8ee4652b61182ed3770d20d2d2e3ac9cdab571328ebd3f0289359ae2392fbbdd
+# Patch file followed by the library files it owns. Paths are relative to vendor/node.
+0001-crypto-without-ciphers-and-keys.patch lib/crypto.js
+0002-one-realm.patch lib/internal/util.js

@@ -1,0 +1,16 @@
+diff --git a/lib/internal/util.js b/lib/internal/util.js
+index 2f72e636ab90dc07ab418da82a1164cc3853714b..07a31cc4accbeee583e8785464c8c4b94331452f 100644
+--- a/lib/internal/util.js
++++ b/lib/internal/util.js
+@@ -723,9 +723,8 @@ function setOwnProperty(obj, key, value) {
+ let internalGlobal;
+ function getInternalGlobal() {
+   if (internalGlobal == null) {
+-    // Lazy-load to avoid a circular dependency.
+-    const { runInNewContext } = require('vm');
+-    internalGlobal = runInNewContext('this', undefined, { contextName: 'internal' });
++    // mongo-sh has one realm. Scripts cannot change what the primordials hold.
++    internalGlobal = { RegExp: primordials.RegExp };
+   }
+   return internalGlobal;
+ }

@@ -39,7 +39,7 @@ help:
 	@echo "  verify              Build the shell and run every check below (Docker)"
 	@echo "  test                Run the unit tests"
 	@echo "  lint                Check formatting and run Clippy"
-	@echo "  vendor-check        Check that the patch series reproduce the vendored crates"
+	@echo "  vendor-check        Check that the patch series reproduce the vendored libraries"
 	@echo "  parity              Compare $(BINARY) with the recorded output of the real mongosh"
 	@echo "  parity-record       Re-record that output from the real mongosh (Docker)"
 	@echo "  parity-server       Start the MongoDB + mongosh container the parity suite uses"

@@ -1,0 +1,161 @@
+diff --git a/lib/crypto.js b/lib/crypto.js
+index 3e720cd3bdf69ba1bc185e7b182876e6c73250fb..40f5e7e0f77fec753eb0006d884c4ae81152f4ca 100644
+--- a/lib/crypto.js
++++ b/lib/crypto.js
+@@ -25,25 +25,32 @@
+ 'use strict';
+ 
+ const {
++  Error,
+   ObjectDefineProperties,
+   ObjectDefineProperty,
++  Proxy,
+ } = primordials;
+ 
++// The hashes of mongo-sh do not need OpenSSL.
+ const {
+-  assertCrypto,
+   deprecate,
+ } = require('internal/util');
+-assertCrypto();
+ 
+ const {
+   ERR_CRYPTO_FIPS_FORCED,
+-  ERR_WORKER_UNSUPPORTED_OPERATION,
+ } = require('internal/errors').codes;
+ const constants = internalBinding('constants').crypto;
+ const { getOptionValue } = require('internal/options');
++// mongo-sh has no native code for the names that it takes from this object.
++// They exist, and say so when they are called.
++const unavailable = new Proxy({}, {
++  __proto__: null,
++  get: (_, name) => function() {
++    throw new Error(`crypto.${name}() is not available in mongo-sh`);
++  },
++});
+ const {
+   getFipsCrypto,
+-  setFipsCrypto,
+   timingSafeEqual,
+ } = internalBinding('crypto');
+ const {
+@@ -51,6 +58,9 @@ const {
+   checkPrimeSync,
+   generatePrime,
+   generatePrimeSync,
++} = unavailable;
++const {
++  getRandomValues: fillRandomValues,
+   randomBytes,
+   randomFill,
+   randomFillSync,
+@@ -61,7 +71,7 @@ const {
+ const {
+   argon2,
+   argon2Sync,
+-} = require('internal/crypto/argon2');
++} = unavailable;
+ const {
+   pbkdf2,
+   pbkdf2Sync,
+@@ -79,12 +89,14 @@ const {
+   generateKeyPairSync,
+   generateKey,
+   generateKeySync,
+-} = require('internal/crypto/keygen');
++} = unavailable;
+ const {
+-  createSecretKey,
+   createPublicKey,
+   createPrivateKey,
+   parsePKCS12,
++} = unavailable;
++const {
++  createSecretKey,
+   KeyObject,
+ } = require('internal/crypto/keys');
+ const {
+@@ -92,7 +104,7 @@ const {
+   DiffieHellmanGroup,
+   ECDH,
+   diffieHellman,
+-} = require('internal/crypto/diffiehellman');
++} = unavailable;
+ const {
+   Cipheriv,
+   Decipheriv,
+@@ -101,13 +113,13 @@ const {
+   publicDecrypt,
+   publicEncrypt,
+   getCipherInfo,
+-} = require('internal/crypto/cipher');
++} = unavailable;
+ const {
+   Sign,
+   signOneShot,
+   Verify,
+   verifyOneShot,
+-} = require('internal/crypto/sig');
++} = unavailable;
+ const {
+   Hash,
+   Hmac,
+@@ -115,10 +127,10 @@ const {
+ } = require('internal/crypto/hash');
+ const {
+   Mac,
+-} = require('internal/crypto/provider_mac');
++} = unavailable;
+ const {
+   X509Certificate,
+-} = require('internal/crypto/x509');
++} = unavailable;
+ const {
+   getCiphers,
+   getCurves,
+@@ -127,24 +139,24 @@ const {
+   setEngine,
+   secureHeapUsed,
+ } = require('internal/crypto/util');
+-const Certificate = require('internal/crypto/certificate');
++const { Certificate } = unavailable;
+ const {
+   encapsulate,
+   decapsulate,
+-} = require('internal/crypto/kem');
++} = unavailable;
+ 
+ let webcrypto;
+ function lazyWebCrypto() {
+-  webcrypto ??= require('internal/crypto/webcrypto');
++  // mongo-sh has the part of Web Crypto that makes random values.
++  webcrypto ??= {
++    crypto: {
++      getRandomValues: (array) => fillRandomValues(array),
++      randomUUID: (options) => randomUUID(options),
++    },
++  };
+   return webcrypto;
+ }
+ 
+-let ownsProcessState;
+-function lazyOwnsProcessState() {
+-  ownsProcessState ??= require('internal/worker').ownsProcessState;
+-  return ownsProcessState;
+-}
+-
+ // These helper functions are needed because the constructors can
+ // use new, in which case V8 cannot inline the recursive constructor call
+ function createHash(algorithm, options) {
+@@ -271,10 +283,7 @@ function setFips(val) {
+     if (val) return;
+     throw new ERR_CRYPTO_FIPS_FORCED();
+   } else {
+-    if (!lazyOwnsProcessState()) {
+-      throw new ERR_WORKER_UNSUPPORTED_OPERATION('Calling crypto.setFips()');
+-    }
+-    setFipsCrypto(val);
++    unavailable.setFips();
+   }
+ }
+ 
