@@ -119,7 +119,7 @@ engine_messages:5  QuickJS and Node.js support different recent language feature
 engine_messages:10  QuickJS words destructuring, iteration and operand errors differently
 engine_messages:11  QuickJS words destructuring, iteration and operand errors differently
 engine_messages:12  QuickJS words destructuring, iteration and operand errors differently
-engine_messages:13  mongosh rejects import() outside its prompt; mongo-sh accepts it in scripts too
+engine_messages:13  [exit 0] mongosh rejects import() outside its prompt; mongo-sh accepts it in scripts too
 engine_messages:14  QuickJS words destructuring, iteration and operand errors differently
 engine_messages:15  QuickJS reports the same source location for both calls in a chained call and cannot identify the failing callee
 engine_messages:16  QuickJS words built-in errors differently from V8
