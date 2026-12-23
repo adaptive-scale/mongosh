@@ -12,6 +12,7 @@ use crate::{
     command::{self, Operation, Session, WriteConcern},
     convert::Conv,
     errors::{self, ErrorClass},
+    handles::Mongo,
     js::{
         argument, assign, call, nullish,
         number::{to_index, to_u32},
@@ -150,7 +151,7 @@ impl<'js> BulkBatch<'js> {
 mod reply;
 
 fn execute_batch<'js>(
-    mongo: &Object<'js>,
+    mongo: &Mongo<'js>,
     command: &Object<'js>,
     batch: &BulkBatch<'js>,
     offset: usize,
@@ -163,7 +164,7 @@ fn execute_batch<'js>(
     command.set("nsInfo", batch.nsinfo.clone())?;
     let request = command::prepare(
         mongo,
-        rquickjs::String::from_str(ctx.clone(), "admin")?.into_value(),
+        "admin",
         command.clone().into_value(),
         command::Options { operation: Operation::ClientBulkWrite, session, ..Default::default() },
     )?;
@@ -188,15 +189,15 @@ fn execute_batch<'js>(
     Ok(())
 }
 
-pub(super) fn bulk_write<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+pub(super) fn bulk_write<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     execute(&mongo, None, args)
 }
 
 pub(crate) fn session_bulk_write<'js>(
-    This(session): This<Object<'js>>,
+    This(session): This<crate::handles::Session<'js>>,
     Rest(args): Rest<Value<'js>>,
 ) -> Result<Object<'js>> {
-    execute(&session.get("_mongo")?, Some(&session), args)
+    execute(&session.mongo(), Some(&session), args)
 }
 
 /// The combinations of options that need a reply from the server.
@@ -249,7 +250,11 @@ impl<'js> BulkEntry<'js> {
     }
 }
 
-fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Value<'js>>) -> Result<Object<'js>> {
+fn execute<'js>(
+    mongo: &Mongo<'js>,
+    session: Option<&crate::handles::Session<'js>>,
+    args: Vec<Value<'js>>,
+) -> Result<Object<'js>> {
     const WRITE_ERROR: &str = "Mongo client ordered bulk write encountered a write error.";
     let ctx = mongo.ctx();
     let models = properties(argument(ctx, &args, 0), "length")?;
@@ -269,7 +274,7 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
     let ordered = truthy(&ordered_option)?;
     let concern = match opts.get::<_, Option<Object>>("writeConcern")? {
         some @ Some(_) => some,
-        None => mongo.get("_writeConcern")?,
+        None => mongo.write_concern(),
     };
     let acknowledged = match &concern {
         Some(concern) => concern.get::<_, Value>("w")?.as_number() != Some(0.0),
@@ -282,10 +287,9 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
     if length == 0 {
         return Ok(result.result);
     }
-    call::<()>(mongo, "_assertOpen", ())?;
+    mongo.assert_open()?;
     let session = if let Some(session) = session {
-        call::<()>(session, "_assertActive", ())?;
-        Session { id: Some(session.get("_handle")?), in_transaction: session.get("_inTransaction")? }
+        Session { id: Some(session.active_id()?), in_transaction: session.in_transaction() }
     } else {
         Session::default()
     };

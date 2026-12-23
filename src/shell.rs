@@ -9,6 +9,7 @@ use rquickjs::{
 use crate::{
     classes::ShellClass,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
+    handles::{Database, Mongo},
     help,
     js::{argument, call, js_state, number::to_i32, object, Builtin},
     process,
@@ -26,25 +27,24 @@ fn no_database(ctx: &Ctx<'_>) -> Error {
     errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotConnected, "No connected database")
 }
 
-fn get_db(ctx: Ctx<'_>) -> Result<Object<'_>> {
+fn get_db(ctx: Ctx<'_>) -> Result<Database<'_>> {
     crate::active::database(&ctx).ok_or_else(|| no_database(&ctx))
 }
 
-pub(crate) fn require_mongo(ctx: Ctx<'_>) -> Result<Object<'_>> {
-    get_db(ctx)?.get("_mongo")
+pub(crate) fn require_mongo(ctx: Ctx<'_>) -> Result<Mongo<'_>> {
+    Ok(get_db(ctx)?.mongo())
 }
 
 fn set_db<'js>(ctx: Ctx<'js>, db: Value<'js>) -> Result<()> {
-    let is_database = help::shell_type(&db)?.get::<Option<String>>()?.as_deref() == Some("Database");
-    if !is_database {
+    let Some(db) = Database::find(db) else {
         return Err(errors::coded(
             &ctx,
             ErrorClass::MongoshInvalidInputError,
             ErrorCode::InvalidOperation,
             "Cannot reassign 'db' to non-Database type",
         ));
-    }
-    crate::active::set_database(&ctx, db.get()?)
+    };
+    crate::active::set_database(&ctx, db)
 }
 
 fn use_database<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -52,14 +52,15 @@ fn use_database<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Valu
     if db.is_undefined() {
         return Err(errors::invalid(&ctx, "Missing required argument at position 0 (Mongo.use)"));
     }
-    call(&require_mongo(ctx)?, "use", (db,))
+    let mongo = require_mongo(ctx)?;
+    call(&mongo, "use", (db,))
 }
 
 fn show_current<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let command = argument(&ctx, &args, 0);
     let arg = argument(&ctx, &args, 1);
     let mongo = require_mongo(ctx.clone())?;
-    crate::mongo::show::for_mongo(&ctx, mongo, command, arg)
+    crate::mongo::show::for_mongo(&ctx, &mongo, command, arg)
 }
 
 fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
@@ -146,24 +147,23 @@ pub(crate) fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> R
     input.set("__normalized", true)?;
     input.set("uri", uri)?;
     input.set("redacted", redacted)?;
-    let mongo: Object = ShellClass::Mongo.construct(ctx, (input,))?;
-    let db = call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))?;
-    crate::active::set_database(ctx, db)
+    let mongo: Mongo = ShellClass::Mongo.construct(ctx, (input,))?;
+    crate::active::set_database(ctx, mongo.default_database()?)
 }
 
-fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
     let uri = argument(&ctx, &args, 0);
     errors::validate_argument(&uri, &[Arg::String], 0, "connect")?;
-    let mongo: Object = ShellClass::Mongo.construct(&ctx, (uri,))?;
+    let mongo: Mongo = ShellClass::Mongo.construct(&ctx, (uri,))?;
     let username = argument(&ctx, &args, 1);
     let password = argument(&ctx, &args, 2);
     if !username.is_undefined() || !password.is_undefined() {
         let credentials = Object::new(ctx)?;
         credentials.set("username", username)?;
         credentials.set("password", password)?;
-        call::<Value>(&mongo, "_reconnect", (credentials,))?;
+        crate::mongo::reconnect(&mongo, &credentials)?;
     }
-    call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))
+    mongo.default_database()
 }
 
 fn telemetry(ctx: &Ctx<'_>, state: &str) -> Result<String> {
@@ -313,7 +313,8 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
         "disableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "disable");
         "convertShardKeyToHashed"(1, true) => |ctx: Ctx<'js>, Rest(args)| {
             let value = argument(&ctx, &args, 0);
-            call::<Value>(&require_mongo(ctx)?, "convertShardKeyToHashed", (value,))
+            let mongo = require_mongo(ctx)?;
+            call::<Value>(&mongo, "convertShardKeyToHashed", (value,))
         };
         "buildInfo"(0, true) => build_info;
         "edit"(0, true) => |ctx: Ctx<'js>| -> Result<()> {

@@ -10,6 +10,7 @@ use super::call;
 use crate::{
     convert::Conv,
     errors::{self, ErrorClass, ErrorCode},
+    handles::{Collection, Database},
     js::{number::to_i64, object, Builtin, ShellSymbol},
 };
 use metadata::Chunks;
@@ -20,11 +21,7 @@ fn document<'js>(ctx: &Ctx<'js>, doc: Document) -> Result<Value<'js>> {
     Conv::new(ctx)?.document_to_js(&doc)
 }
 
-fn collection<'js>(db: &Object<'js>, name: &str) -> Result<Object<'js>> {
-    call(db, "getCollection", (name,))
-}
-
-fn find<'js>(collection: &Object<'js>, filter: impl rquickjs::function::IntoArgs<'js>) -> Result<Object<'js>> {
+fn find<'js>(collection: &Collection<'js>, filter: impl rquickjs::function::IntoArgs<'js>) -> Result<Object<'js>> {
     call(collection, "find", filter)
 }
 
@@ -52,15 +49,15 @@ fn option_yes(enabled: bool) -> &'static str {
     }
 }
 
-fn find_status<'js>(db: &Object<'js>, name: &str, sort_field: &str) -> Result<Array<'js>> {
-    let cursor = find(&collection(db, name)?, ())?;
+fn find_status<'js>(db: &Database<'js>, name: &str, sort_field: &str) -> Result<Array<'js>> {
+    let cursor = find(&db.collection(name)?, ())?;
     call(&sort(cursor, doc! { sort_field: 1 })?, "toArray", ())
 }
 
-fn mongos<'js>(report: &Object<'js>, config: &Object<'js>, verbose: bool) -> Result<()> {
+fn mongos<'js>(report: &Object<'js>, config: &Database<'js>, verbose: bool) -> Result<()> {
     const ACTIVE_THRESHOLD_MS: i64 = 60_000;
     let ctx = config.ctx();
-    let mongos = collection(config, "mongos")?;
+    let mongos = config.collection("mongos")?;
     let cursor = sort(find(&mongos, ())?, doc! { "ping": -1 })?;
     let first: Object = call(&cursor, "limit", (1,))?;
     let Some(most_recent) = call::<Option<Object>>(&first, "tryNext", ())? else {
@@ -98,9 +95,9 @@ fn mongos<'js>(report: &Object<'js>, config: &Object<'js>, verbose: bool) -> Res
     }
 }
 
-fn settings<'js>(db: &Object<'js>, report: &Object<'js>, version: &Object<'js>) -> Result<()> {
+fn settings<'js>(db: &Database<'js>, report: &Object<'js>, version: &Object<'js>) -> Result<()> {
     let ctx = db.ctx();
-    let settings = collection(db, "settings")?;
+    let settings = db.collection("settings")?;
     let autosplit: Option<Object> = call(&settings, "findOne", (object!(ctx; "_id" => "autosplit"),))?;
     let autosplit = match autosplit {
         Some(autosplit) => autosplit.get::<_, Coerced<bool>>("enabled")?.0,
@@ -139,9 +136,9 @@ fn settings<'js>(db: &Object<'js>, report: &Object<'js>, version: &Object<'js>) 
     report.set("balancer", balancer)
 }
 
-fn balancer_rounds<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> {
+fn balancer_rounds<'js>(db: &Database<'js>, balancer: &Object<'js>) -> Result<()> {
     let ctx = db.ctx();
-    let actionlog = collection(db, "actionlog")?;
+    let actionlog = db.collection("actionlog")?;
     let cursor = sort(find(&actionlog, (object!(ctx; "what" => "balancer.round"),))?, doc! { "time": -1 })?;
     let cursor: Object = call(&cursor, "limit", (5,))?;
     let rounds: Array = call(&cursor, "toArray", ())?;
@@ -166,14 +163,14 @@ fn balancer_rounds<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> 
     Ok(())
 }
 
-fn migrations<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> {
+fn migrations<'js>(db: &Database<'js>, balancer: &Object<'js>) -> Result<()> {
     let ctx = db.ctx();
     let ctor: Constructor = Builtin::Date.get(ctx)?;
     let yesterday: Object = ctor.construct(())?;
     let day: i32 = call(&yesterday, "getDate", ())?;
     let millis: f64 = call(&yesterday, "setDate", (day - 1,))?;
     let yesterday = DateTime::from_millis(to_i64(millis));
-    let changelog = collection(db, "changelog")?;
+    let changelog = db.collection("changelog")?;
     let successful = aggregate(
         &changelog,
         vec![
@@ -213,7 +210,7 @@ fn migrations<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> {
     balancer.set(label, summary)
 }
 
-fn new_database_list<'js>(db: &Object<'js>) -> Result<Vec<(String, Object<'js>)>> {
+fn new_database_list<'js>(db: &Database<'js>) -> Result<Vec<(String, Object<'js>)>> {
     let databases = find_status(db, "databases", "_id")?;
     let mut out = Vec::with_capacity(databases.len() + 1);
     for database in databases.iter::<Object>() {
@@ -326,8 +323,8 @@ fn collection_status<'js>(
 }
 
 fn database_status<'js>(
-    config: &Object<'js>,
-    chunks: &Object<'js>,
+    config: &Database<'js>,
+    chunks: &Collection<'js>,
     verbose: bool,
     batch_metadata: bool,
 ) -> Result<Array<'js>> {
@@ -349,17 +346,21 @@ fn database_status<'js>(
     Ok(result)
 }
 
-pub(crate) fn printable_status(config: Object<'_>, verbose: bool, batch_metadata: bool) -> Result<Object<'_>> {
+pub(crate) fn printable_status<'js>(
+    config: &Database<'js>,
+    verbose: bool,
+    batch_metadata: bool,
+) -> Result<Object<'js>> {
     let ctx = config.ctx();
-    let chunks = collection(&config, "chunks")?;
-    let version = collection(&config, "version")?;
+    let chunks = config.collection("chunks")?;
+    let version = config.collection("version")?;
     let Some(version) = call::<Option<Object>>(&version, "findOne", ())? else {
         return Err(errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotMongos, "This db does not have sharding enabled. Be sure you are connecting to a mongos from the shell and not to a mongod."));
     };
-    let result = object!(ctx; "shardingVersion" => version.clone(), "shards" => find_status(&config, "shards", "_id")?);
-    mongos(&result, &config, verbose)?;
-    settings(&config, &result, &version)?;
-    let admin: Object = call(&config, "getSiblingDB", ("admin",))?;
+    let result = object!(ctx; "shardingVersion" => version.clone(), "shards" => find_status(config, "shards", "_id")?);
+    mongos(&result, config, verbose)?;
+    settings(config, &result, &version)?;
+    let admin = config.sibling("admin")?;
     let distribution = aggregate(&admin, vec![doc! { "$shardedDataDistribution": {} }]);
     let distribution = match distribution {
         Ok(rows) => rows.into_value(),
@@ -371,7 +372,7 @@ pub(crate) fn printable_status(config: Object<'_>, verbose: bool, batch_metadata
     };
     result.set("shardedDataDistribution", distribution)?;
 
-    result.set("databases", database_status(&config, &chunks, verbose, batch_metadata)?)?;
+    result.set("databases", database_status(config, &chunks, verbose, batch_metadata)?)?;
     version.remove("currentVersion")?;
     Ok(result)
 }

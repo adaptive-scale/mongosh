@@ -2,16 +2,16 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Coerced, Ctx, Error, Object, Result, Value,
 };
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    database::{mongo, of_helper as database},
+    command::warn_if_not_mongos,
     errors::{self, validate_argument, validate_arguments, ArgumentType as Arg, Signature},
-    js::{argument, call, object, truthy, Builtin},
+    handles::{Collection, Database, Helper},
+    js::{argument, call, constructor_prototype, object, truthy, Builtin},
 };
 
 pub(crate) mod status;
@@ -39,81 +39,59 @@ fn validate<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], signature: &Signature, met
     validate_arguments(ctx, args, signature, &format!("Shard.{method}"))
 }
 
-fn new_shard<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'js>> {
-    let shard = Object::new(ctx)?;
-    shard.prop("_database", Property::from(database).writable().configurable())?;
-    Ok(shard)
+fn new_shard<'js>(ctx: Ctx<'js>, This(receiver): This<Value<'js>>, database: Database<'js>) -> Result<Helper<'js>> {
+    Helper::new(&constructor_prototype(&ctx, &receiver)?, database)
 }
 
-fn printable(This(shard): This<Object<'_>>) -> Result<String> {
-    let uri: Coerced<String> = mongo(&database(&shard)?)?.get("_redactedUri")?;
-    let name: Coerced<String> = database(&shard)?.get("_name")?;
-    Ok(format!("Shard class connected to {} via db {}", uri.0, name.0))
+fn printable(This(shard): This<Helper<'_>>) -> String {
+    let database = shard.database();
+    format!("Shard class connected to {} via db {}", database.mongo().redacted_uri(), database.name())
 }
 
-fn admin<'js>(This(shard): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&mongo(&database(&shard)?)?, "admin", cmd, Default::default())
+fn admin<'js>(shard: &Helper<'js>, cmd: Object<'js>) -> Result<Value<'js>> {
+    crate::command::run_named(&shard.mongo(), "admin", cmd, Default::default())
 }
 
-pub(crate) fn warn_if_not_mongos(mongo: &Object<'_>) {
-    let result = call::<Object>(mongo, "_hello", ()).and_then(|hello| crate::native::is_mongos(&hello));
-    let is_mongos = match result {
-        Ok(router) => router,
-        Err(Error::Exception) => {
-            let _ = mongo.ctx().catch();
-            false
-        }
-        Err(_) => false,
-    };
-    if !is_mongos {
-        crate::warnings::once(mongo.ctx(), "Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.");
-    }
+fn config<'js>(shard: &Helper<'js>) -> Result<Database<'js>> {
+    warn_if_not_mongos(&shard.mongo());
+    shard.database().sibling("config")
 }
 
-fn config<'js>(This(shard): This<Object<'js>>) -> Result<Object<'js>> {
-    warn_if_not_mongos(&mongo(&database(&shard)?)?);
-    call(&database(&shard)?, "getSiblingDB", ("config",))
-}
-
-fn config_collection<'js>(shard: &Object<'js>, collection: &str) -> Result<Object<'js>> {
-    let config: Object = call(shard, "_config", ())?;
-    call(&config, "getCollection", (collection,))
+fn config_collection<'js>(shard: &Helper<'js>, collection: &str) -> Result<Collection<'js>> {
+    config(shard)?.collection(collection)
 }
 
 fn majority<'js>(ctx: &Ctx<'js>, timeout: i32) -> Result<Object<'js>> {
     Ok(object!(ctx; "w" => "majority", "wtimeout" => timeout))
 }
 
-fn lookup_setting<'js>(shard: &Object<'js>, id: &str) -> Result<Value<'js>> {
+fn lookup_setting<'js>(shard: &Helper<'js>, id: &str) -> Result<Value<'js>> {
     let query = object!(shard.ctx(); "_id" => id);
-    call(&config_collection(shard, "settings")?, "findOne", (query,))
+    let collection = config_collection(shard, "settings")?;
+    call(&collection, "findOne", (query,))
 }
 
-fn setting<'js>(This(shard): This<Object<'js>>, id: Value<'js>, update: Object<'js>) -> Result<Value<'js>> {
+fn set_setting<'js>(shard: &Helper<'js>, id: &str, enabled: bool) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    let collection = config_collection(&shard, "settings")?;
     let filter = object!(ctx; "_id" => id);
+    let update = object!(ctx; "$set" => object!(ctx; "enabled" => enabled));
     let options = object!(ctx; "upsert" => true, "writeConcern" => majority(ctx, 30000)?);
+    let collection = config_collection(shard, "settings")?;
     call(&collection, "updateOne", (filter, update, options))
 }
 
-fn set_setting<'js>(shard: Object<'js>, id: &str, enabled: bool) -> Result<Value<'js>> {
-    let update = object!(shard.ctx(); "$set" => object!(shard.ctx(); "enabled" => enabled));
-    call(&shard, "_setting", (id, update))
-}
-
-fn set_autosplit(shard: Object<'_>, enabled: bool) -> Result<Value<'_>> {
+fn set_autosplit<'js>(shard: &Helper<'js>, enabled: bool) -> Result<Value<'js>> {
     crate::warnings::deprecated(shard.ctx(), "Starting in MongoDB 6.0.3, automatic chunk splitting is not performed. This is because of balancing policy improvements. Auto-splitting commands still exist, but do not perform an operation. For details, see Balancing Policy Changes: https://www.mongodb.com/docs/manual/release-notes/6.0/#balancing-policy-changes\n");
     set_setting(shard, "autosplit", enabled)
 }
 
-fn get_status<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn get_status<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
     let db = argument(ctx, &args, 1);
     let supplied_database = db.get::<Coerced<bool>>()?.0;
-    let config = if supplied_database { db.get::<Object>()? } else { call(&shard, "_config", ())? };
-    let result = status::printable_status(config, verbose, !supplied_database)?;
+    let config = if supplied_database { db.get()? } else { config(&shard)? };
+    let result = status::printable_status(&config, verbose, !supplied_database)?;
     let command_result = ShellClass::CommandResult.constructor(ctx);
     command_result.construct(("StatsResult", result))
 }
@@ -174,11 +152,11 @@ const CONFIG_COMMANDS: &[&str] = &[
     "updateZoneKeyRange",
 ];
 
-fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
+fn raw_command<'js>(shard: Helper<'js>, args: Rest<Value<'js>>, spec: RawCommand) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     validate(ctx, &args.0, spec.signature, spec.method)?;
     if CONFIG_COMMANDS.contains(&spec.method) {
-        call::<Object>(&shard, "_config", ())?;
+        config(&shard)?;
     }
     let primary = argument(ctx, &args.0, 0);
     let primary = if spec.signature.is_empty() || crate::js::nullish(&primary) {
@@ -198,7 +176,7 @@ fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand
         Some((key, Constant::Null)) => cmd.set(key, Value::new_null(ctx.clone()))?,
         None => {}
     }
-    let result = call(&shard, "_admin", (cmd,));
+    let result = admin(&shard, cmd);
     if spec.command == "enableSharding" {
         command_not_found(ctx, result, ". Are you connected to mongos?")
     } else {
@@ -206,20 +184,20 @@ fn raw_command<'js>(shard: Object<'js>, args: Rest<Value<'js>>, spec: RawCommand
     }
 }
 
-fn list_shards<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn list_shards<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     validate(ctx, &args, &[&[Arg::Undefined, Arg::Object]], "listShards")?;
-    call::<Object>(&shard, "_config", ())?;
+    config(&shard)?;
     let cmd = object!(ctx; "listShards" => 1);
     let filter = argument(ctx, &args, 0);
     if truthy(&filter)? {
         cmd.set("filter", filter)?;
     }
-    call::<Object>(&shard, "_admin", (cmd,))?.get("shards")
+    admin(&shard, cmd)?.get::<Object>()?.get("shards")
 }
 
 fn zone_alias<'js>(
-    shard: Object<'js>,
+    shard: Helper<'js>,
     Rest(args): Rest<Value<'js>>,
     alias: &str,
     method: &str,
@@ -257,7 +235,7 @@ fn collection_args<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> (Value<'js>, Val
     }
 }
 
-fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn shard_collection<'js>(shard: Helper<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     let signature: &Signature =
         &[&[Arg::String], &[Arg::Object], &[Arg::Boolean, Arg::Object, Arg::Undefined], &[Arg::Object, Arg::Undefined]];
@@ -271,10 +249,10 @@ fn shard_collection<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, metho
     }
     let object: Object = Builtin::Object.get(ctx)?;
     let command: Object = call(&object, "assign", (command, options))?;
-    command_not_found(ctx, call(&shard, "_admin", (command,)), ". Are you connected to mongos?")
+    command_not_found(ctx, admin(&shard, command), ". Are you connected to mongos?")
 }
 
-fn shard_and_distribute<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn shard_and_distribute<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     let ns = argument(ctx, &args, 0);
     let key = argument(ctx, &args, 1);
@@ -291,25 +269,22 @@ fn shard_and_distribute<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Va
     call(&shard, "reshardCollection", (ns, key, unique, options))
 }
 
-fn set_balancing<'js>(This(shard): This<Object<'js>>, ns: Value<'js>, disabled: Value<'js>) -> Result<Value<'js>> {
-    let ctx = shard.ctx();
-    let filter = object!(ctx; "_id" => ns);
-    let update = object!(ctx; "$set" => object!(ctx; "noBalance" => disabled));
-    let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
-    call(&config_collection(&shard, "collections")?, "updateOne", (filter, update, options))
-}
-
 fn balance_collection<'js>(
-    shard: Object<'js>,
+    shard: Helper<'js>,
     Rest(args): Rest<Value<'js>>,
     method: &str,
     disabled: bool,
 ) -> Result<Value<'js>> {
-    validate(shard.ctx(), &args, NAMESPACE, method)?;
-    call(&shard, "_setBalancing", (argument(shard.ctx(), &args, 0), disabled))
+    let ctx = shard.ctx();
+    validate(ctx, &args, NAMESPACE, method)?;
+    let filter = object!(ctx; "_id" => argument(ctx, &args, 0));
+    let update = object!(ctx; "$set" => object!(ctx; "noBalance" => disabled));
+    let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
+    let collection = config_collection(&shard, "collections")?;
+    call(&collection, "updateOne", (filter, update, options))
 }
 
-fn get_balancer_state(This(shard): This<Object<'_>>) -> Result<bool> {
+fn get_balancer_state(This(shard): This<Helper<'_>>) -> Result<bool> {
     let doc = lookup_setting(&shard, "balancer")?;
     match doc.as_object() {
         Some(doc) => Ok(!doc.get::<_, Coerced<bool>>("stopped")?.0),
@@ -317,24 +292,24 @@ fn get_balancer_state(This(shard): This<Object<'_>>) -> Result<bool> {
     }
 }
 
-fn balancer<'js>(shard: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str, command: &str) -> Result<Value<'js>> {
+fn balancer<'js>(shard: Helper<'js>, Rest(args): Rest<Value<'js>>, method: &str, command: &str) -> Result<Value<'js>> {
     let ctx = shard.ctx();
     validate(ctx, &args, &[&[Arg::Undefined, Arg::Number]], method)?;
     let timeout = argument(ctx, &args, 0);
     let timeout = if timeout.is_undefined() { Value::new_int(ctx.clone(), 60000) } else { timeout };
-    call(&shard, "_admin", (object!(ctx; command => 1, "maxTimeMS" => timeout),))
+    admin(&shard, object!(ctx; command => 1, "maxTimeMS" => timeout))
 }
 
-fn set_balancer_state<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn set_balancer_state<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let enabled = argument(shard.ctx(), &args, 0);
     validate_argument(&enabled, &[Arg::Boolean], 0, "Shard.setBalancerState")?;
     let enabled = enabled.get::<bool>()?;
     call(&shard, if enabled { "startBalancer" } else { "stopBalancer" }, ())
 }
 
-fn data_distribution<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn data_distribution<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    let db: Object = call(&database(&shard)?, "getSiblingDB", ("admin",))?;
+    let db = shard.database().sibling("admin")?;
     let options = argument(ctx, &args, 0);
     let options = if options.is_undefined() { Object::new(ctx.clone())?.into_value() } else { options };
     let pipeline = Array::new(ctx.clone())?;
@@ -356,7 +331,7 @@ fn data_distribution<'js>(This(shard): This<Object<'js>>, Rest(args): Rest<Value
     }
 }
 
-fn auto_merger_enabled<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>> {
+fn auto_merger_enabled<'js>(This(shard): This<Helper<'js>>) -> Result<Value<'js>> {
     let doc = lookup_setting(&shard, "automerge")?;
     if doc.is_null() {
         Ok(Value::new_bool(shard.ctx().clone(), true))
@@ -366,7 +341,7 @@ fn auto_merger_enabled<'js>(This(shard): This<Object<'js>>) -> Result<Value<'js>
 }
 
 fn auto_merge_collection<'js>(
-    shard: Object<'js>,
+    shard: Helper<'js>,
     Rest(args): Rest<Value<'js>>,
     method: &str,
     enabled: bool,
@@ -380,15 +355,16 @@ fn auto_merge_collection<'js>(
         object!(ctx; "$set" => object!(ctx; "enableAutoMerge" => false))
     };
     let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
-    call(&config_collection(&shard, "collections")?, "updateOne", (filter, update, options))
+    let collection = config_collection(&shard, "collections")?;
+    call(&collection, "updateOne", (filter, update, options))
 }
 
-fn check_metadata(This(shard): This<Object<'_>>) -> Result<Value<'_>> {
-    let admin: Object = call(&database(&shard)?, "getSiblingDB", ("admin",))?;
+fn check_metadata(This(shard): This<Helper<'_>>) -> Result<Value<'_>> {
+    let admin = shard.database().sibling("admin")?;
     call(&admin, "checkMetadataConsistency", ())
 }
 
-fn config_shard_enabled<'js>(This(shard): This<Object<'js>>) -> Result<Object<'js>> {
+fn config_shard_enabled<'js>(This(shard): This<Helper<'js>>) -> Result<Object<'js>> {
     let ctx = shard.ctx();
     let shards: Array = call(&shard, "listShards", ())?;
     for shard in shards.iter::<Object>() {
@@ -431,12 +407,6 @@ pub(crate) fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> R
 
 /// Sharding databases and collections, and adding shards.
 fn register_setup(class: &mut ClassBuilder<'_>) -> Result<()> {
-    crate::js::methods! { in class;
-        "_admin"(1) => admin;
-        "_config"(0) => config;
-        "_setting"(2) => setting;
-        "_setBalancing"(2) => set_balancing;
-    }
     RawCommand::new("enableSharding", &[&[Arg::String], &[Arg::Undefined, Arg::String]])
         .fields(&["primaryShard"])
         .register(class, "Creates a database in the cluster, optionally on a chosen primary shard.")?;
@@ -489,8 +459,8 @@ fn register_zones(class: &mut ClassBuilder<'_>) -> Result<()> {
 /// Splitting and moving chunks.
 fn register_chunks(class: &mut ClassBuilder<'_>) -> Result<()> {
     crate::js::methods! { in class;
-        "enableAutoSplit"(0) => |This(shard)| set_autosplit(shard, true), "Enables automatic chunk splitting (servers before 6.0.3).";
-        "disableAutoSplit"(0) => |This(shard)| set_autosplit(shard, false), "Disables automatic chunk splitting (servers before 6.0.3).";
+        "enableAutoSplit"(0) => |This(shard)| set_autosplit(&shard, true), "Enables automatic chunk splitting (servers before 6.0.3).";
+        "disableAutoSplit"(0) => |This(shard)| set_autosplit(&shard, false), "Disables automatic chunk splitting (servers before 6.0.3).";
     }
     RawCommand::new("splitAt", NAMESPACE_AND_QUERY)
         .command("split")
@@ -529,8 +499,8 @@ fn register_balancer(class: &mut ClassBuilder<'_>) -> Result<()> {
         "stopBalancer"(1) => |This(shard), args| balancer(shard, args, "stopBalancer", "balancerStop"), "Disables the balancer and waits for the current round to end.";
         "setBalancerState"(1) => set_balancer_state, "Enables or disables the balancer.";
         "getShardedDataDistribution"(1) => data_distribution, "Returns a cursor over the data distribution of sharded collections.";
-        "startAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", true), "Enables automatic merging of chunks.";
-        "stopAutoMerger"(0) => |This(shard)| set_setting(shard, "automerge", false), "Disables automatic merging of chunks.";
+        "startAutoMerger"(0) => |This(shard)| set_setting(&shard, "automerge", true), "Enables automatic merging of chunks.";
+        "stopAutoMerger"(0) => |This(shard)| set_setting(&shard, "automerge", false), "Disables automatic merging of chunks.";
         "isAutoMergerEnabled"(0) => auto_merger_enabled, "Returns whether automatic chunk merging is enabled.";
         "disableAutoMerger"(1) => |This(shard), args| auto_merge_collection(shard, args, "disableAutoMerger", false), "Disables automatic chunk merging for one collection.";
         "enableAutoMerger"(1) => |This(shard), args| auto_merge_collection(shard, args, "enableAutoMerger", true), "Re-enables automatic chunk merging for one collection.";
@@ -573,6 +543,7 @@ fn register_moves(class: &mut ClassBuilder<'_>) -> Result<()> {
 
 pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Shard, "The Shard Class")?.manual("js-sharding");
+    Helper::reveal(&class.proto)?;
     class.printable(printable)?;
     register_setup(&mut class)?;
     register_zones(&mut class)?;

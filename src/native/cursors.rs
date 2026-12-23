@@ -14,10 +14,9 @@ use rquickjs::{Ctx, Result as JsResult, Value};
 
 use super::{
     change_stream::{self, ResumePoint},
-    drive, drop_driver_resource,
-    handles::{Completion, Pending, Registry},
-    prepare_driver_command, run_until, selection_criteria, with_session, ClientId, CursorId, Deadline, Operation,
-    Request, SessionId, STATE,
+    drive, drop_driver_resource, prepare_driver_command,
+    registry::{Completion, Pending, Registry},
+    run_until, selection_criteria, with_session, ClientId, CursorId, Deadline, Operation, Request, SessionId, STATE,
 };
 use crate::{
     convert::{Conv, CursorReply, Decoding},

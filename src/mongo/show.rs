@@ -5,6 +5,7 @@ use rquickjs::{Coerced, Ctx, Error, Object, Result, Value};
 use crate::{
     classes::ShellClass,
     errors,
+    handles::{Database, Mongo},
     js::{call, object, Builtin},
 };
 
@@ -13,13 +14,13 @@ fn result<'js>(ctx: &Ctx<'js>, kind: &str, value: impl rquickjs::IntoJs<'js>) ->
     constructor.construct((kind, value))
 }
 
-fn admin_field<'js>(db: &Object<'js>, name: &str, field: &str) -> Result<Value<'js>> {
+fn admin_field<'js>(db: &Database<'js>, name: &str, field: &str) -> Result<Value<'js>> {
     let command = object!(db.ctx(); "getLog" => name);
     call::<Object>(db, "adminCommand", (command,))?.get(field)
 }
 
-fn show_profile<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>> {
-    let profile: Object = call(db, "getCollection", ("system.profile",))?;
+fn show_profile<'js>(ctx: &Ctx<'js>, db: &Database<'js>) -> Result<Value<'js>> {
+    let profile = db.collection("system.profile")?;
     let count: Value = call(&profile, "countDocuments", (Object::new(ctx.clone())?,))?;
     let summary = object!(ctx; "count" => count.clone());
     if count.as_number() != Some(0.0) {
@@ -32,7 +33,7 @@ fn show_profile<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>> {
     result(ctx, "ShowProfileResult", summary)
 }
 
-fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>> {
+fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Database<'js>) -> Result<Value<'js>> {
     let warnings = admin_field(db, "startupWarnings", "log")?;
     let Some(warnings) = warnings.as_array().filter(|warnings| !warnings.is_empty()) else {
         return result(ctx, "ShowBannerResult", Value::new_null(ctx.clone()));
@@ -68,14 +69,13 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>>
 
 pub(crate) fn for_mongo<'js>(
     ctx: &Ctx<'js>,
-    mongo: Object<'js>,
+    mongo: &Mongo<'js>,
     command: Value<'js>,
     arg: Value<'js>,
 ) -> Result<Value<'js>> {
-    let current: Option<Object> = crate::active::database(ctx);
-    let db = match current {
-        Some(db) if db.get::<_, Object>("_mongo")? == mongo => db,
-        _ => call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))?,
+    let db = match crate::active::database(ctx) {
+        Some(db) if db.mongo() == *mongo => db,
+        _ => mongo.default_database()?,
     };
     let topic = command.as_string().map(rquickjs::String::to_string).transpose()?;
     match topic.as_deref() {
@@ -85,7 +85,7 @@ pub(crate) fn for_mongo<'js>(
                 read_preference: Some(object!(ctx; "mode" => "primaryPreferred").into_value()),
                 ..Default::default()
             };
-            let reply: Object = crate::command::run_named(&mongo, "admin", command, options)?;
+            let reply: Object = crate::command::run_named(mongo, "admin", command, options)?;
             result(ctx, "ShowDatabasesResult", reply.get::<_, Value>("databases")?)
         }
         Some("collections" | "tables") => {

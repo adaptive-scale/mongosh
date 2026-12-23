@@ -42,9 +42,23 @@ pub(crate) struct CursorId {
 }
 
 #[cfg(test)]
+impl ClientId {
+    pub(crate) fn unregistered() -> Self {
+        Self(1)
+    }
+}
+
+#[cfg(test)]
+impl SessionId {
+    pub(crate) fn unregistered() -> Self {
+        Self(1)
+    }
+}
+
+#[cfg(test)]
 impl CursorId {
     pub(crate) fn unregistered() -> Self {
-        Self { client: ClientId(1), id: 1 }
+        Self { client: ClientId::unregistered(), id: 1 }
     }
 }
 

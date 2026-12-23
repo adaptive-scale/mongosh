@@ -12,7 +12,7 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    cursors::CursorEntry, drive, drop_driver_resource, handles::Pending, opt_object, throw_driver_error, ClientId,
+    cursors::CursorEntry, drive, drop_driver_resource, opt_object, registry::Pending, throw_driver_error, ClientId,
     CursorId, Registry, STATE,
 };
 use crate::{
@@ -35,7 +35,15 @@ pub(crate) struct ConnectionInfo<'js> {
     pub client: Pending<ClientId>,
     pub hosts: Vec<String>,
     pub default_database: Option<String>,
-    pub write_concern: Option<Value<'js>>,
+    pub write_concern: Option<Object<'js>>,
+}
+
+#[cfg(test)]
+impl ConnectionInfo<'_> {
+    pub(crate) fn unregistered() -> Self {
+        let client = Pending::new(ClientId::unregistered(), |_| {});
+        Self { client, hosts: Vec::new(), default_database: None, write_concern: None }
+    }
 }
 
 #[derive(Default)]
@@ -72,41 +80,11 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     }));
     crate::tls::apply(&mut options, &tls).map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
-        let version: String = api.get("version")?;
-        if version != "1" {
-            return Err(Exception::throw_type(
-                ctx,
-                &format!("Invalid server API version={version}; must be in the following enum: [\"1\"]"),
-            ));
-        }
-        let strict: Value = api.get("strict")?;
-        let deprecation_errors: Value = api.get("deprecationErrors")?;
-        let mut server_api = ServerApi::builder().version(ServerApiVersion::V1).build();
-        server_api.strict = strict.as_bool();
-        server_api.deprecation_errors = deprecation_errors.as_bool();
-        options.server_api = Some(server_api);
+        options.server_api = Some(server_api(ctx, &api)?);
     }
     let hosts = options.hosts.iter().map(ToString::to_string).collect();
     let default_database = database.or_else(|| options.default_database.clone());
-    let write_concern = options
-        .write_concern
-        .as_ref()
-        .map(|concern| {
-            let document = bson::to_document(concern)
-                .map_err(|error| Exception::throw_type(ctx, &format!("Invalid writeConcern: {error}")))?;
-            conv.document_to_js(&document)
-        })
-        .transpose()?;
-    let write_concern = if let Some(w) = negative_write_count {
-        let concern = match write_concern {
-            Some(concern) => concern.get::<Object>()?,
-            None => Object::new(ctx.clone())?,
-        };
-        concern.set("w", w)?;
-        Some(concern.into_value())
-    } else {
-        write_concern
-    };
+    let write_concern = connection_write_concern(ctx, &conv, &options, negative_write_count)?;
     let client = {
         let _guard = runtime::shared().enter();
         Client::with_options(options)
@@ -130,6 +108,44 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
         id
     });
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
+}
+
+fn server_api(ctx: &Ctx<'_>, api: &Object<'_>) -> JsResult<ServerApi> {
+    let version: String = api.get("version")?;
+    if version != "1" {
+        return Err(Exception::throw_type(
+            ctx,
+            &format!("Invalid server API version={version}; must be in the following enum: [\"1\"]"),
+        ));
+    }
+    let mut server_api = ServerApi::builder().version(ServerApiVersion::V1).build();
+    server_api.strict = api.get::<_, Value>("strict")?.as_bool();
+    server_api.deprecation_errors = api.get::<_, Value>("deprecationErrors")?.as_bool();
+    Ok(server_api)
+}
+
+/// The write concern in the connection string, including a negative `w` that the driver rejects.
+fn connection_write_concern<'js>(
+    ctx: &Ctx<'js>,
+    conv: &Conv<'js>,
+    options: &ClientOptions,
+    negative_write_count: Option<i32>,
+) -> JsResult<Option<Object<'js>>> {
+    let mut wire = None;
+    if let Some(concern) = &options.write_concern {
+        let document = bson::to_document(concern)
+            .map_err(|error| Exception::throw_type(ctx, &format!("Invalid writeConcern: {error}")))?;
+        wire = Some(conv.document_to_js(&document)?.get::<Object>()?);
+    }
+    if let Some(w) = negative_write_count {
+        let concern = match wire {
+            Some(concern) => concern,
+            None => Object::new(ctx.clone())?,
+        };
+        concern.set("w", w)?;
+        wire = Some(concern);
+    }
+    Ok(wire)
 }
 
 /// Validate a connection string and take out what the driver cannot represent.

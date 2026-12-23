@@ -1,10 +1,11 @@
 use rquickjs::{function::This, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use super::{array, database, name, require_document, required, run_write, text, to_number, writes};
+use super::{array, require_document, required, run_write, text, writes};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Execution, Fields, OperationOptions},
     errors::{self, raise as throw, ErrorClass},
+    handles::Collection,
     js::{assign, hidden as hide, number::to_index, object, property as get, truthy},
 };
 use plan::build_batches;
@@ -75,7 +76,7 @@ impl<'js> Operation<'js> {
 }
 
 fn execute_bulk<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     ops: &[Operation<'js>],
     options: Value<'js>,
     execution: Execution,
@@ -88,7 +89,7 @@ fn execute_bulk<'js>(
 }
 
 fn execute_batches<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     ops: &[Operation<'js>],
     batches: Vec<plan::Batch<'_, 'js>>,
     options: Value<'js>,
@@ -97,7 +98,7 @@ fn execute_batches<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let mut outcome = Outcome::new(ctx, ordered)?;
-    let concern = crate::database::write_concern(&database(collection)?, &options)?;
+    let concern = crate::command::write_concern(&collection.database(), &options)?;
     let inserts = ops
         .iter()
         .filter(|op| op.kind == Kind::Insert)
@@ -108,7 +109,7 @@ fn execute_batches<'js>(
         let command = assign(
             ctx,
             (
-                object!(ctx; batch.kind.command() => name(collection)?,
+                object!(ctx; batch.kind.command() => collection.name(),
                 batch.kind.payload() => array(ctx, batch.ops.iter().map(|op| op.payload.clone()))?, "ordered" => ordered),
                 wire_fields(ctx, &options, batch.kind.fields())?,
             ),
@@ -143,7 +144,7 @@ fn execute_batches<'js>(
 }
 
 fn insert_many<'js>(
-    collection: Object<'js>,
+    collection: Collection<'js>,
     docs: Value<'js>,
     options: Value<'js>,
     legacy: bool,
@@ -250,7 +251,7 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
 }
 
 fn bulk_write<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     operations: Value<'js>,
     options: Value<'js>,
 ) -> Result<Object<'js>> {

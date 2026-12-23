@@ -3,7 +3,7 @@
 use rquickjs::{
     function::{Rest, This},
     object::Property,
-    Array, Coerced, Ctx, Object, Result, Value,
+    Array, Coerced, Ctx, IntoJs, Object, Result, Value,
 };
 
 use super::{argument, batch_cursor, block_warning, call, new_abstract, open_batch, opened_batch, set_defined};
@@ -11,6 +11,7 @@ use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields},
     errors::{self, ErrorClass},
+    handles::Database,
     js::{assign, object},
 };
 
@@ -52,10 +53,10 @@ pub(crate) struct WatchArguments<'js> {
     options: Object<'js>,
 }
 
-pub(crate) enum WatchTarget<'js> {
-    Collection(Value<'js>),
-    Database(Value<'js>),
-    Deployment(Value<'js>),
+pub(crate) enum WatchTarget {
+    Collection(String),
+    Database(String),
+    Deployment(String),
 }
 
 impl<'js> WatchArguments<'js> {
@@ -73,25 +74,29 @@ impl<'js> WatchArguments<'js> {
         Ok(Self { pipeline, options })
     }
 
-    pub(crate) fn open(
-        self,
-        mongo: Object<'js>,
-        database: Value<'js>,
-        target: WatchTarget<'js>,
-    ) -> Result<Object<'js>> {
-        let ctx = mongo.ctx().clone();
-        let null = Value::new_null(ctx.clone());
+    pub(crate) fn open(self, database: &Database<'js>, target: WatchTarget) -> Result<Object<'js>> {
+        let ctx = database.ctx();
         let (collection, description, options, current) = match target {
-            WatchTarget::Collection(name) => (name.clone(), name, self.options, true),
-            WatchTarget::Database(name) => (null, name, self.options, true),
+            WatchTarget::Collection(name) => (Some(name.clone()), name, self.options, true),
+            WatchTarget::Database(name) => (None, name, self.options, true),
             WatchTarget::Deployment(uri) => {
-                let options = assign(&ctx, (object!(ctx; "allChangesForCluster" => true), self.options))?;
-                (null, uri, options, false)
+                let options = assign(ctx, (object!(ctx; "allChangesForCluster" => true), self.options))?;
+                (None, uri, options, false)
             }
         };
-        let constructor = ShellClass::ChangeStreamCursor.constructor(&ctx);
-        let cursor: Object =
-            constructor.construct((mongo, database, collection, self.pipeline, options, description))?;
+        let collection = match collection {
+            Some(name) => name.into_js(ctx)?,
+            None => Value::new_null(ctx.clone()),
+        };
+        let constructor = ShellClass::ChangeStreamCursor.constructor(ctx);
+        let cursor: Object = constructor.construct((
+            database.mongo(),
+            database.clone(),
+            collection,
+            self.pipeline,
+            options,
+            description,
+        ))?;
         batch_cursor(This(cursor.clone()))?.borrow().start()?;
         if current {
             crate::active::set_cursor(&cursor);
@@ -139,7 +144,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     }
     let command = object!(ctx; "aggregate" => name, "pipeline" => pipeline, "cursor" => batch);
     let command = assign(ctx, (command, wire_fields(ctx, opts.as_value(), AGGREGATE_OPTIONS)?))?;
-    let database: Object = cursor.get("_database")?;
+    let database: Database = cursor.get("_database")?;
     let options = Object::new(ctx.clone())?;
     set_defined(&options, "batchSize", size)?;
     set_defined(&options, "maxTimeMS", opts.get("maxAwaitTimeMS")?)?;

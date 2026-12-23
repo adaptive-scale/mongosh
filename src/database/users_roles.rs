@@ -6,7 +6,7 @@ use rquickjs::{
     Coerced, Ctx, Exception, Object, Result, Value,
 };
 
-use super::{argument, assign, call, mongo, required, run_raw, truthy, without, write, CommandTarget};
+use super::{argument, assign, required, run_raw, truthy, without, write, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
     errors::{self, validate_argument, ArgumentType as Arg, ErrorClass, ErrorCode},
@@ -14,7 +14,7 @@ use crate::{
 };
 
 fn create_principal<'js>(
-    db: Object<'js>,
+    db: Database<'js>,
     Rest(args): Rest<Value<'js>>,
     method: &str,
     kind: &str,
@@ -32,7 +32,7 @@ fn create_principal<'js>(
         }
     }
     if kind == "user" {
-        if db.get::<_, String>("_name")? == "$external" {
+        if db.name() == "$external" {
             if principal.contains_key("pwd")? {
                 return Err(errors::invalid(ctx, "Cannot set password for users on the $external database"));
             }
@@ -51,7 +51,7 @@ fn create_principal<'js>(
     write(&db, command, argument(ctx, &args, 1))
 }
 
-fn update_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn update_principal<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let user = argument(ctx, &args, 0);
     validate_argument(&user, &[Arg::String], 0, &format!("Database.{method}"))?;
@@ -100,37 +100,37 @@ fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Resu
     }
 }
 
-fn change_password<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn change_password<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     required(ctx, &args, "changeUserPassword", 2)?;
     let cmd = object!(ctx; "updateUser" => argument(ctx, &args, 0), "pwd" => argument(ctx, &args, 1));
     write(&db, cmd, argument(ctx, &args, 2))
 }
 
-fn logout(This(db): This<Object<'_>>) -> Result<Object<'_>> {
+fn logout(This(db): This<Database<'_>>) -> Result<Object<'_>> {
     let ctx = db.ctx();
-    let status: Object = run_raw(&db, object!(ctx; "connectionStatus" => 1), CommandTarget::Database)?;
+    let status: Object = run_raw(&db, object!(ctx; "connectionStatus" => 1), Target::Database)?;
     let auth_info: Object = status.get("authInfo")?;
     let users: rquickjs::Array = auth_info.get("authenticatedUsers")?;
-    let name: String = db.get("_name")?;
+    let name = db.name();
     for user in users.iter::<Object>() {
         if user?.get::<_, String>("db")? == name {
             // Replace the pool so no subsequent operation can use an authenticated socket.
             let clear = Value::new_null(ctx.clone());
             let credentials = object!(ctx; "username" => clear.clone(), "password" => clear.clone(),
                 "authSource" => clear.clone(), "authMechanism" => clear);
-            call::<()>(&mongo(&db)?, "_reconnect", (credentials,))?;
+            crate::mongo::reconnect(&db.mongo(), &credentials)?;
             return Ok(object!(ctx; "ok" => 1));
         }
     }
-    run_raw(&db, object!(ctx; "logout" => 1), CommandTarget::Database)
+    run_raw(&db, object!(ctx; "logout" => 1), Target::Database)
 }
 
 fn prompt(ctx: &Ctx<'_>) -> Result<String> {
     crate::process::password_prompt(ctx, None)
 }
 
-fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn auth<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let credentials = match args.as_slice() {
         [user] if user.is_string() => object!(ctx; "user" => user.clone(), "pwd" => prompt(ctx)?),
@@ -163,12 +163,12 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
     let user = if user.is_undefined() { Value::new_null(ctx.clone()) } else { user };
     let password = if password.is_undefined() { Value::new_null(ctx.clone()) } else { password };
     let rewritten = object!(ctx; "username" => user, "password" => password,
-        "authSource" => db.get::<_, Value>("_name")?, "authMechanism" => mechanism);
-    call::<Value>(&mongo(&db)?, "_reconnect", (rewritten,))?;
+        "authSource" => db.name(), "authMechanism" => mechanism);
+    crate::mongo::reconnect(&db.mongo(), &rewritten)?;
     Ok(object!(ctx; "ok" => 1))
 }
 
-fn drop_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn drop_principal<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
     validate_argument(&name, &[Arg::String], 0, &format!("Database.{method}"))?;
@@ -176,18 +176,18 @@ fn drop_principal<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &s
     write(&db, cmd, argument(ctx, &args, 1))
 }
 
-fn drop_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn drop_all<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let concern = argument(ctx, &args, 0);
     let cmd = object!(ctx; method => 1);
     if truthy(&concern)? {
         cmd.set("writeConcern", concern)?;
     }
-    run_raw(&db, cmd, CommandTarget::Database)
+    run_raw(&db, cmd, Target::Database)
 }
 
 fn permission_change<'js>(
-    db: Object<'js>,
+    db: Database<'js>,
     Rest(args): Rest<Value<'js>>,
     method: &str,
     field: &str,
@@ -201,7 +201,7 @@ fn permission_change<'js>(
 }
 
 fn get_principal<'js>(
-    db: Object<'js>,
+    db: Database<'js>,
     Rest(args): Rest<Value<'js>>,
     method: &str,
     kind: &str,
@@ -211,9 +211,9 @@ fn get_principal<'js>(
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
     validate_argument(&name, &[Arg::String], 0, &format!("Database.{method}"))?;
-    let selector = object!(ctx; kind => name.clone(), "db" => db.get::<_, Value>("_name")?);
+    let selector = object!(ctx; kind => name.clone(), "db" => db.name());
     let cmd = assign(ctx, (object!(ctx; command => selector), argument(ctx, &args, 1)))?;
-    let reply: Object = run_raw(&db, cmd, CommandTarget::Database)?;
+    let reply: Object = run_raw(&db, cmd, Target::Database)?;
     if let Some(entries) = reply.get::<_, Value>(field)?.as_array() {
         for entry in entries.iter::<Object>() {
             let entry = entry?;
@@ -225,10 +225,10 @@ fn get_principal<'js>(
     Ok(Value::new_null(ctx.clone()))
 }
 
-fn get_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str) -> Result<Value<'js>> {
+fn get_all<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, command: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = assign(ctx, (object!(ctx; command => 1), argument(ctx, &args, 0)))?;
-    run_raw(&db, cmd, CommandTarget::Database)
+    run_raw(&db, cmd, Target::Database)
 }
 
 pub(super) fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {

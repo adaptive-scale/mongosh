@@ -5,21 +5,21 @@ use std::{
     time::Instant,
 };
 
-use rquickjs::{Ctx, Object, Result, Value};
+use rquickjs::{Ctx, Object, Result};
 
-use crate::{classes::ShellClass, js};
+use crate::{classes::ShellClass, handles::Database, js, native::ClientId};
 
 /// Names offered by completion, valid for a short time and for one owner.
 pub(crate) struct NameCache<'js> {
     pub(crate) owner: Object<'js>,
-    pub(crate) client: Option<Value<'js>>,
+    pub(crate) client: Option<ClientId>,
     pub(crate) names: Vec<String>,
     pub(crate) at: Instant,
 }
 
 #[derive(Default)]
 pub(crate) struct Active<'js> {
-    database: RefCell<Option<Object<'js>>>,
+    database: RefCell<Option<Database<'js>>>,
     replica_set: RefCell<Option<Object<'js>>>,
     sharding: RefCell<Option<Object<'js>>>,
     cursor: RefCell<Option<Object<'js>>>,
@@ -36,7 +36,7 @@ pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
 }
 
 /// The value behind the `db` global.
-pub(crate) fn database<'js>(ctx: &Ctx<'js>) -> Option<Object<'js>> {
+pub(crate) fn database<'js>(ctx: &Ctx<'js>) -> Option<Database<'js>> {
     js::state::<Active>(ctx).database.borrow().clone()
 }
 
@@ -51,7 +51,7 @@ pub(crate) fn sharding<'js>(ctx: &Ctx<'js>) -> Option<Object<'js>> {
 }
 
 /// Select a database. `it` continues the current cursor only within one database.
-pub(crate) fn set_database<'js>(ctx: &Ctx<'js>, database: Object<'js>) -> Result<()> {
+pub(crate) fn set_database<'js>(ctx: &Ctx<'js>, database: Database<'js>) -> Result<()> {
     if self::database(ctx).as_ref() != Some(&database) {
         js::state::<Active>(ctx).cursor.take();
     }

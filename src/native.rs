@@ -12,9 +12,9 @@ use std::{
 
 use deadline::{run_until, Deadline, TimeoutError};
 use futures_util::future::join_all;
-use handles::{Completion, Registry};
 use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
 use read_preference::{parse_read_preference, selection_criteria};
+use registry::{Completion, Registry};
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
 
 use crate::{
@@ -28,22 +28,22 @@ mod connection;
 mod cursors;
 mod deadline;
 mod errors;
-mod handles;
 mod read_preference;
+mod registry;
 mod request;
 mod sessions;
 mod topology;
 
-pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
+pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials, ConnectionInfo};
 pub(crate) use cursors::{
     cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, cursor_session_ended, CursorOptions,
 };
-pub(crate) use handles::{ClientId, CursorId, SessionId};
 pub(crate) use read_preference::{validate_connection_hedge, ReadPreferenceMode};
+pub(crate) use registry::{ClientId, CursorId, SessionId};
 pub(crate) use request::{Execution, Operation, Request, Selection};
 pub(crate) use sessions::{
     advance_cluster_time, advance_operation_time, finish_transaction, session_end, session_start, session_state,
-    start_transaction, OperationTimeUpdate, SessionTime, TransactionEnd,
+    start_transaction, EndedTransaction, OperationTimeUpdate, SessionTime, TransactionEnd,
 };
 pub(crate) use topology::{direct_display, is_mongos, Topology};
 

@@ -2,15 +2,15 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
-    Array, Coerced, Ctx, Error, Object, Result, Value,
+    Ctx, Error, Object, Result, Value,
 };
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, ErrorClass},
-    js::{argument, call, pick},
+    handles::{Database, Mongo, Session},
+    js::{argument, call, constructor_prototype, nullish, pick},
     native,
 };
 
@@ -24,8 +24,8 @@ fn new_session<'js>(
     ctx: Ctx<'js>,
     This(receiver): This<Value<'js>>,
     Rest(args): Rest<Value<'js>>,
-) -> Result<Object<'js>> {
-    let mongo: Object = required(&ctx, &args, "constructor")?.get()?;
+) -> Result<Session<'js>> {
+    let mongo: Mongo = required(&ctx, &args, "constructor")?.get()?;
     let options = argument(&ctx, &args, 1);
     if options.is_null() {
         return Err(errors::nullish_property(&options, "readConcern"));
@@ -48,117 +48,76 @@ fn new_session<'js>(
             "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive",
         ));
     }
-    let session = Object::new(ctx.clone())?;
-    // The constructor records the session on the client, so install the
-    // prototype before publishing it through the client's session list.
-    let proto = crate::js::constructor_prototype(&ctx, &receiver)?;
-    session.set_prototype(Some(&proto))?;
-    let started = native::session_start(&ctx, mongo.get("_clientId")?, &opts)?;
-    session.prop("_mongo", Property::from(mongo.clone()).writable().configurable())?;
-    session.prop("_options", Property::from(opts).writable().configurable())?;
-    session.prop("_handle", Property::from(started.handle.id()).writable().configurable())?;
-    session.prop("_ended", Property::from(false).writable().configurable())?;
-    session.prop("_inTransaction", Property::from(false).writable().configurable())?;
-    session
-        .prop("_untypedOperationTime", Property::from(Value::new_undefined(ctx.clone())).writable().configurable())?;
-    session.prop("_databases", Property::from(Object::new_proto(ctx.clone(), None)?).writable().configurable())?;
+    let prototype = constructor_prototype(&ctx, &receiver)?;
+    let started = native::session_start(&ctx, mongo.client(), &opts)?;
+    let session = Session::new(&prototype, mongo, opts, started.handle.id())?;
     session.set("id", started.id)?;
-    let sessions: Array = mongo.get("_sessions")?;
-    sessions.set(sessions.len(), session.clone())?;
     started.handle.publish();
     Ok(session)
 }
 
-fn assert_active(This(session): This<Object<'_>>) -> Result<()> {
-    if session.get::<_, Coerced<bool>>("_ended")?.0 {
-        return Err(errors::thrown(
-            session.ctx(),
-            ErrorClass::MongoExpiredSessionError,
-            "Use of expired sessions is not permitted",
-        ));
-    }
-    Ok(())
-}
-
-fn get_database<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn get_database<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
     let ctx = session.ctx();
     let name = argument(ctx, &args, 0);
     errors::validate_argument(&name, &[errors::ArgumentType::String], 0, "Session.getDatabase")?;
-    let name: String = name.get()?;
-    if !crate::database::valid_database_name(&name) {
-        return Err(errors::invalid(ctx, format!("Invalid database name: {name}")));
-    }
-    crate::database::cached(crate::database::Owner::Session(&session), &name)
+    session.database(&name.get::<String>()?)
 }
 
-fn end_session(This(session): This<Object<'_>>) -> Result<()> {
+fn end_session(This(session): This<Session<'_>>) {
     let ctx = session.ctx();
-    if session.get::<_, Coerced<bool>>("_ended")?.0 {
-        return Ok(());
+    if session.ended() {
+        return;
     }
-    if session.get::<_, Coerced<bool>>("_inTransaction")?.0
-        && matches!(call::<()>(&session, "abortTransaction", ()), Err(Error::Exception))
-    {
+    if session.in_transaction() && matches!(call::<()>(&session, "abortTransaction", ()), Err(Error::Exception)) {
         ctx.catch();
     }
-    let transaction = native::session_end(session.get("_handle")?);
-    session.prop(transaction::ENDED_TRANSACTION_FIELD, Property::from(transaction).writable().configurable())?;
-    session.set("_ended", true)?;
-    let mongo: Object = session.get("_mongo")?;
-    let sessions: Object = mongo.get("_sessions")?;
-    let index: i32 = call(&sessions, "indexOf", (session.clone(),))?;
-    if index != -1 {
-        call::<Value>(&sessions, "splice", (index, 1))?;
+    session.end(native::session_end(session.id()));
+}
+
+fn session_time<'js>(session: &Session<'js>, field: native::SessionTime) -> Result<Option<Value<'js>>> {
+    let time = native::session_state(session.ctx(), session.active_id()?, field)?;
+    if matches!(field, native::SessionTime::Operation) && time.is_undefined() {
+        return Ok(session.untyped_operation_time());
     }
+    Ok(Some(time))
+}
+
+fn advance_operation_time<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+    let ctx = session.ctx();
+    let id = session.active_id()?;
+    let time = argument(ctx, &args, 0);
+    let replaceable = session.untyped_operation_time().is_none_or(|time| nullish(&time));
+    let local = match native::advance_operation_time(ctx, id, &time, replaceable)? {
+        native::OperationTimeUpdate::Applied => None,
+        native::OperationTimeUpdate::StoreLocally => Some(time),
+    };
+    session.set_untyped_operation_time(local);
     Ok(())
 }
 
-fn session_time<'js>(session: Object<'js>, field: native::SessionTime) -> Result<Value<'js>> {
-    call::<()>(&session, "_assertActive", ())?;
-    let time = native::session_state(session.ctx(), session.get("_handle")?, field)?;
-    if matches!(field, native::SessionTime::Operation) && time.is_undefined() {
-        return session.get("_untypedOperationTime");
-    }
-    Ok(time)
-}
-
-fn advance_operation_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn advance_cluster_time<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = session.ctx();
-    call::<()>(&session, "_assertActive", ())?;
-    let time = argument(ctx, &args, 0);
-    let previous: Value = session.get("_untypedOperationTime")?;
-    let update = native::advance_operation_time(ctx, session.get("_handle")?, &time, crate::js::nullish(&previous))?;
-    let local = match update {
-        native::OperationTimeUpdate::Applied => Value::new_undefined(ctx.clone()),
-        native::OperationTimeUpdate::StoreLocally => time,
-    };
-    session.set("_untypedOperationTime", local)
-}
-
-fn advance_cluster_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let ctx = session.ctx();
-    call::<()>(&session, "_assertActive", ())?;
-    native::advance_cluster_time(ctx, session.get("_handle")?, &argument(ctx, &args, 0))
+    native::advance_cluster_time(ctx, session.active_id()?, &argument(ctx, &args, 0))
 }
 
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Session, "The Session Class. Represents a server session")?
         .manual("js-session");
-    class.printable(|This(session): This<Object<'js>>| session.get::<_, Value>("id"))?;
+    Session::reveal(&class.proto)?;
+    class.printable(|This(session): This<Session<'js>>| session.get::<_, Value>("id"))?;
     crate::js::methods! { in class;
-        "_assertActive"(0) => assert_active;
         "getDatabase"(1) => get_database, "Returns a database whose operations run inside this session.";
         "bulkWrite"(1) => crate::mongo::bulk::session_bulk_write, "Runs write operations across several collections within this session (MongoDB 8.0+).";
         "advanceOperationTime"(1) => advance_operation_time, "Moves the operation time of the session forward.";
         "advanceClusterTime"(1) => advance_cluster_time, "Moves the cluster time of the session forward.";
         "endSession"(0) => end_session, "Ends the session, aborting a transaction that is still open.";
-        "hasEnded"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_ended"), "Returns true once the session has ended.";
-        "getClusterTime"(0) => |This(session)| session_time(session, native::SessionTime::Cluster), "Returns the latest cluster time seen by the session.";
-        "getOperationTime"(0) => |This(session)| session_time(session, native::SessionTime::Operation), "Returns the time of the last acknowledged operation in the session.";
-        "getOptions"(0) => |This(session): This<Object<'js>>| session.get::<_, Value>("_options"), "Returns the options the session was started with.";
+        "hasEnded"(0) => |This(session): This<Session<'js>>| session.ended(), "Returns true once the session has ended.";
+        "getClusterTime"(0) => |This(session)| session_time(&session, native::SessionTime::Cluster), "Returns the latest cluster time seen by the session.";
+        "getOperationTime"(0) => |This(session)| session_time(&session, native::SessionTime::Operation), "Returns the time of the last acknowledged operation in the session.";
+        "getOptions"(0) => |This(session): This<Session<'js>>| session.options().0, "Returns the options the session was started with.";
         "startTransaction"(1) => transaction::start, "Starts a multi-document transaction in the session.";
-        "commitTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionEnd::Commit), "Commits the open transaction.";
-        "abortTransaction"(0) => |This(session)| transaction::finish(session, native::TransactionEnd::Abort), "Rolls the open transaction back.";
+        "commitTransaction"(0) => |This(session)| transaction::finish(&session, native::TransactionEnd::Commit), "Commits the open transaction.";
+        "abortTransaction"(0) => |This(session)| transaction::finish(&session, native::TransactionEnd::Abort), "Rolls the open transaction back.";
         "withTransaction"(2) => transaction::with_transaction, "Runs a function in a transaction, retrying on transient errors.";
     }
     class.finish(2, new_session).map(drop)

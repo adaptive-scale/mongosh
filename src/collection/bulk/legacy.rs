@@ -1,10 +1,6 @@
 //! Legacy bulk builder and its public result classes.
 
-use rquickjs::{
-    function::{Rest, This},
-    object::Accessor,
-    Array, Ctx, Error, Exception, Object, Result, Value,
-};
+use rquickjs::{function::This, object::Accessor, Array, Ctx, Error, Exception, Object, Result, Value};
 
 use super::{
     array, build_batches, bulk_insert_document, bulk_write, check_bulk_update, execute_batches, insert_many, plan,
@@ -15,7 +11,8 @@ use crate::{
     classes::ShellClass,
     command::Execution,
     errors::{self, invalid, ErrorClass, ErrorCode},
-    js::{argument, assign, call, constructor as class, hidden as hide, method, object, truthy},
+    handles::Collection,
+    js::{assign, call, constructor as class, hidden as hide, method, object, truthy},
 };
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {
@@ -116,7 +113,7 @@ fn execute<'js>(This(bulk): This<Object<'js>>, _write_concern: Value<'js>) -> Re
     bulk.set("_batches", saved)?;
     bulk.set("_executed", true)?;
     let result = execute_batches(
-        &bulk.get("_collection")?,
+        &bulk.get::<_, Collection>("_collection")?,
         &ops,
         batches,
         object!(ctx; "ordered" => ordered).into_value(),
@@ -345,7 +342,7 @@ pub(in crate::collection) fn register<'js>(collection: &Object<'js>) -> Result<(
     method(collection, "insert", 2, positional!(|This(c), docs, opts| insert_many(c, docs, opts, true); 0, 1))?;
     method(collection, "bulkWrite", 2, positional!(bulk_write; 0, 1))?;
     for (name, ordered) in [("initializeOrderedBulkOp", true), ("initializeUnorderedBulkOp", false)] {
-        method(collection, name, 0, move |This(collection): This<Object<'js>>| {
+        method(collection, name, 0, move |This(collection): This<Collection<'js>>| {
             ShellClass::Bulk.construct::<Object>(collection.ctx(), (collection.clone(), ordered))
         })?;
     }

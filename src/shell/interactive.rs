@@ -10,12 +10,12 @@ use rquickjs::{object::Filter, Coerced, Ctx, Error, Function, IntoJs, Object, Re
 use super::{call, output, require_mongo, DIRECT_COMMANDS};
 use crate::{
     active::{Active, NameCache},
-    database::child_collection,
+    handles::{child_collection, Database, Mongo},
     js::{
         properties::{own_named_property, passive_property, proxy_target, PrototypeChain},
         state, Builtin, Intrinsics,
     },
-    native::{direct_display, Topology},
+    native::{direct_display, prompt_topology, ClientId, Topology},
 };
 
 /// How long completion reuses the names it read from the server.
@@ -42,16 +42,15 @@ fn ignored<'js, T>(ctx: &Ctx<'js>, result: Result<T>) -> Option<T> {
     }
 }
 
-fn topology(mongo: &Object<'_>, uri: &str) -> Result<String> {
-    let id: crate::native::ClientId = mongo.get("_clientId")?;
-    let Some(topology) = crate::native::prompt_topology(id) else { return Ok(String::new()) };
+fn topology(client: ClientId, uri: &str) -> String {
+    let Some(topology) = prompt_topology(client) else { return String::new() };
     let direct = direct_display(uri);
-    Ok(match topology {
+    match topology {
         Topology::Router => if direct { "[direct: mongos]" } else { "[mongos]" }.to_owned(),
         Topology::Replica { name, role } if direct => format!("{name} [direct: {role}]"),
         Topology::Replica { name, role } => format!("{name} [{}]", if role == "other" { "secondary" } else { role }),
         Topology::Standalone => String::new(),
-    })
+    }
 }
 
 fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
@@ -70,13 +69,13 @@ fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
     value.as_string().map(rquickjs::String::to_string).transpose()
 }
 
-pub(crate) fn prompt(ctx: &Ctx<'_>) -> Result<String> {
+pub(crate) fn prompt(ctx: &Ctx<'_>) -> String {
     if let Some(custom) = ignored(ctx, custom_prompt(ctx)).flatten() {
-        return Ok(custom);
+        return custom;
     }
-    let Some(db) = crate::active::database(ctx) else { return Ok("> ".to_owned()) };
-    let mongo: Object = db.get("_mongo")?;
-    let uri: String = mongo.get("_uri")?;
+    let Some(db) = crate::active::database(ctx) else { return "> ".to_owned() };
+    let mongo = db.mongo();
+    let uri = mongo.uri();
     let host = if regex!(r"\.mongodb(-dev|-qa|-stage)?\.net(:[0-9]+)?([,/?]|$)").is_match(&uri) {
         "Atlas"
     } else if state::<Active>(ctx).enterprise.get() {
@@ -84,16 +83,16 @@ pub(crate) fn prompt(ctx: &Ctx<'_>) -> Result<String> {
     } else {
         ""
     };
-    let label = ignored(ctx, topology(&mongo, &uri)).unwrap_or_default();
-    let database: String = db.get("_name")?;
-    Ok(format!(
+    let label = topology(mongo.client(), &uri);
+    let database = db.name();
+    format!(
         "{}> ",
         [host, label.as_str(), database.as_str()]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
-    ))
+    )
 }
 
 fn is_enterprise(build_info: &Object<'_>) -> Result<bool> {
@@ -105,28 +104,27 @@ fn is_enterprise(build_info: &Object<'_>) -> Result<bool> {
         .any(|module| module.as_string().is_some_and(|name| name.to_string().is_ok_and(|name| name == "enterprise"))))
 }
 
-fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Object<'js>) -> Result<String> {
+fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Mongo<'js>) -> Result<String> {
     let command = Object::new(ctx.clone())?;
     command.set("buildInfo", 1)?;
     let info: Object = crate::command::run_named(mongo, "admin", command, Default::default())?;
     state::<Active>(ctx).enterprise.set(is_enterprise(&info)?);
     let version = info.get::<_, Coerced<String>>("version")?.0;
-    let hello: Object = call(mongo, "_hello", ())?;
-    Ok(match Topology::from_hello(&hello)? {
+    Ok(match Topology::from_hello(&crate::command::hello(mongo)?)? {
         Topology::Router => format!("{version}  (mongos)"),
         Topology::Replica { name, role } => format!("{version}  (replica set {name}, {role})"),
         Topology::Standalone => format!("{version}  (standalone)"),
     })
 }
 
-fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: Object<'js>) -> Result<String> {
+fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: &Mongo<'js>) -> Result<String> {
     let topic = rquickjs::String::from_str(ctx.clone(), "startupWarnings")?.into_value();
     let warnings: Object =
         crate::mongo::show::for_mongo(ctx, mongo, topic, Value::new_undefined(ctx.clone()))?.get()?;
     output::show_banner(warnings.get("value")?)
 }
 
-pub(crate) fn banner(ctx: &Ctx<'_>) -> Result<String> {
+pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
     let colors = crate::settings::startup(ctx).colors;
     let green = |text: &str| if colors { format!("\x1b[38;5;35m{text}\x1b[39m") } else { text.to_owned() };
     let dim = |text: &str| if colors { format!("\x1b[2m{text}\x1b[22m") } else { text.to_owned() };
@@ -141,15 +139,15 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> Result<String> {
     ];
     let mut rows = Vec::new();
     let active = crate::active::database(ctx);
-    let mongo = active.as_ref().map(|db| db.get::<_, Object>("_mongo")).transpose()?;
+    let mongo = active.as_ref().map(Database::mongo);
     if let Some(mongo) = &mongo {
-        rows.push(("Connecting to", mongo.get::<_, String>("_redactedUri")?));
+        rows.push(("Connecting to", mongo.redacted_uri()));
         if let Some(server) = ignored(ctx, server_line(ctx, mongo)) {
             rows.push(("Using MongoDB", server));
         }
     }
     rows.push(("Using mongo-sh", version.to_owned()));
-    rows.push(("Database", if let Some(db) = active { db.get("_name")? } else { "not connected (--nodb)".to_owned() }));
+    rows.push(("Database", active.map_or_else(|| "not connected (--nodb)".to_owned(), |db| db.name())));
     let width = rows.iter().map(|(label, _)| label.len() + 1).max().unwrap_or(0);
     lines.push(String::new());
     for (label, value) in rows {
@@ -165,14 +163,14 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> Result<String> {
     ));
     if !crate::settings::startup(ctx).skip_startup_warnings {
         if let Some(warnings) =
-            mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, mongo))).filter(|warnings| !warnings.is_empty())
+            mongo.and_then(|mongo| ignored(ctx, startup_warnings(ctx, &mongo))).filter(|warnings| !warnings.is_empty())
         {
             lines.push(String::new());
             lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
         }
     }
     lines.push(String::new());
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 const SHOW_TOPICS: &[&str] =
@@ -219,23 +217,21 @@ fn identifier(text: &str) -> bool {
     regex!(r"^[A-Za-z_$][A-Za-z0-9_$]*$").is_match(text)
 }
 
-fn collection_names(db: &Object<'_>) -> Result<Vec<String>> {
+fn collection_names(db: &Database<'_>) -> Vec<String> {
     let ctx = db.ctx();
-    let mongo: Object = db.get("_mongo")?;
-    let client: Value = mongo.get("_clientId")?;
+    let client = db.mongo().client();
     if let Some(cache) = &*state::<Active>(ctx).collection_names.borrow() {
-        let same_client = cache.client.as_ref().is_some_and(|cached| crate::js::strict_equal(&client, cached));
-        if cache.owner == *db && same_client && cache.at.elapsed() <= NAME_LIFETIME {
-            return Ok(cache.names.clone());
+        if cache.owner == **db && cache.client == Some(client) && cache.at.elapsed() <= NAME_LIFETIME {
+            return cache.names.clone();
         }
     }
     let at = Instant::now();
     let Some(names) = ignored(ctx, call::<Vec<String>>(db, "getCollectionNames", ())) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    let cache = NameCache { owner: db.clone(), client: Some(client), names: names.clone(), at };
+    let cache = NameCache { owner: (**db).clone(), client: Some(client), names: names.clone(), at };
     state::<Active>(ctx).collection_names.replace(Some(cache));
-    Ok(names)
+    names
 }
 
 fn property_names(object: Object<'_>) -> Result<BTreeSet<String>> {
@@ -285,7 +281,7 @@ fn after_call<'js>(ctx: &Ctx<'js>, prefix: &str) -> Result<Option<Object<'js>>> 
                         if prototype.is_some() {
                             let args = &prefix[index + 1..prefix.len() - 1];
                             if let Some(database) = completion::sibling_database(&object, member.as_str(), args)? {
-                                return Ok(Some(database));
+                                return database.into_js(ctx).map(Value::into_object);
                             }
                         }
                         return Ok(prototype);
@@ -326,7 +322,7 @@ fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>>
         target = match passive_property(object.clone(), piece)? {
             Some(property) => property.value,
             None => match child_collection(&object, piece)? {
-                Some(collection) => collection.into_value(),
+                Some(collection) => collection.into_js(ctx)?,
                 None => return Ok(None),
             },
         };
@@ -360,9 +356,8 @@ pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)
         };
         if let Some(target) = target {
             let mut names = property_names(target.clone())?;
-            let kind: Option<String> = crate::help::shell_type(target.as_value())?.get()?;
-            if kind.as_deref() == Some("Database") && target.contains_key("_mongo")? {
-                names.extend(collection_names(&target)?.into_iter().filter(|name| identifier(name)));
+            if let Some(db) = Database::find(target.into_value()) {
+                names.extend(collection_names(&db).into_iter().filter(|name| identifier(name)));
             }
             let names = names.into_iter().filter(|name| name.starts_with(&entry[3])).collect();
             return Ok((line.len() - entry[3].len(), names));
@@ -370,7 +365,7 @@ pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)
         return Ok((line.len(), Vec::new()));
     }
     if let Some(partial) = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(line) {
-        if let Some(names) = completion::arguments(ctx, line, partial.start())? {
+        if let Some(names) = completion::arguments(ctx, line, partial.start()) {
             return Ok((partial.start(), names));
         }
         let globals = ctx.globals();
@@ -392,27 +387,14 @@ pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)
 mod tests {
     use super::*;
     use crate::classes::ShellClass;
-    use crate::{engine::Engine, js::ShellSymbol};
+    use crate::engine::Engine;
 
     #[test]
-    fn prompt_does_not_call_the_connections_hello_method() {
+    fn the_prompt_shows_the_database_before_the_topology_is_known() {
         Engine::new().unwrap().context().with(|ctx| {
-            let db: Object = ctx
-                .eval(
-                    r"
-                globalThis.helloCalled = false;
-                ({_name: 'sample', _mongo: {
-                    _clientId: 1,
-                    _uri: 'mongodb://localhost/',
-                    _hello() { helloCalled = true; return {setName: 'rs0', isWritablePrimary: true}; }
-                }})
-            ",
-                )
-                .unwrap();
+            let db = Mongo::sample(&ctx).unwrap().database("sample").unwrap();
             crate::active::set_database(&ctx, db).unwrap();
-            assert!(!ctx.globals().get::<_, bool>("helloCalled").unwrap());
-            assert_eq!(prompt(&ctx).unwrap(), "sample> ");
-            assert!(!ctx.globals().get::<_, bool>("helloCalled").unwrap());
+            assert_eq!(prompt(&ctx), "sample> ");
         });
     }
 
@@ -422,12 +404,8 @@ mod tests {
         engine
             .context()
             .with(|ctx| -> Result<()> {
-                let database_type = ShellSymbol::ApiType.get(&ctx);
                 for (name, collection) in [("firstDb", "fromFirst"), ("secondDb", "fromSecond")] {
-                    let db = Object::new(ctx.clone())?;
-                    db.set(database_type.clone(), "Database")?;
-                    db.set("_name", "sameName")?;
-                    db.set("_mongo", crate::js::object!(&ctx; "_clientId" => 1))?;
+                    let db = Mongo::sample(&ctx)?.database("sameName")?;
                     db.set("getCollectionNames", Function::new(ctx.clone(), move || vec![collection])?)?;
                     ctx.globals().set(name, db)?;
                 }

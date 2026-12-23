@@ -4,12 +4,13 @@ use rquickjs::{
     Array, Ctx, Error, FromJs, Function, IntoJs, Object, Result, Value,
 };
 
-use super::{array, database, name, require_document, required, run, run_write, string_equals, to_number};
+use super::{array, require_document, required, run, run_write, to_number};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
     errors::{self, invalid},
+    handles::Collection,
     js::{
         argument, assign, call, method, number::to_index, object, object_or_empty as or_object, property as get,
         truthy, without, Builtin,
@@ -41,7 +42,7 @@ const UPDATE_STATEMENT_FIELDS: &Fields = &[
 const DELETE_STATEMENT_FIELDS: &Fields = &[("collation", Accept::Truthy), ("hint", Accept::Truthy)];
 
 fn run_write_explain<'js, T: FromJs<'js>>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     explain: Value<'js>,
     build: impl FnOnce() -> Result<Object<'js>>,
 ) -> Result<Option<T>> {
@@ -104,16 +105,20 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
     ensure_id(copy.into_value())
 }
 
-fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options: Value<'js>) -> Result<Object<'js>> {
+fn insert_one<'js>(
+    This(collection): This<Collection<'js>>,
+    doc: Value<'js>,
+    options: Value<'js>,
+) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let doc = copy_with_id(doc)?;
     let documents = array(ctx, [doc.clone()])?;
     let command =
-        object!(ctx; "insert" => name(&collection)?, "documents" => documents, "ordered" => ordered(&options)?);
+        object!(ctx; "insert" => collection.name(), "documents" => documents, "ordered" => ordered(&options)?);
     let command = assign(ctx, (command, wire_fields(ctx, &options, INSERT_FIELDS)?))?;
-    let concern = crate::database::write_concern(&database(&collection)?, &options)?;
+    let concern = crate::command::write_concern(&collection.database(), &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
     errors::check_write_errors(&run_write(&collection, command, concern, resolved.execution)?)?;
     ShellClass::InsertOneResult.construct(ctx, (acknowledged, get::<Value>(&doc, "_id")?))
@@ -140,7 +145,7 @@ pub(super) fn update_statement<'js>(
 }
 
 pub(super) fn update_command<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     filter: Value<'js>,
     update: Value<'js>,
     options: &Value<'js>,
@@ -153,12 +158,12 @@ pub(super) fn update_command<'js>(
         ordered = Value::new_bool(ctx.clone(), true);
     }
     let updates = array(ctx, [update_statement(filter, update, options, multi)?])?;
-    let command = object!(ctx; "update" => name(collection)?, "updates" => updates, "ordered" => ordered);
+    let command = object!(ctx; "update" => collection.name(), "updates" => updates, "ordered" => ordered);
     assign(ctx, (command, wire_fields(ctx, options, UPDATE_FIELDS)?))
 }
 
 fn update<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     filter: Value<'js>,
     update: Value<'js>,
     options: Value<'js>,
@@ -175,7 +180,7 @@ fn update<'js>(
             None => ShellClass::UpdateResult.construct(ctx, (false,)),
         };
     }
-    let concern = crate::database::write_concern(&database(collection)?, &options)?;
+    let concern = crate::command::write_concern(&collection.database(), &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
     let reply: Object = run_write(collection, command, concern, execution)?;
     errors::check_write_errors(&reply)?;
@@ -208,7 +213,7 @@ fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'j
 }
 
 fn update_method<'js>(
-    collection: Object<'js>,
+    collection: Collection<'js>,
     filter: Value<'js>,
     update: Value<'js>,
     options: Value<'js>,
@@ -246,7 +251,7 @@ pub(super) fn check_legacy_remove<'js>(ctx: &Ctx<'js>, query: &Value<'js>) -> Re
 }
 
 fn legacy_update<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     filter: Value<'js>,
     update: Value<'js>,
     options: Value<'js>,
@@ -273,7 +278,7 @@ pub(super) fn delete_statement<'js>(
 }
 
 pub(super) fn delete_command<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     filter: Value<'js>,
     options: &Value<'js>,
     single: bool,
@@ -288,12 +293,12 @@ pub(super) fn delete_command<'js>(
         }
     }
     let deletes = array(ctx, [delete_statement(filter, options, limit)?])?;
-    let command = object!(ctx; "delete" => name(collection)?, "deletes" => deletes, "ordered" => ordered(options)?);
+    let command = object!(ctx; "delete" => collection.name(), "deletes" => deletes, "ordered" => ordered(options)?);
     assign(ctx, (command, wire_fields(ctx, options, DELETE_FIELDS)?))
 }
 
 fn delete<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     filter: Value<'js>,
     options: Value<'js>,
     single: bool,
@@ -302,7 +307,7 @@ fn delete<'js>(
     let ctx = collection.ctx();
     crate::convert::prepare_query(&filter)?;
     let command = delete_command(collection, filter, &options, single)?;
-    let concern = crate::database::write_concern(&database(collection)?, &options)?;
+    let concern = crate::command::write_concern(&collection.database(), &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
     let reply: Object = run_write(collection, command, concern, execution)?;
     errors::check_write_errors(&reply)?;
@@ -312,7 +317,7 @@ fn delete<'js>(
 }
 
 fn delete_method<'js>(
-    collection: Object<'js>,
+    collection: Collection<'js>,
     filter: Value<'js>,
     options: Value<'js>,
     single: bool,
@@ -342,7 +347,7 @@ pub(super) fn remove_options<'js>(options: Value<'js>) -> Result<Value<'js>> {
     }
 }
 
-fn remove<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+fn remove<'js>(This(collection): This<Collection<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     check_legacy_remove(ctx, &query)?;
     let options = remove_options(options)?;

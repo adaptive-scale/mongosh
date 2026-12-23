@@ -2,21 +2,22 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Constructor, Ctx, Function, Object, Result, Value,
+    Array, Constructor, Ctx, Function, IntoJs, Object, Result, Value,
 };
 
 use super::lifecycle::end_sessions;
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
+    connection_string::ReadOptions,
     errors,
+    handles::Mongo,
     js::{argument, call, object, truthy, Builtin},
     process,
 };
 
-pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()> {
+pub(super) fn apply_uri_read_options(mongo: &Mongo<'_>, options: ReadOptions) -> Result<()> {
     let ctx = mongo.ctx();
-    let options = crate::connection_string::ReadOptions::from_uri(uri);
     let mode = match options.preference.as_slice() {
         [] if !options.tags.is_empty() => Some("primary"),
         [mode] if mode != "primary" => Some(mode.as_str()),
@@ -44,15 +45,16 @@ pub(super) fn apply_uri_read_options(mongo: &Object<'_>, uri: &str) -> Result<()
             let number: Function = Builtin::Number.get(ctx)?;
             preference.set("maxStalenessSeconds", number.call::<_, Value>((options.max_staleness.join(","),))?)?;
         }
-        mongo.set("_readPref", preference)?;
+        mongo.set_read_preference(Some(preference));
     }
     let levels = options.concern;
-    match levels.as_slice() {
-        [] => {}
-        [level] if level.is_empty() => {}
-        [level] => mongo.set("_readConcern", object!(ctx; "level" => level.as_str()))?,
-        _ => mongo.set("_readConcern", object!(ctx; "level" => levels))?,
-    }
+    let concern = match levels.as_slice() {
+        [] => None,
+        [level] if level.is_empty() => None,
+        [level] => Some(object!(ctx; "level" => level.as_str())),
+        _ => Some(object!(ctx; "level" => levels)),
+    };
+    mongo.set_read_concern(concern);
     Ok(())
 }
 
@@ -82,19 +84,7 @@ fn write_concern<'js>(ctx: Ctx<'js>, concern: Object<'js>) -> Result<Object<'js>
     Ok(out)
 }
 
-pub(super) fn for_reads<'js>(This(mongo): This<Object<'js>>) -> Result<Value<'js>> {
-    crate::command::connection_read_preference(&mongo)
-}
-
-fn field<'js>(object: &Object<'js>, field: &str, name: &str, fallback: Value<'js>) -> Result<Value<'js>> {
-    if let Some(object) = object.get::<_, Option<Object>>(field)? {
-        object.get(name)
-    } else {
-        Ok(fallback)
-    }
-}
-
-fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = mongo.ctx();
     let value = argument(ctx, &args, 0);
     let timeout = argument(ctx, &args, 1);
@@ -132,7 +122,7 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
         }
         concern
     };
-    let current: Option<Object> = mongo.get("_writeConcern")?;
+    let current = mongo.write_concern();
     let merged = Object::new(ctx.clone())?;
     let fsync: Value = update.get("fsync")?;
     for key in ["w", "wtimeout", "j"] {
@@ -150,10 +140,11 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
             merged.set(key, value)?;
         }
     }
-    mongo.set("_writeConcern", (!merged.is_empty()).then_some(merged))
+    mongo.set_write_concern((!merged.is_empty()).then_some(merged));
+    Ok(())
 }
 
-pub(super) fn set_secondary_ok(This(mongo): This<Object<'_>>) -> Result<()> {
+pub(super) fn set_secondary_ok(This(mongo): This<Mongo<'_>>) -> Result<()> {
     crate::warnings::deprecated(
         mongo.ctx(),
         ".setSecondaryOk() is deprecated. Use .setReadPref(\"primaryPreferred\") instead",
@@ -183,39 +174,40 @@ pub(super) fn register_types<'js>(ctx: &Ctx<'js>) -> Result<()> {
 
 pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
-        "getReadPrefMode"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "mode", rquickjs::String::from_str(mongo.ctx().clone(), "primary")?.into_value()), "Returns the read preference mode of the connection.";
-        "getReadPrefTagSet"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readPref", "tagSet", Value::new_undefined(mongo.ctx().clone())), "Returns the read preference tag set of the connection.";
-        "getReadPref"(0) => |This(mongo): This<Object<'js>>| {
+        "getReadPrefMode"(0) => |This(mongo): This<Mongo<'js>>| match mongo.read_preference() {
+            Some(preference) => preference.get("mode"),
+            None => "primary".into_js(mongo.ctx()),
+        }, "Returns the read preference mode of the connection.";
+        "getReadPrefTagSet"(0) => |This(mongo): This<Mongo<'js>>| {
+            mongo.read_preference().map(|preference| preference.get::<_, Value>("tagSet")).transpose()
+        }, "Returns the read preference tag set of the connection.";
+        "getReadPref"(0) => |This(mongo): This<Mongo<'js>>| {
             let ctx = mongo.ctx();
-            let pref = if let Some(pref) = mongo.get::<_, Option<Object>>("_readPref")? { pref } else { object!(ctx; "mode" => "primary") };
+            let pref = if let Some(pref) = mongo.read_preference() { pref } else { object!(ctx; "mode" => "primary") };
             ShellClass::ReadPreference.construct::<Object>(ctx, (pref,))
         }, "Returns the read preference of the connection.";
-        "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
+        "setReadPref"(3) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
             let preference = crate::command::normalize_read_preference(ctx.clone(), Rest(args))?;
             crate::native::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
-            mongo.set("_readPref", preference)
+            mongo.set_read_preference(Some(preference));
+            Ok::<_, rquickjs::Error>(())
         }, "Sets the read preference used for reads on this connection.";
-        "getReadConcern"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readConcern", "level", Value::new_undefined(mongo.ctx().clone())), "Returns the read concern level of the connection.";
-        "setReadConcern"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
+        "getReadConcern"(0) => |This(mongo): This<Mongo<'js>>| {
+            mongo.read_concern().map(|concern| concern.get::<_, Value>("level")).transpose()
+        }, "Returns the read concern level of the connection.";
+        "setReadConcern"(1) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let level = errors::required_first(ctx, &args, "Mongo", "setReadConcern")?;
-            let concern = if level.is_null() {
-                Value::new_undefined(ctx.clone())
-            } else {
-                object!(ctx; "level" => level).into_value()
-            };
-            mongo.set("_readConcern", concern)
+            mongo.set_read_concern(if level.is_null() { None } else { Some(object!(ctx; "level" => level)) });
+            Ok::<_, rquickjs::Error>(())
         }, "Sets the read concern level used for reads on this connection.";
-        "getWriteConcern"(0) => |This(mongo): This<Object<'js>>| {
+        "getWriteConcern"(0) => |This(mongo): This<Mongo<'js>>| {
             let ctx = mongo.ctx();
-            if let Some(concern) = mongo.get::<_, Option<Object>>("_writeConcern")? {
-                ShellClass::WriteConcern.construct::<Value>(ctx, (concern,))
-            } else {
-                Ok(Value::new_undefined(ctx.clone()))
-            }
+            let construct = |concern| ShellClass::WriteConcern.construct::<Value>(ctx, (concern,));
+            mongo.write_concern().map(construct).transpose()
         }, "Returns the default write concern of the connection.";
         "setWriteConcern"(3) => set_write_concern, "Sets the default write concern for writes on this connection.";
     }

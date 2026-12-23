@@ -1,17 +1,16 @@
 //! Find-and-modify option normalization and command construction.
 
-use rquickjs::{
-    function::{Rest, This},
-    Object, Result, Value,
-};
+use rquickjs::{function::This, Object, Result, Value};
 
 use super::{
-    acknowledged, atomic, check_update, get, invalid, name, or_object, replacement_document, require_document,
-    required, run_write, run_write_explain, string_equals,
+    acknowledged, atomic, check_update, get, invalid, or_object, replacement_document, require_document, required,
+    run_write, run_write_explain,
 };
 use crate::{
-    command::{wire_fields, Accept, Fields, OperationOptions},
-    js::{argument, assign, call, method, nullish, object, truthy},
+    collection::string_equals,
+    command::{session_of, wire_fields, write_concern, Accept, Fields, OperationOptions},
+    handles::Collection,
+    js::{assign, call, method, nullish, object, truthy},
 };
 
 const FIELDS: &Fields = &[
@@ -51,7 +50,7 @@ fn normalize_return_document(options: &Object<'_>) -> Result<()> {
 }
 
 fn modify_command<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     query: Value<'js>,
     change: Change<'js>,
     options: &Object<'js>,
@@ -61,7 +60,7 @@ fn modify_command<'js>(
     let remove = matches!(change, Change::Remove);
     let after = !remove && string_equals(&options.get("returnDocument")?, "after")?;
     let upsert = !remove && options.get::<_, Value>("upsert")?.as_bool() == Some(true);
-    let command = object!(ctx; "findAndModify" => name(collection)?, "query" => or_object(ctx, query)?,
+    let command = object!(ctx; "findAndModify" => collection.name(), "query" => or_object(ctx, query)?,
         "remove" => remove, "new" => after, "upsert" => upsert);
     crate::js::set_defined(&command, "sort", crate::cursor::sort_document(options.get("sort")?, None)?)?;
     let projection: Value = options.get("projection")?;
@@ -81,7 +80,7 @@ fn modify_command<'js>(
 }
 
 fn modify<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     query: Value<'js>,
     change: Change<'js>,
     options: &Object<'js>,
@@ -94,10 +93,10 @@ fn modify<'js>(
         return Ok(plan.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
     }
     let command = modify_command(collection, query, change, options)?;
-    let database = super::database(collection)?;
-    let concern = crate::database::write_concern(&database, options.as_value())?;
+    let database = collection.database();
+    let concern = write_concern(&database, options.as_value())?;
     let explicit: Value = options.get("writeConcern")?;
-    if concern.is_none() && truthy(&explicit)? && !call::<bool>(&database, "_inTransaction", ())? {
+    if concern.is_none() && truthy(&explicit)? && !session_of(&database)?.in_transaction {
         // Keep malformed explicit concerns visible to server validation.
         command.set("writeConcern", explicit)?;
     }
@@ -121,7 +120,7 @@ fn modify<'js>(
 }
 
 fn modify_method<'js>(
-    collection: Object<'js>,
+    collection: Collection<'js>,
     filter: Value<'js>,
     update: Option<Value<'js>>,
     options: Value<'js>,
@@ -157,7 +156,7 @@ fn modify_method<'js>(
     modify(&collection, filter, change, &options)
 }
 
-fn legacy_modify<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+fn legacy_modify<'js>(This(collection): This<Collection<'js>>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     required(ctx, "findAndModify", std::slice::from_ref(&options), 1)?;
     let query: Value = get(&options, "query")?;

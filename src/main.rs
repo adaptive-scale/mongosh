@@ -17,6 +17,7 @@ mod diagnostics;
 mod ejson;
 mod engine;
 mod errors;
+mod handles;
 mod help;
 mod inspect;
 mod js;
@@ -176,9 +177,8 @@ fn run(cli: cli::Cli) -> i32 {
     let mut code = 0;
     if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
         engine.context().with(|ctx| {
-            if let Ok(banner) = shell::interactive::banner(&ctx) {
-                process::write_stdout(format_args!("{banner}\n"));
-            }
+            let banner = shell::interactive::banner(&ctx);
+            process::write_stdout(format_args!("{banner}\n"));
         });
     }
     if !cli.evals.is_empty() || !cli.files.is_empty() {

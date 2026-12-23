@@ -4,81 +4,56 @@ use std::time::{Duration, Instant};
 
 use rquickjs::{
     function::{Rest, This},
-    CatchResultExt, Coerced, Error, Function, Object, Result, ThrowResultExt, Value,
+    Coerced, Error, Function, Object, Result, Value,
 };
 
 use crate::{
     errors::{self, ErrorClass},
+    handles::Session,
     js::{argument, assign, call, callback_value, nullish},
-    native,
+    native::{self, EndedTransaction},
 };
 
 const RETRY_WINDOW: Duration = Duration::from_secs(120);
-pub(super) const ENDED_TRANSACTION_FIELD: &str = "_endedTransaction";
 
-#[derive(Clone, Copy)]
-enum EndedTransaction {
-    Started,
-    Committed,
-    Aborted,
-}
-
-impl EndedTransaction {
-    fn read(session: &Object<'_>) -> Result<Option<Self>> {
-        let value: Option<String> = session.get(ENDED_TRANSACTION_FIELD)?;
-        Ok(match value.as_deref() {
-            Some("started") => Some(Self::Started),
-            Some("committed") => Some(Self::Committed),
-            Some("aborted") => Some(Self::Aborted),
-            _ => None,
-        })
-    }
-
-    fn save(self, session: &Object<'_>) -> Result<()> {
-        let value = match self {
-            Self::Started => "started",
-            Self::Committed => "committed",
-            Self::Aborted => "aborted",
-        };
-        session.set(ENDED_TRANSACTION_FIELD, value)
-    }
-}
-
-pub(super) fn start<'js>(This(session): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+pub(super) fn start<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let ctx = session.ctx();
-    if session.get::<_, Coerced<bool>>("_inTransaction")?.0 {
+    if session.in_transaction() {
         return Err(errors::thrown(ctx, ErrorClass::MongoTransactionError, "Transaction already in progress"));
     }
-    if session.get::<_, bool>("_ended")? {
+    if session.ended() {
         // The driver session has already been returned to its pool. An empty
         // transaction can still start locally, but database operations remain expired.
-        let options: Object = session.get("_options")?;
-        if options.get::<_, Option<bool>>("snapshot")? == Some(true) {
+        if session.options().snapshot()? {
             return Err(errors::thrown(
                 ctx,
                 ErrorClass::MongoCompatibilityError,
                 "Transactions are not supported in snapshot sessions",
             ));
         }
-        EndedTransaction::Started.save(&session)?;
-        return session.set("_inTransaction", true);
+        session.set_ended_transaction(EndedTransaction::Started);
+        session.set_in_transaction(true);
+        return Ok(());
     }
     let opts = argument(ctx, &args, 0);
     let options = Object::new(ctx.clone())?;
     let options = if opts.is_object() { assign(ctx, (options, opts))? } else { options };
     inherit_options(&session, &options)?;
-    native::start_transaction(ctx, session.get("_handle")?, options.as_value())?;
-    session.set("_inTransaction", true)
+    native::start_transaction(ctx, session.id(), options.as_value())?;
+    session.set_in_transaction(true);
+    Ok(())
 }
 
 /// Fill in what neither the transaction nor its session sets from the current
 /// connection settings. The driver only knows those from the connection string.
-fn inherit_options<'js>(session: &Object<'js>, options: &Object<'js>) -> Result<()> {
-    let mongo: Object = session.get("_mongo")?;
-    let defaults: Option<Object> = session.get::<_, Object>("_options")?.get("defaultTransactionOptions")?;
-    for (key, setting) in
-        [("readConcern", "_readConcern"), ("writeConcern", "_writeConcern"), ("readPreference", "_readPref")]
-    {
+fn inherit_options<'js>(session: &Session<'js>, options: &Object<'js>) -> Result<()> {
+    let mongo = session.mongo();
+    let defaults = session.options().transaction_defaults()?;
+    for (key, current) in [
+        ("readConcern", mongo.read_concern()),
+        ("writeConcern", mongo.write_concern()),
+        ("readPreference", mongo.read_preference()),
+    ] {
         let explicit: Value = options.get(key)?;
         let empty = explicit.as_object().is_some_and(Object::is_empty);
         if empty {
@@ -86,8 +61,7 @@ fn inherit_options<'js>(session: &Object<'js>, options: &Object<'js>) -> Result<
         }
         let inherited = defaults.as_ref().map(|defaults| defaults.get::<_, Value>(key)).transpose()?;
         if (empty || nullish(&explicit)) && inherited.is_none_or(|value| nullish(&value)) {
-            let current: Value = mongo.get(setting)?;
-            if !nullish(&current) {
+            if let Some(current) = current {
                 options.set(key, current)?;
             }
         }
@@ -95,24 +69,22 @@ fn inherit_options<'js>(session: &Object<'js>, options: &Object<'js>) -> Result<
     Ok(())
 }
 
-pub(super) fn finish(session: Object<'_>, operation: native::TransactionEnd) -> Result<()> {
-    let ctx = session.ctx();
-    if session.get::<_, bool>("_ended")? {
-        return finish_ended(&session, operation);
+pub(super) fn finish(session: &Session<'_>, operation: native::TransactionEnd) -> Result<()> {
+    if session.ended() {
+        return finish_ended(session, operation);
     }
     // The driver retains the committed or aborted state after the transaction
     // stops being active, including when a commit returns a write concern error.
-    let result =
-        session.get("_handle").and_then(|handle| native::finish_transaction(ctx, handle, operation)).catch(ctx);
-    session.set("_inTransaction", false)?;
-    result.throw(ctx)
+    let result = native::finish_transaction(session.ctx(), session.id(), operation);
+    session.set_in_transaction(false);
+    result
 }
 
-fn finish_ended(session: &Object<'_>, operation: native::TransactionEnd) -> Result<()> {
+fn finish_ended(session: &Session<'_>, operation: native::TransactionEnd) -> Result<()> {
     use native::TransactionEnd::{Abort, Commit};
     use EndedTransaction::{Aborted, Committed, Started};
 
-    let outcome = match (EndedTransaction::read(session)?, operation) {
+    let outcome = match (session.ended_transaction(), operation) {
         (Some(Started | Committed), Commit) => Ok(Committed),
         (Some(Started), Abort) => Ok(Aborted),
         (Some(Committed), Abort) => Err("Cannot call abortTransaction after calling commitTransaction"),
@@ -121,8 +93,9 @@ fn finish_ended(session: &Object<'_>, operation: native::TransactionEnd) -> Resu
         (None, _) => Err("No transaction started"),
     }
     .map_err(|message| errors::thrown(session.ctx(), ErrorClass::MongoTransactionError, message))?;
-    outcome.save(session)?;
-    session.set("_inTransaction", false)
+    session.set_ended_transaction(outcome);
+    session.set_in_transaction(false);
+    Ok(())
 }
 
 fn has_label(error: &Value<'_>, label: &str) -> Result<bool> {
@@ -146,7 +119,7 @@ enum CommitError {
 }
 
 struct Transaction<'js> {
-    session: Object<'js>,
+    session: Session<'js>,
     callback: Function<'js>,
     options: Value<'js>,
     deadline: Instant,
@@ -182,7 +155,7 @@ impl<'js> Transaction<'js> {
 
     /// Abort a failed callback. Return successfully only if it can be retried.
     fn on_rejection(&self, error: Value<'js>) -> Result<()> {
-        if self.session.get::<_, bool>("_inTransaction")? {
+        if self.session.in_transaction() {
             call::<()>(&self.session, "abortTransaction", ())?;
         }
         let ctx = self.session.ctx();
@@ -195,7 +168,7 @@ impl<'js> Transaction<'js> {
     }
 
     fn commit(&self) -> Result<CommitOutcome> {
-        if !self.session.get::<_, bool>("_inTransaction")? {
+        if !self.session.in_transaction() {
             return Ok(CommitOutcome::Complete);
         }
         let ctx = self.session.ctx();
@@ -232,7 +205,7 @@ impl<'js> Transaction<'js> {
 }
 
 pub(super) fn with_transaction<'js>(
-    This(session): This<Object<'js>>,
+    This(session): This<Session<'js>>,
     Rest(args): Rest<Value<'js>>,
 ) -> Result<Value<'js>> {
     let ctx = session.ctx();
@@ -244,25 +217,29 @@ pub(super) fn with_transaction<'js>(
 
 #[cfg(test)]
 mod tests {
-    use crate::{engine::Engine, shell::evaluate::eval_user};
+    use rquickjs::{function::This, Function};
+
+    use crate::{engine::Engine, handles::Session, shell::evaluate::eval_user};
 
     #[test]
     fn commit_retry_distinguishes_the_callback_from_the_commit() {
         let engine = Engine::new().unwrap();
-        engine.expose_internals();
         engine.context().with(|ctx| {
+            let globals = ctx.globals();
+            globals.set("sample", Function::new(ctx.clone(), |ctx| Session::sample(&ctx))).unwrap();
+            let set_active = |This(session): This<Session>, active| session.set_in_transaction(active);
+            globals.set("setActive", Function::new(ctx.clone(), set_active)).unwrap();
             let result = eval_user(
                 &ctx,
                 r"
-                const withTransaction = internals.Session.prototype.withTransaction;
                 function run(code, labels) {
                     const log = [];
                     let attempted = 0;
-                    const session = {
-                        startTransaction() { this._inTransaction = true; log.push('start'); },
+                    const session = Object.assign(sample(), {
+                        startTransaction() { setActive.call(this, true); log.push('start'); },
                         commitTransaction() {
                             log.push('commit');
-                            this._inTransaction = false;
+                            setActive.call(this, false);
                             if (++attempted === 1) {
                                 throw {
                                     code,
@@ -273,9 +250,9 @@ mod tests {
                                 };
                             }
                         },
-                    };
+                    });
                     try {
-                        log.push(withTransaction.call(session, async s => {
+                        log.push(session.withTransaction(async s => {
                             log.push('callback');
                             return s === session ? 'same' : 'different';
                         }));

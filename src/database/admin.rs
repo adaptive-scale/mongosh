@@ -6,7 +6,7 @@ use rquickjs::{
     Array, Atom, Coerced, Error, Object, Result, Value,
 };
 
-use super::{argument, assign, call, command_result, mongo, pick, run_raw, truthy, without, CommandTarget};
+use super::{argument, assign, call, command_result, pick, run_raw, truthy, without, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
@@ -14,7 +14,7 @@ use crate::{
     js::object,
 };
 
-fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
+fn current_operations<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = db.ctx();
     let options = argument(ctx, &args, 0);
     let (all, own) = if let Some(all) = options.as_bool() {
@@ -32,12 +32,12 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     if let Some(options) = options.as_object().filter(|_| !options.is_function()) {
         pipeline.set(1, object!(ctx; "$match" => without(options, &["$ownOps", "$all", "$truncateOps"])?))?;
     }
-    let admin: Object = call(&db, "getSiblingDB", ("admin",))?;
+    let admin = db.sibling("admin")?;
     let aggregate = || {
         let ctor = ShellClass::AggregationCursor.constructor(ctx);
         let read = object!(ctx; "readPreference" => object!(ctx; "mode" => "primaryPreferred"));
         let cursor: Object =
-            ctor.construct((mongo(&db)?, admin.clone(), Value::new_null(ctx.clone()), pipeline.clone(), read))?;
+            ctor.construct((db.mongo(), admin.clone(), Value::new_null(ctx.clone()), pipeline.clone(), read))?;
         call(&cursor, "toArray", ())
     };
     match aggregate() {
@@ -53,7 +53,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     }
 }
 
-fn current_op<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn current_op<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let options = argument(ctx, &args, 0);
     let options = if options.is_undefined() { Object::new(ctx.clone())?.into_value() } else { options };
@@ -61,17 +61,17 @@ fn current_op<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) ->
     Ok(object!(ctx; "inprog" => operations, "ok" => 1))
 }
 
-fn bare_command<'js>(db: Object<'js>, target: CommandTarget, command: &str, value: i32) -> Result<Value<'js>> {
+fn bare_command<'js>(db: Database<'js>, target: Target, command: &str, value: i32) -> Result<Value<'js>> {
     run_raw(&db, object!(db.ctx(); command => value), target)
 }
 
-fn admin_options<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
+fn admin_options<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, method: &str) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = assign(ctx, (object!(ctx; method => 1), argument(ctx, &args, 0)))?;
-    run_raw(&db, cmd, CommandTarget::Admin)
+    run_raw(&db, cmd, Target::Admin)
 }
 
-fn field<'js>(db: &Object<'js>, reply: Value<'js>, command: &str, name: &str) -> Result<Value<'js>> {
+fn field<'js>(db: &Database<'js>, reply: Value<'js>, command: &str, name: &str) -> Result<Value<'js>> {
     if let Some(reply) = reply.as_object() {
         let value: Value = reply.get(name)?;
         if !value.is_undefined() {
@@ -94,20 +94,20 @@ fn field<'js>(db: &Object<'js>, reply: Value<'js>, command: &str, name: &str) ->
     ))
 }
 
-fn build_info<'js>(db: Object<'js>, name: &str) -> Result<Value<'js>> {
-    let reply: Value = run_raw(&db, object!(db.ctx(); "buildInfo" => 1), CommandTarget::Admin)?;
+fn build_info<'js>(db: Database<'js>, name: &str) -> Result<Value<'js>> {
+    let reply: Value = run_raw(&db, object!(db.ctx(); "buildInfo" => 1), Target::Admin)?;
     field(&db, reply, "serverBuildInfo", name)
 }
 
-fn is_master(This(db): This<Object<'_>>) -> Result<Object<'_>> {
-    let reply: Object = run_raw(&db, object!(db.ctx(); "isMaster" => 1), CommandTarget::Database)?;
+fn is_master(This(db): This<Database<'_>>) -> Result<Object<'_>> {
+    let reply: Object = run_raw(&db, object!(db.ctx(); "isMaster" => 1), Target::Database)?;
     reply.set("isWritablePrimary", reply.get::<_, Value>("ismaster")?)?;
     Ok(reply)
 }
 
-fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
+fn hello(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
-    match run_raw(&db, object!(ctx; "hello" => 1), CommandTarget::Database) {
+    match run_raw(&db, object!(ctx; "hello" => 1), Target::Database) {
         Err(Error::Exception) => {
             let error = ctx.catch();
             if errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
@@ -122,7 +122,7 @@ fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     }
 }
 
-fn stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn stats<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let value = argument(ctx, &args, 0);
     errors::validate_argument(&value, &[Arg::Number, Arg::Object, Arg::Undefined], 0, "Database.stats")?;
@@ -141,20 +141,20 @@ fn stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resu
     let command = object!(ctx; "dbStats" => 1, "scale" => scale);
     let options = pick(ctx, options.into_value(), &["freeStorage"])?;
     let command = assign(ctx, (command, options))?;
-    run_raw(&db, command, CommandTarget::Database)
+    run_raw(&db, command, Target::Database)
 }
 
-fn rotate<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn rotate<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let cmd = object!(ctx; "rotateCertificates" => 1);
     let message = argument(ctx, &args, 0);
     if !message.is_undefined() {
         cmd.set("message", message)?;
     }
-    run_raw(&db, cmd, CommandTarget::Admin)
+    run_raw(&db, cmd, Target::Admin)
 }
 
-fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn collection_stats<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let scale = argument(ctx, &args, 0);
     let scale = if scale.is_undefined() { Value::new_int(ctx.clone(), 1) } else { scale };
@@ -168,14 +168,14 @@ fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
     let report = Object::new(ctx.clone())?;
     for name in names.iter::<String>() {
         let name = name?;
-        let collection: Object = call(&db, "getCollection", (name.as_str(),))?;
+        let collection = db.collection(&name)?;
         let stats: Value = call(&collection, "stats", (scale.clone(),))?;
         report.set(name, stats)?;
     }
     command_result(ctx, "StatsResult", report)
 }
 
-fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn set_profiling<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let level = argument(ctx, &args, 0);
     errors::validate_argument(&level, &[Arg::Number], 0, "Database.setProfilingLevel")?;
@@ -193,10 +193,10 @@ fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
     } else {
         assign(ctx, (cmd, options))?
     };
-    run_raw(&db, cmd, CommandTarget::Database)
+    run_raw(&db, cmd, Target::Database)
 }
 
-fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn set_log_level<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let level = argument(ctx, &args, 0);
     errors::validate_argument(&level, &[Arg::Number], 0, "Database.setLogLevel")?;
@@ -214,10 +214,10 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
             format!("setLogLevel component must be a string: got {}", crate::js::typeof_name(&component)),
         ));
     }
-    run_raw(&db, object!(ctx; "setParameter" => 1, "logComponentVerbosity" => doc), CommandTarget::Admin)
+    run_raw(&db, object!(ctx; "setParameter" => 1, "logComponentVerbosity" => doc), Target::Admin)
 }
 
-fn command_help<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn command_help<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
     errors::validate_argument(&name, &[Arg::String], 0, "Database.commandHelp")?;
@@ -225,13 +225,13 @@ fn command_help<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     let name = Atom::from_value(ctx.clone(), &name)?;
     cmd.prop(name, Property::from(1).writable().enumerable().configurable())?;
     cmd.set("help", true)?;
-    let reply = run_raw(&db, cmd, CommandTarget::Database)?;
+    let reply = run_raw(&db, cmd, Target::Database)?;
     field(&db, reply, "commandHelp", "help")
 }
 
-fn list_commands(This(db): This<Object<'_>>) -> Result<Value<'_>> {
+fn list_commands(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
-    let reply = run_raw(&db, object!(ctx; "listCommands" => 1), CommandTarget::Database)?;
+    let reply = run_raw(&db, object!(ctx; "listCommands" => 1), Target::Database)?;
     let commands: Object = field(&db, reply, "listCommands", "commands")?.get()?;
     for entry in commands.props::<String, Object>() {
         let (_, cmd) = entry?;
@@ -248,7 +248,7 @@ fn list_commands(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     command_result(ctx, "ListCommandsResult", commands)
 }
 
-fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) -> Result<Value<'js>> {
+fn last_error<'js>(db: Database<'js>, Rest(args): Rest<Value<'js>>, full: bool) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let name = if full { "getLastErrorObj" } else { "getLastError" };
     crate::warnings::deprecated(ctx, format!("Database.{name}() is deprecated and will be removed in the future."));
@@ -265,7 +265,7 @@ fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) ->
             cmd.set("j", journal)?;
         }
     }
-    let reply: Value = match run_raw(&db, cmd, CommandTarget::Database) {
+    let reply: Value = match run_raw(&db, cmd, Target::Database) {
         Ok(reply) => reply,
         Err(Error::Exception) => ctx.catch(),
         Err(error) => return Err(error),
@@ -286,31 +286,31 @@ pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
         "_currentOperations"(1) => current_operations;
         "currentOp"(1) => current_op, "Lists the operations currently running on the server.";
-        "killOp"(1) => |This(db): This<Object<'js>>, Rest(args)| {
-            run_raw::<Value>(&db, object!(db.ctx(); "killOp" => 1, "op" => argument(db.ctx(), &args, 0)), CommandTarget::Admin)
+        "killOp"(1) => |This(db): This<Database<'js>>, Rest(args)| {
+            run_raw::<Value>(&db, object!(db.ctx(); "killOp" => 1, "op" => argument(db.ctx(), &args, 0)), Target::Admin)
         }, "Asks the server to stop the operation with the given id.";
         "shutdownServer"(1) => |This(db), args| admin_options(db, args, "shutdown"), "Shuts the server down cleanly. Must be run by an authorised user.";
-        "fsyncLock"(0) => |This(db): This<Object<'js>>| {
-            run_raw::<Value>(&db, object!(db.ctx(); "fsync" => 1, "lock" => true), CommandTarget::Admin)
+        "fsyncLock"(0) => |This(db): This<Database<'js>>| {
+            run_raw::<Value>(&db, object!(db.ctx(); "fsync" => 1, "lock" => true), Target::Admin)
         }, "Flushes data to disk and blocks writes until fsyncUnlock().";
-        "fsyncUnlock"(0) => |This(db)| bare_command(db, CommandTarget::Admin, "fsyncUnlock", 1), "Releases the lock taken by fsyncLock().";
+        "fsyncUnlock"(0) => |This(db)| bare_command(db, Target::Admin, "fsyncUnlock", 1), "Releases the lock taken by fsyncLock().";
         "version"(0) => |This(db)| build_info(db, "version"), "Returns the version of the server.";
         "serverBits"(0) => |This(db)| build_info(db, "bits"), "Returns whether the server is a 32 or 64 bit build.";
         "isMaster"(0) => is_master, "Legacy form of hello().";
         "hello"(0) => hello, "Returns the role of the server in its deployment.";
-        "serverBuildInfo"(0) => |This(db)| bare_command(db, CommandTarget::Admin, "buildInfo", 1), "Returns the build details of the server.";
+        "serverBuildInfo"(0) => |This(db)| bare_command(db, Target::Admin, "buildInfo", 1), "Returns the build details of the server.";
         "serverStatus"(1) => |This(db), args| admin_options(db, args, "serverStatus"), "Returns an overview of the state of the server process.";
         "stats"(1) => stats, "Returns storage statistics for the database.";
-        "hostInfo"(0) => |This(db)| bare_command(db, CommandTarget::Admin, "hostInfo", 1), "Returns information about the machine the server runs on.";
-        "serverCmdLineOpts"(0) => |This(db)| bare_command(db, CommandTarget::Admin, "getCmdLineOpts", 1), "Returns the options the server was started with.";
+        "hostInfo"(0) => |This(db)| bare_command(db, Target::Admin, "hostInfo", 1), "Returns information about the machine the server runs on.";
+        "serverCmdLineOpts"(0) => |This(db)| bare_command(db, Target::Admin, "getCmdLineOpts", 1), "Returns the options the server was started with.";
         "rotateCertificates"(1) => rotate, "Reloads the TLS certificates of the server from disk.";
         "printCollectionStats"(1) => collection_stats, "Prints the statistics of every collection in the database.";
-        "getProfilingStatus"(0) => |This(db)| bare_command(db, CommandTarget::Database, "profile", -1), "Returns the current profiler level and thresholds.";
+        "getProfilingStatus"(0) => |This(db)| bare_command(db, Target::Database, "profile", -1), "Returns the current profiler level and thresholds.";
         "setProfilingLevel"(2) => set_profiling, "Sets the profiler level (0, 1 or 2) and its options.";
         "setLogLevel"(2) => set_log_level, "Sets the log verbosity, optionally for one log component.";
-        "getLogComponents"(0) => |This(db): This<Object<'js>>| {
+        "getLogComponents"(0) => |This(db): This<Database<'js>>| {
             let command = object!(db.ctx(); "getParameter" => 1, "logComponentVerbosity" => 1);
-            let reply = run_raw(&db, command, CommandTarget::Admin)?;
+            let reply = run_raw(&db, command, Target::Admin)?;
             field(&db, reply, "", "logComponentVerbosity")
         }, "Returns the verbosity of each log component.";
         "commandHelp"(1) => command_help, "Returns the help text of a database command.";

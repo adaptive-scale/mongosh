@@ -1,24 +1,21 @@
 //! Collection methods at the shell's JavaScript boundary.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Coerced, Ctx, FromJs, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Coerced, Ctx, FromJs, IntoJs, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    command::{Execution, Operation, OperationOptions, Options as CommandOptions},
-    errors::{self},
-    js::{argument, call, hidden as hide, method, truthy},
+    command::{run_on, Execution, Operation, OperationOptions, Options as CommandOptions, Target},
+    errors,
+    handles::{Collection, Database},
+    js::{call, constructor_prototype, truthy},
 };
 
 // JavaScript methods receive undefined for omitted positional arguments.
 macro_rules! positional {
     ($function:expr; $($index:expr),+) => {
-        move |This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>| {
-            let ctx = receiver.ctx().clone();
-            ($function)(This(receiver), $(argument(&ctx, &args, $index)),+)
+        move |ctx: ::rquickjs::Ctx<'js>, receiver: This<_>, ::rquickjs::function::Rest(args): ::rquickjs::function::Rest<Value<'js>>| {
+            ($function)(receiver, $(crate::js::argument(&ctx, &args, $index)),+)
         }
     };
 }
@@ -77,44 +74,27 @@ fn array<'js>(ctx: &Ctx<'js>, values: impl IntoIterator<Item = impl IntoJs<'js>>
     Ok(array)
 }
 
-fn database<'js>(collection: &Object<'js>) -> Result<Object<'js>> {
-    collection.get("_database")
-}
-
-fn mongo<'js>(collection: &Object<'js>) -> Result<Object<'js>> {
-    collection.get("_mongo")
-}
-
-fn name<'js>(collection: &Object<'js>) -> Result<Value<'js>> {
-    collection.get("_name")
-}
-
-fn full_name(collection: &Object<'_>) -> Result<String> {
-    let database: Value = database(collection)?.get("_name")?;
-    Ok(format!("{}.{}", text(database)?, text(name(collection)?)?))
-}
-
-fn run<'js, T: FromJs<'js>>(collection: &Object<'js>, command: Object<'js>, read: bool) -> Result<T> {
+fn run<'js, T: FromJs<'js>>(collection: &Collection<'js>, command: Object<'js>, read: bool) -> Result<T> {
     let operation = if read { Operation::Read } else { Operation::Raw };
-    crate::database::execute(
-        &database(collection)?,
+    run_on(
+        &collection.database(),
         command.into_value(),
         CommandOptions { operation, ..CommandOptions::default() },
-        crate::database::CommandTarget::Database,
+        Target::Database,
     )
 }
 
 /// Run a read with the options given for that one operation.
 fn run_read<'js, T: FromJs<'js>>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     command: Object<'js>,
     options: OperationOptions<'js>,
 ) -> Result<T> {
     if let Some(concern) = options.read_concern {
         command.set("readConcern", concern)?;
     }
-    crate::database::execute(
-        &database(collection)?,
+    run_on(
+        &collection.database(),
         command.into_value(),
         CommandOptions {
             operation: Operation::Read,
@@ -122,12 +102,12 @@ fn run_read<'js, T: FromJs<'js>>(
             execution: options.execution,
             ..CommandOptions::default()
         },
-        crate::database::CommandTarget::Database,
+        Target::Database,
     )
 }
 
 fn run_write<'js, T: FromJs<'js>>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     command: Object<'js>,
     concern: Option<Object<'js>>,
     execution: Execution,
@@ -139,28 +119,22 @@ fn run_write<'js, T: FromJs<'js>>(
         }
         command.set("writeConcern", concern)?;
     }
-    crate::database::execute(
-        &database(collection)?,
+    run_on(
+        &collection.database(),
         command.into_value(),
         CommandOptions { operation: Operation::CollectionWrite, execution, ..CommandOptions::default() },
-        crate::database::CommandTarget::Database,
+        Target::Database,
     )
 }
 
-fn run_method<'js>(
-    This(collection): This<Object<'js>>,
-    command: Value<'js>,
-    options: Value<'js>,
-) -> Result<Value<'js>> {
-    call(&database(&collection)?, "_run", (command, options))
-}
-
-fn constructor<'js>(ctx: Ctx<'js>, mongo: Value<'js>, database: Value<'js>, name: Value<'js>) -> Result<Object<'js>> {
-    let collection = Object::new(ctx)?;
-    hide(&collection, "_mongo", mongo)?;
-    hide(&collection, "_database", database)?;
-    hide(&collection, "_name", name)?;
-    Ok(collection)
+fn constructor<'js>(
+    ctx: Ctx<'js>,
+    This(receiver): This<Value<'js>>,
+    _mongo: Value<'js>,
+    database: Database<'js>,
+    name: String,
+) -> Result<Collection<'js>> {
+    Collection::new(&constructor_prototype(&ctx, &receiver)?, database, name)
 }
 
 fn explain_verbosity_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
@@ -169,9 +143,9 @@ fn explain_verbosity_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
 
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Collection, "Collection Class")?.manual("js-collection");
-    class.printable(|This(collection): This<Object>| full_name(&collection))?;
+    Collection::reveal(&class.proto)?;
+    class.printable(|This(collection): This<Collection>| collection.full_name())?;
     let proto = &class.proto;
-    method(proto, "_run", 2, positional!(run_method; 0, 1))?;
     reads::register(proto)?;
     writes::register(proto)?;
     indexes::register(proto)?;

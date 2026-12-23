@@ -2,13 +2,15 @@
 
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Ctx, Function, Object, Promise, Result, Value,
+    Coerced, Ctx, Function, Object, Promise, Result, Value,
 };
 
 use super::fle_unavailable;
 use crate::{
-    errors::{self, ErrorClass},
-    js::{argument, call, constructor_prototype, hidden as hide, install, js_state, object, state, truthy, Builtin},
+    connection_string::ReadOptions,
+    errors,
+    handles::{Address, Mongo},
+    js::{argument, call, constructor_prototype, install, js_state, object, state, truthy, Builtin},
     native,
 };
 
@@ -36,7 +38,7 @@ pub(super) fn constructor_mongo<'js>(
     ctx: Ctx<'js>,
     This(receiver): This<Value<'js>>,
     Rest(args): Rest<Value<'js>>,
-) -> Result<Object<'js>> {
+) -> Result<Mongo<'js>> {
     let uri = argument(&ctx, &args, 0);
     let fle = argument(&ctx, &args, 1);
     let options = argument(&ctx, &args, 2);
@@ -64,9 +66,7 @@ pub(super) fn constructor_mongo<'js>(
         }
         return Err(fle_unavailable(&ctx));
     }
-    let mongo = Object::new(ctx.clone())?;
-    let proto = constructor_prototype(&ctx, &receiver)?;
-    mongo.set_prototype(Some(&proto))?;
+    let prototype = constructor_prototype(&ctx, &receiver)?;
     let server_api = options
         .as_object()
         .map(|options| options.get::<_, Value>("api"))
@@ -80,75 +80,38 @@ pub(super) fn constructor_mongo<'js>(
     } else {
         Value::new_undefined(ctx.clone())
     };
-    hide(&mongo, "_uri", normalized.get::<_, Value>("uri")?)?;
-    hide(&mongo, "_redactedUri", normalized.get::<_, Value>("redacted")?)?;
-    hide(&mongo, "_clientId", Value::new_null(ctx.clone()))?;
-    hide(&mongo, "_databases", Object::new_proto(ctx.clone(), None)?)?;
-    hide(&mongo, "_sessions", Array::new(ctx.clone())?)?;
-    for field in ["_readPref", "_readConcern", "_writeConcern"] {
-        hide(&mongo, field, Value::new_undefined(ctx.clone()))?;
-    }
-    hide(&mongo, "_serverApi", server_api)?;
-    hide(&mongo, "_closed", false)?;
-    hide(&mongo, "_helloCache", Value::new_null(ctx.clone()))?;
-    hide(&mongo, "_helloAt", 0)?;
-    call::<Value>(&mongo, "_connect", ())?;
+    let address = Address { uri: normalized.get("uri")?, redacted: normalized.get("redacted")? };
+    let connection = native::connect(&ctx, &address.uri, &server_api)?;
+    let read_options = ReadOptions::from_uri(&address.uri);
+    let mongo = Mongo::new(&prototype, address, server_api, &connection)?;
+    super::preferences::apply_uri_read_options(&mongo, read_options)?;
+    connection.client.publish();
     Ok(mongo)
 }
 
-pub(super) fn connect(This(mongo): This<Object<'_>>) -> Result<()> {
+/// Connect again with other credentials. The sessions of the previous client end.
+pub(crate) fn reconnect<'js>(mongo: &Mongo<'js>, changes: &Object<'js>) -> Result<()> {
     let ctx = mongo.ctx();
-    let uri: String = mongo.get("_uri")?;
-    let info = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
-    let default = info.default_database.as_deref().filter(|name| !name.is_empty()).unwrap_or("test");
-    hide(&mongo, "_defaultDatabase", default)?;
-    hide(&mongo, "_hosts", info.hosts)?;
-    if let Some(concern) = info.write_concern {
-        mongo.set("_writeConcern", concern)?;
-    }
-    super::preferences::apply_uri_read_options(&mongo, &uri)?;
-    mongo.set("_clientId", info.client.id())?;
-    info.client.publish();
-    Ok(())
-}
-
-pub(super) fn reconnect<'js>(This(mongo): This<Object<'js>>, changes: Object<'js>) -> Result<()> {
-    let ctx = mongo.ctx();
-    let previous: native::ClientId = mongo.get("_clientId")?;
-    let rewritten = native::with_credentials(ctx, &mongo.get::<_, String>("_uri")?, &changes)?;
-    let uri: String = rewritten.get("uri")?;
-    let redacted: String = rewritten.get("redacted")?;
-    let replacement = native::connect(ctx, &uri, &mongo.get("_serverApi")?)?;
-    end_sessions(&mongo)?;
-    mongo.set("_uri", uri)?;
-    mongo.set("_redactedUri", redacted)?;
-    mongo.set("_helloCache", Value::new_null(ctx.clone()))?;
-    mongo.set("_clientId", replacement.client.id())?;
+    let previous = mongo.client();
+    let rewritten = native::with_credentials(ctx, &mongo.uri(), changes)?;
+    let address = Address { uri: rewritten.get("uri")?, redacted: rewritten.get("redacted")? };
+    let replacement = native::connect(ctx, &address.uri, &mongo.server_api())?;
+    end_sessions(mongo)?;
+    mongo.replace_client(address, replacement.client.id());
     replacement.client.publish();
     native::client_close(previous);
     Ok(())
 }
 
-pub(super) fn assert_open(This(mongo): This<Object<'_>>) -> Result<()> {
-    if mongo.get::<_, Coerced<bool>>("_closed")?.0 {
-        return Err(errors::thrown(
-            mongo.ctx(),
-            ErrorClass::MongoNotConnectedError,
-            "Client must be connected before running operations",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn close(This(mongo): This<Object<'_>>) -> Result<Promise<'_>> {
+pub(super) fn close(This(mongo): This<Mongo<'_>>) -> Result<Promise<'_>> {
     let ctx = mongo.ctx();
     let (promise, resolve, reject) = ctx.promise()?;
     promise.set_prototype(Some(&state::<ClosePromise>(ctx).0))?;
     let result = (|| {
-        if !mongo.get::<_, Coerced<bool>>("_closed")?.0 {
+        if !mongo.closed() {
             end_sessions(&mongo)?;
-            native::client_close(mongo.get("_clientId")?);
-            mongo.set("_closed", true)?;
+            native::client_close(mongo.client());
+            mongo.set_closed();
         }
         Ok(())
     })();
@@ -159,10 +122,9 @@ pub(super) fn close(This(mongo): This<Object<'_>>) -> Result<Promise<'_>> {
     Ok(promise)
 }
 
-pub(super) fn end_sessions(mongo: &Object<'_>) -> Result<()> {
-    let sessions: Array = mongo.get("_sessions")?;
-    // Each endSession removes itself from the connection's list.
-    for session in sessions.iter::<Object>().collect::<Result<Vec<_>>>()? {
+pub(super) fn end_sessions(mongo: &Mongo<'_>) -> Result<()> {
+    // Each session removes itself from the connection's list.
+    for session in mongo.sessions() {
         call::<()>(&session, "endSession", ())?;
     }
     Ok(())

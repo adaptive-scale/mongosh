@@ -2,18 +2,23 @@
 
 use rquickjs::{function::This, Array, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use super::{active_namespace, array, full_name_method, invalid, mongo, or_object, reads, text, to_number};
+use super::{active_namespace, full_name_method, invalid, or_object, text};
 use crate::{
+    collection::{array, reads, to_number},
     errors::{self, ErrorClass, ErrorCode},
+    handles::Collection,
     js::{assign, call, object, truthy, typeof_name, Builtin},
 };
 
-fn aggregate<'js>(collection: &Object<'js>, stages: Array<'js>) -> Result<Array<'js>> {
+fn aggregate<'js>(collection: &Collection<'js>, stages: Array<'js>) -> Result<Array<'js>> {
     let cursor = reads::aggregation_cursor(collection, stages, Object::new(collection.ctx().clone())?)?;
     call(&cursor, "toArray", ())
 }
 
-pub(in crate::collection) fn storage_stats<'js>(collection: &Object<'js>, options: Object<'js>) -> Result<Array<'js>> {
+pub(in crate::collection) fn storage_stats<'js>(
+    collection: &Collection<'js>,
+    options: Object<'js>,
+) -> Result<Array<'js>> {
     let ctx = collection.ctx();
     aggregate(collection, array(ctx, [object!(ctx; "$collStats" => object!(ctx; "storageStats" => options))])?)
 }
@@ -122,10 +127,10 @@ fn scaled_shard<'js>(storage: &Object<'js>, factor: f64) -> Result<Object<'js>> 
 
 /// Whether the cluster lists the collection as sharded. A user who may not
 /// read the config database gets false.
-fn is_sharded(collection: &Object<'_>, namespace: &str) -> Result<bool> {
+fn is_sharded(collection: &Collection<'_>, namespace: &str) -> Result<bool> {
     let ctx = collection.ctx();
     let command = object!(ctx; "count" => "collections", "query" => active_namespace(ctx, namespace)?);
-    match crate::command::run_named::<Object>(&mongo(collection)?, "config", command, Default::default()) {
+    match crate::command::run_named::<Object>(&collection.mongo(), "config", command, Default::default()) {
         Ok(reply) => Ok(reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0),
         Err(Error::Exception) => {
             ctx.catch();
@@ -136,7 +141,7 @@ fn is_sharded(collection: &Object<'_>, namespace: &str) -> Result<bool> {
 }
 
 pub(in crate::collection) fn aggregated_stats<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     scale: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
@@ -177,7 +182,7 @@ pub(in crate::collection) fn aggregated_stats<'js>(
 }
 
 pub(in crate::collection) fn stats<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
@@ -225,7 +230,7 @@ pub(in crate::collection) fn stats<'js>(
     Ok(result)
 }
 
-pub(in crate::collection) fn size_stat<'js>(collection: &Object<'js>, key: &str) -> Result<Value<'js>> {
+pub(in crate::collection) fn size_stat<'js>(collection: &Collection<'js>, key: &str) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let pipeline = array(
         ctx,
@@ -243,7 +248,7 @@ pub(in crate::collection) fn size_stat<'js>(collection: &Object<'js>, key: &str)
 }
 
 pub(in crate::collection) fn latency_stats<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     options: Value<'js>,
 ) -> Result<Array<'js>> {
     let ctx = collection.ctx();

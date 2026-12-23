@@ -5,12 +5,12 @@ use rquickjs::{
     Array, Ctx, IntoJs, Object, Result, Value,
 };
 
-use super::{
-    active_namespace, array, database, full_name_method, get, mongo, name, stats::storage_stats, text, to_number,
-};
+use super::{active_namespace, full_name_method, get, stats::storage_stats, text};
 use crate::{
     classes::ShellClass,
+    collection::{array, to_number},
     errors::{self, ErrorClass, ErrorCode},
+    handles::Collection,
     js::{assign, call, object, truthy},
 };
 
@@ -18,8 +18,8 @@ fn config_collection<'js>(config: &Object<'js>, name: &str) -> Result<Object<'js
     call(config, "getCollection", (name,))
 }
 
-pub(super) fn admin_run<'js>(collection: &Object<'js>, command: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&mongo(collection)?, "admin", command, Default::default())
+pub(super) fn admin_run<'js>(collection: &Collection<'js>, command: Object<'js>) -> Result<Value<'js>> {
+    crate::command::run_named(&collection.mongo(), "admin", command, Default::default())
 }
 
 fn configured_sharded_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<Option<Object<'js>>> {
@@ -30,7 +30,7 @@ fn configured_sharded_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<O
     call(&coll, "findOne", (query,))
 }
 
-pub(super) fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result<Object<'js>> {
+pub(super) fn shard_location<'js>(This(collection): This<Collection<'js>>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let ns = full_name_method(&collection)?;
     let pipeline = array(
@@ -41,7 +41,7 @@ pub(super) fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result
             object!(ctx; "$project" => object!(ctx; "_id" => 0, "shards" => 1, "sharded" => 1)),
         ],
     )?;
-    let cursor: Object = call(&database(&collection)?, "aggregate", (pipeline,))?;
+    let cursor: Object = call(&collection.database(), "aggregate", (pipeline,))?;
     let locations: Array = call(&cursor, "toArray", ())?;
     if let Some(location) = locations.get::<Option<Object>>(0)? {
         return Ok(object!(ctx; "shards" => location.get::<_, Value>("shards")?,
@@ -56,7 +56,7 @@ pub(super) fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result
 }
 
 fn sharded_collection_info<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     config: &Object<'js>,
     stats: &Array<'js>,
 ) -> Result<Object<'js>> {
@@ -85,7 +85,7 @@ fn sharded_collection_info<'js>(
         ctx,
         ErrorClass::MongoshInvalidInputError,
         ErrorCode::NotSharded,
-        format!("Collection {} is not sharded", text(name(collection)?)?),
+        format!("Collection {} is not sharded", collection.name()),
     ))
 }
 
@@ -118,9 +118,9 @@ fn percentage(value: f64, total: f64) -> f64 {
     }
 }
 
-pub(super) fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object<'js>> {
+pub(super) fn shard_distribution<'js>(This(collection): This<Collection<'js>>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let config: Object = call(&mongo(&collection)?, "getDB", ("config",))?;
+    let config = collection.mongo().database("config")?;
     let stats = storage_stats(&collection, Object::new(ctx.clone())?)?;
     let entry = sharded_collection_info(&collection, &config, &stats)?;
     let chunk_namespace = crate::sharding::chunk_filter(&entry, || entry.get("_id"))?;

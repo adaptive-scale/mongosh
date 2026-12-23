@@ -12,7 +12,12 @@ use super::{
     request::{driver_options, CursorCommand, Source},
     truthy, Lifecycle,
 };
-use crate::{bson_bindings, command::Execution, native};
+use crate::{
+    bson_bindings,
+    command::Execution,
+    handles::{Database, Mongo},
+    native,
+};
 
 /// The documents received from the server and how far they have been read.
 struct Buffer<'js> {
@@ -36,8 +41,7 @@ impl<'js> Buffer<'js> {
 /// Reading a reply can run user code that uses the same cursor again, so no
 /// field stays borrowed while JavaScript runs.
 pub(super) struct BatchCursor<'js> {
-    mongo: Object<'js>,
-    database: Value<'js>,
+    mongo: Mongo<'js>,
     options: Object<'js>,
     /// The request, until the cursor opens.
     command: RefCell<Option<CursorCommand<'js>>>,
@@ -66,7 +70,6 @@ unsafe impl<'js> JsLifetime<'js> for BatchCursor<'js> {
 impl<'js> Trace<'js> for BatchCursor<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
         self.mongo.trace(tracer);
-        self.database.trace(tracer);
         self.options.trace(tracer);
         self.command.borrow().trace(tracer);
         self.buffer.borrow().documents.trace(tracer);
@@ -86,13 +89,12 @@ impl<'js> JsClass<'js> for BatchCursor<'js> {
 
 pub(super) fn open_batch<'js>(
     owner: &Object<'js>,
-    database: Object<'js>,
+    database: Database<'js>,
     options: Object<'js>,
     source: Source<'js>,
 ) -> Result<Batch<'js>> {
-    let name = database.get("_name")?;
     let command = CursorCommand::new(owner, database, source)?;
-    let batch = BatchCursor::new(owner.get("_mongo")?, name, options, Some(command))?;
+    let batch = BatchCursor::new(owner.get("_mongo")?, options, Some(command))?;
     Class::instance(owner.ctx().clone(), batch)
 }
 
@@ -104,17 +106,11 @@ pub(super) enum Availability {
 }
 
 impl<'js> BatchCursor<'js> {
-    fn new(
-        mongo: Object<'js>,
-        database: Value<'js>,
-        options: Object<'js>,
-        command: Option<CursorCommand<'js>>,
-    ) -> Result<Self> {
+    fn new(mongo: Mongo<'js>, options: Object<'js>, command: Option<CursorCommand<'js>>) -> Result<Self> {
         let ctx = options.ctx().clone();
         let undefined = Value::new_undefined(ctx.clone());
         Ok(Self {
             mongo,
-            database,
             options,
             command: RefCell::new(command),
             state: Cell::new(Lifecycle::Unopened),
@@ -248,7 +244,7 @@ impl<'js> BatchCursor<'js> {
         if self.state().started() {
             return Ok(());
         }
-        call::<()>(&self.mongo, "_assertOpen", ())?;
+        self.mongo.assert_open()?;
         self.state.set(Lifecycle::Opening);
         let opened = (|| {
             // The lazy request holds the cursor that owns this batch. Release it
@@ -258,7 +254,7 @@ impl<'js> BatchCursor<'js> {
                 return Ok((None, reply));
             }
             let execution = Execution::for_cursor(self.options.as_value())?;
-            let request = request.prepare(&self.mongo, self.database.clone(), execution)?;
+            let request = request.prepare(&self.mongo, execution)?;
             let opened = native::cursor_open(request, driver_options(&self.options)?)?;
             Ok((Some(opened.handle), opened.first_batch.unwrap_or_else(|| Value::new_null(ctx.clone()))))
         })();
@@ -405,8 +401,7 @@ mod tests {
     use crate::engine::Engine;
 
     fn batch<'js>(ctx: &Ctx<'js>, options: Object<'js>, state: Lifecycle) -> Batch<'js> {
-        let mongo = Object::new(ctx.clone()).unwrap();
-        let batch = BatchCursor::new(mongo, Value::new_undefined(ctx.clone()), options, None).unwrap();
+        let batch = BatchCursor::new(Mongo::sample(ctx).unwrap(), options, None).unwrap();
         batch.state.set(state);
         let batch = Class::instance(ctx.clone(), batch).unwrap();
         ctx.globals().set("batch", batch.clone()).unwrap();

@@ -10,6 +10,7 @@ use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
     errors::{self, ErrorClass, ErrorCode},
+    handles::Collection,
     js::{assign, instance_of, object},
 };
 
@@ -113,9 +114,8 @@ fn copy_hint(command: &Object<'_>) -> Result<()> {
 fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let ctx = cursor.ctx();
     let opts: Object = cursor.get("_options")?;
-    let collection: Object = cursor.get("_collection")?;
-    let command =
-        object!(ctx; "find" => collection.get::<_, Value>("_name")?, "filter" => query_filter(This(cursor.clone()))?);
+    let collection: Collection = cursor.get("_collection")?;
+    let command = object!(ctx; "find" => collection.name(), "filter" => query_filter(This(cursor.clone()))?);
     let command = assign(ctx, (command, wire_fields(ctx, opts.as_value(), FIELDS)?))?;
     copy_hint(&command)?;
     let fields: Value = command.get("projection")?;
@@ -142,8 +142,8 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 
 fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
-    let collection: Object = cursor.get("_collection")?;
-    let database = collection.get("_database")?;
+    let collection: Collection = cursor.get("_collection")?;
+    let database = collection.database();
     let read_preference = cursor.get("_readPref")?;
     let opts: Object = cursor.get("_options")?;
     let options = wire_fields(ctx, opts.as_value(), Execution::FIELDS)?;
@@ -228,10 +228,9 @@ fn allow_disk_use<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'
 
 fn size(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     let ctx = cursor.ctx();
-    let collection: Object = cursor.get("_collection")?;
+    let collection: Collection = cursor.get("_collection")?;
     let opts: Object = cursor.get("_options")?;
-    let cmd =
-        object!(ctx; "count" => collection.get::<_, Value>("_name")?, "query" => query_filter(This(cursor.clone()))?);
+    let cmd = object!(ctx; "count" => collection.name(), "query" => query_filter(This(cursor.clone()))?);
     let cmd = assign(ctx, (cmd, wire_fields(ctx, opts.as_value(), COUNT_FIELDS)?))?;
     copy_hint(&cmd)?;
     for key in ["limit", "skip"] {
@@ -245,18 +244,13 @@ fn size(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 fn run_read<'js>(cursor: &Object<'js>, command: Object<'js>) -> Result<Value<'js>> {
-    let collection: Object = cursor.get("_collection")?;
+    let collection: Collection = cursor.get("_collection")?;
     let options = crate::command::Options {
         operation: crate::command::Operation::Read,
         read_preference: Some(cursor.get("_readPref")?),
         ..Default::default()
     };
-    crate::database::execute(
-        &collection.get("_database")?,
-        command.into_value(),
-        options,
-        crate::database::CommandTarget::Database,
-    )
+    crate::command::run_on(&collection.database(), command.into_value(), options, crate::command::Target::Database)
 }
 
 fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {

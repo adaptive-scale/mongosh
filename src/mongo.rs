@@ -1,16 +1,18 @@
 //! Mongo connections and connection-level shell helpers.
 
-use lifecycle::{assert_open, close, connect, constructor_mongo, reconnect};
+pub(crate) use lifecycle::reconnect;
+use lifecycle::{close, constructor_mongo};
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Ctx, Error, Function, Object, Result, Value,
+    Array, Ctx, Error, Function, Object, Result, Value,
 };
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, ErrorClass, ErrorCode},
-    js::{argument, assign, call, object, Builtin},
+    handles::{Collection, Database, Mongo, Session},
+    js::{argument, assign, call, object},
 };
 
 pub(crate) mod bulk;
@@ -24,78 +26,32 @@ fn required_name<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], api: &str) -> Result<
     name.get()
 }
 
-fn run<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = mongo.ctx();
-    call::<()>(&mongo, "_assertOpen", ())?;
-    let options = argument(ctx, &args, 2);
-    let options = options.as_object().map(crate::command::Options::from_js).transpose()?.unwrap_or_default();
-    let request = crate::command::prepare(&mongo, argument(ctx, &args, 0), argument(ctx, &args, 1), options)?;
-    crate::command::execute(request)
-}
-
-fn hello<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = mongo.ctx();
-    let cache: Value = mongo.get("_helloCache")?;
-    let date: Object = Builtin::Date.get(ctx)?;
-    let now: f64 = call(&date, "now", ())?;
-    let max_age = argument(ctx, &args, 0);
-    let max_age = if max_age.is_undefined() { 5000.0 } else { max_age.get::<Coerced<f64>>()?.0 };
-    let at = mongo.get::<_, Coerced<f64>>("_helloAt")?.0;
-    if !cache.is_null() && now - at <= max_age {
-        return Ok(cache);
-    }
-    let reply: Value = match crate::command::run_named(&mongo, "admin", object!(ctx; "hello" => 1), Default::default())
-    {
-        Ok(reply) => reply,
-        Err(Error::Exception) => {
-            let error = ctx.catch();
-            if !errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
-                return Err(ctx.throw(error));
-            }
-            crate::command::run_named(&mongo, "admin", object!(ctx; "isMaster" => 1), Default::default())?
-        }
-        Err(error) => return Err(error),
-    };
-    mongo.set("_helloCache", reply.clone())?;
-    mongo.set("_helloAt", now)?;
-    Ok(reply)
-}
-
-fn get_db<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn get_db<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
     let ctx = mongo.ctx();
     let db = required_name(ctx, &args, "Mongo.getDB")?;
-    if !crate::database::valid_database_name(&db) {
-        return Err(errors::invalid(ctx, format!("Invalid database name: {db}")));
-    }
-    crate::database::cached(crate::database::Owner::Connection(&mongo), &db)
+    mongo.database(&db)
 }
 
-fn get_collection<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn get_collection<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Collection<'js>> {
     let ctx = mongo.ctx();
     let name = required_name(ctx, &args, "")?;
     let Some((database, collection)) = name.split_once('.').filter(|(db, coll)| !db.is_empty() && !coll.is_empty())
     else {
         return Err(errors::invalid(ctx, "Collection must be of the format <db>.<collection>"));
     };
-    let db: Object = call(&mongo, "getDB", (database,))?;
-    call(&db, "getCollection", (collection,))
+    mongo.database(database)?.collection(collection)
 }
 
-fn use_database<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+fn use_database<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let ctx = mongo.ctx();
     let name = required_name(ctx, &args, "Mongo.use")?;
-    let prev: Option<Object> = crate::active::database(ctx);
-    let db: Object = call(&mongo, "getDB", (name.as_str(),))?;
-    crate::active::set_database(ctx, db)?;
-    if let Some(prev) = prev {
-        if prev.get::<_, String>("_name")? == name && prev.get::<_, Object>("_mongo")? == mongo {
-            return Ok(format!("already on db {name}"));
-        }
-    }
-    Ok(format!("switched to db {name}"))
+    let previous = crate::active::database(ctx);
+    crate::active::set_database(ctx, mongo.database(&name)?)?;
+    let unchanged = previous.is_some_and(|db| db.name() == name && db.mongo() == mongo);
+    Ok(format!("{} db {name}", if unchanged { "already on" } else { "switched to" }))
 }
 
-fn get_dbs<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn get_dbs<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = mongo.ctx();
     let command = assign(ctx, (object!(ctx; "listDatabases" => 1), argument(ctx, &args, 0)))?;
     crate::command::run_named(
@@ -106,7 +62,7 @@ fn get_dbs<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) ->
     )
 }
 
-fn get_db_names<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
+fn get_db_names<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Array<'js>> {
     let ctx = mongo.ctx();
     let result: Object = call(&mongo, "getDBs", (argument(ctx, &args, 0),))?;
     let names = Array::new(ctx.clone())?;
@@ -116,17 +72,15 @@ fn get_db_names<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>
     Ok(names)
 }
 
-fn watch<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn watch<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     use crate::cursor::{WatchArguments, WatchTarget};
 
     let ctx = mongo.ctx();
     let arguments = WatchArguments::parse(argument(ctx, &args, 0), argument(ctx, &args, 1))?;
-    let database: Object = call(&mongo, "getDB", ("admin",))?;
-    let target = WatchTarget::Deployment(mongo.get("_redactedUri")?);
-    arguments.open(mongo, database.into_value(), target)
+    arguments.open(&mongo.database("admin")?, WatchTarget::Deployment(mongo.redacted_uri()))
 }
 
-fn hashed<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn hashed<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = mongo.ctx();
     let value = argument(ctx, &args, 0);
     let limit = object!(ctx; "$limit" => 1);
@@ -135,13 +89,12 @@ fn hashed<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let pipeline = Array::new(ctx.clone())?;
     pipeline.set(0, limit.clone())?;
     pipeline.set(1, project.clone())?;
-    let admin: Object = call(&mongo, "getDB", ("admin",))?;
+    let admin = mongo.database("admin")?;
     for source in [None, Some(("admin", "system.version")), Some(("local", "oplog.rs"))] {
         let found = (|| {
             let cursor: Object = match source {
                 Some((db, collection)) => {
-                    let db: Object = if db == "admin" { admin.clone() } else { call(&mongo, "getDB", (db,))? };
-                    let collection: Object = call(&db, "getCollection", (collection,))?;
+                    let collection = mongo.database(db)?.collection(collection)?;
                     call(&collection, "aggregate", (pipeline.clone(),))?
                 }
                 None => {
@@ -182,17 +135,12 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     preferences::register_types(ctx)?;
     let title = "The Mongo Class. Represents a connection to a server";
     let mut class = ClassBuilder::new(ctx, ShellClass::Mongo, title)?.manual("js-connection");
-    class.printable(|This(mongo): This<Object<'js>>| mongo.get::<_, Value>("_redactedUri"))?;
+    Mongo::reveal(&class.proto)?;
+    class.printable(|This(mongo): This<Mongo<'js>>| mongo.redacted_uri())?;
     crate::js::methods! { in class;
-        "_connect"(0) => connect;
-        "_reconnect"(1) => reconnect;
-        "_assertOpen"(0) => assert_open;
-        "_readPreferenceForReads"(0) => preferences::for_reads;
-        "_run"(3) => run;
-        "_hello"(1) => hello;
         "getDB"(1) => get_db, "Returns a database on this connection.";
         "getCollection"(1) => get_collection, "Returns a collection from a \"database.collection\" namespace string.";
-        "getURI"(0) => |This(mongo): This<Object<'js>>| mongo.get::<_, Value>("_uri"), "Returns the connection string of this connection.";
+        "getURI"(0) => |This(mongo): This<Mongo<'js>>| mongo.uri(), "Returns the connection string of this connection.";
         "getDBs"(1) => get_dbs, "Returns the listDatabases reply: every database with its size on disk.";
         "bulkWrite"(1) => bulk::bulk_write, "Runs write operations across several collections in a single call (MongoDB 8.0+).";
         "getDBNames"(1) => get_db_names, "Returns the names of all databases.";
@@ -200,28 +148,28 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     preferences::register_methods(&mut class)?;
     crate::js::methods! { in class;
-        "startSession"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
+        "startSession"(1) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
             let options = argument(ctx, &args, 0);
-            ShellClass::Session.construct::<Object>(ctx, (mongo.clone(), options))
+            ShellClass::Session.construct::<Session>(ctx, (mongo.clone(), options))
         }, "Starts a session, the entry point for transactions.";
-        "setCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {
+        "setCausalConsistency"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> {
             Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "It is not possible to set causal consistency for an entire connection due to the driver, use startSession({causalConsistency: <>}) instead."))
         }, "Not supported; pass causalConsistency to startSession() instead.";
-        "isCausalConsistency"(0) => |This(mongo): This<Object<'js>>| -> Result<()> {
+        "isCausalConsistency"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> {
             Err(errors::coded(mongo.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "Causal consistency for drivers is set via Mongo.startSession and can be checked via session.getOptions. The default value is true"))
         }, "Not supported; see session.getOptions().";
         "setSecondaryOk"(0) => preferences::set_secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
-        "setSlaveOk"(0) => |This(mongo): This<Object<'js>>| call::<()>(&mongo, "setSecondaryOk", ());
+        "setSlaveOk"(0) => |This(mongo): This<Mongo<'js>>| call::<()>(&mongo, "setSecondaryOk", ());
         "watch"(2) => watch, "Opens a change stream on the whole deployment.";
         "convertShardKeyToHashed"(1) => hashed, "Returns the hash a hashed index would store for a value.";
         "use"(1) => use_database, "Switches the current database, like the `use` command.";
-        "show"(2) => |This(mongo): This<Object<'js>>, Rest(args)| {
+        "show"(2) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
-            show::for_mongo(ctx, mongo.clone(), argument(ctx, &args, 0), argument(ctx, &args, 1))
+            show::for_mongo(ctx, &mongo, argument(ctx, &args, 0), argument(ctx, &args, 1))
         }, "Runs a `show` command and returns its result.";
-        "getKeyVault"(0) => |This(mongo): This<Object<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
-        "getClientEncryption"(0) => |This(mongo): This<Object<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
+        "getKeyVault"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
+        "getClientEncryption"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
     }
     let ctor = class.finish(3, constructor_mongo)?;
     let callable: Function = ctx.eval(

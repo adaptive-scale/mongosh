@@ -3,18 +3,19 @@ use rquickjs::{
     Ctx, Error, Function, Object, Result, Value,
 };
 
-use super::{admin, database, explain_verbosity_value, mongo, name, reads, require_document, run, writes, CommandMode};
+use super::{admin, explain_verbosity_value, reads, require_document, run, writes, CommandMode};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors,
+    handles::Collection,
     js::{
-        argument, assign, call, hidden as hide, method, object, object_or_empty as or_object, property as get, truthy,
-        without, ShellSymbol,
+        assign, call, hidden as hide, method, object, object_or_empty as or_object, property as get, truthy, without,
+        ShellSymbol,
     },
 };
 
-fn owner<'js>(explain: &Object<'js>) -> Result<Object<'js>> {
+fn owner<'js>(explain: &Object<'js>) -> Result<Collection<'js>> {
     explain.get("_collection")
 }
 
@@ -22,9 +23,9 @@ fn verbosity<'js>(explain: &Object<'js>) -> Result<Value<'js>> {
     explain.get("_verbosity")
 }
 
-fn explain<'js>(This(collection): This<Object<'js>>, verbosity: Value<'js>) -> Result<Object<'js>> {
+fn explain<'js>(This(collection): This<Collection<'js>>, verbosity: Value<'js>) -> Result<Object<'js>> {
     ShellClass::Explainable
-        .construct(collection.ctx(), (mongo(&collection)?, collection.clone(), explain_verbosity_value(verbosity)?))
+        .construct(collection.ctx(), (collection.mongo(), collection.clone(), explain_verbosity_value(verbosity)?))
 }
 
 fn explain_command<'js>(This(explain): This<Object<'js>>, command: Value<'js>) -> Result<Value<'js>> {
@@ -41,7 +42,7 @@ fn find<'js>(
     let ctx = explain.ctx();
     let options = reads::find_options(ctx, projection, options)?;
     ShellClass::ExplainableCursor
-        .construct(ctx, (mongo(&explain)?, owner(&explain)?, query, options, verbosity(&explain)?))
+        .construct(ctx, (explain.get::<_, Value>("_mongo")?, owner(&explain)?, query, options, verbosity(&explain)?))
 }
 
 fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
@@ -56,7 +57,7 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     let options = without(&options, &["explain"])?;
     let collection = owner(&explain)?;
     let cursor: Object = ShellClass::AggregationCursor
-        .construct(ctx, (mongo(&explain)?, database(&collection)?, name(&collection)?, pipeline, options))?;
+        .construct(ctx, (collection.mongo(), collection.database(), collection.name(), pipeline, options))?;
     call(&cursor, "explain", (verbosity(&explain)?,))
 }
 
@@ -166,7 +167,8 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
     let mut class =
         ClassBuilder::new(ctx, ShellClass::Explainable, "Explainable Class")?.manual("db.collection.explain");
     class.printable(|This(explain): This<Object<'js>>| {
-        let name: String = call(&owner(&explain)?, "getFullName", ())?;
+        let collection = owner(&explain)?;
+        let name: String = call(&collection, "getFullName", ())?;
         Ok::<_, Error>(format!("Explainable({name})"))
     })?;
     let proto = &class.proto;
@@ -190,7 +192,8 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
         "findAndModify",
         1,
         positional!(|This(e): This<Object<'js>>, opts| {
-        call::<Value>(&owner(&e)?, "findAndModify", (modify_options(&e, opts)?,))
+        let collection = owner(&e)?;
+        call::<Value>(&collection, "findAndModify", (modify_options(&e, opts)?,))
     }; 0),
     )?;
     method(
@@ -198,7 +201,8 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
         "findOneAndDelete",
         2,
         positional!(|This(e): This<Object<'js>>, filter: Value<'js>, opts| {
-        call::<Value>(&owner(&e)?, "findOneAndDelete", (filter, modify_options(&e, opts)?))
+        let collection = owner(&e)?;
+        call::<Value>(&collection, "findOneAndDelete", (filter, modify_options(&e, opts)?))
     }; 0, 1),
     )?;
     for key in ["findOneAndReplace", "findOneAndUpdate"] {
@@ -207,7 +211,8 @@ pub(super) fn register<'js>(collection: &Object<'js>) -> Result<()> {
             key,
             3,
             positional!(|This(e): This<Object<'js>>, filter: Value<'js>, update: Value<'js>, opts| {
-            call::<Value>(&owner(&e)?, key, (filter, update, modify_options(&e, opts)?))
+            let collection = owner(&e)?;
+            call::<Value>(&collection, key, (filter, update, modify_options(&e, opts)?))
         }; 0, 1, 2),
         )?;
     }

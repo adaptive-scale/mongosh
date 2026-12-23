@@ -7,7 +7,8 @@ use rquickjs::{Array, Ctx, Object, Result};
 use super::{identifier, ignored, member_target};
 use crate::{
     active::{Active, NameCache},
-    command, database,
+    command,
+    handles::{valid_database_name, Collection, Database},
     js::{object, state},
 };
 
@@ -202,34 +203,25 @@ fn filtered<'js>(values: impl IntoIterator<Item = &'js str>, prefix: &str) -> Ve
     values.into_iter().filter(|value| value.starts_with(prefix)).map(str::to_owned).collect()
 }
 
-pub(super) fn arguments(ctx: &Ctx<'_>, line: &str, start: usize) -> Result<Option<Vec<String>>> {
+pub(super) fn arguments(ctx: &Ctx<'_>, line: &str, start: usize) -> Option<Vec<String>> {
     let source = &line[..start];
     let partial = &line[start..];
     if partial.starts_with('$') {
         if let Some(pipeline) = regex!(r"\.aggregate\s*\(\s*\[").find_iter(source).last() {
             let pipeline = &source[pipeline.end()..];
             let stage = regex!(r"(?:^|\},)\s*\{\s*$").is_match(pipeline);
-            return Ok(Some(filtered(if stage { STAGES } else { EXPRESSIONS }.iter().copied(), partial)));
+            return Some(filtered(if stage { STAGES } else { EXPRESSIONS }.iter().copied(), partial));
         }
         if query_receiver(source).is_some() {
-            return Ok(Some(filtered(QUERY_OPERATORS.iter().copied(), partial)));
+            return Some(filtered(QUERY_OPERATORS.iter().copied(), partial));
         }
     }
     if regex!(r#"\.createCollection\s*\(\s*(?:'[^']*'|"[^"]*")\s*,\s*\{[^}]*$"#).is_match(source) {
-        return Ok(Some(filtered(CREATE_OPTIONS.iter().copied(), partial)));
+        return Some(filtered(CREATE_OPTIONS.iter().copied(), partial));
     }
-    if let Some(receiver) = query_receiver(source) {
-        if let Some(value) = ignored(ctx, member_target(ctx, receiver)).flatten() {
-            if let Some(collection) = value.as_object() {
-                let kind = crate::help::shell_type(&value)?.get::<Option<String>>()?;
-                if kind.as_deref() == Some("Collection") {
-                    let fields = ignored(ctx, collection_fields(collection)).unwrap_or_default();
-                    return Ok(Some(filtered(fields.iter().map(String::as_str), partial)));
-                }
-            }
-        }
-    }
-    Ok(None)
+    let value = ignored(ctx, member_target(ctx, query_receiver(source)?)).flatten()?;
+    let fields = ignored(ctx, collection_fields(&Collection::find(value)?)).unwrap_or_default();
+    Some(filtered(fields.iter().map(String::as_str), partial))
 }
 
 fn query_receiver(source: &str) -> Option<&str> {
@@ -237,22 +229,20 @@ fn query_receiver(source: &str) -> Option<&str> {
         .captures(source)?.get(1).map(|receiver| receiver.as_str())
 }
 
-fn collection_fields(collection: &Object<'_>) -> Result<Vec<String>> {
+fn collection_fields(collection: &Collection<'_>) -> Result<Vec<String>> {
     let ctx = collection.ctx();
-    let database: Object = collection.get("_database")?;
-    let name: String = collection.get("_name")?;
     if let Some(cache) = &*state::<Active>(ctx).collection_fields.borrow() {
-        if cache.owner == *collection && cache.at.elapsed() <= super::NAME_LIFETIME {
+        if cache.owner == **collection && cache.at.elapsed() <= super::NAME_LIFETIME {
             return Ok(cache.names.clone());
         }
     }
 
-    let command = object!(ctx; "find" => name, "limit" => 10, "singleBatch" => true, "maxTimeMS" => 500);
-    let reply: Object = database::execute(
-        &database,
+    let command = object!(ctx; "find" => collection.name(), "limit" => 10, "singleBatch" => true, "maxTimeMS" => 500);
+    let reply: Object = command::run_on(
+        &collection.database(),
         command.into_value(),
         command::Options { operation: command::Operation::Read, ..Default::default() },
-        database::CommandTarget::Database,
+        command::Target::Database,
     )?;
     let batch: Array = reply.get::<_, Object>("cursor")?.get("firstBatch")?;
     let mut names = BTreeSet::new();
@@ -265,7 +255,7 @@ fn collection_fields(collection: &Object<'_>) -> Result<Vec<String>> {
         }
     }
     let names: Vec<_> = names.into_iter().collect();
-    let cache = NameCache { owner: collection.clone(), client: None, names: names.clone(), at: Instant::now() };
+    let cache = NameCache { owner: (**collection).clone(), client: None, names: names.clone(), at: Instant::now() };
     state::<Active>(ctx).collection_fields.replace(Some(cache));
     Ok(names)
 }
@@ -274,7 +264,7 @@ pub(super) fn sibling_database<'js>(
     receiver: &Object<'js>,
     method: &str,
     arguments: &str,
-) -> Result<Option<Object<'js>>> {
+) -> Result<Option<Database<'js>>> {
     if method != "getSiblingDB" {
         return Ok(None);
     }
@@ -282,14 +272,8 @@ pub(super) fn sibling_database<'js>(
         return Ok(None);
     };
     let name = literal.get(1).or_else(|| literal.get(2)).expect("one quoted group matched").as_str();
-    if !database::valid_database_name(name) {
+    if !valid_database_name(name) {
         return Ok(None);
     }
-    if let Some(session) = receiver.get::<_, Option<Object>>("_session")? {
-        database::cached(database::Owner::Session(&session), name).map(Some)
-    } else if let Some(mongo) = receiver.get::<_, Option<Object>>("_mongo")? {
-        database::cached(database::Owner::Connection(&mongo), name).map(Some)
-    } else {
-        Ok(None)
-    }
+    Database::find(receiver.clone().into_value()).map(|db| db.sibling(name)).transpose()
 }

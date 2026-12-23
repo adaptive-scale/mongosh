@@ -5,9 +5,10 @@ use rquickjs::{
     Array, Coerced, Constructor, Ctx, Error, Object, Result, Value,
 };
 
-use super::{argument, assign, call, command_result, mongo, run_raw, truthy, CommandTarget};
+use super::{argument, assign, call, command_result, run_raw, truthy, Database, Target};
 use crate::{
     class_builder::ClassBuilder,
+    command::warn_if_not_mongos,
     errors::{self, ErrorClass, ErrorCode},
     js::{object, Builtin},
     sharding,
@@ -41,9 +42,9 @@ fn date_string(ctx: &Ctx<'_>, seconds: f64) -> Result<String> {
     call(&date, "toString", ())
 }
 
-fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
+fn get_replication_info(This(db): This<Database<'_>>) -> Result<Object<'_>> {
     let ctx = db.ctx();
-    let local: Object = call(&db, "getSiblingDB", ("local",))?;
+    let local = db.sibling("local")?;
     let names: Array = call(&local, "getCollectionNames", ())?;
     if !call::<bool>(names.as_object(), "includes", ("oplog.rs",))? {
         return Err(errors::coded(
@@ -53,7 +54,7 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
             "Replication not detected. Are you connected to a replset?",
         ));
     }
-    let oplog: Object = call(&local, "getCollection", ("oplog.rs",))?;
+    let oplog = local.collection("oplog.rs")?;
     let stats: Value = call(&oplog, "stats", ())?;
     let max = stats.as_object().map(|stats| stats.get::<_, Value>("maxSize")).transpose()?;
     let max_size = match max {
@@ -98,13 +99,13 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(result)
 }
 
-fn print_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
+fn print_replication(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
     let info: Object = match call(&db, "getReplicationInfo", ()) {
         Ok(info) => info,
         Err(Error::Exception) => {
             let error = ctx.catch();
-            let hello: Object = run_raw(&db, object!(ctx; "isMaster" => 1), CommandTarget::Database)?;
+            let hello: Object = run_raw(&db, object!(ctx; "isMaster" => 1), Target::Database)?;
             if hello.get::<_, Coerced<bool>>("arbiterOnly")?.0 {
                 return command_result(
                     ctx,
@@ -134,10 +135,10 @@ fn print_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     command_result(ctx, "StatsResult", value)
 }
 
-fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
+fn print_secondary_replication(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
-    let local: Object = call(&db, "getSiblingDB", ("local",))?;
-    let config: Object = call(&local, "getCollection", ("system.replset",))?;
+    let local = db.sibling("local")?;
+    let config = local.collection("system.replset")?;
     if !call::<Coerced<bool>>(&config, "findOne", ())?.0 {
         return Err(errors::coded(
             ctx,
@@ -146,7 +147,7 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
             "local.system.replset is empty. Are you connected to a replica set?",
         ));
     }
-    let status: Object = run_raw(&db, object!(ctx; "replSetGetStatus" => 1), CommandTarget::Admin)?;
+    let status: Object = run_raw(&db, object!(ctx; "replSetGetStatus" => 1), Target::Admin)?;
     let members: Array = status.get("members")?;
     let mut reference = Value::new_null(ctx.clone());
     for member in members.iter::<Object>() {
@@ -199,12 +200,12 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
     command_result(ctx, "StatsResult", report)
 }
 
-fn print_sharding<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn print_sharding<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    sharding::warn_if_not_mongos(&mongo(&db)?);
-    let config: Object = call(&db, "getSiblingDB", ("config",))?;
+    warn_if_not_mongos(&db.mongo());
+    let config = db.sibling("config")?;
     let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
-    let report = sharding::status::printable_status(config, verbose, false)?;
+    let report = sharding::status::printable_status(&config, verbose, false)?;
     command_result(ctx, "StatsResult", report)
 }
 
@@ -214,10 +215,10 @@ pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
         "printSecondaryReplicationInfo"(0) => print_secondary_replication, "Prints how far each secondary lags behind the primary.";
         "getReplicationInfo"(0) => get_replication_info, "Returns the size and time range of the oplog.";
         "printReplicationInfo"(0) => print_replication, "Prints the size and time range of the oplog.";
-        "printSlaveReplicationInfo"(0) => |This(db): This<Object<'js>>| -> Result<()> {
+        "printSlaveReplicationInfo"(0) => |This(db): This<Database<'js>>| -> Result<()> {
             Err(errors::coded(db.ctx(), ErrorClass::MongoshDeprecatedError, ErrorCode::Deprecated, "Method deprecated, use db.printSecondaryReplicationInfo instead"))
         }, "Removed. Use printSecondaryReplicationInfo().";
-        "setSecondaryOk"(0) => |This(db): This<Object<'js>>| call::<()>(&mongo(&db)?, "setSecondaryOk", ()), "Deprecated. Allows reads from secondaries on this connection.";
+        "setSecondaryOk"(0) => |This(db): This<Database<'js>>| call::<()>(&db.mongo(), "setSecondaryOk", ()), "Deprecated. Allows reads from secondaries on this connection.";
     }
     Ok(())
 }

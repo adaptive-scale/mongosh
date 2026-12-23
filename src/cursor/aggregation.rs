@@ -10,6 +10,7 @@ use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
     errors::{self, ErrorClass},
+    handles::Database,
     js::{assign, object, Builtin},
 };
 
@@ -89,7 +90,7 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let cmd = object!(ctx; "aggregate" => name, "pipeline" => cursor.get::<_, Value>("_pipeline")?, "cursor" => batch);
     let cmd = assign(ctx, (cmd, wire_fields(ctx, opts.as_value(), FIELDS)?))?;
     if call(&cursor, "_hasWriteStage", ())? {
-        if let Some(concern) = crate::database::write_concern(&cursor.get("_database")?, opts.as_value())? {
+        if let Some(concern) = crate::command::write_concern(&cursor.get("_database")?, opts.as_value())? {
             cmd.set("writeConcern", concern)?;
         }
     }
@@ -98,7 +99,7 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 
 fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
-    let database: Object = cursor.get("_database")?;
+    let database: Database = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;
     let options = wire_fields(ctx, opts.as_value(), Execution::FIELDS)?;
     let write_stage = call(&cursor, "_hasWriteStage", ())?;
@@ -114,7 +115,7 @@ fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> 
 
 fn open_command(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
-    let database: Object = cursor.get("_database")?;
+    let database: Database = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;
     let options = Object::new(ctx.clone())?;
     for key in ["batchSize", "maxTimeMS", "comment"] {
@@ -137,12 +138,7 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let verbosity = crate::command::explain_verbosity(ctx.clone(), argument(ctx, &args, 0))?;
     let command = object!(ctx; "explain" => cmd, "verbosity" => verbosity);
     let options = crate::command::Options { operation: crate::command::Operation::Read, ..Default::default() };
-    crate::database::execute(
-        &cursor.get("_database")?,
-        command.into_value(),
-        options,
-        crate::database::CommandTarget::Database,
-    )
+    crate::command::run_on(&cursor.get("_database")?, command.into_value(), options, crate::command::Target::Database)
 }
 
 fn projection<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

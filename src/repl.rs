@@ -29,7 +29,7 @@ pub(crate) struct Options {
 fn prompt(engine: &Engine) -> String {
     // A custom prompt() can run for any time, so let Ctrl+C stop it.
     let _evaluating = runtime::Evaluating::start();
-    engine.context().with(|ctx| shell::interactive::prompt(&ctx).catch(&ctx).unwrap_or_else(|_| "> ".to_string()))
+    engine.context().with(|ctx| shell::interactive::prompt(&ctx))
 }
 
 /// `_` or `_error`, which stops following the results once a script assigns it.
@@ -178,11 +178,7 @@ fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
 fn startup(engine: &Engine, options: &Options) {
     engine.context().with(|ctx| {
         if !options.quiet {
-            if let Ok(banner) = shell::interactive::banner(&ctx).catch(&ctx) {
-                if !banner.is_empty() {
-                    process::print_line!("{banner}");
-                }
-            }
+            process::print_line!("{}", shell::interactive::banner(&ctx));
         }
         if !options.norc {
             if let Some(rc) =

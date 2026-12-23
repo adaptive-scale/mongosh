@@ -9,7 +9,8 @@ use rquickjs::{
 };
 
 use crate::{
-    command::{self, Execution, Operation},
+    command::{self, session_of, Execution, Operation},
+    handles::{Database, Mongo},
     js::{
         call, nullish,
         number::{to_u32, to_u64},
@@ -28,7 +29,7 @@ pub(super) enum Source<'js> {
 #[derive(Clone)]
 pub(super) struct CursorCommand<'js> {
     owner: Object<'js>,
-    database: Object<'js>,
+    database: Database<'js>,
     source: Source<'js>,
     session_id: Option<native::SessionId>,
 }
@@ -63,8 +64,8 @@ impl<'js> JsClass<'js> for CursorCommand<'js> {
 }
 
 impl<'js> CursorCommand<'js> {
-    pub(super) fn new(owner: &Object<'js>, database: Object<'js>, source: Source<'js>) -> Result<Self> {
-        let session_id = call(&database, "_sessionHandle", ())?;
+    pub(super) fn new(owner: &Object<'js>, database: Database<'js>, source: Source<'js>) -> Result<Self> {
+        let session_id = session_of(&database)?.id;
         Ok(Self { owner: owner.clone(), database, source, session_id })
     }
 
@@ -78,16 +79,11 @@ impl<'js> CursorCommand<'js> {
         Ok(Some(object!(ctx; "cursor" => object!(ctx; "id" => 0, "firstBatch" => docs)).into_value()))
     }
 
-    pub(super) fn prepare(
-        self,
-        mongo: &Object<'js>,
-        name: Value<'js>,
-        execution: Execution,
-    ) -> Result<command::Request<'js>> {
+    pub(super) fn prepare(self, mongo: &Mongo<'js>, execution: Execution) -> Result<command::Request<'js>> {
         let session = command::Session {
             id: self.session_id,
             in_transaction: matches!(self.source, Source::Find { .. } | Source::Aggregate { .. })
-                && call(&self.database, "_inTransaction", ())?,
+                && self.database.session().is_some_and(|session| session.in_transaction()),
         };
         let (operation, document, read_preference) = match self.source {
             Source::Find { read_preference, .. } => {
@@ -100,7 +96,12 @@ impl<'js> CursorCommand<'js> {
             Source::Command(document) => (Operation::CommandCursor, document, None),
             Source::ChangeStream(document) => (Operation::ChangeStream, document, None),
         };
-        command::prepare(mongo, name, document, command::Options { operation, session, read_preference, execution })
+        command::prepare(
+            mongo,
+            &self.database.name(),
+            document,
+            command::Options { operation, session, read_preference, execution },
+        )
     }
 }
 

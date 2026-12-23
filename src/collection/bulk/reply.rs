@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use rquickjs::{Array, Ctx, Object, Result, Value};
 
-use super::{array, get, hide, object, plan::Batch, throw, to_number, truthy, Kind};
-use crate::{classes::ShellClass, errors::ErrorClass, js::number::to_index};
+use super::{array, get, hide, object, plan::Batch, throw, truthy, Kind};
+use crate::{classes::ShellClass, collection::to_number, errors::ErrorClass, js::number::to_index};
 
 struct Counts<'js> {
     inserted: f64,

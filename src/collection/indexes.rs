@@ -3,12 +3,13 @@ use rquickjs::{
     Array, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
 };
 
-use super::{admin, array, database, mongo, name, reads, required, run, string_equals, text};
+use super::{admin, array, reads, required, run, string_equals, text};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, invalid, ErrorClass, ErrorCode},
-    js::{argument, assign, call, hidden as hide, method, object, object_or_empty as or_object, truthy, Builtin},
+    handles::Collection,
+    js::{assign, call, hidden as hide, method, object, object_or_empty as or_object, truthy, Builtin},
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -81,7 +82,7 @@ fn index_specification<'js>(key: Value<'js>, options: &Value<'js>) -> Result<Obj
 }
 
 fn create_indexes<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     keys: Value<'js>,
     options: Value<'js>,
     quorum: Value<'js>,
@@ -96,11 +97,11 @@ fn create_indexes<'js>(
     for (index, key) in keys.iter::<Value>().enumerate() {
         indexes.set(index, index_specification(key?, &options)?)?;
     }
-    let command = object!(ctx; "createIndexes" => name(&collection)?, "indexes" => indexes.clone());
+    let command = object!(ctx; "createIndexes" => collection.name(), "indexes" => indexes.clone());
     if !quorum.is_undefined() {
         command.set("commitQuorum", quorum)?;
     }
-    if let Some(concern) = crate::database::write_concern(&database(&collection)?, &options)? {
+    if let Some(concern) = crate::command::write_concern(&collection.database(), &options)? {
         command.set("writeConcern", concern)?;
     }
     run::<Value>(&collection, command, false)?;
@@ -108,7 +109,7 @@ fn create_indexes<'js>(
 }
 
 fn create_index<'js>(
-    collection: Object<'js>,
+    collection: Collection<'js>,
     keys: Value<'js>,
     options: Value<'js>,
     quorum: Value<'js>,
@@ -125,15 +126,15 @@ fn create_index<'js>(
     }
 }
 
-pub(super) fn command_cursor<'js>(collection: &Object<'js>, command: Object<'js>) -> Result<Object<'js>> {
-    ShellClass::RunCommandCursor.construct(collection.ctx(), (mongo(collection)?, database(collection)?, command))
+pub(super) fn command_cursor<'js>(collection: &Collection<'js>, command: Object<'js>) -> Result<Object<'js>> {
+    ShellClass::RunCommandCursor.construct(collection.ctx(), (collection.mongo(), collection.database(), command))
 }
 
-fn get_indexes<'js>(This(collection): This<Object<'js>>) -> Result<Array<'js>> {
+fn get_indexes<'js>(This(collection): This<Collection<'js>>) -> Result<Array<'js>> {
     let ctx = collection.ctx();
     let cursor = command_cursor(
         &collection,
-        object!(ctx; "listIndexes" => name(&collection)?, "cursor" => Object::new(ctx.clone())?),
+        object!(ctx; "listIndexes" => collection.name(), "cursor" => Object::new(ctx.clone())?),
     )?;
     call(&cursor, "toArray", ())
 }
@@ -142,13 +143,13 @@ fn project<'js>(entries: &Array<'js>, key: &str) -> Result<Array<'js>> {
     array(entries.ctx(), entries.iter::<Object>().map(|entry| entry?.get::<_, Value>(key)).collect::<Result<Vec<_>>>()?)
 }
 
-fn drop_indexes<'js>(This(collection): This<Object<'js>>, indexes: Value<'js>) -> Result<Value<'js>> {
+fn drop_indexes<'js>(This(collection): This<Collection<'js>>, indexes: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let indexes = if indexes.is_undefined() { "*".into_js(ctx)? } else { indexes };
-    run(&collection, object!(ctx; "dropIndexes" => name(&collection)?, "index" => indexes), false)
+    run(&collection, object!(ctx; "dropIndexes" => collection.name(), "index" => indexes), false)
 }
 
-fn drop_index<'js>(This(collection): This<Object<'js>>, index: Value<'js>) -> Result<Value<'js>> {
+fn drop_index<'js>(This(collection): This<Collection<'js>>, index: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     required(ctx, "dropIndex", std::slice::from_ref(&index), 1)?;
     if string_equals(&index, "*")? {
@@ -160,20 +161,24 @@ fn drop_index<'js>(This(collection): This<Object<'js>>, index: Value<'js>) -> Re
             "The index to drop must be either the index name or the index specification document.",
         ));
     }
-    run(&collection, object!(ctx; "dropIndexes" => name(&collection)?, "index" => index), false)
+    run(&collection, object!(ctx; "dropIndexes" => collection.name(), "index" => index), false)
 }
 
-fn set_hidden<'js>(This(collection): This<Object<'js>>, index: Value<'js>, hidden: Value<'js>) -> Result<Value<'js>> {
+fn set_hidden<'js>(
+    This(collection): This<Collection<'js>>,
+    index: Value<'js>,
+    hidden: Value<'js>,
+) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let options = object!(ctx; "hidden" => hidden);
     if !crate::js::nullish(&index) {
         let key = if index.is_string() { "name" } else { "keyPattern" };
         options.set(key, index)?;
     }
-    run(&collection, object!(ctx; "collMod" => name(&collection)?, "index" => options), false)
+    run(&collection, object!(ctx; "collMod" => collection.name(), "index" => options), false)
 }
 
-fn total_index_size<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn total_index_size<'js>(This(collection): This<Collection<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     if !args.is_empty() {
         return Err(invalid(
             collection.ctx(),
@@ -184,7 +189,7 @@ fn total_index_size<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<V
 }
 
 fn search_indexes<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     mut name: Value<'js>,
     mut options: Value<'js>,
 ) -> Result<Value<'js>> {
@@ -200,13 +205,13 @@ fn search_indexes<'js>(
     let pipeline = array(ctx, [object!(ctx; "$listSearchIndexes" => spec)])?;
     let cursor: Object = ShellClass::AggregationCursor.construct(
         ctx,
-        (mongo(&collection)?, database(&collection)?, super::name(&collection)?, pipeline, or_object(ctx, options)?),
+        (collection.mongo(), collection.database(), collection.name(), pipeline, or_object(ctx, options)?),
     )?;
     call(&cursor, "toArray", ())
 }
 
 fn create_search_index<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     name: Value<'js>,
     kind: Value<'js>,
     definition: Value<'js>,
@@ -229,11 +234,11 @@ fn create_search_index<'js>(
     call::<Array>(&collection, "createSearchIndexes", (array(ctx, [spec])?,))?.get(0)
 }
 
-fn create_search_indexes<'js>(This(collection): This<Object<'js>>, specs: Value<'js>) -> Result<Array<'js>> {
+fn create_search_indexes<'js>(This(collection): This<Collection<'js>>, specs: Value<'js>) -> Result<Array<'js>> {
     let ctx = collection.ctx();
     required(ctx, "createSearchIndexes", std::slice::from_ref(&specs), 1)?;
     let reply: Object =
-        run(&collection, object!(ctx; "createSearchIndexes" => name(&collection)?, "indexes" => specs), false)?;
+        run(&collection, object!(ctx; "createSearchIndexes" => collection.name(), "indexes" => specs), false)?;
     let indexes: Value = reply.get("indexesCreated")?;
     if !truthy(&indexes)? {
         return Array::new(ctx.clone());
@@ -242,7 +247,7 @@ fn create_search_indexes<'js>(This(collection): This<Object<'js>>, specs: Value<
     project(indexes, "name")
 }
 
-fn plan_collection<'js>(plan: &Object<'js>) -> Result<Object<'js>> {
+fn plan_collection<'js>(plan: &Object<'js>) -> Result<Collection<'js>> {
     plan.get("_collection")
 }
 
@@ -254,7 +259,7 @@ fn clear_plans<'js>(
 ) -> Result<Value<'js>> {
     let collection = plan_collection(plan)?;
     let ctx = collection.ctx();
-    let command = object!(ctx; "planCacheClear" => name(&collection)?);
+    let command = object!(ctx; "planCacheClear" => collection.name());
     if let Some(query) = query {
         if !query.is_undefined() {
             command.set("query", query)?;
@@ -297,7 +302,7 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
     let title = "An interface to access the query plan cache object and associated PlanCache methods for a collection.";
     let mut class = ClassBuilder::new(ctx, ShellClass::PlanCache, title)?.manual("js-plan-cache/");
     class.printable(|This(plan): This<Object<'js>>| {
-        Ok::<_, Error>(format!("PlanCache for collection {}.", text(name(&plan_collection(&plan)?)?)?))
+        Ok::<_, Error>(format!("PlanCache for collection {}.", plan_collection(&plan)?.name()))
     })?;
     let proto = &class.proto;
     method(proto, "clear", 0, |This(plan): This<Object<'js>>| {
@@ -331,7 +336,7 @@ fn plan_cache<'js>(ctx: &Ctx<'js>, collection: &Object<'js>) -> Result<()> {
         hide(&plan, "_collection", collection)?;
         Ok(plan)
     })?;
-    method(collection, "getPlanCache", 0, |This(c): This<Object<'js>>| {
+    method(collection, "getPlanCache", 0, |This(c): This<Collection<'js>>| {
         ShellClass::PlanCache.construct::<Object>(c.ctx(), (c.clone(),))
     })
     .map(drop)
@@ -351,7 +356,7 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
     for alias in ["getIndexSpecs", "getIndices"] {
         proto.set(alias, proto.get::<_, Function>("getIndexes")?)?;
     }
-    method(proto, "getIndexKeys", 0, |This(c): This<Object<'js>>| project(&call(&c, "getIndexes", ())?, "key"))?;
+    method(proto, "getIndexKeys", 0, |This(c): This<Collection<'js>>| project(&call(&c, "getIndexes", ())?, "key"))?;
     method(proto, "dropIndexes", 1, positional!(drop_indexes; 0))?;
     method(proto, "dropIndex", 1, positional!(drop_index; 0))?;
     method(proto, "_setIndexHidden", 2, positional!(set_hidden; 0, 1))?;
@@ -360,12 +365,12 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
             proto,
             key,
             1,
-            positional!(|This(c): This<Object<'js>>, index| call::<Value>(&c, "_setIndexHidden", (index, hidden)); 0),
+            positional!(|This(c): This<Collection<'js>>, index| call::<Value>(&c, "_setIndexHidden", (index, hidden)); 0),
         )?;
     }
     method(proto, "totalIndexSize", 0, total_index_size)?;
-    method(proto, "reIndex", 0, |This(c): This<Object<'js>>| {
-        run::<Value>(&c, object!(c.ctx(); "reIndex" => name(&c)?), false)
+    method(proto, "reIndex", 0, |This(c): This<Collection<'js>>| {
+        run::<Value>(&c, object!(c.ctx(); "reIndex" => c.name()), false)
     })?;
     method(proto, "getSearchIndexes", 2, positional!(search_indexes; 0, 1))?;
     method(proto, "createSearchIndex", 3, positional!(create_search_index; 0, 1, 2))?;
@@ -374,9 +379,9 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         proto,
         "dropSearchIndex",
         1,
-        positional!(|This(c): This<Object<'js>>, index| {
+        positional!(|This(c): This<Collection<'js>>, index| {
         required(c.ctx(), "dropSearchIndex", std::slice::from_ref(&index), 1)?;
-        run::<Value>(&c, object!(c.ctx(); "dropSearchIndex" => name(&c)?, "name" => index), false)?;
+        run::<Value>(&c, object!(c.ctx(); "dropSearchIndex" => c.name(), "name" => index), false)?;
         Ok::<_, Error>(())
     }; 0),
     )?;
@@ -384,8 +389,8 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         proto,
         "updateSearchIndex",
         2,
-        positional!(|This(c): This<Object<'js>>, index: Value<'js>, definition: Value<'js>| {
-        run::<Value>(&c, object!(c.ctx(); "updateSearchIndex" => name(&c)?, "name" => index, "definition" => definition), false)?;
+        positional!(|This(c): This<Collection<'js>>, index: Value<'js>, definition: Value<'js>| {
+        run::<Value>(&c, object!(c.ctx(); "updateSearchIndex" => c.name(), "name" => index, "definition" => definition), false)?;
         Ok::<_, Error>(())
     }; 0, 1),
     )?;

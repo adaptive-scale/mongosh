@@ -9,7 +9,7 @@ use mongodb::{
 use rquickjs::{Coerced, Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    client_for, drive, drop_driver_resource, handles::Pending, opt_number, opt_object, parse_read_preference,
+    client_for, drive, drop_driver_resource, opt_number, opt_object, parse_read_preference, registry::Pending,
     with_session, ClientId, SessionId, STATE,
 };
 use crate::{
@@ -22,6 +22,14 @@ use crate::{
 pub(crate) struct StartedSession<'js> {
     pub handle: Pending<SessionId>,
     pub id: Value<'js>,
+}
+
+/// The last transaction of a session that has ended. The driver no longer tracks one by then.
+#[derive(Clone, Copy)]
+pub(crate) enum EndedTransaction {
+    Started,
+    Committed,
+    Aborted,
 }
 
 #[derive(Clone, Copy)]
@@ -102,13 +110,18 @@ pub(crate) fn session_start<'js>(
     })
 }
 
-pub(crate) fn session_end(handle: SessionId) -> Option<&'static str> {
+/// End the driver's session, and tell what became of its last transaction.
+pub(crate) fn session_end(handle: SessionId) -> Option<EndedTransaction> {
     let session = STATE.with(|state| state.borrow_mut().sessions.close(handle));
     let transaction = session.as_ref().and_then(mongodb::ClientSession::mongosh_finished_transaction);
     if let Some(session) = session {
         drop_driver_resource(session);
     }
-    transaction
+    match transaction? {
+        "committed" => Some(EndedTransaction::Committed),
+        "aborted" => Some(EndedTransaction::Aborted),
+        _ => None,
+    }
 }
 
 pub(crate) fn start_transaction<'js>(ctx: &Ctx<'js>, handle: SessionId, options: &Value<'js>) -> JsResult<()> {

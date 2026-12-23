@@ -3,13 +3,12 @@ use rquickjs::{
     Array, Ctx, Exception, IntoJs, Object, Result, Value,
 };
 
-use super::{array, database, mongo, name, run_read, text, CommandMode};
+use super::{array, run_read, text, CommandMode};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields, OperationOptions},
-    js::{
-        argument, assign, call, method, object, object_or_empty as or_object, pick, property as get, truthy, without,
-    },
+    handles::Collection,
+    js::{assign, call, method, object, object_or_empty as or_object, pick, property as get, truthy, without},
 };
 
 const COUNT_FIELDS: &Fields = &[
@@ -52,7 +51,7 @@ pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options:
 }
 
 fn make_find<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     query: Value<'js>,
     projection: Value<'js>,
     options: Value<'js>,
@@ -60,12 +59,12 @@ fn make_find<'js>(
     let ctx = collection.ctx();
     let opts = find_options(ctx, projection, options)?;
     let explain: Value = opts.get("explain")?;
-    let cursor = ShellClass::Cursor.construct(ctx, (mongo(collection)?, collection.clone(), query, opts))?;
+    let cursor = ShellClass::Cursor.construct(ctx, (collection.mongo(), collection.clone(), query, opts))?;
     Ok((cursor, explain))
 }
 
 fn find<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     query: Value<'js>,
     projection: Value<'js>,
     options: Value<'js>,
@@ -79,7 +78,7 @@ fn find<'js>(
 }
 
 fn find_one<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     query: Value<'js>,
     projection: Value<'js>,
     options: Value<'js>,
@@ -92,15 +91,15 @@ fn find_one<'js>(
 }
 
 pub(super) fn aggregation_cursor<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     pipeline: Array<'js>,
     options: Object<'js>,
 ) -> Result<Object<'js>> {
     ShellClass::AggregationCursor
-        .construct(collection.ctx(), (mongo(collection)?, database(collection)?, name(collection)?, pipeline, options))
+        .construct(collection.ctx(), (collection.mongo(), collection.database(), collection.name(), pipeline, options))
 }
 
-fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn aggregate<'js>(This(collection): This<Collection<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
@@ -115,7 +114,7 @@ pub(super) enum QueryCommand<'js> {
 /// Explainable forwards its own option set without the normal read helper's
 /// validation and preliminary filter walk.
 pub(super) fn query_command<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     kind: QueryCommand<'js>,
     query: Value<'js>,
     options: Value<'js>,
@@ -128,11 +127,11 @@ pub(super) fn query_command<'js>(
     let explain_count = matches!(kind, QueryCommand::Count) && mode == CommandMode::Explain;
     let (command, fields) = match kind {
         QueryCommand::Count => (
-            object!(ctx; "count" => name(collection)?, "query" => if crate::js::nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
+            object!(ctx; "count" => collection.name(), "query" => if crate::js::nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
             COUNT_FIELDS,
         ),
         QueryCommand::Distinct(field) => (
-            object!(ctx; "distinct" => name(collection)?, "key" => field, "query" => or_object(ctx, query)?),
+            object!(ctx; "distinct" => collection.name(), "key" => field, "query" => or_object(ctx, query)?),
             DISTINCT_FIELDS,
         ),
     };
@@ -144,7 +143,7 @@ pub(super) fn query_command<'js>(
     assign(ctx, (command, options))
 }
 
-fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+fn count<'js>(This(collection): This<Collection<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
     crate::warnings::deprecated(
         collection.ctx(),
         "Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",
@@ -155,7 +154,7 @@ fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: V
 }
 
 fn count_documents<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     query: Value<'js>,
     options: Value<'js>,
 ) -> Result<Value<'js>> {
@@ -190,16 +189,16 @@ fn count_documents<'js>(
     }
 }
 
-fn estimated_count<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+fn estimated_count<'js>(This(collection): This<Collection<'js>>, options: Value<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let resolved = OperationOptions::resolve_without_explain(&options)?;
-    let command = object!(ctx; "count" => name(&collection)?);
+    let command = object!(ctx; "count" => collection.name());
     let command = assign(ctx, (command, wire_fields(ctx, &options, ESTIMATE_FIELDS)?))?;
     run_read::<Object>(&collection, command, resolved)?.get("n")
 }
 
 fn distinct<'js>(
-    This(collection): This<Object<'js>>,
+    This(collection): This<Collection<'js>>,
     field: Value<'js>,
     query: Value<'js>,
     options: Value<'js>,
