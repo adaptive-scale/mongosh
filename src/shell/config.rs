@@ -7,7 +7,7 @@ use crate::{
     classes::ShellClass,
     errors::{validate_argument, ArgumentType},
     js::{argument, call, Builtin},
-    settings::{self, defaults, legacy_batch_size, save_user_config, user},
+    settings::{self, defaults, legacy_batch_size, user},
 };
 
 fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
@@ -18,7 +18,7 @@ fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<V
 
 /// Save the settings, and let the ones about logging take effect.
 fn changed(ctx: &Ctx<'_>) -> Result<()> {
-    save_user_config(ctx)?;
+    settings::save(ctx)?;
     crate::session_log::configure(ctx)
 }
 

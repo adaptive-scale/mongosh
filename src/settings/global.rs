@@ -5,7 +5,7 @@ use std::{io, path::PathBuf};
 use rquickjs::{CatchResultExt, Ctx, IntoJs, Object, Result, Value};
 use yaml_rust2::{Yaml, YamlLoader};
 
-use super::{setting, InputSource};
+use super::definitions::{setting, InputSource};
 
 /// Settings about telemetry, which mongo-sh does not have.
 const MONGOSH_ONLY: &[&str] = &["forceDisableTelemetry", "telemetryEndpoint"];
@@ -48,11 +48,11 @@ pub(super) fn load<'js>(ctx: &Ctx<'js>, target: &Object<'js>) -> Result<()> {
     for entry in settings.props::<String, Value>() {
         let (name, value) = entry?;
         let problem = match setting(&name) {
-            Some(setting) if setting.shape.accepts(&value, InputSource::Shell) => {
+            Some(setting) if setting.accepts(&value, InputSource::Shell) => {
                 target.set(name, value)?;
                 continue;
             }
-            Some(setting) => format!("must be {}", setting.shape.expected()),
+            Some(setting) => format!("must be {}", setting.expected()),
             None if MONGOSH_ONLY.contains(&name.as_str()) => continue,
             None => "is not a known config option".to_owned(),
         };
