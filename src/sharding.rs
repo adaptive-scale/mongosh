@@ -260,6 +260,20 @@ fn shard_and_distribute<'js>(This(shard): This<Helper<'js>>, Rest(args): Rest<Va
     call(&shard, "reshardCollection", (ns, key, unique, options))
 }
 
+/// Change how the balancer treats a collection.
+fn configure_collection<'js>(
+    shard: &Helper<'js>,
+    namespace: Value<'js>,
+    method: &str,
+    update: Object<'js>,
+) -> Result<Value<'js>> {
+    let ctx = shard.ctx();
+    validate_argument(&namespace, &[Arg::String], 0, &format!("Shard.{method}"))?;
+    let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
+    let collection = config_collection(shard, "collections")?;
+    call(&collection, "updateOne", (object!(ctx; "_id" => namespace), update, options))
+}
+
 fn balance_collection<'js>(
     shard: Helper<'js>,
     Param(namespace): Param<'js>,
@@ -267,12 +281,8 @@ fn balance_collection<'js>(
     disabled: bool,
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    validate_argument(&namespace, &[Arg::String], 0, &format!("Shard.{method}"))?;
-    let filter = object!(ctx; "_id" => namespace);
     let update = object!(ctx; "$set" => object!(ctx; "noBalance" => disabled));
-    let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
-    let collection = config_collection(&shard, "collections")?;
-    call(&collection, "updateOne", (filter, update, options))
+    configure_collection(&shard, namespace, method, update)
 }
 
 fn get_balancer_state(This(shard): This<Helper<'_>>) -> Result<bool> {
@@ -330,16 +340,12 @@ fn auto_merge_collection<'js>(
     enabled: bool,
 ) -> Result<Value<'js>> {
     let ctx = shard.ctx();
-    validate_argument(&namespace, &[Arg::String], 0, &format!("Shard.{method}"))?;
-    let filter = object!(ctx; "_id" => namespace);
     let update = if enabled {
         object!(ctx; "$unset" => object!(ctx; "enableAutoMerge" => 1))
     } else {
         object!(ctx; "$set" => object!(ctx; "enableAutoMerge" => false))
     };
-    let options = object!(ctx; "writeConcern" => majority(ctx, 60000)?);
-    let collection = config_collection(&shard, "collections")?;
-    call(&collection, "updateOne", (filter, update, options))
+    configure_collection(&shard, namespace, method, update)
 }
 
 fn check_metadata(This(shard): This<Helper<'_>>) -> Result<Value<'_>> {

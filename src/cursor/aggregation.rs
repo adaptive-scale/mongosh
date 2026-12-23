@@ -147,20 +147,23 @@ fn explain<'js>(This(cursor): This<Object<'js>>, Param(verbosity): Param<'js>) -
     crate::command::run_on(&cursor.get("_database")?, command.into_value(), options, crate::command::Target::Database)
 }
 
+/// Append a stage with one operator. The server rejects null, but would not see undefined.
+fn add_operator<'js>(cursor: &Object<'js>, operator: &str, value: Value<'js>) -> Result<Object<'js>> {
+    let ctx = cursor.ctx();
+    let value = if value.is_undefined() { Value::new_null(ctx.clone()) } else { value };
+    call(cursor, "_addStage", (object!(ctx; operator => value),))
+}
+
 fn projection<'js>(This(cursor): This<Object<'js>>, Param(fields): Param<'js>) -> Result<Object<'js>> {
     call(&cursor, "_addStage", (object!(cursor.ctx(); "$project" => fields),))
 }
 
 fn skip<'js>(This(cursor): This<Object<'js>>, Param(count): Param<'js>) -> Result<Object<'js>> {
-    let ctx = cursor.ctx();
-    let count = if count.is_undefined() { Value::new_null(ctx.clone()) } else { count };
-    call(&cursor, "_addStage", (object!(cursor.ctx(); "$skip" => count),))
+    add_operator(&cursor, "$skip", count)
 }
 
 fn sort<'js>(This(cursor): This<Object<'js>>, Param(order): Param<'js>) -> Result<Object<'js>> {
-    let ctx = cursor.ctx();
-    let order = if order.is_undefined() { Value::new_null(ctx.clone()) } else { order };
-    call(&cursor, "_addStage", (object!(ctx; "$sort" => order),))
+    add_operator(&cursor, "$sort", order)
 }
 
 fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {

@@ -235,6 +235,11 @@ fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     })
 }
 
+fn not_on_change_streams(ctx: &Ctx<'_>, method: &str) -> Result<()> {
+    let message = format!("Cannot call {method} on a change stream cursor");
+    Err(errors::thrown(ctx, ErrorClass::MongoshUnimplementedError, message))
+}
+
 pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = super::cursor_class(ctx, ShellClass::ChangeStreamCursor, "Change Stream Cursor")?;
     class.printable(printable)?;
@@ -244,15 +249,9 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_tailable"(0) => || true;
         "_it"(0) => page;
         "_iterate"(1) => wait_for_event;
-        "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call batchSize on a change stream cursor"))
-        };
-        "maxTimeMS"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call maxTimeMS on a change stream cursor"))
-        };
-        "objsLeftInBatch"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call objsLeftInBatch on a change stream cursor"))
-        };
+        "batchSize"(1) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "batchSize");
+        "maxTimeMS"(1) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "maxTimeMS");
+        "objsLeftInBatch"(0) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "objsLeftInBatch");
         "hasNext"(0) => has_next;
         "close"(0) => close;
         "next"(0) => next;
@@ -261,9 +260,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "isExhausted"(0) => |ctx: Ctx<'js>| -> Result<()> {
             Err(errors::thrown(&ctx, ErrorClass::MongoshInvalidInputError, "isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext."))
         };
-        "toArray"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(errors::thrown(&ctx, ErrorClass::MongoshUnimplementedError, "Cannot call toArray on a change stream cursor"))
-        };
+        "toArray"(0) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "toArray");
         "getResumeToken"(0) => resume_token;
     }
     for name in ["batchSize", "maxTimeMS"] {
