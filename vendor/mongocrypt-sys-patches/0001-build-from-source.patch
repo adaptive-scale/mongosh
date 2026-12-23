@@ -10,10 +10,10 @@ index fcb60a83000e1b54a7a3952cf82f8c6f13141012..e227de54128637867d425d206c2c8193
 +[build-dependencies.cc]
 +version = "1.2"
 diff --git a/build.rs b/build.rs
-index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..549d527bf96d6df0bdc005c3593dcb796cee4350 100644
+index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..c774e47f03bd415b4e13be662b09055165458c16 100644
 --- a/build.rs
 +++ b/build.rs
-@@ -1,10 +1,156 @@
+@@ -1,10 +1,221 @@
 -use std::env;
 +//! Compile libmongocrypt, and the libbson that it needs, from the sources in
 +//! `vendor`. This replaces their CMake builds, which would need OpenSSL. The
@@ -26,6 +26,39 @@ index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..549d527bf96d6df0bdc005c3593dcb79
 +
 +/// The version in the series file of mongo-c-driver.
 +const LIBBSON_VERSION: &str = "2.3.0";
++
++/// The part of Intel's decimal library that libmongocrypt uses, from its
++/// cmake/IntelDFP.cmake.
++const DECIMAL_SOURCES: &[&str] = &[
++    "float128/dpml_exception.c",
++    "float128/dpml_ux_bid.c",
++    "float128/dpml_ux_log.c",
++    "float128/dpml_ux_ops.c",
++    "float128/dpml_ux_ops_64.c",
++    "src/bid128.c",
++    "src/bid128_2_str_tables.c",
++    "src/bid128_add.c",
++    "src/bid128_compare.c",
++    "src/bid128_div.c",
++    "src/bid128_fma.c",
++    "src/bid128_fmod.c",
++    "src/bid128_log10.c",
++    "src/bid128_log2.c",
++    "src/bid128_modf.c",
++    "src/bid128_mul.c",
++    "src/bid128_noncomp.c",
++    "src/bid128_round_integral.c",
++    "src/bid128_scalb.c",
++    "src/bid128_scalbl.c",
++    "src/bid128_string.c",
++    "src/bid128_to_int64.c",
++    "src/bid64_to_bid128.c",
++    "src/bid_binarydecimal.c",
++    "src/bid_convert_data.c",
++    "src/bid_decimal_data.c",
++    "src/bid_flag_operations.c",
++    "src/bid_round.c",
++];
 +
 +struct Target {
 +    windows: bool,
@@ -114,6 +147,31 @@ index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..549d527bf96d6df0bdc005c3593dcb79
 +    }
 +    build
 +}
++
++/// Intel's library and the code that includes its headers need the same settings.
++fn use_decimals(build: &mut cc::Build, target: &Target, library: &Path) {
++    let platform: &[_] = match target {
++        Target { windows: true, .. } => &["WINDOWS", "WNT", "winnt"],
++        Target { apple: true, .. } => &["LINUX", "mach"],
++        _ => &["LINUX", "linux"],
++    };
++    // The last two are for 64-bit processors.
++    for name in platform.iter().chain(&["EFI2", "efi2"]) {
++        build.define(name, "1");
++    }
++    for name in [
++        "DECIMAL_CALL_BY_REFERENCE",
++        "DECIMAL_GLOBAL_ROUNDING",
++        "DECIMAL_GLOBAL_EXCEPTION_FLAGS",
++        "UNCHANGED_BINARY_STATUS_FLAGS",
++        "USE_COMPILER_F128_TYPE",
++        "USE_COMPILER_F80_TYPE",
++        "USE_NATIVE_QUAD_TYPE",
++    ] {
++        build.define(name, "0");
++    }
++    build.include(library.join("src"));
++}
  
  fn main() {
 -    const LIB_DIR: &str = "MONGOCRYPT_LIB_DIR";
@@ -122,14 +180,16 @@ index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..549d527bf96d6df0bdc005c3593dcb79
 -        println!("cargo:rustc-link-search=native={}", path);
 +    let vendor = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
 +    let (crypt, driver) = (vendor.join("libmongocrypt"), vendor.join("mongo-c-driver"));
++    let decimals = vendor.join("IntelRDFPMathLib/LIBRARY");
 +    let target = Target {
 +        windows: env::var("CARGO_CFG_WINDOWS").is_ok(),
 +        apple: env::var("CARGO_CFG_TARGET_VENDOR").is_ok_and(|vendor| vendor == "apple"),
 +        generated: PathBuf::from(env::var("OUT_DIR").unwrap()),
 +    };
 +    assert_eq!(env::var("CARGO_CFG_TARGET_ENDIAN").as_deref(), Ok("little"), "only little-endian targets are supported");
-+    for path in ["build.rs", "../libmongocrypt/.mongo-sh.json", "../mongo-c-driver/.mongo-sh.json"] {
-+        println!("cargo:rerun-if-changed={path}");
++    println!("cargo:rerun-if-changed=build.rs");
++    for library in ["libmongocrypt", "mongo-c-driver", "IntelRDFPMathLib"] {
++        println!("cargo:rerun-if-changed=../{library}/.mongo-sh.json");
 +    }
 +
 +    let (bson, common) = (driver.join("src/libbson/src"), driver.join("src/common/src"));
@@ -153,7 +213,12 @@ index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..549d527bf96d6df0bdc005c3593dcb79
 +    for directory in ["src", "src/crypto", "src/os_posix", "src/os_win", "src/unicode"] {
 +        mongocrypt.files(sources(&crypt.join(directory)));
 +    }
++    use_decimals(mongocrypt.define("MONGOCRYPT_INTELDFP", None), &target, &decimals);
 +    mongocrypt.compile("mongocrypt");
++
++    let mut decimal = library(&target);
++    use_decimals(&mut decimal, &target, &decimals);
++    decimal.files(DECIMAL_SOURCES.iter().map(|path| decimals.join(path))).compile("inteldfp");
 +
 +    let mut kms_message = library(&target);
 +    kms_message.include(&messages).define("KMS_MSG_COMPILATION", None).define("KMS_MESSAGE_LITTLE_ENDIAN", None);

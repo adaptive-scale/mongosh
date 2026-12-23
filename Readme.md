@@ -260,7 +260,6 @@ encrypted.getDB("app").createEncryptedCollection("people", { provider: "local", 
 
 - **Explicit encryption** with `getClientEncryption()`, and reading encrypted documents, need nothing else. Pass `explicitEncryptionOnly: true` or `bypassQueryAnalysis: true` to use it on MongoDB Community.
 - **Automatic encryption** needs MongoDB Enterprise or Atlas, as in mongosh. It also needs a component from MongoDB that reads your queries: either the [`crypt_shared` library](https://www.mongodb.com/docs/manual/core/queryable-encryption/install-library/), named with `--cryptSharedLibPath`, or `mongocryptd` in your `PATH`. The static Linux binaries cannot load a library, so they need `mongocryptd`.
-- Range queries on Decimal128 values are not available.
 - `--tlsFIPSMode` turns encryption off, because its cryptography is not FIPS-validated.
 
 ## Shell examples
@@ -426,4 +425,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE). libmongocrypt and libbson have the Apache License 2.0. The release archives include these licences.
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE). libmongocrypt and libbson have the Apache License 2.0, and Intel's decimal library has the BSD licence. The release archives include these licences.

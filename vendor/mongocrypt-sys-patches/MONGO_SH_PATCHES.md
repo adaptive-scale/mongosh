@@ -7,14 +7,14 @@ result to `vendor/mongocrypt-sys`.
 
 | Patch | Contract | Verification |
 | --- | --- | --- |
-| Build from source, `build.rs`, `Cargo.toml` | Compile libmongocrypt, kms-message and libbson from `vendor/libmongocrypt` and `vendor/mongo-c-driver` with the C compiler of the Rust target, and link them statically. CMake and OpenSSL are not needed. | A build for each release target, and the `encryption` checks |
+| Build from source, `build.rs`, `Cargo.toml` | Compile libmongocrypt, kms-message, libbson and Intel's decimal library from `vendor/libmongocrypt`, `vendor/mongo-c-driver` and `vendor/IntelRDFPMathLib` with the C compiler of the Rust target, and link them statically. CMake and OpenSSL are not needed. | A build for each release target, and the `encryption` checks |
 
 The build replaces CMake's, with these choices:
 
 - libmongocrypt is built without cryptography of its own. The [driver patch](../mongodb-patches/MONGO_SH_PATCHES.md)
   supplies it.
-- Decimal128 values cannot be encrypted for range queries. That needs Intel's decimal
-  library, which libmongocrypt downloads during its build.
+- [Intel's decimal library](../IntelRDFPMathLib-patches/MONGO_SH_PATCHES.md) keeps its own
+  names. CMake renames its functions, for programs that load several copies of it.
 - Only little-endian targets are supported.
 
 ## Upgrading
@@ -23,7 +23,9 @@ mongocrypt-sys names the libmongocrypt version that it belongs to after the `+`.
 these together:
 
 1. Change the versions and checksums in the series files of `mongocrypt-sys`,
-   [`libmongocrypt`](../libmongocrypt-patches) and [`mongo-c-driver`](../mongo-c-driver-patches).
+   [`libmongocrypt`](../libmongocrypt-patches),
+   [`IntelRDFPMathLib`](../IntelRDFPMathLib-patches) and
+   [`mongo-c-driver`](../mongo-c-driver-patches).
    `cmake/FetchMongoC.cmake` of libmongocrypt names the `mongo-c-driver` version that it
    is built with.
 2. Change `LIBBSON_VERSION` in `vendor/mongocrypt-sys/build.rs`.
