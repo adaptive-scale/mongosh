@@ -34,6 +34,7 @@ mod runtime;
 mod runtime_globals;
 mod scheduler;
 mod session;
+mod session_log;
 mod settings;
 mod sharding;
 mod shell;
@@ -163,6 +164,9 @@ fn run(cli: cli::Cli) -> i32 {
         if let Err(error) = settings::setup(&ctx, options) {
             return Err(shell::script::fail(&ctx, js::thrown_value(&ctx, error), false));
         }
+        if let Err(error) = session_log::configure(&ctx) {
+            return Err(shell::script::fail(&ctx, js::thrown_value(&ctx, error), false));
+        }
         if let Some(conn) = &conn {
             if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
                 return Err(shell::script::fail(&ctx, js::thrown_value(&ctx, error), false));
@@ -198,6 +202,7 @@ fn run(cli: cli::Cli) -> i32 {
         }
     });
 
+    session_log::close();
     let _ = std::io::stdout().flush();
     code
 }

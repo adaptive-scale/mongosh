@@ -1,5 +1,6 @@
 //! Construct, connect, replace, and close shell-owned Mongo connections.
 
+use mongodb::bson::doc;
 use rquickjs::{
     function::{Rest, This},
     Coerced, Ctx, Function, Object, Promise, Result, Value,
@@ -11,7 +12,7 @@ use crate::{
     errors,
     handles::{Address, Mongo},
     js::{argument, call, constructor_prototype, install, js_state, object, state, truthy, Builtin},
-    native,
+    native, session_log,
 };
 
 /// The prototype of the promise that `Mongo.close()` returns.
@@ -81,6 +82,7 @@ pub(super) fn constructor_mongo<'js>(
         Value::new_undefined(ctx.clone())
     };
     let address = Address { uri: normalized.get("uri")?, redacted: normalized.get("redacted")? };
+    session_log::event(session_log::Event::Connect, Some(doc! { "connectionUri": &address.redacted }));
     let connection = native::connect(&ctx, &address.uri, &server_api)?;
     let read_options = ReadOptions::from_uri(&address.uri);
     let mongo = Mongo::new(&prototype, address, server_api, &connection)?;

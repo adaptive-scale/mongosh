@@ -36,7 +36,7 @@ impl Redaction {
 }
 
 /// Like mongosh, recognize commands that carry credentials.
-pub(super) fn is_sensitive(input: &str) -> bool {
+pub(crate) fn is_sensitive(input: &str) -> bool {
     static CREDENTIALS: LazyLock<Regex> = LazyLock::new(|| {
         // An unescaped password can hold any delimiter, so look for the @ up to the end of the string.
         Regex::new(concat!(

@@ -8,7 +8,7 @@ use crate::{
     diagnostics,
     engine::Engine,
     js::{install, js_state},
-    lexer, process, runtime, shell,
+    lexer, process, runtime, session_log, shell,
 };
 
 mod history;
@@ -16,6 +16,8 @@ mod input;
 mod pipe;
 mod redaction;
 mod terminal;
+
+pub(crate) use redaction::is_sensitive;
 
 /// Prompt shown while a statement continues on the next line.
 const CONTINUATION_PROMPT: &str = "| ";
@@ -109,6 +111,7 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
         if !input.trim().is_empty() {
             crate::js::state::<ReplState>(&ctx).sources.borrow_mut().push(input.to_owned());
         }
+        session_log::input(input);
         let outcome = shell::evaluate::evaluate(&ctx, shell::evaluate::Input::Repl(input, scan)).and_then(|value| {
             Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
             let printed = shell::output::print_result(&ctx, value)?;
@@ -126,6 +129,7 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
                         .catch(&ctx)
                         .map(Object::into_value)
                         .unwrap_or(thrown);
+                    session_log::error(&ctx, &thrown, true);
                     Slot::update(&crate::js::state::<ReplState>(&ctx).error, thrown.clone());
                     process::print_line!("{}", diagnostics::describe_interactive(&ctx, thrown));
                 }
@@ -190,6 +194,7 @@ fn startup(engine: &Engine, options: &Options) {
                     );
                     return;
                 }
+                session_log::event(session_log::Event::LoadStartupFile, None);
                 let path = rc.to_string_lossy().into_owned();
                 if let Err(error) = shell::load_file(&ctx, &path) {
                     process::print_line!("Error while running ~/.mongoshrc.js:");
@@ -212,6 +217,7 @@ pub(crate) fn run(engine: &Engine, options: Options) -> i32 {
         history::prepare_piped_history(engine);
     }
     startup(engine, &options);
+    session_log::event(session_log::Event::StartRepl, None);
     if options.stdin_tty {
         terminal::run(engine)
     } else {

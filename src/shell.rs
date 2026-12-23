@@ -1,5 +1,6 @@
 //! Shell commands, active database state, and script loading.
 
+use mongodb::bson::doc;
 use rquickjs::{
     function::{Opt, Rest},
     object::{Accessor, Property},
@@ -12,13 +13,14 @@ use crate::{
     handles::{Database, Mongo},
     help,
     js::{argument, call, js_state, number::to_i32, object, Builtin},
-    process,
+    process, session_log,
 };
 
 mod config;
 pub(crate) mod editor;
 pub(crate) mod evaluate;
 pub(crate) mod interactive;
+mod log;
 pub(crate) mod output;
 pub(crate) mod script;
 
@@ -121,6 +123,7 @@ pub(crate) fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Op
 
 /// Evaluate files from both the CLI and the `load()` helper.
 pub(crate) fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
+    session_log::event(session_log::Event::LoadFile, Some(doc! { "filename": filename }));
     let source = process::read_text_file(ctx, filename)?;
     evaluate::evaluate_file(ctx, &source, filename)?;
     Ok(true)
@@ -294,6 +297,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
     for (name, value) in config::register(ctx)? {
         install(name, value.into_value(), true)?;
     }
+    install("log", log::register(ctx)?.into_value(), true)?;
     def! {
         "enableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "enable");
         "disableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "disable");

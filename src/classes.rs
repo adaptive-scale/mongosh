@@ -58,6 +58,7 @@ shell_classes! {
     Session,
     Shard,
     ShellConfig,
+    ShellLog,
     UpdateResult,
     WriteConcern,
     WriteError,

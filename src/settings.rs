@@ -3,8 +3,10 @@
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
 use rquickjs::{object::Property, Atom, Ctx, Error, Object, Result, Value};
-use DefaultValue::{Bool, Null, Number, Text};
-use Shape::{Boolean, Compact, Nonnegative, NullableInteger, NullableString, Positive, Redaction};
+use DefaultValue::{Bool, Null, Number, Text, Undefined};
+use Shape::{
+    AbsolutePath, Boolean, Compact, Nonnegative, NullableInteger, NullableString, OptionalNumber, Positive, Redaction,
+};
 
 use crate::js::{call, install, js_state, state, strict_equal, Builtin};
 
@@ -17,6 +19,8 @@ enum Shape {
     NullableInteger,
     NullableString,
     Boolean,
+    AbsolutePath,
+    OptionalNumber,
 }
 
 enum DefaultValue {
@@ -24,6 +28,7 @@ enum DefaultValue {
     Bool(bool),
     Text(&'static str),
     Null,
+    Undefined,
 }
 
 struct Setting {
@@ -44,6 +49,12 @@ const SETTINGS: &[Setting] = &[
     Setting { name: "redactHistory", default: Text("remove"), shape: Redaction },
     Setting { name: "enableTelemetry", default: Bool(false), shape: Boolean },
     Setting { name: "editor", default: Null, shape: NullableString },
+    Setting { name: "disableLogging", default: Bool(false), shape: Boolean },
+    Setting { name: "logLocation", default: Undefined, shape: AbsolutePath },
+    Setting { name: "logRetentionDays", default: Number(30), shape: Nonnegative },
+    Setting { name: "logMaxFileCount", default: Number(100), shape: Nonnegative },
+    Setting { name: "logCompressionEnabled", default: Bool(false), shape: Boolean },
+    Setting { name: "logRetentionGB", default: Undefined, shape: OptionalNumber },
 ];
 
 fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -54,6 +65,7 @@ fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
             Bool(value) => user.set(setting.name, value)?,
             Text(value) => user.set(setting.name, value)?,
             Null => user.set(setting.name, Value::new_null(ctx.clone()))?,
+            Undefined => user.set(setting.name, Value::new_undefined(ctx.clone()))?,
         }
     }
     Ok(user)
@@ -93,6 +105,14 @@ impl Shape {
             NullableString => value.is_null() || value.is_string(),
             NullableInteger => value.is_null() || number.is_some_and(|num| num.is_finite() && num > 0.0),
             Boolean => value.is_bool(),
+            AbsolutePath => {
+                value.is_undefined()
+                    || value
+                        .as_string()
+                        .and_then(|path| path.to_string().ok())
+                        .is_some_and(|path| Path::new(&path).is_absolute())
+            }
+            OptionalNumber => value.is_undefined() || nonnegative(),
             Redaction => {
                 matches!(source, InputSource::Shell)
                     && value
@@ -110,6 +130,8 @@ impl Shape {
             NullableString => "a string or null",
             NullableInteger => "null or a positive integer",
             Boolean => "a boolean",
+            AbsolutePath => "a valid absolute path or undefined",
+            OptionalNumber => "a positive number or undefined",
             Redaction => "one of 'keep', 'remove', or 'remove-redact'",
         }
     }

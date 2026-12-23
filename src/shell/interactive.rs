@@ -148,6 +148,9 @@ pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
     }
     rows.push(("Using mongo-sh", version.to_owned()));
     rows.push(("Database", active.map_or_else(|| "not connected (--nodb)".to_owned(), |db| db.name())));
+    if let Some(id) = crate::session_log::id() {
+        rows.push(("Current log ID", id));
+    }
     let width = rows.iter().map(|(label, _)| label.len() + 1).max().unwrap_or(0);
     lines.push(String::new());
     for (label, value) in rows {

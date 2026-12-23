@@ -113,6 +113,7 @@ pub(crate) fn read_password(prompt: &str) -> std::io::Result<String> {
 pub(crate) fn exit_process(code: i32) -> ! {
     crate::terminal_color::reset_title();
     let _ = std::io::stdout().flush();
+    crate::session_log::close();
     if let Some(cleanup) = CLEANUP.get() {
         cleanup();
     }
