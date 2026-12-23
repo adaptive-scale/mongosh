@@ -1,5 +1,16 @@
-use super::*;
-use crate::classes::ShellClass;
+use rquickjs::{
+    function::{Rest, This},
+    Array, Ctx, Exception, IntoJs, Object, Result, Value,
+};
+
+use super::{array, database, mongo, name, run_read, text, CommandMode};
+use crate::{
+    classes::ShellClass,
+    command::{wire_fields, Accept, Fields, OperationOptions},
+    js::{
+        argument, assign, call, method, object, object_or_empty as or_object, pick, property as get, truthy, without,
+    },
+};
 
 const COUNT_FIELDS: &Fields = &[
     ("limit", Accept::Number),
@@ -108,10 +119,10 @@ pub(super) fn query_command<'js>(
     kind: QueryCommand<'js>,
     query: Value<'js>,
     options: Value<'js>,
-    mode: super::CommandMode,
+    mode: CommandMode,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    if mode == super::CommandMode::Execute {
+    if mode == CommandMode::Execute {
         crate::convert::prepare_query(&query)?;
     }
     let explain_count = matches!(kind, QueryCommand::Count) && mode == CommandMode::Explain;
@@ -126,9 +137,9 @@ pub(super) fn query_command<'js>(
         ),
     };
     let options = match mode {
-        super::CommandMode::Execute => wire_fields(ctx, &options, fields)?,
-        super::CommandMode::Explain if explain_count => return assign(ctx, (command, options)),
-        super::CommandMode::Explain => pick(ctx, options, &["collation", "maxTimeMS"])?,
+        CommandMode::Execute => wire_fields(ctx, &options, fields)?,
+        CommandMode::Explain if explain_count => return assign(ctx, (command, options)),
+        CommandMode::Explain => pick(ctx, options, &["collation", "maxTimeMS"])?,
     };
     assign(ctx, (command, options))
 }

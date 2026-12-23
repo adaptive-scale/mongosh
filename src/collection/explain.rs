@@ -1,5 +1,18 @@
-use super::*;
-use crate::{class_builder::ClassBuilder, classes::ShellClass, js::ShellSymbol};
+use rquickjs::{
+    function::{Rest, This},
+    Ctx, Error, Function, Object, Result, Value,
+};
+
+use super::{admin, database, explain_verbosity_value, mongo, name, reads, require_document, run, writes, CommandMode};
+use crate::{
+    class_builder::ClassBuilder,
+    classes::ShellClass,
+    errors,
+    js::{
+        argument, assign, call, hidden as hide, method, object, object_or_empty as or_object, property as get, truthy,
+        without, ShellSymbol,
+    },
+};
 
 fn owner<'js>(explain: &Object<'js>) -> Result<Object<'js>> {
     explain.get("_collection")
@@ -37,7 +50,7 @@ fn aggregate<'js>(This(explain): This<Object<'js>>, Rest(args): Rest<Value<'js>>
     for stage in pipeline.iter::<Value>() {
         let stage = stage?;
         if crate::js::nullish(&stage) {
-            return Err(crate::errors::nullish_property(&stage, "$out"));
+            return Err(errors::nullish_property(&stage, "$out"));
         }
     }
     let options = without(&options, &["explain"])?;

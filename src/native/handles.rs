@@ -15,7 +15,7 @@ macro_rules! handle {
         impl<'js> FromJs<'js> for $name {
             fn from_js(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Self> {
                 if let Some(number) = value.as_number() {
-                    let id = number as u32;
+                    let id = crate::js::number::to_u32(number);
                     if id != 0 && f64::from(id) == number {
                         return Ok(Self(id));
                     }

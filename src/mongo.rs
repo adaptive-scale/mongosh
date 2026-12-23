@@ -176,7 +176,7 @@ fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
     )
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     bulk::register_result(ctx)?;
     lifecycle::register_close_promise(ctx)?;
     preferences::register_types(ctx)?;
@@ -225,14 +225,14 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     }
     let ctor = class.finish(3, constructor_mongo)?;
     let callable: Function = ctx.eval(
-        r#"
+        r"
         (() => {
             const construct = Reflect.construct;
             return ctor => new Proxy(ctor, {
                 apply(target, _receiver, args) { return construct(target, args); }
             });
         })()
-    "#,
+    ",
     )?;
     let ctor: Function = callable.call((ctor,))?;
     ctor.get::<_, Object>("prototype")?.set("constructor", ctor.clone())?;

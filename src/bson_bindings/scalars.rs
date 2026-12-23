@@ -239,7 +239,7 @@ fn register_dbref<'js>(bson: &Object<'js>) -> Result<()> {
     Ok(())
 }
 
-pub fn register(bson: &Object<'_>) -> Result<()> {
+pub(crate) fn register(bson: &Object<'_>) -> Result<()> {
     object_id::register(bson)?;
     number::register(bson)?;
     decimal::register(bson)?;

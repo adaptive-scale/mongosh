@@ -5,13 +5,10 @@ use std::collections::HashSet;
 use rquickjs::{
     function::{Opt, This},
     object::Property,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
+    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
 };
 
-use crate::{
-    js::text::with_code_units,
-    js::{call, install, js_state, Builtin, ShellSymbol},
-};
+use crate::js::{call, install, js_state, number::to_usize, text::with_code_units, Builtin, ShellSymbol};
 
 pub(crate) mod display;
 mod layout;
@@ -173,17 +170,21 @@ impl<'js> Inspector<'js> {
         }
     }
 
-    fn styler(&self) -> Result<Function<'js>> {
+    fn styler(&self) -> Function<'js> {
         if let Some(stylize) = self.settings.custom_stylize.clone() {
-            return Ok(stylize);
+            return stylize;
         }
         let state = crate::js::state::<InspectState>(&self.ctx);
-        Ok(if self.settings.colors { state.with_color.clone() } else { state.without_color.clone() })
+        if self.settings.colors {
+            state.with_color.clone()
+        } else {
+            state.without_color.clone()
+        }
     }
 
     fn user_options(&self) -> Result<Object<'js>> {
         let options = Object::new(self.ctx.clone())?;
-        options.set("stylize", self.styler()?)?;
+        options.set("stylize", self.styler())?;
         for key in OPTION_NAMES {
             if self.full_depth && UNLIMITED_OPTIONS.contains(key) {
                 options.set(*key, f64::INFINITY)?;
@@ -283,7 +284,7 @@ impl<'js> Inspector<'js> {
                 if units.len() as f64 > limit {
                     trailer = text::remaining(units.len() as f64 - limit, "character");
                     let end = if limit < 0.0 { (units.len() as f64 + limit.trunc()).max(0.0) } else { limit };
-                    units = &units[..units.len().min(end as usize)];
+                    units = &units[..units.len().min(to_usize(end))];
                 }
                 let formatted = if self.settings.compact != Compact::True
                     && units.len() > 16
@@ -448,7 +449,7 @@ pub(crate) fn function<'js>(ctx: &Ctx<'js>) -> Function<'js> {
     crate::js::state::<InspectState>(ctx).function.clone()
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     structure::capture_intrinsics(ctx)?;
     let weak_set: Constructor = Builtin::WeakSet.get(ctx)?;
     let server_values: Object = weak_set.construct(())?;
@@ -509,9 +510,9 @@ mod tests {
             ctx.globals().set("server", mark_server(server, true).unwrap()).unwrap();
             let output: String = ctx
                 .eval(
-                    r#"
+                    r"
                 internals.inspect({server, own: makeHook()}, {depth: 0, maxArrayLength: 1, maxStringLength: 2})
-            "#,
+            ",
                 )
                 .unwrap();
             assert!(output.contains("hook: Infinity/Infinity/Infinity"), "{output}");

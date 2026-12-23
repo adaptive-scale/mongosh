@@ -224,7 +224,7 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
     class.finish(4, run_command).map(drop)
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(super) fn register(ctx: &Ctx<'_>) -> Result<()> {
     register_aggregation(ctx)?;
     register_command(ctx)
 }

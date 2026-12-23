@@ -20,14 +20,14 @@ js_state!(ClosePromise);
 pub(super) fn register_close_promise<'js>(ctx: &Ctx<'js>) -> Result<()> {
     // mongosh exposes close()'s host-realm Promise to the script realm.
     let close_promise_prototype: Object = ctx.eval(
-        r#"(() => {
+        r"(() => {
             const HostPromise = class Promise extends globalThis.Promise {};
             const descriptors = Object.getOwnPropertyDescriptors(globalThis.Promise.prototype);
             delete descriptors.constructor;
             Object.setPrototypeOf(HostPromise.prototype, Object.prototype);
             Object.defineProperties(HostPromise.prototype, descriptors);
             return HostPromise.prototype;
-        })()"#,
+        })()",
     )?;
     install(ctx, ClosePromise(close_promise_prototype))
 }

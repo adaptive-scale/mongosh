@@ -1,5 +1,20 @@
-use super::*;
-use crate::{class_builder::ClassBuilder, classes::ShellClass, errors, js::Builtin};
+use rquickjs::{
+    function::{Rest, This},
+    object::Property,
+    Array, Ctx, Error, FromJs, Function, IntoJs, Object, Result, Value,
+};
+
+use super::{array, database, name, require_document, required, run, run_write, string_equals, to_number};
+use crate::{
+    class_builder::ClassBuilder,
+    classes::ShellClass,
+    command::{wire_fields, Accept, Execution, Fields, OperationOptions},
+    errors::{self, invalid},
+    js::{
+        argument, assign, call, method, number::to_index, object, object_or_empty as or_object, property as get,
+        truthy, without, Builtin,
+    },
+};
 
 mod modify;
 
@@ -25,7 +40,7 @@ const UPDATE_STATEMENT_FIELDS: &Fields = &[
 ];
 const DELETE_STATEMENT_FIELDS: &Fields = &[("collation", Accept::Truthy), ("hint", Accept::Truthy)];
 
-fn run_write_explain<'js, T: rquickjs::FromJs<'js>>(
+fn run_write_explain<'js, T: FromJs<'js>>(
     collection: &Object<'js>,
     explain: Value<'js>,
     build: impl FnOnce() -> Result<Object<'js>>,
@@ -79,7 +94,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
         let copy = Object::new(ctx.clone())?;
         for (index, unit) in crate::js::text::code_units(text.clone())?.into_iter().enumerate() {
             let value = char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
-            copy.prop(index as u32, Property::from(value.to_string()).writable().enumerable().configurable())?;
+            copy.prop(to_index(index), Property::from(value.to_string()).writable().enumerable().configurable())?;
         }
         copy
     } else {
@@ -100,7 +115,7 @@ fn insert_one<'js>(This(collection): This<Object<'js>>, doc: Value<'js>, options
     let command = assign(ctx, (command, wire_fields(ctx, &options, INSERT_FIELDS)?))?;
     let concern = crate::database::write_concern(&database(&collection)?, &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
-    crate::errors::check_write_errors(&run_write(&collection, command, concern, resolved.execution)?)?;
+    errors::check_write_errors(&run_write(&collection, command, concern, resolved.execution)?)?;
     ShellClass::InsertOneResult.construct(ctx, (acknowledged, get::<Value>(&doc, "_id")?))
 }
 
@@ -163,7 +178,7 @@ fn update<'js>(
     let concern = crate::database::write_concern(&database(collection)?, &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
     let reply: Object = run_write(collection, command, concern, execution)?;
-    crate::errors::check_write_errors(&reply)?;
+    errors::check_write_errors(&reply)?;
     let upserted: Value = reply.get("upserted")?;
     let count = upserted.as_array().map_or(0, Array::len);
     let id = match upserted.as_array().filter(|array| !array.is_empty()) {
@@ -290,7 +305,7 @@ fn delete<'js>(
     let concern = crate::database::write_concern(&database(collection)?, &options)?;
     let acknowledged = acknowledged(concern.as_ref())?;
     let reply: Object = run_write(collection, command, concern, execution)?;
-    crate::errors::check_write_errors(&reply)?;
+    errors::check_write_errors(&reply)?;
     let deleted =
         if acknowledged { to_number(reply.get("n")?)?.into_js(ctx)? } else { Value::new_undefined(ctx.clone()) };
     ShellClass::DeleteResult.construct(ctx, (acknowledged, deleted))
@@ -305,7 +320,7 @@ fn delete_method<'js>(
     let method = if single { "deleteOne" } else { "deleteMany" };
     required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
     if options.is_null() {
-        return Err(crate::errors::nullish_property(&options, "explain"));
+        return Err(errors::nullish_property(&options, "explain"));
     }
     let resolved = OperationOptions::resolve(&options)?;
     let explain: Value = get(&options, "explain")?;

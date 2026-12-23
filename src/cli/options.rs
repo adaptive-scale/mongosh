@@ -33,7 +33,7 @@ pub(super) struct OptionSpec {
 }
 
 impl OptionSpec {
-    pub fn diagnostic_name<'a>(&self, spelling: &'a str) -> &'a str {
+    pub(super) fn diagnostic_name<'a>(&self, spelling: &'a str) -> &'a str {
         if self.alias == Some(spelling) {
             spelling
         } else {

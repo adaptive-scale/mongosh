@@ -12,7 +12,7 @@ use rustyline::history::{DefaultHistory, History};
 use super::redaction::{is_sensitive, Redaction};
 use crate::{
     engine::Engine,
-    js::state,
+    js::{number::to_usize, state},
     settings::{history_length, HISTORY_DEFAULT},
     state_file::{self, Permissions},
 };
@@ -219,7 +219,7 @@ pub(super) fn configured_history_length(engine: &Engine) -> usize {
         if length.is_nan() {
             usize::MAX
         } else {
-            length as usize
+            to_usize(length)
         }
     })
 }

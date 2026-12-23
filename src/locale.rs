@@ -9,7 +9,7 @@ use icu_locale_core::Locale;
 use rquickjs::{function::This, object::Property, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
-use crate::js::{install, js_state, method, state, Builtin};
+use crate::js::{install, js_state, method, number::to_i32, state, Builtin};
 
 mod date;
 mod extra;
@@ -51,10 +51,10 @@ fn digits(options: &Value<'_>, key: &str, fallback: i16, max: i16) -> Result<i16
     if !(0.0..=f64::from(max)).contains(&number) {
         return Err(Exception::throw_range(options.ctx(), &format!("{key} value is out of range.")));
     }
-    Ok(number as i16)
+    Ok(i16::try_from(to_i32(number)).unwrap_or(max))
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     register_date_strings(ctx)?;
     let intl = Object::new(ctx.clone())?;
     text::register(ctx, &intl)?;

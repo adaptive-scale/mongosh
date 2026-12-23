@@ -1,11 +1,18 @@
+use rquickjs::{
+    function::{Rest, This},
+    Array, Ctx, Error, Exception, Object, Result, Value,
+};
+
+use super::{array, database, full_name, indexes, mongo, name, reads, required, run, string_equals, text, to_number};
+use crate::{
+    errors::{self, invalid, ArgumentType as Arg, ErrorClass},
+    js::{
+        argument, assign, call, method, object, object_or_empty as or_object, pick, property as get, truthy,
+        typeof_name,
+    },
+};
 use shards::{admin_run, shard_distribution, shard_location};
 use stats::{aggregated_stats, latency_stats, size_stat};
-
-use super::*;
-use crate::{
-    errors::{self, ArgumentType as Arg, ErrorClass},
-    js::typeof_name,
-};
 
 mod shards;
 pub(super) mod stats;
@@ -17,7 +24,7 @@ fn active_namespace<'js>(ctx: &Ctx<'js>, ns: &str) -> Result<Object<'js>> {
 fn drop_collection<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<bool> {
     let ctx = collection.ctx();
     if options.is_null() {
-        return Err(crate::errors::nullish_property(&options, "encryptedFields"));
+        return Err(errors::nullish_property(&options, "encryptedFields"));
     }
     let command =
         assign(ctx, (object!(ctx; "drop" => name(&collection)?), pick(ctx, options, &["writeConcern", "comment"])?))?;
@@ -64,7 +71,7 @@ fn rename<'js>(
     drop_target: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    crate::errors::validate_argument(&new_name, &[Arg::String], 0, "Collection.renameCollection")?;
+    errors::validate_argument(&new_name, &[Arg::String], 0, "Collection.renameCollection")?;
     let db = text(database(&collection)?.get("_name")?)?;
     let command = object!(ctx; "renameCollection" => full_name(&collection)?,
         "to" => format!("{db}.{}", text(new_name)?), "dropTarget" => truthy(&drop_target)?);
@@ -80,7 +87,7 @@ fn rename<'js>(
             if get::<Value>(&error, "code")?.as_number() == Some(20.0) {
                 let message = "This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.";
                 let response = object!(ctx; "message" => message, "errmsg" => message, "originalError" => error);
-                Err(crate::errors::raise(ctx, ErrorClass::MongoServerError, (message, response)))
+                Err(errors::raise(ctx, ErrorClass::MongoServerError, (message, response)))
             } else if string_equals(&get(&error, "name")?, "MongoError")? {
                 Ok(object!(ctx; "ok" => 0, "errmsg" => get::<Value>(&error, "errmsg")?,
                     "code" => get::<Value>(&error, "code")?, "codeName" => get::<Value>(&error, "codeName")?))
@@ -98,7 +105,7 @@ fn run_command<'js>(
     options: Value<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
-    crate::errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, "Collection.runCommand")?;
+    errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, "Collection.runCommand")?;
     let command = if let Some(key) = command.as_string() {
         let key = key.to_string()?;
         if truthy(&options)? {
@@ -146,7 +153,7 @@ pub(super) fn map_reduce_command<'js>(
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     if crate::js::nullish(&options) {
-        return Err(crate::errors::nullish_property(&options, "out"));
+        return Err(errors::nullish_property(&options, "out"));
     }
     let options = if options.is_string() {
         object!(ctx; "out" => options)

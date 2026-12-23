@@ -17,7 +17,7 @@ use crate::{
 mod transaction;
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
-    crate::errors::required_first(ctx, args, "Session", name)
+    errors::required_first(ctx, args, "Session", name)
 }
 
 fn new_session<'js>(
@@ -28,7 +28,7 @@ fn new_session<'js>(
     let mongo: Object = required(&ctx, &args, "constructor")?.get()?;
     let options = argument(&ctx, &args, 1);
     if options.is_null() {
-        return Err(crate::errors::nullish_property(&options, "readConcern"));
+        return Err(errors::nullish_property(&options, "readConcern"));
     }
     let defaults = pick(&ctx, options.clone(), &["readConcern", "writeConcern", "readPreference", "maxCommitTimeMS"])?;
     let opts = Object::new(ctx.clone())?;
@@ -141,7 +141,7 @@ fn advance_cluster_time<'js>(This(session): This<Object<'js>>, Rest(args): Rest<
     native::advance_cluster_time(ctx, session.get("_handle")?, &argument(ctx, &args, 0))
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Session, "The Session Class. Represents a server session")?
         .manual("js-session");
     class.printable(|This(session): This<Object<'js>>| session.get::<_, Value>("id"))?;

@@ -66,8 +66,29 @@ security-framework = "3"
 [target.'cfg(windows)'.dependencies]
 rustls-cng = { version = "0.8", default-features = false }
 
+[lints.rust]
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_qualifications = "warn"
+
 [lints.clippy]
+cast_lossless = "warn"
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+if_not_else = "warn"
+map_unwrap_or = "warn"
+match_same_arms = "warn"
+needless_raw_string_hashes = "warn"
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+redundant_else = "warn"
+semicolon_if_nothing_returned = "warn"
 too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
+uninlined_format_args = "warn"
+unnecessary_wraps = "warn"
+wildcard_imports = "warn"
 
 [features]
 default = ["aws-auth"]

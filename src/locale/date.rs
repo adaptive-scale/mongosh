@@ -10,7 +10,10 @@ use rquickjs::{Coerced, Ctx, Exception, Object, Result, Value};
 use writeable::Writeable;
 
 use super::{digits, option, parts::Formatted, text::enum_option};
-use crate::js::object;
+use crate::js::{
+    number::{to_i32, to_i64},
+    object,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Defaults {
@@ -181,8 +184,8 @@ impl Settings {
                 return Err(Exception::throw_range(value.ctx(), "Invalid time value"));
             }
             let cycles = ((ms.abs() - SUPPORTED_MS) / CYCLE_MS).ceil().max(0.0);
-            skipped_years = cycles as i32 * CYCLE_YEARS;
-            Timestamp::from_millisecond((ms - cycles.copysign(ms) * CYCLE_MS) as i64)
+            skipped_years = to_i32(cycles) * CYCLE_YEARS;
+            Timestamp::from_millisecond(to_i64(ms - cycles.copysign(ms) * CYCLE_MS))
                 .map_err(|_| Exception::throw_range(value.ctx(), "Invalid time value"))?
         };
         Ok(Moment { zoned: timestamp.to_zoned(self.zone.clone()), skipped_years })

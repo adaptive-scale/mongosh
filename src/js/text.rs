@@ -20,19 +20,21 @@ pub(crate) fn with_code_units<T>(value: &JsString<'_>, read: impl FnOnce(&[u16])
 
     impl Drop for Buffer<'_, '_> {
         fn drop(&mut self) {
-            // This buffer holds the reference acquired by QuickJS below.
+            // SAFETY: this buffer holds the reference acquired by QuickJS below.
             unsafe { qjs::JS_FreeCStringUTF16(self.ctx.as_raw().as_ptr(), self.data.as_ptr()) };
         }
     }
 
     let ctx = value.ctx();
     let mut len = 0;
-    // The string and its context are alive. QuickJS returns immutable UTF-16
+    // SAFETY: the string and its context are alive. QuickJS returns immutable UTF-16
     // storage and retains it until JS_FreeCStringUTF16, including lone surrogates.
     let data = unsafe { qjs::JS_ToCStringLenUTF16(ctx.as_raw().as_ptr(), &mut len, value.as_raw()) };
     let data = NonNull::new(data.cast_mut()).ok_or(Error::Exception)?;
     let buffer = Buffer { ctx, data };
-    let units = unsafe { slice::from_raw_parts(buffer.data.as_ptr(), len as usize) };
+    let len = usize::try_from(len).expect("the string is in memory");
+    // SAFETY: the buffer holds this many units until it is dropped.
+    let units = unsafe { slice::from_raw_parts(buffer.data.as_ptr(), len) };
     Ok(read(units))
 }
 
@@ -62,10 +64,20 @@ pub(crate) fn from_base64(text: JsString<'_>) -> Result<Vec<u8>> {
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            output.push((accumulator >> bits) as u8);
+            output.push((accumulator >> bits).to_le_bytes()[0]);
         }
     }
     Ok(output)
+}
+
+/// The value of a hexadecimal digit, given as a byte or a UTF-16 code unit.
+pub(crate) fn hex_digit(unit: impl Into<u16>) -> Option<u8> {
+    match u8::try_from(unit.into()).ok()? {
+        digit @ b'0'..=b'9' => Some(digit - b'0'),
+        digit @ b'a'..=b'f' => Some(digit - b'a' + 10),
+        digit @ b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
 }
 
 pub(crate) fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
@@ -73,9 +85,8 @@ pub(crate) fn from_hex(text: JsString<'_>) -> Result<Vec<u8>> {
     let units = code_units(text)?;
     let (pairs, _) = units.as_chunks::<2>();
     for pair in pairs {
-        let Some(high) = char::from_u32(u32::from(pair[0])).and_then(|ch| ch.to_digit(16)) else { break };
-        let Some(low) = char::from_u32(u32::from(pair[1])).and_then(|ch| ch.to_digit(16)) else { break };
-        bytes.push((high * 16 + low) as u8);
+        let (Some(high), Some(low)) = (hex_digit(pair[0]), hex_digit(pair[1])) else { break };
+        bytes.push(high * 16 + low);
     }
     Ok(bytes)
 }

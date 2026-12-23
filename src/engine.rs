@@ -12,21 +12,21 @@ use crate::{
 // re-enter JavaScript on the same thread.
 const JS_STACK_SIZE: usize = if cfg!(test) { 512 * 1024 } else { 24 * 1024 * 1024 };
 
-pub struct Engine {
+pub(crate) struct Engine {
     // Field order matters: the context must be dropped before its runtime.
     context: Context,
     _runtime: Runtime,
 }
 
 impl Engine {
-    pub fn new() -> Result<Engine, String> {
+    pub(crate) fn new() -> Result<Engine, String> {
         let runtime = Runtime::new().map_err(|e| e.to_string())?;
         runtime.set_interrupt_handler(Some(Box::new(crate::runtime::interrupt_requested)));
         runtime.set_host_promise_rejection_tracker(Some(Box::new(scheduler::track_rejection)));
         let context = Context::full(&runtime).map_err(|e| e.to_string())?;
 
         context.with(|ctx| -> Result<(), String> {
-            // rquickjs disables its stack check for limits above 16 MiB. The
+            // SAFETY: rquickjs disables its stack check for limits above 16 MiB. The
             // shell owns this thread's 64 MiB stack, so it can safely give
             // QuickJS enough room to parse deeply nested JSON as well.
             unsafe {
@@ -72,7 +72,7 @@ impl Engine {
         Ok(Engine { context, _runtime: runtime })
     }
 
-    pub fn context(&self) -> &Context {
+    pub(crate) fn context(&self) -> &Context {
         &self.context
     }
 

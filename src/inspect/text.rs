@@ -58,7 +58,7 @@ pub(super) fn quote_units(units: &[u16]) -> String {
         '\''
     } else if !contains(b'"') {
         '"'
-    } else if !contains(b'`') && !units.windows(2).any(|p| p == [b'$' as u16, b'{' as u16]) {
+    } else if !contains(b'`') && !units.windows(2).any(|p| p == [u16::from(b'$'), u16::from(b'{')]) {
         '`'
     } else {
         '\''

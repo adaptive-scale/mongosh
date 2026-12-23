@@ -1,9 +1,14 @@
-use super::*;
+use rquickjs::{
+    function::{Rest, This},
+    Array, Ctx, Error, Exception, Function, IntoJs, Object, Result, Symbol, Value,
+};
+
+use super::{admin, array, database, mongo, name, reads, required, run, string_equals, text};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, ErrorClass, ErrorCode},
-    js::Builtin,
+    errors::{self, invalid, ErrorClass, ErrorCode},
+    js::{argument, assign, call, hidden as hide, method, object, object_or_empty as or_object, truthy, Builtin},
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -175,7 +180,7 @@ fn total_index_size<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<V
             "\"totalIndexSize\" takes no argument. Use db.collection.stats to get detailed information.",
         ));
     }
-    super::admin::stats::size_stat(&collection, "totalIndexSize")
+    admin::stats::size_stat(&collection, "totalIndexSize")
 }
 
 fn search_indexes<'js>(

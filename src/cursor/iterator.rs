@@ -162,7 +162,7 @@ pub(super) fn make<'js>(ctx: &Ctx<'js>, cursor: Object<'js>, asynchronous: bool)
     Ok(iterator)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> Result<()> {
+pub(super) fn register<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> Result<()> {
     let symbols: Object = Builtin::Symbol.get(ctx)?;
     for (name, asynchronous) in [("iterator", false), ("asyncIterator", true)] {
         let binding = Function::new(ctx.clone(), move |This(cursor): This<Object<'js>>| {

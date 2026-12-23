@@ -16,7 +16,13 @@ use crate::{
         timestamp, BSON_MAJOR_VERSION,
     },
     bson_kind::Kind,
-    js::{assign, instance_of, nullish, object, stack::StackBudget, Builtin, Intrinsics},
+    js::{
+        assign, instance_of, nullish,
+        number::{to_i32, to_i64},
+        object,
+        stack::StackBudget,
+        Builtin, Intrinsics,
+    },
 };
 
 /// mongosh walks query documents before passing them to the BSON serializer.
@@ -146,7 +152,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             let ms: f64 = get_time.call((This(obj.clone()),))?;
             // An invalid Date is stored as the epoch, as the Node driver does.
             let ms = if ms.is_nan() { 0.0 } else { ms };
-            return Ok(O::scalar(RawBson::DateTime(DateTime::from_millis(ms as i64))));
+            return Ok(O::scalar(RawBson::DateTime(DateTime::from_millis(to_i64(ms)))));
         }
         if instance_of(obj, self.conv.regexp_ctor.as_inner())?
             || instance_of(obj, self.conv.server_regexp_ctor.as_inner())?
@@ -169,7 +175,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             }
         }
         let tag: Value = obj.get("_bsontype")?;
-        if !self.size_helper && !crate::js::nullish(&tag) {
+        if !self.size_helper && !nullish(&tag) {
             let version: Value = obj.get(self.conv.bson_version.clone())?;
             if version.as_number() != Some(f64::from(BSON_MAJOR_VERSION)) {
                 return Err(bson_version_error(&self.conv.ctx));
@@ -257,7 +263,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             Kind::ObjectId => RawBson::ObjectId(object_id::to_bson(obj)?),
             Kind::Long => RawBson::Int64(long::to_bson(obj)?),
             Kind::Timestamp => RawBson::Timestamp(timestamp::to_bson(obj)?),
-            Kind::Int32 => RawBson::Int32(number::value::<f64>(obj)? as i32),
+            Kind::Int32 => RawBson::Int32(to_i32(number::value(obj)?)),
             Kind::Double => RawBson::Double(number::value(obj)?),
             Kind::Decimal128 => RawBson::Decimal128(decimal::to_bson(obj)?),
             Kind::Binary | Kind::UUID => RawBson::Binary(binary::to_bson(obj)?),
@@ -274,9 +280,8 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                 let scope: Value = obj.get("scope")?;
                 if scope.is_object() {
                     return Ok(O::scope(code.0, self.document(&scope)?));
-                } else {
-                    RawBson::JavaScriptCode(code.0)
                 }
+                RawBson::JavaScriptCode(code.0)
             }
             Kind::DBRef => {
                 // Extra fields can name the reserved ones, so merge them first.
@@ -300,8 +305,8 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
 
 fn number_to_bson(v: f64) -> RawBson {
     let is_negative_zero = v == 0.0 && v.is_sign_negative();
-    if !is_negative_zero && v.fract() == 0.0 && v >= i32::MIN as f64 && v <= i32::MAX as f64 {
-        RawBson::Int32(v as i32)
+    if !is_negative_zero && v.fract() == 0.0 && v >= f64::from(i32::MIN) && v <= f64::from(i32::MAX) {
+        RawBson::Int32(to_i32(v))
     } else {
         RawBson::Double(v)
     }

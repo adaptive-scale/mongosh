@@ -22,7 +22,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     } else if let Some(object) = options.as_object() {
         (object.get::<_, Coerced<bool>>("$all")?.0, object.get::<_, Coerced<bool>>("$ownOps")?.0)
     } else if options.is_null() || options.is_undefined() {
-        return Err(crate::errors::nullish_property(&options, "$all"));
+        return Err(errors::nullish_property(&options, "$all"));
     } else {
         (false, false)
     };
@@ -43,7 +43,7 @@ fn current_operations<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     match aggregate() {
         Err(Error::Exception) => {
             let error = ctx.catch();
-            if crate::errors::has_code_name(&error, "FailedToParse")? {
+            if errors::has_code_name(&error, "FailedToParse")? {
                 current.remove("truncateOps")?;
                 return aggregate();
             }
@@ -110,7 +110,7 @@ fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     match run_raw(&db, object!(ctx; "hello" => 1), CommandTarget::Database) {
         Err(Error::Exception) => {
             let error = ctx.catch();
-            if crate::errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
+            if errors::has_code_name(&error, "CommandNotFound").unwrap_or(false) {
                 let reply: Object = call(&db, "isMaster", ())?;
                 reply.remove("ismaster")?;
                 Ok(reply.into_value())
@@ -125,9 +125,9 @@ fn hello(This(db): This<Object<'_>>) -> Result<Value<'_>> {
 fn stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let value = argument(ctx, &args, 0);
-    crate::errors::validate_argument(&value, &[Arg::Number, Arg::Object, Arg::Undefined], 0, "Database.stats")?;
+    errors::validate_argument(&value, &[Arg::Number, Arg::Object, Arg::Undefined], 0, "Database.stats")?;
     if value.is_null() {
-        return Err(crate::errors::nullish_property(&value, "scale"));
+        return Err(errors::nullish_property(&value, "scale"));
     }
     let options = if value.is_number() {
         object!(ctx; "scale" => value)
@@ -159,7 +159,7 @@ fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
     let scale = argument(ctx, &args, 0);
     let scale = if scale.is_undefined() { Value::new_int(ctx.clone(), 1) } else { scale };
     if scale.as_number().is_none_or(|value| value < 1.0) {
-        return Err(crate::errors::invalid(
+        return Err(errors::invalid(
             ctx,
             format!("scale has to be a number >=1, got {}", scale.get::<Coerced<String>>()?.0),
         ));
@@ -178,9 +178,9 @@ fn collection_stats<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js
 fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let level = argument(ctx, &args, 0);
-    crate::errors::validate_argument(&level, &[Arg::Number], 0, "Database.setProfilingLevel")?;
+    errors::validate_argument(&level, &[Arg::Number], 0, "Database.setProfilingLevel")?;
     if level.as_number().is_some_and(|number| number < 0.0 || number > 2.0) {
-        return Err(crate::errors::invalid(
+        return Err(errors::invalid(
             ctx,
             format!("Input level {} is out of range [0..2]", level.get::<Coerced<String>>()?.0),
         ));
@@ -199,7 +199,7 @@ fn set_profiling<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let level = argument(ctx, &args, 0);
-    crate::errors::validate_argument(&level, &[Arg::Number], 0, "Database.setLogLevel")?;
+    errors::validate_argument(&level, &[Arg::Number], 0, "Database.setLogLevel")?;
     let component = argument(ctx, &args, 1);
     let mut doc = object!(ctx; "verbosity" => level);
     if let Some(component) = component.as_string() {
@@ -209,7 +209,7 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
             doc = wrapped;
         }
     } else if !component.is_undefined() {
-        return Err(crate::errors::invalid(
+        return Err(errors::invalid(
             ctx,
             format!("setLogLevel component must be a string: got {}", crate::js::typeof_name(&component)),
         ));
@@ -220,7 +220,7 @@ fn set_log_level<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
 fn command_help<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
-    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.commandHelp")?;
+    errors::validate_argument(&name, &[Arg::String], 0, "Database.commandHelp")?;
     let cmd = Object::new(ctx.clone())?;
     let name = Atom::from_value(ctx.clone(), &name)?;
     cmd.prop(name, Property::from(1).writable().enumerable().configurable())?;
@@ -282,7 +282,7 @@ fn last_error<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, full: bool) ->
     Ok(Value::new_null(ctx.clone()))
 }
 
-pub fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
         "_currentOperations"(1) => current_operations;
         "currentOp"(1) => current_op, "Lists the operations currently running on the server.";

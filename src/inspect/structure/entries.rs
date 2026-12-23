@@ -8,9 +8,10 @@ use rquickjs::{
 use super::{array_index, captured, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
-    js::text::with_code_units,
     js::{
+        number::{to_u32, to_usize},
         properties::{own_property, OwnProperty},
+        text::with_code_units,
         Builtin,
     },
 };
@@ -141,7 +142,7 @@ impl<'js> Inspector<'js> {
         let max = limit(self.limits().array_length, f64::from(length));
         let mut output = Vec::new();
         let mut index = 0u32;
-        for i in 0..max.ceil() as u32 {
+        for i in 0..to_u32(max.ceil()) {
             let has: bool = method_on(value, "Object", "hasOwnProperty")?.call((This(value.clone()), i))?;
             if !has {
                 // In sparse arrays, a run of absent elements occupies a single output entry.
@@ -193,7 +194,7 @@ impl<'js> Inspector<'js> {
             return Err(Exception::throw_range(&self.ctx, "invalid array length"));
         }
         let mut output = Vec::new();
-        for index in 0..max as u32 {
+        for index in 0..to_u32(max) {
             output.push(self.primitive(value.get(index)?, true)?);
         }
         if length > max {
@@ -206,10 +207,9 @@ impl<'js> Inspector<'js> {
         let length: Value = captured(value, length_getter)?.call((This(value.clone()),))?;
         let uint8: Constructor = Builtin::Uint8Array.get(&self.ctx)?;
         let view: TypedArray<u8> = uint8.construct((value.clone(),))?;
-        // No JavaScript runs while these bytes are borrowed.
-        let bytes = unsafe { view.as_bytes() }.unwrap_or_default();
+        let bytes = crate::js::bytes(&view);
         let max = limit(self.limits().array_length, bytes.len() as f64);
-        let mut text = bytes.iter().take(max as usize).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
+        let mut text = bytes.iter().take(to_usize(max)).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
         if bytes.len() as f64 > max {
             text.push_str(&format!(" {}", text::remaining(bytes.len() as f64 - max, "byte")));
         }

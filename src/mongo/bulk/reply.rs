@@ -1,7 +1,13 @@
 //! Client bulk command reply decoding and partial results.
 
-use super::*;
-use crate::{classes::ShellClass, errors::ErrorClass};
+use rquickjs::{Array, Ctx, Error, Object, Result, Value};
+
+use super::{new_map, COUNTS};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass},
+    js::{call, object},
+};
 
 pub(super) struct BulkResult<'js> {
     pub(super) result: Object<'js>,

@@ -1,6 +1,5 @@
 //! Collect the configuration, balancer, migration, and chunk details for sh.status().
 
-use metadata::Chunks;
 use mongodb::bson::{doc, DateTime, Document};
 use rquickjs::{
     function::This, object::Property, Array, Atom, Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol,
@@ -11,8 +10,9 @@ use super::call;
 use crate::{
     convert::Conv,
     errors::{self, ErrorClass, ErrorCode},
-    js::{object, Builtin, ShellSymbol},
+    js::{number::to_i64, object, Builtin, ShellSymbol},
 };
+use metadata::Chunks;
 
 mod metadata;
 
@@ -72,7 +72,7 @@ fn mongos<'js>(report: &Object<'js>, config: &Object<'js>, verbose: bool) -> Res
     let now: f64 = call(&date, "now", ())?;
     let label =
         if time >= now - ACTIVE_THRESHOLD_MS as f64 { "active mongoses" } else { "most recently active mongoses" };
-    let query = doc! { "ping": { "$gt": DateTime::from_millis(time as i64 - ACTIVE_THRESHOLD_MS) } };
+    let query = doc! { "ping": { "$gt": DateTime::from_millis(to_i64(time) - ACTIVE_THRESHOLD_MS) } };
     if verbose {
         let cursor = sort(find(&mongos, (document(ctx, query)?,))?, doc! { "ping": -1 })?;
         report.set(label, call::<Array>(&cursor, "toArray", ())?)
@@ -172,7 +172,7 @@ fn migrations<'js>(db: &Object<'js>, balancer: &Object<'js>) -> Result<()> {
     let yesterday: Object = ctor.construct(())?;
     let day: i32 = call(&yesterday, "getDate", ())?;
     let millis: f64 = call(&yesterday, "setDate", (day - 1,))?;
-    let yesterday = DateTime::from_millis(millis as i64);
+    let yesterday = DateTime::from_millis(to_i64(millis));
     let changelog = collection(db, "changelog")?;
     let successful = aggregate(
         &changelog,
@@ -349,7 +349,7 @@ fn database_status<'js>(
     Ok(result)
 }
 
-pub fn printable_status(config: Object<'_>, verbose: bool, batch_metadata: bool) -> Result<Object<'_>> {
+pub(crate) fn printable_status(config: Object<'_>, verbose: bool, batch_metadata: bool) -> Result<Object<'_>> {
     let ctx = config.ctx();
     let chunks = collection(&config, "chunks")?;
     let version = collection(&config, "version")?;

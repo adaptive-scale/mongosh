@@ -3,7 +3,7 @@
 use super::Cli;
 use crate::connection_string::{encode_param, percent_decode, percent_encode, AddressError, ConnString};
 
-pub fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
+pub(crate) fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
     let mut conn =
         ConnString::from_address(cli.connection.as_deref().unwrap_or(""), cli.host.as_deref(), cli.port.as_deref())?;
     if let Some(user) = &cli.username {

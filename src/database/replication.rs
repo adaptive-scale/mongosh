@@ -25,7 +25,7 @@ fn seconds(entry: &Object<'_>) -> Result<f64> {
     if let Some(timestamp) = timestamp.as_object() {
         if timestamp.get::<_, Value>("getHighBits")?.is_function() {
             let seconds: Coerced<i32> = call(timestamp, "getHighBits", ())?;
-            return Ok(f64::from(seconds.0 as u32));
+            return Ok(f64::from(seconds.0.cast_unsigned()));
         }
     }
     Ok(f64::NAN)
@@ -201,14 +201,14 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
 
 fn print_sharding<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    sharding::warn_if_not_mongos(mongo(&db)?)?;
+    sharding::warn_if_not_mongos(&mongo(&db)?);
     let config: Object = call(&db, "getSiblingDB", ("config",))?;
     let verbose = argument(ctx, &args, 0).get::<Coerced<bool>>()?.0;
     let report = sharding::status::printable_status(config, verbose, false)?;
     command_result(ctx, "StatsResult", report)
 }
 
-pub fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
         "printShardingStatus"(1) => print_sharding, "Prints the sharding configuration and chunk distribution.";
         "printSecondaryReplicationInfo"(0) => print_secondary_replication, "Prints how far each secondary lags behind the primary.";

@@ -108,7 +108,7 @@ fn prepare_connection(cli: &cli::Cli) -> Result<Option<connection_string::ConnSt
 
     let prompt_error = |error| format!("Error: could not read password: {error}");
     if cli.password_prompt && has_username || connection.needs_password() {
-        connection.password = Some(crate::process::read_password("Enter password: ").map_err(prompt_error)?);
+        connection.password = Some(process::read_password("Enter password: ").map_err(prompt_error)?);
     }
     if tls::key_needs_password(&connection) {
         let password = rpassword::prompt_password("Enter TLS key file password: ").map_err(prompt_error)?;
@@ -159,11 +159,11 @@ fn run(cli: cli::Cli) -> i32 {
     };
     let setup = engine.context().with(|ctx| -> Result<(), i32> {
         if let Err(error) = settings::setup(&ctx, options) {
-            return Err(shell::script::fail(&ctx, crate::js::thrown_value(&ctx, error), false));
+            return Err(shell::script::fail(&ctx, js::thrown_value(&ctx, error), false));
         }
         if let Some(conn) = &conn {
             if let Err(error) = shell::connect_initial(&ctx, conn.to_uri(), conn.to_redacted()) {
-                return Err(shell::script::fail(&ctx, crate::js::thrown_value(&ctx, error), false));
+                return Err(shell::script::fail(&ctx, js::thrown_value(&ctx, error), false));
             }
         }
         Ok(())
@@ -177,7 +177,7 @@ fn run(cli: cli::Cli) -> i32 {
     if !interactive && !cli.quiet && (cli.quiet_explicit || cli.verbose) {
         engine.context().with(|ctx| {
             if let Ok(banner) = shell::interactive::banner(&ctx) {
-                crate::process::write_stdout(format_args!("{banner}\n"));
+                process::write_stdout(format_args!("{banner}\n"));
             }
         });
     }
@@ -225,15 +225,15 @@ fn main() {
         }
     }
     if cli.help {
-        crate::process::write_stdout(format_args!("{}", cli::USAGE));
+        process::write_stdout(format_args!("{}", cli::USAGE));
         return;
     }
     if cli.version {
-        crate::process::write_stdout(format_args!("{}\n", env!("CARGO_PKG_VERSION")));
+        process::write_stdout(format_args!("{}\n", env!("CARGO_PKG_VERSION")));
         return;
     }
     if cli.build_info {
-        crate::process::write_stdout(format_args!("{}\n", build_info()));
+        process::write_stdout(format_args!("{}\n", build_info()));
         return;
     }
 

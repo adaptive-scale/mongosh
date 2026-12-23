@@ -34,8 +34,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool,
         let _ = out.flush();
         if running_file || connected {
             let thrown = errors::interrupted(ctx.clone())
-                .map(|error| error.into_value())
-                .unwrap_or_else(|error| thrown_value(ctx, error));
+                .map_or_else(|error| thrown_value(ctx, error), rquickjs::Object::into_value);
             return fail(ctx, thrown, json);
         }
         return 0;

@@ -62,7 +62,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             }
         }
         ErrorKind::ServerSelection { .. } => selection_error(ctx, conv, error)?,
-        ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+        ErrorKind::Io(error) if error.kind() == io::ErrorKind::TimedOut => {
             construct(ctx, ErrorClass::MongoNetworkTimeoutError, (error.to_string(),))?
         }
         ErrorKind::Io(error) => construct(ctx, ErrorClass::MongoNetworkError, (error.to_string(),))?,

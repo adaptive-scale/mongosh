@@ -10,14 +10,14 @@ use crate::{
     classes::ShellClass,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     help,
-    js::{argument, call, js_state, object, Builtin},
+    js::{argument, call, js_state, number::to_i32, object, Builtin},
     process,
 };
 
 mod config;
 pub(crate) mod evaluate;
-pub mod interactive;
-pub mod output;
+pub(crate) mod interactive;
+pub(crate) mod output;
 pub(crate) mod script;
 
 const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
@@ -30,7 +30,7 @@ fn get_db(ctx: Ctx<'_>) -> Result<Object<'_>> {
     crate::active::database(&ctx).ok_or_else(|| no_database(&ctx))
 }
 
-pub fn require_mongo(ctx: Ctx<'_>) -> Result<Object<'_>> {
+pub(crate) fn require_mongo(ctx: Ctx<'_>) -> Result<Object<'_>> {
     get_db(ctx)?.get("_mongo")
 }
 
@@ -72,9 +72,9 @@ fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
 
 fn exit<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let code = argument(&ctx, &args, 0);
-    crate::errors::validate_argument(&code, &[Arg::Number, Arg::Undefined], 0, "exit")?;
+    errors::validate_argument(&code, &[Arg::Number, Arg::Undefined], 0, "exit")?;
     let code = code.as_number().unwrap_or_default();
-    process::exit_process(code as i32)
+    process::exit_process(to_i32(code))
 }
 
 fn clear(ctx: Ctx<'_>) -> Result<()> {
@@ -94,7 +94,7 @@ fn direct_parts(source: &str) -> Option<(&str, &str)> {
     DIRECT_COMMANDS.contains(&name).then_some((name, args))
 }
 
-pub fn is_direct_command(source: &str) -> bool {
+pub(crate) fn is_direct_command(source: &str) -> bool {
     direct_parts(source).is_some()
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn is_file_shell_command(source: &str) -> bool {
     direct_parts(source).is_some_and(|(name, args)| matches!(name, "use" | "show") && !args.trim().is_empty())
 }
 
-pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
+pub(crate) fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
     let Some((name, args)) = direct_parts(source) else { return Ok(None) };
     let mut values: Vec<&str> = args.split(js_whitespace).filter(|word| !word.is_empty()).collect();
     if args.ends_with(js_whitespace) {
@@ -113,7 +113,7 @@ pub fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Va
 }
 
 /// Evaluate files from both the CLI and the `load()` helper.
-pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
+pub(crate) fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
     let source = process::read_text_file(ctx, filename)?;
     evaluate::evaluate_file(ctx, &source, filename)?;
     Ok(true)
@@ -121,7 +121,7 @@ pub fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
 
 fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
     let filename = argument(&ctx, &args, 0);
-    crate::errors::validate_argument(&filename, &[Arg::String], 0, "load")?;
+    errors::validate_argument(&filename, &[Arg::String], 0, "load")?;
     load_file(&ctx, &filename.get::<String>()?)
 }
 
@@ -141,7 +141,7 @@ fn read_file_sync<'js>(ctx: Ctx<'js>, filename: String, options: Value<'js>) -> 
     process::read_text_file(&ctx, &filename)
 }
 
-pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<()> {
+pub(crate) fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<()> {
     let input = Object::new(ctx.clone())?;
     input.set("__normalized", true)?;
     input.set("uri", uri)?;
@@ -153,7 +153,7 @@ pub fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> Result<(
 
 fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let uri = argument(&ctx, &args, 0);
-    crate::errors::validate_argument(&uri, &[Arg::String], 0, "connect")?;
+    errors::validate_argument(&uri, &[Arg::String], 0, "connect")?;
     let mongo: Object = ShellClass::Mongo.construct(&ctx, (uri,))?;
     let username = argument(&ctx, &args, 1);
     let password = argument(&ctx, &args, 2);
@@ -211,7 +211,7 @@ fn shell_help<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>> {
     }
     let spec = Object::new(ctx.clone())?;
     spec.set("help", "Shell Help")?;
-    spec.set("docs", crate::help::MANUAL)?;
+    spec.set("docs", help::MANUAL)?;
     spec.set("attr", attr)?;
     help::help_with_metadata(spec)
 }
@@ -339,7 +339,7 @@ struct Commands<'js>(Object<'js>);
 
 js_state!(Commands);
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     global.prop("db", Accessor::from(get_db).set(set_db).enumerable().configurable())?;
     type Select = for<'js> fn(&Ctx<'js>) -> Option<Object<'js>>;
@@ -392,18 +392,17 @@ mod tests {
 
     #[test]
     fn nested_load_restores_source_and_keeps_thrown_source() {
-        let engine = crate::engine::Engine::new().unwrap();
+        let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
             let filename = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/parity/fixtures/throws.js");
             let parent = format!(
-                r#"
+                r"
                 try {{ load({filename:?}); }} catch (error) {{
                     throw error;
                 }}
-            "#
+            "
             );
-            let error =
-                crate::shell::evaluate::evaluate(&ctx, crate::shell::evaluate::Input::Eval(&parent)).unwrap_err();
+            let error = evaluate(&ctx, Input::Eval(&parent)).unwrap_err();
             let last = crate::source::current(&ctx).unwrap();
             assert_eq!(last.borrow().source, parent);
             let frame = crate::source::of_error(error.as_object().unwrap()).unwrap().unwrap();

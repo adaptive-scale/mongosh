@@ -13,8 +13,13 @@ use super::super::{
 use crate::{
     bson_bindings::BsonState,
     errors::{validate_argument, ArgumentType as Arg},
-    js::text::{code_units, from_base64, from_hex, to_js_string},
-    js::{js_state, state, Builtin},
+    js::{
+        bytes, js_state,
+        number::{to_byte, to_index},
+        state,
+        text::{code_units, from_base64, from_hex, hex_digit, to_js_string},
+        Builtin,
+    },
 };
 
 const OBJECT_ID_BYTES: usize = 12;
@@ -47,7 +52,7 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
                 call::<Coerced<f64>>(&date, "now", ())?.0 / 1000.0
             }
         };
-        let seconds = Value::new_float(ctx.clone(), number.floor()).get::<Coerced<i32>>()?.0 as u32;
+        let seconds = Value::new_float(ctx.clone(), number.floor()).get::<Coerced<i32>>()?.0.cast_unsigned();
         bytes[..4].copy_from_slice(&seconds.to_be_bytes());
         TypedArray::new_copy(ctx.clone(), bytes)?
     } else if let Some(text) = id.as_string() {
@@ -76,7 +81,7 @@ fn oid_cache_enabled<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
 
 fn oid_buffer_hex(oid: &Object<'_>) -> Result<String> {
     let buffer: TypedArray<u8> = buffer(oid)?;
-    Ok(hex::encode(unsafe { buffer.as_bytes() }.unwrap_or_default()))
+    Ok(hex::encode(bytes(&buffer)))
 }
 
 fn oid_hex(This(oid): This<Object<'_>>) -> Result<String> {
@@ -97,14 +102,14 @@ fn oid_serialize<'js>(
     This(oid): This<Object<'js>>,
     destination: Object<'js>,
     Rest(args): Rest<Value<'js>>,
-) -> Result<i32> {
+) -> Result<usize> {
     let ctx = oid.ctx();
-    let keys = byte_keys(argument(ctx, &args, 0))?;
+    let keys = byte_keys(argument(ctx, &args, 0));
     let buffer: Object = buffer(&oid)?;
     for (index, key) in keys.enumerate() {
-        destination.set(key?, buffer.get::<_, Value>(index as u32)?)?;
+        destination.set(key?, buffer.get::<_, Value>(to_index(index))?)?;
     }
-    Ok(OBJECT_ID_BYTES as i32)
+    Ok(OBJECT_ID_BYTES)
 }
 
 /// The hexadecimal text of identifiers whose class has `cacheHexString` set.
@@ -133,14 +138,14 @@ impl<'js> HexCache<'js> {
     }
 }
 
-fn byte_keys<'js>(offset: Value<'js>) -> Result<impl Iterator<Item = Result<Atom<'js>>>> {
+fn byte_keys<'js>(offset: Value<'js>) -> impl Iterator<Item = Result<Atom<'js>>> {
     let ctx = offset.ctx().clone();
     let add = state::<BsonState>(&ctx).object_ids.add.clone();
     // The first access uses the offset itself. Subsequent accesses apply JS addition.
-    Ok((0..OBJECT_ID_BYTES).map(move |index| {
+    (0..OBJECT_ID_BYTES).map(move |index| {
         let position = if index == 0 { offset.clone() } else { add.call((offset.clone(), index))? };
         Atom::from_value(ctx.clone(), &position)
-    }))
+    })
 }
 
 fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
@@ -156,7 +161,7 @@ fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'j
     let units = code_units(text.clone())?;
     let mut bytes = [0u8; OBJECT_ID_BYTES];
     for (index, unit) in units.into_iter().take(2 * OBJECT_ID_BYTES).enumerate() {
-        let nibble = char::from_u32(u32::from(unit)).and_then(|ch| ch.to_digit(16)).unwrap_or_default() as u8;
+        let nibble = hex_digit(unit).unwrap_or_default();
         bytes[index / 2] |= nibble << if index % 2 == 0 { 4 } else { 0 };
     }
     oid_replace_bytes(&oid, bytes)
@@ -171,11 +176,11 @@ fn oid_set_from_bytes<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<
         let position = offset.get::<Coerced<String>>()?.0;
         return Err(crate::errors::nullish_property(&input, &position));
     }
-    let keys = byte_keys(offset)?;
+    let keys = byte_keys(offset);
     let input: Object = Builtin::Object.get::<Function>(ctx)?.call((input,))?;
     let mut bytes = [0u8; OBJECT_ID_BYTES];
     for (byte, key) in bytes.iter_mut().zip(keys) {
-        *byte = input.get::<_, Coerced<i32>>(key?)?.0 as u8;
+        *byte = to_byte(input.get::<_, Coerced<i32>>(key?)?.0);
     }
     oid_replace_bytes(&oid, bytes)
 }
@@ -194,7 +199,7 @@ fn oid_string<'js>(This(oid): This<Object<'js>>, Opt(encoding): Opt<Value<'js>>)
         == Some("base64")
     {
         let buffer: TypedArray<u8> = buffer(&oid)?;
-        Ok(STANDARD.encode(unsafe { buffer.as_bytes() }.unwrap_or_default()))
+        Ok(STANDARD.encode(bytes(&buffer)))
     } else {
         oid_hex(This(oid))
     }
@@ -221,7 +226,7 @@ fn oid_equals<'js>(This(oid): This<Object<'js>>, Opt(other): Opt<Value<'js>>) ->
 
 fn oid_timestamp<'js>(This(oid): This<Object<'js>>) -> Result<Object<'js>> {
     let buffer: TypedArray<u8> = buffer(&oid)?;
-    let data = unsafe { buffer.as_bytes() }.unwrap_or_default();
+    let data = bytes(&buffer);
     let mut bytes = [0; 4];
     let len = data.len().min(4);
     bytes[..len].copy_from_slice(&data[..len]);
@@ -231,7 +236,7 @@ fn oid_timestamp<'js>(This(oid): This<Object<'js>>) -> Result<Object<'js>> {
 
 fn oid_from_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let time = argument(&ctx, &args, 0).get::<Coerced<f64>>()?.0;
-    let seconds = Value::new_float(ctx.clone(), time.floor()).get::<Coerced<i32>>()?.0 as u32;
+    let seconds = Value::new_float(ctx.clone(), time.floor()).get::<Coerced<i32>>()?.0.cast_unsigned();
     constructor(&ctx, "ObjectId")?.construct((format!("{seconds:08x}0000000000000000"),))
 }
 
@@ -321,7 +326,7 @@ pub(crate) fn to_bson(value: &Object<'_>) -> Result<ObjectId> {
     let buffer: Object = buffer(value)?;
     let bytes = buffer
         .as_typed_array::<u8>()
-        .and_then(|buffer| unsafe { buffer.as_bytes() }.and_then(|bytes| <[u8; 12]>::try_from(bytes).ok()))
+        .and_then(|buffer| <[u8; OBJECT_ID_BYTES]>::try_from(bytes(buffer)).ok())
         .ok_or_else(|| bson_error(value.ctx(), "invalid ObjectId"))?;
     Ok(ObjectId::from_bytes(bytes))
 }

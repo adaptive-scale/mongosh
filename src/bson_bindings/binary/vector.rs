@@ -1,9 +1,15 @@
 //! BSON vector payload layout and JS typed-array adapters.
 
-use rquickjs::Exception;
+use rquickjs::{
+    function::{Rest, This},
+    Coerced, Constructor, Ctx, Exception, Function, Object, Result, TypedArray, Value,
+};
 
-use super::*;
-use crate::js::Builtin;
+use super::{argument, as_view, bson_error, buffer, bytes, call, constructor, content, nullish, subtype, VECTOR};
+use crate::js::{
+    number::{to_byte, to_u32},
+    Builtin,
+};
 
 pub(super) const PACKED: u8 = 0x10;
 pub(super) const FLOAT32: u8 = 0x27;
@@ -65,14 +71,15 @@ pub(super) fn unpack_bits<'js>(This(binary): This<Object<'js>>) -> Result<TypedA
     let ctx = binary.ctx();
     let data: TypedArray<u8> = call(&binary, "toPackedBits", ())?;
     let buffer = buffer(&binary)?;
-    let padding = buffer.get::<_, Coerced<i32>>(1)?.0.max(0) as usize;
+    let padding = buffer.get::<_, Coerced<i32>>(1)?.0;
+    let padding = usize::try_from(padding).unwrap_or(0);
     let bits = data
         .len()
         .checked_mul(8)
         .and_then(|length| length.checked_sub(padding))
         .ok_or_else(|| Exception::throw_range(ctx, "invalid array length"))?;
     let data = bytes(&data);
-    let values = (0..bits).map(|index| ((data[index >> 3] >> (7 - (index & 7))) & 1) as i8).collect::<Vec<_>>();
+    let values = (0..bits).map(|index| i8::from((data[index >> 3] >> (7 - (index & 7))) & 1 == 1)).collect::<Vec<_>>();
     TypedArray::new(ctx.clone(), values)
 }
 
@@ -91,7 +98,7 @@ pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>
     let input: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
     let input = as_view(&ctx, &input)?;
     let padding = if kind == PACKED {
-        let padding = argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0 as u8;
+        let padding = to_byte(argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0);
         validate_packed_padding(&ctx, Some(padding), input.is_empty())?;
         padding
     } else {
@@ -106,7 +113,7 @@ pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
         return Err(crate::errors::nullish_property(&input, "length"));
     }
     let bits: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
-    let length = bits.get::<_, Coerced<f64>>("length")?.0 as u32;
+    let length = to_u32(bits.get::<_, Coerced<f64>>("length")?.0);
     let mut packed = vec![0; (length as usize).div_ceil(8)];
     for index in 0..length {
         let bit: Value = bits.get(index)?;
@@ -119,5 +126,6 @@ pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
             }
         }
     }
-    make_vector(&ctx, PACKED, (packed.len() * 8 - length as usize) as u8, packed)
+    let padding = u8::try_from(packed.len() * 8 - length as usize).expect("less than a byte is unused");
+    make_vector(&ctx, PACKED, padding, packed)
 }

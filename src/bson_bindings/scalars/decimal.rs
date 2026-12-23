@@ -16,6 +16,13 @@ const MAX_EXPONENT: i32 = 6111;
 const MIN_UNCLAMPED_EXPONENT: i32 = -(1 << 14);
 /// The BSON library refuses longer strings.
 const MAX_LENGTH: usize = 7000;
+const PRECISION: usize = 34;
+const MAX_DIGITS: i32 = 34;
+
+/// The length of a part of a string that is at most [`MAX_LENGTH`] long.
+fn digit_count(digits: &str) -> i32 {
+    i32::try_from(digits.len()).expect("the string has a limited length")
+}
 
 fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>> {
     static COEFFICIENT: LazyLock<Regex> =
@@ -50,11 +57,11 @@ fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>
     if input.is_empty() || base.trim_start_matches(['+', '-']) == "." {
         return Err(invalid());
     }
-    let fractional = base.split_once('.').map_or(0, |(_, digits)| digits.len()) as i32;
+    let fractional = base.split_once('.').map_or(0, |(_, digits)| digit_count(digits));
     let effective_exponent = exponent.saturating_sub(fractional);
     let normalized = if effective_exponent < MIN_UNCLAMPED_EXPONENT {
         Some(format!("{base}E{}", MIN_EXPONENT + fractional))
-    } else if effective_exponent > MAX_EXPONENT + 34 {
+    } else if effective_exponent > MAX_EXPONENT + MAX_DIGITS {
         if base.bytes().any(|byte| matches!(byte, b'1'..=b'9')) {
             return Err(reason("overflow"));
         }
@@ -65,8 +72,8 @@ fn decimal_bytes<'js>(ctx: &Ctx<'js>, input: &str) -> Result<TypedArray<'js, u8>
     };
     let parsed = Decimal128::from_str(normalized.as_deref().unwrap_or(input)).map_err(|error| {
         let coefficient: String = base.chars().filter(char::is_ascii_digit).collect();
-        let digits = coefficient.trim_start_matches('0').len() as i32;
-        let below_minimum = digits <= 34 && effective_exponent.saturating_add(digits) <= MIN_EXPONENT;
+        let digits = digit_count(coefficient.trim_start_matches('0'));
+        let below_minimum = digits <= MAX_DIGITS && effective_exponent.saturating_add(digits) <= MIN_EXPONENT;
         match error {
             ParseError::EmptyExponent => reason("missing exponent power"),
             ParseError::Overflow => reason("overflow"),
@@ -118,7 +125,7 @@ struct DecimalText<'a> {
     sign: &'a str,
     /// The digits, with the decimal point.
     base: &'a str,
-    fractional_digits: usize,
+    fractional_digits: i32,
     /// The digits, without the decimal point.
     coefficient: String,
     power: i32,
@@ -156,7 +163,7 @@ impl<'a> DecimalText<'a> {
             text,
             sign,
             base,
-            fractional_digits: fractional.len(),
+            fractional_digits: digit_count(fractional),
             coefficient: format!("{whole}{fractional}"),
             power,
         })
@@ -164,10 +171,9 @@ impl<'a> DecimalText<'a> {
 
     /// Round to the digits that a Decimal128 can hold.
     fn rounded(&self) -> std::result::Result<String, DecimalError> {
-        const PRECISION: usize = 34;
         let sign = self.sign;
         let digits = self.coefficient.trim_start_matches('0');
-        let mut exponent = self.power.saturating_sub(self.fractional_digits as i32);
+        let mut exponent = self.power.saturating_sub(self.fractional_digits);
         // The BSON parser clamps extremely negative exponents before shifting the coefficient.
         if exponent < MIN_UNCLAMPED_EXPONENT {
             exponent = MIN_EXPONENT;
@@ -175,9 +181,9 @@ impl<'a> DecimalText<'a> {
         if digits.is_empty() {
             return Ok(format!("{sign}0E{}", exponent.clamp(MIN_EXPONENT, MAX_EXPONENT)));
         }
-        let stored = digits.len().min(PRECISION);
+        let (stored, rounded) = digits.split_at(digits.len().min(PRECISION));
         if exponent > MAX_EXPONENT {
-            if exponent > MAX_EXPONENT + (PRECISION - stored) as i32 {
+            if exponent > MAX_EXPONENT + MAX_DIGITS - digit_count(stored) {
                 return Err(DecimalError::Reason("overflow"));
             }
             return Ok(format!("{sign}{digits}E{exponent}"));
@@ -191,21 +197,21 @@ impl<'a> DecimalText<'a> {
         while significant > 1 && raw_digits.get(start + significant - 1) == Some(&b'0') {
             significant -= 1;
         }
-        exponent += (digits.len() - stored) as i32;
+        exponent += digit_count(rounded);
         if exponent > MAX_EXPONENT {
             return Err(DecimalError::Reason("overflow"));
         }
-        let shift = MIN_EXPONENT.saturating_sub(exponent).max(0) as usize;
-        let kept = stored.saturating_sub(shift);
+        let shift = usize::try_from(MIN_EXPONENT.saturating_sub(exponent)).unwrap_or(0);
+        let kept = stored.len().saturating_sub(shift);
         exponent = exponent.max(MIN_EXPONENT);
         if kept == 0 {
-            let coefficient = if significant < stored { "0" } else { &digits[..1] };
+            let coefficient = if significant < stored.len() { "0" } else { &digits[..1] };
             return Ok(format!("{sign}{coefficient}E{exponent}"));
         }
         let mut coefficient: u128 = digits[..kept].parse().expect("at most 34 decimal digits");
         if kept < significant && self.rounds_up(start + kept, coefficient % 2 == 1) {
             coefficient += 1;
-            if coefficient >= 10u128.pow(kept as u32) {
+            if coefficient.to_string().len() > kept {
                 if exponent == MAX_EXPONENT {
                     return Ok(format!("{sign}Infinity"));
                 }
@@ -289,5 +295,5 @@ fn bytes<'js, T: rquickjs::FromJs<'js>>(object: &Object<'js>) -> Result<T> {
 }
 
 fn raw_bytes(bytes: &TypedArray<'_, u8>) -> Option<[u8; 16]> {
-    unsafe { bytes.as_bytes() }.and_then(|bytes| bytes.try_into().ok())
+    crate::js::bytes(bytes).try_into().ok()
 }

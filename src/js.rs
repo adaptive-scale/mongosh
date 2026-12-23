@@ -5,9 +5,11 @@ use rquickjs::{
     object::Property,
     qjs,
     runtime::UserDataGuard,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol,
+    TypedArray, Value,
 };
 
+pub(crate) mod number;
 pub(crate) mod properties;
 pub(crate) mod stack;
 mod state;
@@ -115,7 +117,7 @@ fn map_entries<'js>(ctx: Ctx<'js>, map: Object<'js>) -> Result<Array<'js>> {
 /// regex slots and methods while giving decoded values their own prototype.
 fn server_regexp<'js>(ctx: &Ctx<'js>) -> Result<Constructor<'js>> {
     ctx.eval(
-        r#"
+        r"
         ((NativeRegExp) => {
             function RegExp(pattern, flags) {
                 return Reflect.construct(NativeRegExp, [pattern, flags], new.target || RegExp);
@@ -125,7 +127,7 @@ fn server_regexp<'js>(ctx: &Ctx<'js>) -> Result<Constructor<'js>> {
             Object.defineProperties(RegExp.prototype, descriptors);
             return RegExp;
         })(RegExp)
-    "#,
+    ",
     )
 }
 
@@ -273,11 +275,25 @@ pub(crate) fn typeof_name(value: &Value<'_>) -> &'static str {
 pub(crate) fn strict_equal<'js>(left: &Value<'js>, right: &Value<'js>) -> bool {
     // Rust Value equality compares handles. QuickJS compares string and
     // number values while retaining identity comparisons for JS objects.
+    // SAFETY: both values belong to this context, and the call only reads them.
     unsafe { qjs::JS_IsStrictEqual(left.ctx().as_raw().as_ptr(), left.as_raw(), right.as_raw()) }
 }
 
+/// Copy the bytes of an array. A detached array has none.
+pub(crate) fn bytes(array: &TypedArray<'_, u8>) -> Vec<u8> {
+    // SAFETY: the array stays alive during the copy, and no JavaScript runs
+    // that could detach or resize its buffer.
+    unsafe { array.as_bytes() }.unwrap_or_default().to_vec()
+}
+
+/// The length of an array, whatever a script made of its `length` property.
+pub(crate) fn byte_length(array: &TypedArray<'_, u8>) -> usize {
+    // SAFETY: the bytes are only borrowed to count them.
+    unsafe { array.as_bytes() }.map_or(0, <[u8]>::len)
+}
+
 pub(crate) fn instance_of<'js>(value: &Object<'js>, class: &Object<'js>) -> Result<bool> {
-    // Both handles belong to this context. QuickJS leaves an exception
+    // SAFETY: both handles belong to this context. QuickJS leaves an exception
     // pending when Symbol.hasInstance throws.
     let result = unsafe { qjs::JS_IsInstanceOf(value.ctx().as_raw().as_ptr(), value.as_raw(), class.as_raw()) };
     if result < 0 {
@@ -362,7 +378,7 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
 }
 
 /// Take the pending exception off the context as a JS value.
-pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: rquickjs::Error) -> Value<'js> {
+pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: Error) -> Value<'js> {
     if err.is_exception() {
         return ctx.catch();
     }

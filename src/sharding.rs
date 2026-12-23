@@ -55,8 +55,8 @@ fn admin<'js>(This(shard): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<
     crate::command::run_named(&mongo(&database(&shard)?)?, "admin", cmd, Default::default())
 }
 
-pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
-    let result = call::<Object>(&mongo, "_hello", ()).and_then(|hello| crate::native::is_mongos(&hello));
+pub(crate) fn warn_if_not_mongos(mongo: &Object<'_>) {
+    let result = call::<Object>(mongo, "_hello", ()).and_then(|hello| crate::native::is_mongos(&hello));
     let is_mongos = match result {
         Ok(router) => router,
         Err(Error::Exception) => {
@@ -68,11 +68,10 @@ pub fn warn_if_not_mongos(mongo: Object<'_>) -> Result<()> {
     if !is_mongos {
         crate::warnings::once(mongo.ctx(), "Warning: MongoshWarning: [SHAPI-10003] You are not connected to a mongos. This command may not work as expected.");
     }
-    Ok(())
 }
 
 fn config<'js>(This(shard): This<Object<'js>>) -> Result<Object<'js>> {
-    warn_if_not_mongos(mongo(&database(&shard)?)?)?;
+    warn_if_not_mongos(&mongo(&database(&shard)?)?);
     call(&database(&shard)?, "getSiblingDB", ("config",))
 }
 
@@ -408,7 +407,7 @@ fn config_shard_enabled<'js>(This(shard): This<Object<'js>>) -> Result<Object<'j
     Ok(object!(ctx; "enabled" => false))
 }
 
-pub fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+pub(crate) fn data_format<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let bytes = argument(&ctx, &args, 0);
     if bytes.is_undefined() || bytes.is_null() {
         return Ok("0B".to_owned());
@@ -572,7 +571,7 @@ fn register_moves(class: &mut ClassBuilder<'_>) -> Result<()> {
     Ok(())
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Shard, "The Shard Class")?.manual("js-sharding");
     class.printable(printable)?;
     register_setup(&mut class)?;

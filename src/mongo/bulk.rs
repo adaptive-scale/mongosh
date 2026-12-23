@@ -1,9 +1,8 @@
 //! Cross-namespace bulk writes shared by Mongo and Session.
 
-use reply::{command_error, BulkResult};
 use rquickjs::{
     function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
+    Array, Coerced, Constructor, Ctx, Exception, Function, IntoJs, Object, Result, Value,
 };
 use write_batch::MAX_BSON_BYTES;
 
@@ -13,9 +12,14 @@ use crate::{
     command::{self, Operation, Session, WriteConcern},
     convert::Conv,
     errors::{self, ErrorClass},
-    js::{argument, assign, call, nullish, object, pick, truthy, typeof_name, Builtin},
+    js::{
+        argument, assign, call, nullish,
+        number::{to_index, to_u32},
+        object, pick, truthy, typeof_name, Builtin,
+    },
     native, write_batch,
 };
+use reply::{command_error, BulkResult};
 
 pub(super) fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ClassBuilder::new(ctx, ShellClass::ClientBulkWriteResult, "ClientBulkWriteResult")?
@@ -27,7 +31,7 @@ pub(super) fn register_result<'js>(ctx: &Ctx<'js>) -> Result<()> {
 fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
     let ctx = value.ctx().clone();
     if nullish(&value) {
-        return Err(crate::errors::nullish_property(&value, key));
+        return Err(errors::nullish_property(&value, key));
     }
     if let Some(object) = value.as_object() {
         return Ok(object.clone());
@@ -37,7 +41,7 @@ fn properties<'js>(value: Value<'js>, key: &str) -> Result<Object<'js>> {
 
 fn operation<'js>(model: &Object<'js>) -> Result<Object<'js>> {
     let ctx = model.ctx();
-    let name = model.get::<_, Value>("name")?.as_string().map(|name| name.to_string()).transpose()?;
+    let name = model.get::<_, Value>("name")?.as_string().map(rquickjs::String::to_string).transpose()?;
     let Some(name) = name.as_deref() else { return Object::new(ctx.clone()) };
     let (cmd, fields, has_sort) = match name {
         "insertOne" => {
@@ -131,7 +135,7 @@ impl<'js> BulkBatch<'js> {
                 let index = self.nsinfo.len();
                 self.nsinfo.set(index, info)?;
                 call::<Value>(&self.namespaces, "set", (namespace, index))?;
-                index as u32
+                to_index(index)
             }
         };
         if let Some(key) = op.keys::<String>().next().transpose()? {
@@ -257,7 +261,7 @@ fn execute<'js>(mongo: &Object<'js>, session: Option<&Object<'js>>, args: Vec<Va
             "No client bulk write models were provided.",
         ));
     }
-    let length = length.get::<Coerced<f64>>()?.0.ceil() as u32;
+    let length = to_u32(length.get::<Coerced<f64>>()?.0.ceil());
     let opts = assign(ctx, (Object::new(ctx.clone())?, argument(ctx, &args, 1)))?;
     let verbose = opts.get::<_, Coerced<bool>>("verboseResults")?.0;
     let ordered_option: Value = opts.get("ordered")?;

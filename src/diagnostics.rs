@@ -9,8 +9,7 @@ use rquickjs::{
 };
 
 use crate::{
-    js::text::display_text,
-    js::{install, js_state, stack::StackBudget, state, Builtin},
+    js::{install, js_state, number::to_usize, stack::StackBudget, state, text::display_text, Builtin},
     pattern::regex,
     source::{self, SourceFrame},
 };
@@ -163,14 +162,14 @@ fn expression_start(source: &[u16], end: isize) -> Option<usize> {
                 i = skip_space_before(source, before);
                 let previous = unit(source, i);
                 if !word(previous) && !matches!(previous, Some(')' | ']')) {
-                    return Some((before + 1) as usize);
+                    return usize::try_from(before + 1).ok();
                 }
             }
             quote @ ('"' | '\'' | '`') => {
                 i -= 1;
                 while i >= 0 {
                     if unit(source, i) == Some(quote) && unit(source, i - 1) != Some('\\') {
-                        return Some(i as usize);
+                        return usize::try_from(i).ok();
                     }
                     i -= 1;
                 }
@@ -180,10 +179,10 @@ fn expression_start(source: &[u16], end: isize) -> Option<usize> {
                 while word(unit(source, i)) {
                     i -= 1;
                 }
-                let word_start = (i + 1) as usize;
+                let word_start = usize::try_from(i + 1).ok();
                 i = skip_space_before(source, i);
                 if unit(source, i) != Some('.') {
-                    return Some(word_start);
+                    return word_start;
                 }
                 i -= 1;
                 if unit(source, i) == Some('?') {
@@ -204,17 +203,18 @@ fn shorten(text: &str) -> String {
 }
 
 fn describe_call(source: &[u16], from: isize, end: isize) -> Option<(String, bool)> {
-    let name = String::from_utf16_lossy(source.get(from as usize..end as usize)?);
     let dot = skip_space_before(source, from - 1);
+    let (from, end) = (usize::try_from(from).ok()?, usize::try_from(end).ok()?);
+    let name = String::from_utf16_lossy(source.get(from..end)?);
     let (text, start) = if unit(source, dot) == Some('.') {
         let optional = unit(source, dot - 1) == Some('?');
         let object_end = if optional { dot - 1 } else { dot };
         let start = expression_start(source, object_end)?;
-        let object = String::from_utf16_lossy(source.get(start..object_end as usize)?);
+        let object = String::from_utf16_lossy(source.get(start..usize::try_from(object_end).ok()?)?);
         let separator = if optional { "?." } else { "." };
         (format!("{}{separator}{name}", shorten(object.trim_matches(space))), start)
     } else {
-        (name, from as usize)
+        (name, from)
     };
     let prefix = String::from_utf16_lossy(source.get(..start)?);
     Some((text, regex!(r"(^|[^\w$])new\s+$").is_match(&prefix)))
@@ -229,9 +229,9 @@ fn callee_at(error: &Object<'_>) -> Result<Option<(String, bool)>> {
     let Some(frame) = source else { return Ok(None) };
     let frame = frame.try_borrow()?;
     let Some((range, column)) = source_position(&frame, &where_) else { return Ok(None) };
-    let offset = frame.source[..range.start].encode_utf16().count() as isize;
+    let offset = frame.source[..range.start].encode_utf16().count().cast_signed();
     let source: Vec<_> = frame.source.encode_utf16().collect();
-    let column = column as isize;
+    let column = column.cast_signed();
     for column in [column, column + 1, column - 1] {
         let mut from = offset.saturating_add(column);
         if unit(&source, from) == Some('.') {
@@ -253,7 +253,7 @@ fn callee_at(error: &Object<'_>) -> Result<Option<(String, bool)>> {
         }
     }
     // On a multiline call the column can be inside the argument list.
-    let anchor = (source.len() as isize - 1).min(offset.saturating_add(column - 1));
+    let anchor = (source.len().cast_signed() - 1).min(offset.saturating_add(column - 1));
     let mut depth = 0;
     for i in (0..=anchor).rev().take(4000) {
         match unit(&source, i) {
@@ -322,7 +322,7 @@ pub(crate) fn describe_interactive<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> S
         .unwrap_or_else(|_| "Uncaught Error: failed to format an error".to_string())
 }
 
-pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
+pub(crate) fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let error = normalize(&ctx, thrown)?;
     let name = error_name(&error)?;
     let mut result = format!("{name}: {}", display_message(&error, &name)?);
@@ -332,12 +332,11 @@ pub fn uncaught<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     Ok(result)
 }
 
-pub fn script_task_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, rejection: bool) -> Result<String> {
+pub(crate) fn script_task_error<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, rejection: bool) -> Result<String> {
     if rejection && !thrown.is_error() {
         let reason = coerced_text(&thrown)?;
         return Ok(format!(
-            "UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"{}\".\n  code: 'ERR_UNHANDLED_REJECTION'",
-            reason,
+            "UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"{reason}\".\n  code: 'ERR_UNHANDLED_REJECTION'",
         ));
     }
     let error = normalize(ctx, thrown)?;
@@ -426,7 +425,7 @@ pub(crate) fn display<'js>(ctx: Ctx<'js>, thrown: Value<'js>, escape: bool) -> R
     render(normalize(&ctx, thrown)?, &mut Vec::new(), escape)
 }
 
-pub fn interactive<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
+pub(crate) fn interactive<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let text = display(ctx, thrown, true)?;
     if text.contains('\n') {
         Ok(format!("Uncaught:\n{text}"))
@@ -435,7 +434,7 @@ pub fn interactive<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     }
 }
 
-pub fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
+pub(crate) fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let error = normalize(&ctx, thrown)?;
     let stack: Value = error.get("stack")?;
     let stack = stack.as_string().map(display_text).transpose()?.unwrap_or_default();
@@ -470,7 +469,7 @@ struct EngineStack<'js>(Function<'js>);
 
 js_state!(EngineStack);
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     install(ctx, EngineStack(raw_stack_getter(ctx)?))?;
     let ctor: Object = Builtin::Error.get(ctx)?;
     let prototype: Object = ctor.get("prototype")?;
@@ -497,11 +496,11 @@ fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
     let name = error_name(&error)?;
     let message: Value = error.get("message")?;
     let mut formatted = if message.is_undefined() {
-        name.clone()
+        name
     } else {
         let text = display_message(&error, &name)?;
         if text.is_empty() {
-            name.clone()
+            name
         } else if name.is_empty() {
             text
         } else {
@@ -509,7 +508,7 @@ fn stack<'js>(This(error): This<Object<'js>>) -> Result<Value<'js>> {
         }
     };
     let ctor: Object = Builtin::Error.get(ctx)?;
-    let limit = ctor.get::<_, Value>("stackTraceLimit")?.as_number().unwrap_or_default().max(0.0) as usize;
+    let limit = to_usize(ctor.get::<_, Value>("stackTraceLimit")?.as_number().unwrap_or_default());
     for frame in display_text(raw)?.lines().take(limit) {
         formatted.push('\n');
         formatted.push_str(frame);

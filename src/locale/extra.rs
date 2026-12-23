@@ -21,7 +21,7 @@ use super::{
     parts::Formatted,
     text::{canonicalize, enum_option},
 };
-use crate::js::object;
+use crate::js::{number::to_u64, object};
 
 fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result<Object<'js>> {
     let locale = canonicalize(&ctx, &selected)?;
@@ -89,7 +89,7 @@ fn relative_time<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> R
                         part.set("unit", singular)?;
                     }
                 }
-                Ok::<_, rquickjs::Error>(array.into_value())
+                Ok::<_, Error>(array.into_value())
             } else {
                 Ok(rquickjs::String::from_str(ctx, &formatted.string())?.into_value())
             }
@@ -228,7 +228,7 @@ fn duration<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result
             if !number.is_finite() || number.fract() != 0.0 || number.abs() > 9_007_199_254_740_991.0 {
                 return Err(Exception::throw_range(&ctx, "Duration properties must be integers"));
             }
-            fields[index] = number.abs() as u64;
+            fields[index] = to_u64(number.abs());
             if number != 0.0 {
                 let negative = number.is_sign_negative();
                 if sign.is_some_and(|sign| sign != negative) {
@@ -255,7 +255,7 @@ fn duration<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js>) -> Result
         value.nanoseconds = nanoseconds;
         let formatted = Formatted::write(formatter.format(&value), number::number_part);
         if parts {
-            Ok::<_, rquickjs::Error>(formatted.array(&ctx)?.into_value())
+            Ok::<_, Error>(formatted.array(&ctx)?.into_value())
         } else {
             Ok(rquickjs::String::from_str(ctx, &formatted.string())?.into_value())
         }

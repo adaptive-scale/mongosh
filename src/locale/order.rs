@@ -6,8 +6,8 @@ use std::cmp::Ordering;
 // digits and lowercase letters as primary weights.
 fn collation_rank(ch: char) -> u32 {
     const PUNCTUATION: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
-    if let Some(index) = PUNCTUATION.find(ch) {
-        index as u32
+    if let Some((_, rank)) = PUNCTUATION.chars().zip(0..).find(|(known, _)| *known == ch) {
+        rank
     } else if ch.is_ascii_digit() {
         100 + ch as u32 - u32::from(b'0')
     } else {

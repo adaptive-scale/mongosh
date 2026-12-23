@@ -2,19 +2,15 @@
 
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
-    Array, Coerced, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol, Value,
+    Array, Coerced, Ctx, FromJs, IntoJs, Object, Result, Value,
 };
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    command::{wire_fields, Accept, Execution, Fields, Operation, OperationOptions, Options as CommandOptions},
-    errors::{self, invalid, raise as throw},
-    js::{
-        argument, assign, call, constructor as class, hidden as hide, method, object, object_or_empty as or_object,
-        pick, property as get, truthy, without,
-    },
+    command::{Execution, Operation, OperationOptions, Options as CommandOptions},
+    errors::{self},
+    js::{argument, call, hidden as hide, method, truthy},
 };
 
 // JavaScript methods receive undefined for omitted positional arguments.
@@ -48,7 +44,7 @@ fn require_document(value: &Value<'_>, message: &str) -> Result<()> {
 }
 
 fn required<'js>(ctx: &Ctx<'js>, method: &str, args: &[Value<'js>], count: usize) -> Result<()> {
-    crate::errors::require_arguments(ctx, args, "Collection", method, count)
+    errors::require_arguments(ctx, args, "Collection", method, count)
 }
 
 fn text<'js>(value: Value<'js>) -> Result<String> {
@@ -171,7 +167,7 @@ fn explain_verbosity_value<'js>(value: Value<'js>) -> Result<Value<'js>> {
     crate::command::explain_verbosity(value.ctx().clone(), value)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::Collection, "Collection Class")?.manual("js-collection");
     class.printable(|This(collection): This<Object>| full_name(&collection))?;
     let proto = &class.proto;

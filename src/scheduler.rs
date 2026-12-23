@@ -30,7 +30,7 @@ pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {
 /// the jobs behind it.
 pub(crate) fn run_job(ctx: &Ctx<'_>) -> bool {
     let mut job_context = std::ptr::null_mut();
-    // QuickJS sets the context of the job it ran and leaves the exception of
+    // SAFETY: QuickJS sets the context of the job it ran and leaves the exception of
     // a failed job pending there. Release it so later code does not see it.
     unsafe {
         let status = qjs::JS_ExecutePendingJob(qjs::JS_GetRuntime(ctx.as_raw().as_ptr()), &mut job_context);
@@ -167,7 +167,7 @@ impl<'js> ScriptState<'js> {
     }
 }
 
-// Each promise and its reason belong to the owning JS context and are traced.
+// SAFETY: each promise and its reason belong to the owning JS context and are traced.
 unsafe impl<'js> JsLifetime<'js> for ScriptState<'js> {
     type Changed<'to> = ScriptState<'to>;
 }
@@ -348,7 +348,7 @@ pub(crate) fn settle<'js, T: rquickjs::FromJs<'js>>(ctx: &Ctx<'js>, promise: &Pr
     }
 }
 
-pub fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
+pub(crate) fn sleep(ctx: &Ctx<'_>, milliseconds: f64) -> JsResult<()> {
     let delay = Duration::try_from_secs_f64(milliseconds.max(0.0) / 1000.0)
         .map_err(|_| Exception::throw_range(ctx, "Sleep duration is out of range"))?;
     let start = Instant::now();
@@ -381,7 +381,7 @@ fn tick_in_script_sleep<'js>(ctx: &Ctx<'js>, state: &Class<'js, ScriptState<'js>
     // Stop synchronous script execution at this timer checkpoint. The CLI
     // still has the original rejection or callback exception for diagnostics.
     let stop = Exception::from_message(ctx.clone(), "Script stopped by a timer error")?.into_object().into_value();
-    // The value is a fresh QuickJS Error owned by this context.
+    // SAFETY: the value is a fresh QuickJS Error owned by this context.
     unsafe { qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), stop.as_raw()) };
     Err(ctx.throw(stop))
 }
@@ -417,12 +417,12 @@ mod tests {
         engine.context().with(|ctx| {
             let tasks = ScriptTasks::begin(&ctx).unwrap();
             ctx.eval::<(), _>(
-                r#"
+                r"
                 let laterCalled = false;
                 let pending;
                 setImmediate(() => { pending = Promise.reject(42); });
                 setImmediate(() => { laterCalled = true; pending.catch(() => {}); });
-                "#,
+                ",
             )
             .unwrap();
             let Err(ScriptTaskError::Rejection(thrown)) = tasks.finish() else {

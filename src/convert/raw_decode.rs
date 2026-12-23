@@ -264,14 +264,14 @@ mod tests {
         engine.expose_internals();
         engine.context().with(|ctx| {
             ctx.eval::<(), _>(
-                r#"
+                r"
                 globalThis.constructed = 0;
                 const actual = internals.bson.Decimal128;
                 internals.bson.Decimal128 = new Proxy(actual, {construct(target, args) {
                     ++constructed;
                     return Reflect.construct(target, args);
                 }});
-                "#,
+                ",
             )
             .unwrap();
 

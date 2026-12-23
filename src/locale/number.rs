@@ -233,7 +233,7 @@ pub(super) fn formatter<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js
         let ctx = value.ctx().clone();
         let formatted = format(value, &locale, &settings)?;
         if parts {
-            Ok::<_, rquickjs::Error>(formatted.array(&ctx)?.into_value())
+            Ok::<_, Error>(formatted.array(&ctx)?.into_value())
         } else {
             Ok(rquickjs::String::from_str(ctx, &formatted.string())?.into_value())
         }
@@ -242,7 +242,7 @@ pub(super) fn formatter<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js
 }
 
 pub(super) fn number_part(part: writeable::Part) -> Option<&'static str> {
-    use icu_decimal::parts::*;
+    use icu_decimal::parts::{DECIMAL, FRACTION, GROUP, INTEGER, MINUS_SIGN, PLUS_SIGN};
     match part {
         PLUS_SIGN => Some("plusSign"),
         MINUS_SIGN => Some("minusSign"),

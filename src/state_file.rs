@@ -92,7 +92,7 @@ pub(crate) fn replace(path: &Path, contents: &[u8], policy: Permissions) -> io::
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    if metadata.as_ref().is_some_and(|metadata| metadata.is_symlink()) {
+    if metadata.as_ref().is_some_and(Metadata::is_symlink) {
         // Honor symlinks to regular files or to the null device. Validate
         // the open handle before truncating a regular destination.
         let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;

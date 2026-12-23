@@ -311,7 +311,7 @@ fn uri_parse_error<'js>(
     } else {
         message.clone()
     };
-    crate::errors::raise(ctx, class, (text,))
+    errors::raise(ctx, class, (text,))
 }
 
 pub(crate) fn client_close(id: ClientId) {
@@ -347,7 +347,7 @@ pub(crate) fn normalize_uri<'js>(ctx: &Ctx<'js>, address: String) -> JsResult<Ob
     use crate::connection_string::AddressError;
     let conn = ConnString::from_address(&address, None, None).map_err(|error| match error {
         AddressError::Parse(message) => errors::thrown(ctx, ErrorClass::MongoParseError, message),
-        AddressError::InvalidInput(message) => crate::errors::invalid(ctx, message),
+        AddressError::InvalidInput(message) => errors::invalid(ctx, message),
     })?;
     conn_string_result(ctx, &conn)
 }

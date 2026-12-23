@@ -50,7 +50,7 @@ pub(super) fn valid_collection_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['$', '\0'])
 }
 
-pub fn valid_database_name(name: &str) -> bool {
+pub(crate) fn valid_database_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\', '.', ' ', '"', '\0'])
 }
 

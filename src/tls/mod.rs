@@ -44,7 +44,7 @@ use crate::connection_string::{percent_decode, ConnString};
 
 /// Whether mongosh would ask for the TLS key password: the key in
 /// tlsCertificateKeyFile is encrypted and no password was given.
-pub fn key_needs_password(connection: &ConnString) -> bool {
+pub(crate) fn key_needs_password(connection: &ConnString) -> bool {
     if connection.has("tlsCertificateKeyFilePassword") {
         return false;
     }
@@ -61,14 +61,14 @@ pub fn key_needs_password(connection: &ConnString) -> bool {
 /// TLS versions turned off with --tlsDisabledProtocols. rustls only speaks
 /// TLS 1.2 and 1.3, so TLS1_0 and TLS1_1 are always off.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct DisabledProtocols {
+pub(crate) struct DisabledProtocols {
     pub tls1_2: bool,
     pub tls1_3: bool,
 }
 
 impl DisabledProtocols {
     /// Parse a comma-separated list such as `TLS1_0,TLS1_1`.
-    pub fn parse(list: &str) -> Result<DisabledProtocols, String> {
+    pub(crate) fn parse(list: &str) -> Result<DisabledProtocols, String> {
         let mut disabled = DisabledProtocols::default();
         for item in list.split(',').map(str::trim).filter(|item| !item.is_empty()) {
             match item.to_ascii_uppercase().as_str() {
@@ -103,7 +103,7 @@ impl DisabledProtocols {
 
 /// The command line's TLS options that apply to every TLS connection.
 #[derive(Debug, Default)]
-pub struct ProcessOptions {
+pub(crate) struct ProcessOptions {
     pub disabled_protocols: DisabledProtocols,
     /// The certificate found with --tlsCertificateSelector.
     pub client_cert: Option<Arc<CertifiedKey>>,
@@ -113,7 +113,7 @@ pub struct ProcessOptions {
 static PROCESS: OnceLock<ProcessOptions> = OnceLock::new();
 
 /// Record the command line's options; called once, before connecting.
-pub fn set_process_options(options: ProcessOptions) {
+pub(crate) fn set_process_options(options: ProcessOptions) {
     let _ = PROCESS.set(options);
 }
 
@@ -127,7 +127,7 @@ fn process_options() -> &'static ProcessOptions {
 
 /// Check that --tlsFIPSMode can be honored. mongosh does this at startup and
 /// exits when it cannot.
-pub fn check_fips() -> Result<(), String> {
+pub(crate) fn check_fips() -> Result<(), String> {
     #[cfg(feature = "fips")]
     {
         if rustls::crypto::default_fips_provider().fips() {
@@ -157,14 +157,14 @@ fn crypto_provider(fips: bool) -> Arc<CryptoProvider> {
 
 /// What --tlsCertificateSelector looks for.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Selector {
+pub(crate) enum Selector {
     Subject(String),
     Thumbprint(Vec<u8>),
 }
 
 /// An error at startup, printed as `<name>: <message>`.
 #[derive(Debug, PartialEq)]
-pub struct StartupError {
+pub(crate) struct StartupError {
     pub name: &'static str,
     pub message: String,
 }
@@ -177,7 +177,7 @@ impl std::fmt::Display for StartupError {
 
 /// Parse `subject=<name>` or `thumbprint=<hex>`, as mongosh does
 /// (`/^(?<key>\w+)=(?<value>.+)/`, then the key must be one of the two).
-pub fn parse_selector(spec: &str) -> Result<Selector, StartupError> {
+pub(crate) fn parse_selector(spec: &str) -> Result<Selector, StartupError> {
     let invalid = || StartupError {
         name: "MongoshInvalidInputError",
         message: "--tlsCertificateSelector needs to include subject or thumbprint".to_string(),
@@ -202,7 +202,7 @@ pub fn parse_selector(spec: &str) -> Result<Selector, StartupError> {
 
 /// Find the certificate --tlsCertificateSelector names, in the macOS
 /// keychain or the Windows certificate store.
-pub fn resolve_selector(spec: &str) -> Result<Arc<CertifiedKey>, StartupError> {
+pub(crate) fn resolve_selector(spec: &str) -> Result<Arc<CertifiedKey>, StartupError> {
     if !cfg!(any(target_os = "macos", windows)) {
         return Err(StartupError {
             name: "MongoshUnimplementedError",
@@ -237,7 +237,7 @@ fn find_certificate(_selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
 
 /// The TLS options of a connection string that the driver does not take.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct UriOptions {
+pub(crate) struct UriOptions {
     pub allow_invalid_hostnames: bool,
     pub crl_file: Option<PathBuf>,
 }
@@ -252,7 +252,7 @@ fn uri_bool(key: &str, value: &str) -> Result<bool, String> {
 
 /// Take tlsAllowInvalidHostnames and tlsCRLFile out of a connection string.
 /// The driver does not support them with rustls.
-pub fn take_uri_options(uri: &mut ConnString) -> Result<UriOptions, String> {
+pub(crate) fn take_uri_options(uri: &mut ConnString) -> Result<UriOptions, String> {
     let mut options = UriOptions::default();
     if let Some(value) = uri.get("tlsAllowInvalidHostnames") {
         options.allow_invalid_hostnames = uri_bool("tlsAllowInvalidHostnames", value)?;
@@ -269,7 +269,7 @@ pub fn take_uri_options(uri: &mut ConnString) -> Result<UriOptions, String> {
 /// options from the connection string, the ones `take_uri_options` removed
 /// and the process-wide ones. Without TLS the TLS options do nothing, as in
 /// mongosh.
-pub fn apply(options: &mut ClientOptions, extra: &UriOptions) -> Result<(), String> {
+pub(crate) fn apply(options: &mut ClientOptions, extra: &UriOptions) -> Result<(), String> {
     let Some(Tls::Enabled(tls)) = options.tls.as_mut() else {
         return Ok(());
     };
@@ -292,7 +292,7 @@ pub fn apply(options: &mut ClientOptions, extra: &UriOptions) -> Result<(), Stri
 
 /// The per-connection TLS options.
 #[derive(Debug, Default, Clone)]
-pub struct Settings {
+pub(crate) struct Settings {
     pub ca_file: Option<PathBuf>,
     pub cert_key_file: Option<PathBuf>,
     pub cert_key_password: Option<Vec<u8>>,
@@ -301,14 +301,14 @@ pub struct Settings {
     pub allow_invalid_hostnames: bool,
 }
 
-pub fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<ClientConfig, String> {
+pub(crate) fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<ClientConfig, String> {
     let provider = crypto_provider(process.fips);
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&process.disabled_protocols.versions())
         .map_err(|err| format!("Invalid TLS configuration: {err}"))?;
 
     let verifier: Arc<dyn ServerCertVerifier> = if settings.allow_invalid_certificates {
-        Arc::new(NoCertificateCheck(provider.clone()))
+        Arc::new(NoCertificateCheck(provider))
     } else {
         let mut roots = RootCertStore::empty();
         match &settings.ca_file {
@@ -327,7 +327,7 @@ pub fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<Cl
                 }
             }
         }
-        let mut builder = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone());
+        let mut builder = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider);
         if let Some(path) = &settings.crl_file {
             // Like OpenSSL with a CRL loaded (what Node.js does): every
             // certificate in the chain needs a current CRL from its issuer.

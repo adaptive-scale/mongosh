@@ -67,10 +67,10 @@ fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
     } else {
         value
     };
-    value.as_string().map(|string| string.to_string()).transpose()
+    value.as_string().map(rquickjs::String::to_string).transpose()
 }
 
-pub fn prompt(ctx: &Ctx<'_>) -> Result<String> {
+pub(crate) fn prompt(ctx: &Ctx<'_>) -> Result<String> {
     if let Some(custom) = ignored(ctx, custom_prompt(ctx)).flatten() {
         return Ok(custom);
     }
@@ -126,7 +126,7 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: Object<'js>) -> Result<String> {
     output::show_banner(warnings.get("value")?)
 }
 
-pub fn banner(ctx: &Ctx<'_>) -> Result<String> {
+pub(crate) fn banner(ctx: &Ctx<'_>) -> Result<String> {
     let colors = crate::settings::startup(ctx).colors;
     let green = |text: &str| if colors { format!("\x1b[38;5;35m{text}\x1b[39m") } else { text.to_owned() };
     let dim = |text: &str| if colors { format!("\x1b[2m{text}\x1b[22m") } else { text.to_owned() };
@@ -241,7 +241,7 @@ fn collection_names(db: &Object<'_>) -> Result<Vec<String>> {
 fn property_names(object: Object<'_>) -> Result<BTreeSet<String>> {
     let object_proto = Intrinsics::get(object.ctx()).object_prototype.clone();
     let mut names = BTreeSet::new();
-    for current in PrototypeChain::passive(object)? {
+    for current in PrototypeChain::passive(object) {
         let current = current?;
         for key in current.own_keys::<String>(Filter::new().string()) {
             let key = key?;
@@ -334,7 +334,7 @@ fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>>
     Ok(boxed(target)?.map(Object::into_value))
 }
 
-pub fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
+pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
     if let Some(entry) = regex!(r"^\s*use\s+(\S*)$").captures(line) {
         let mut names =
             ignored(ctx, require_mongo(ctx.clone()).and_then(|mongo| call::<Vec<String>>(&mongo, "getDBNames", ())))
@@ -399,14 +399,14 @@ mod tests {
         Engine::new().unwrap().context().with(|ctx| {
             let db: Object = ctx
                 .eval(
-                    r#"
+                    r"
                 globalThis.helloCalled = false;
                 ({_name: 'sample', _mongo: {
                     _clientId: 1,
                     _uri: 'mongodb://localhost/',
                     _hello() { helloCalled = true; return {setName: 'rs0', isWritablePrimary: true}; }
                 }})
-            "#,
+            ",
                 )
                 .unwrap();
             crate::active::set_database(&ctx, db).unwrap();

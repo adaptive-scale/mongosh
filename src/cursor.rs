@@ -30,7 +30,7 @@ pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) 
         let input = argument(ctx, &args, 1);
         if input.as_object().is_none() && truthy(&input)? {
             let value = input.get::<Coerced<String>>()?.0;
-            return Err(rquickjs::Exception::throw_type(
+            return Err(Exception::throw_type(
                 ctx,
                 &format!("Cannot use 'in' operator to search for 'background' in {value}"),
             ));
@@ -84,7 +84,7 @@ fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
     Ok(Value::new_int(ctx.clone(), order))
 }
 
-pub fn format_sort<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+pub(crate) fn format_sort<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     sort_document(argument(&ctx, &args, 0), args.get(1).cloned())
 }
 
@@ -236,7 +236,9 @@ fn warn_if_blocking(This(cursor): This<Object<'_>>) -> Result<()> {
 fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx().clone();
     let transform: Value = cursor.get("_transform")?;
-    if !transform.is_null() {
+    if transform.is_null() {
+        Ok(doc)
+    } else {
         let transform = transform
             .into_function()
             .ok_or_else(|| Exception::throw_type(&ctx, "this._transform is not a function"))?;
@@ -246,8 +248,6 @@ fn apply<'js>(This(cursor): This<Object<'js>>, doc: Value<'js>) -> Result<Value<
         } else {
             Ok(transformed)
         }
-    } else {
-        Ok(doc)
     }
 }
 
@@ -307,7 +307,7 @@ fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     let callback = argument(ctx, &args, 0).into_function();
     let documents = iterator::make(ctx, cursor.clone(), true)?;
     let visit = |doc: Value<'js>| -> Result<bool> {
-        let callback = callback.as_ref().ok_or_else(|| rquickjs::Exception::throw_type(ctx, "e is not a function"))?;
+        let callback = callback.as_ref().ok_or_else(|| Exception::throw_type(ctx, "e is not a function"))?;
         let result = callback_value(callback.call((doc,))?)?;
         let result = match result.as_promise() {
             Some(promise) => crate::scheduler::settle::<Value>(ctx, promise).map_err(|error| ctx.throw(error))?,
@@ -387,13 +387,13 @@ fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
     let ctx = cursor.ctx();
     let next = argument(ctx, &args, 0);
     let previous: Value = cursor.get("_transform")?;
-    if !previous.is_null() {
+    if previous.is_null() {
+        cursor.set("_transform", next)?;
+    } else {
         let chain = Function::new(ctx.clone(), chained_transform)?;
         chain.prop("previous", Property::from(previous))?;
         chain.prop("next", Property::from(next))?;
         cursor.set("_transform", chain)?;
-    } else {
-        cursor.set("_transform", next)?;
     }
     Ok(cursor)
 }
@@ -537,7 +537,7 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ShellClass::AbstractCursor.define(ctx, ctor)
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     iterator::register_completions(ctx)?;
     ClassBuilder::new(ctx, ShellClass::CursorIterationResult, "CursorIterationResult")?.finish(0, iteration_result)?;
     register_abstract(ctx)?;

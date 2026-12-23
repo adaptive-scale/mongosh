@@ -44,7 +44,7 @@ impl SourceFrame {
     }
 }
 
-// Source frames own Rust strings and offsets only.
+// SAFETY: source frames own Rust strings and offsets only.
 unsafe impl<'js> JsLifetime<'js> for SourceFrame {
     type Changed<'to> = Self;
 }
@@ -75,14 +75,14 @@ js_state!(Sources);
 
 pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let errors: Object = ctx.eval(
-        r#"
+        r"
         (() => {
             const errors = new WeakMap();
             const get = errors.get.bind(errors);
             const set = errors.set.bind(errors);
             return { get, remember(error, frame) { if (get(error) === undefined) set(error, frame); } };
         })()
-    "#,
+    ",
     )?;
     crate::js::install(
         ctx,

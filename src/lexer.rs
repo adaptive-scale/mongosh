@@ -149,8 +149,7 @@ fn syntax_diagnostic(src: &str, repl: bool, scan: &mut Scan) -> Option<String> {
                 .errors
                 .iter()
                 .find(|error| error.message.starts_with("`let` cannot be declared as a variable name"))
-                .and_then(|error| error.labels.as_ref()?.first())
-                .map(|label| label.offset())
+                .and_then(|error| Some(error.labels.as_ref()?.first()?.offset()))
         }) {
             let source = if repl { format!("{src}\n") } else { src.to_owned() };
             return Some(frame::syntax_frame(&source, "'let' is disallowed as a lexically bound name.", position));
@@ -358,7 +357,7 @@ mod tests {
     #[test]
     fn slash_after_a_control_header_starts_a_regex() {
         assert!(!is_incomplete(r#"if (true) /[(]/.test("x")"#));
-        assert!(!is_incomplete(r#"obj.if(true) / 2"#));
+        assert!(!is_incomplete(r"obj.if(true) / 2"));
         let literal = "if (1) /`/.test('x');\nconst s = `\nlet a = 1\nfunction f() {}\n`;";
         assert_eq!(rewrite_toplevel(literal), literal.replacen("const", "var", 1));
         let interpolation = "`${/[`]/.test(x)}`; let n = 1";

@@ -63,7 +63,7 @@ pub(crate) fn api<'js>(ctx: &Ctx<'js>) -> Object<'js> {
     state::<EjsonState>(ctx).api.clone()
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let global = ctx.globals();
     let object: Object = Builtin::Object.get(ctx)?;
     let api = Object::new_proto(ctx.clone(), None)?;
@@ -88,7 +88,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"EJSON.stringify({ small: 4, negativeZero: -0, big: 18446744073709551615n }, { strict: true })"#,
+                r"EJSON.stringify({ small: 4, negativeZero: -0, big: 18446744073709551615n }, { strict: true })",
                 "<test>",
             )
             .unwrap();

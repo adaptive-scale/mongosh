@@ -107,29 +107,26 @@ fn set_write_concern<'js>(This(mongo): This<Object<'js>>, Rest(args): Rest<Value
     } else {
         if !value.is_number() && !value.is_string() {
             let actual = crate::js::typeof_name(&value);
-            return Err(crate::errors::invalid(ctx, format!("w value must be a number or string, got: {actual}")));
+            return Err(errors::invalid(ctx, format!("w value must be a number or string, got: {actual}")));
         }
         if let Some(w) = value.as_number().filter(|w| *w < 0.0) {
-            return Err(crate::errors::invalid(ctx, format!("w value must be equal to or greather than 0, got: {w}")));
+            return Err(errors::invalid(ctx, format!("w value must be equal to or greather than 0, got: {w}")));
         }
         let concern = object!(ctx; "w" => value);
         if !timeout.is_undefined() {
             let Some(ms) = timeout.as_number() else {
                 let actual = crate::js::typeof_name(&timeout);
-                return Err(crate::errors::invalid(ctx, format!("wtimeoutMS value must be a number, got: {actual}")));
+                return Err(errors::invalid(ctx, format!("wtimeoutMS value must be a number, got: {actual}")));
             };
             if ms < 0.0 {
-                return Err(crate::errors::invalid(
-                    ctx,
-                    format!("wtimeoutMS must be equal to or greather than 0, got: {ms}"),
-                ));
+                return Err(errors::invalid(ctx, format!("wtimeoutMS must be equal to or greather than 0, got: {ms}")));
             }
             concern.set("wtimeout", timeout)?;
         }
         if !journal.is_undefined() {
             if !journal.is_bool() {
                 let actual = crate::js::typeof_name(&journal);
-                return Err(crate::errors::invalid(ctx, format!("j value must be a boolean, got: {actual}")));
+                return Err(errors::invalid(ctx, format!("j value must be a boolean, got: {actual}")));
             }
             concern.set("j", journal)?;
         }
@@ -195,7 +192,7 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
         }, "Returns the read preference of the connection.";
         "setReadPref"(3) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
-            crate::errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
+            errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
             let preference = crate::command::normalize_read_preference(ctx.clone(), Rest(args))?;
             crate::native::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
@@ -204,7 +201,7 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
         "getReadConcern"(0) => |This(mongo): This<Object<'js>>| field(&mongo, "_readConcern", "level", Value::new_undefined(mongo.ctx().clone())), "Returns the read concern level of the connection.";
         "setReadConcern"(1) => |This(mongo): This<Object<'js>>, Rest(args)| {
             let ctx = mongo.ctx();
-            let level = crate::errors::required_first(ctx, &args, "Mongo", "setReadConcern")?;
+            let level = errors::required_first(ctx, &args, "Mongo", "setReadConcern")?;
             let concern = if level.is_null() {
                 Value::new_undefined(ctx.clone())
             } else {

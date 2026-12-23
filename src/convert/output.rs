@@ -150,7 +150,7 @@ impl Output for Measure {
 
     fn append_property(document: &mut ContainerSize, key: &JsString<'_>, value: MeasuredValue) -> Result<()> {
         let bytes = key.clone().to_cstring()?;
-        // The live CString owns these bytes, including any embedded NULs.
+        // SAFETY: the live CString owns these bytes, including any embedded NULs.
         let raw = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<u8>(), bytes.len()) };
         if raw.contains(&0) {
             check_key(key.ctx(), &bson_string(key)?)?;

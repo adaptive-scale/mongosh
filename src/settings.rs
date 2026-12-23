@@ -175,7 +175,7 @@ pub(crate) fn defaults<'js>(ctx: &Ctx<'js>) -> Object<'js> {
 
 pub(crate) fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let Some(dir) = crate::state_file::shell_directory() else { return Ok(()) };
-    if !prepare_directory(ctx, &dir)? {
+    if !prepare_directory(ctx, &dir) {
         return Ok(());
     }
     let path = dir.join("config.json");
@@ -198,7 +198,7 @@ pub(crate) fn save_user_config(ctx: &Ctx<'_>) -> Result<()> {
 
 fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     let Some(dir) = crate::state_file::shell_directory() else { return Ok(()) };
-    if !prepare_directory(ctx, &dir)? {
+    if !prepare_directory(ctx, &dir) {
         return Ok(());
     }
     let path = dir.join("config.json");
@@ -238,13 +238,13 @@ fn load_user_config(ctx: &Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
-fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> Result<bool> {
+fn prepare_directory(ctx: &Ctx<'_>, dir: &Path) -> bool {
     if let Err(error) = std::fs::create_dir_all(dir) {
         let failed = dir.ancestors().take_while(|path| !path.exists()).last().unwrap_or(dir);
         warn_access(ctx, failed, "mkdir", &error, false);
-        return Ok(false);
+        return false;
     }
-    Ok(true)
+    true
 }
 
 fn warn_access(ctx: &Ctx<'_>, path: &Path, operation: &str, error: &io::Error, file: bool) {

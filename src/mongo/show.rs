@@ -66,13 +66,18 @@ fn startup_warnings<'js>(ctx: &Ctx<'js>, db: &Object<'js>) -> Result<Value<'js>>
     result(ctx, "ShowBannerResult", message)
 }
 
-pub fn for_mongo<'js>(ctx: &Ctx<'js>, mongo: Object<'js>, command: Value<'js>, arg: Value<'js>) -> Result<Value<'js>> {
+pub(crate) fn for_mongo<'js>(
+    ctx: &Ctx<'js>,
+    mongo: Object<'js>,
+    command: Value<'js>,
+    arg: Value<'js>,
+) -> Result<Value<'js>> {
     let current: Option<Object> = crate::active::database(ctx);
     let db = match current {
         Some(db) if db.get::<_, Object>("_mongo")? == mongo => db,
         _ => call(&mongo, "getDB", (mongo.get::<_, Value>("_defaultDatabase")?,))?,
     };
-    let topic = command.as_string().map(|command| command.to_string()).transpose()?;
+    let topic = command.as_string().map(rquickjs::String::to_string).transpose()?;
     match topic.as_deref() {
         Some("databases" | "dbs") => {
             let command = object!(ctx; "listDatabases" => 1);

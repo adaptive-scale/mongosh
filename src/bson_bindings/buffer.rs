@@ -25,8 +25,7 @@ pub(crate) fn from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<TypedArray
 
 fn inspect(This(value): This<TypedArray<'_, u8>>) -> String {
     const MAX_BYTES: usize = 50;
-    // Inspection only reads the bytes and cannot run JS while the view is borrowed.
-    let bytes = unsafe { value.as_bytes() }.unwrap_or_default();
+    let bytes = crate::js::bytes(&value);
     let mut output = String::from("<Buffer");
     for byte in bytes.iter().take(MAX_BYTES) {
         write!(output, " {byte:02x}").expect("writing to a String succeeds");

@@ -38,7 +38,7 @@ fn new_error<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, name: &str, field
             let metadata = js_argument(&ctx, &args, 2);
             error.set("name", name)?;
             error.set("code", code.clone())?;
-            let scope = code.as_string().map(|text| text.to_string()).transpose()?;
+            let scope = code.as_string().map(rquickjs::String::to_string).transpose()?;
             error.set("scope", scope.as_deref().and_then(|code| code.split_once('-').map(|(scope, _)| scope)))?;
             error.set("metadata", metadata)?;
             if code.get::<Coerced<bool>>()?.0 {
@@ -182,7 +182,7 @@ struct ErrorState<'js> {
 
 js_state!(ErrorState);
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let builtin: Object = Builtin::Error.get(ctx)?;
     let classes = Object::new(ctx.clone())?;
     for &(class, base, fields) in class::CLASSES {

@@ -15,7 +15,7 @@ use rustls::pki_types::{
 };
 
 /// Read a whole file, with the error text Node.js (and so mongosh) gives.
-pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+pub(super) fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|err| {
         let path = path.display();
         match err.kind() {
@@ -84,9 +84,9 @@ fn pem_blocks(data: &[u8]) -> Result<Vec<PemBlock>, String> {
 fn base64_decode(input: &str) -> Option<Vec<u8>> {
     fn value(c: u8) -> Option<u32> {
         match c {
-            b'A'..=b'Z' => Some((c - b'A') as u32),
-            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'A'..=b'Z' => Some(u32::from(c - b'A')),
+            b'a'..=b'z' => Some(u32::from(c - b'a' + 26)),
+            b'0'..=b'9' => Some(u32::from(c - b'0' + 52)),
             b'+' => Some(62),
             b'/' => Some(63),
             _ => None,
@@ -102,7 +102,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((acc >> bits) as u8);
+            out.push((acc >> bits).to_le_bytes()[0]);
             acc &= (1 << bits) - 1;
         }
     }
@@ -110,7 +110,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
 }
 
 /// The certificate chain and private key of a `--tlsCertificateKeyFile`.
-pub fn load_cert_key_file(
+pub(super) fn load_cert_key_file(
     path: &Path,
     password: Option<&[u8]>,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
@@ -139,7 +139,7 @@ pub fn load_cert_key_file(
 
 /// Whether a PEM file holds an encrypted private key, the test mongosh uses
 /// to decide to ask for the key's password.
-pub fn has_encrypted_key(data: &[u8]) -> bool {
+pub(super) fn has_encrypted_key(data: &[u8]) -> bool {
     let text = String::from_utf8_lossy(data);
     text.contains("ENCRYPTED PRIVATE KEY") || text.contains("Proc-Type: 4,ENCRYPTED")
 }
@@ -196,9 +196,8 @@ fn decrypt_legacy(data: &[u8], dek_info: &str, password: &[u8]) -> Result<Vec<u8
     let iv = hex_decode(iv_hex.trim()).ok_or("malformed IV in DEK-Info header")?;
     let key_len = match cipher.trim().to_ascii_uppercase().as_str() {
         "AES-128-CBC" => 16,
-        "AES-192-CBC" => 24,
+        "AES-192-CBC" | "DES-EDE3-CBC" => 24,
         "AES-256-CBC" => 32,
-        "DES-EDE3-CBC" => 24,
         "DES-CBC" => 8,
         other => return Err(KeyError::Invalid(format!("unsupported private key encryption {other}"))),
     };
@@ -245,7 +244,7 @@ fn evp_bytes_to_key(password: &[u8], salt: &[u8], len: usize) -> Vec<u8> {
     key
 }
 
-pub fn hex_decode(text: &str) -> Option<Vec<u8>> {
+pub(super) fn hex_decode(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
         return None;
     }
@@ -253,7 +252,7 @@ pub fn hex_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// The certificates of a `--tlsCAFile`.
-pub fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
+pub(super) fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
     let data = read_file(path)?;
     let blocks = pem_blocks(&data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))?;
     let certs: Vec<CertificateDer<'static>> = blocks
@@ -269,7 +268,7 @@ pub fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, String>
 
 /// The revocation lists of a `--tlsCRLFile`: PEM (`X509 CRL` blocks), or a
 /// single DER-encoded list.
-pub fn load_crl_file(path: &Path) -> Result<Vec<CertificateRevocationListDer<'static>>, String> {
+pub(super) fn load_crl_file(path: &Path) -> Result<Vec<CertificateRevocationListDer<'static>>, String> {
     let data = read_file(path)?;
     if data.first() == Some(&0x30) {
         return Ok(vec![CertificateRevocationListDer::from(data)]);

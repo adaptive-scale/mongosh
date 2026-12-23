@@ -24,7 +24,7 @@ mod replication;
 mod users_roles;
 
 fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], method: &str, count: usize) -> Result<()> {
-    crate::errors::require_arguments(ctx, args, "Database", method, count)
+    errors::require_arguments(ctx, args, "Database", method, count)
 }
 
 /// The database that a cluster helper such as `rs` or `sh` works on.
@@ -160,7 +160,7 @@ fn with_write_concern<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'
     let concern = argument(ctx, &args, 1);
     if !concern.is_undefined() {
         if !concern.is_object() || concern.is_function() {
-            return Err(crate::errors::invalid(ctx, "Expected writeConcern to be an object"));
+            return Err(errors::invalid(ctx, "Expected writeConcern to be an object"));
         }
         cmd.set("writeConcern", concern)?;
     }
@@ -277,7 +277,7 @@ fn run_command<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, admin: bool) 
     let ctx = db.ctx();
     let method = if admin { "adminCommand" } else { "runCommand" };
     let command = argument(ctx, &args, 0);
-    crate::errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, &format!("Database.{method}"))?;
+    errors::validate_argument(&command, &[Arg::String, Arg::Object], 0, &format!("Database.{method}"))?;
     if command.is_null() {
         return Err(Exception::throw_type(ctx, "Cannot convert undefined or null to object"));
     }
@@ -356,10 +356,10 @@ const CREATE_DRIVER_OPTIONS: &[&str] = &[
 fn create_collection<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let ctx = db.ctx();
     let name = argument(ctx, &args, 0);
-    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
+    errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
     let options = argument(ctx, &args, 1);
     let command = assign(ctx, (object!(ctx; "create" => name), options.clone()))?;
-    for key in command.keys::<rquickjs::Atom>().collect::<Result<Vec<_>>>()? {
+    for key in command.keys::<Atom>().collect::<Result<Vec<_>>>()? {
         let value: Value = command.get(key.clone())?;
         if crate::js::nullish(&value)
             || value.is_function()
@@ -380,10 +380,10 @@ fn create_view<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -
     let name = argument(ctx, &args, 0);
     let source = argument(ctx, &args, 1);
     let pipeline = argument(ctx, &args, 2);
-    crate::errors::validate_argument(&name, &[Arg::String], 0, "Database.createView")?;
-    crate::errors::validate_argument(&source, &[Arg::String], 1, "Database.createView")?;
+    errors::validate_argument(&name, &[Arg::String], 0, "Database.createView")?;
+    errors::validate_argument(&source, &[Arg::String], 1, "Database.createView")?;
     if pipeline.is_undefined() {
-        return Err(crate::errors::invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
+        return Err(errors::invalid(ctx, "Missing required argument at position 2 (Database.createView)"));
     }
     let cmd = object!(ctx; "create" => name, "viewOn" => source, "pipeline" => pipeline);
     if let Some(options) = argument(ctx, &args, 3).as_object() {
@@ -471,7 +471,7 @@ fn metadata_cursor<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>
     new_command_cursor(&db, metadata_command(db.ctx(), 1, argument(db.ctx(), &args, 0))?, None)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     register_result(ctx)?;
     let mut class = ClassBuilder::new(ctx, ShellClass::Database, "Database Class")?.manual("js-database");
     class.printable(|This(db): This<Object<'js>>| db.get::<_, Value>("_name"))?;

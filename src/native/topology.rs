@@ -20,7 +20,7 @@ impl Topology {
             }
             _ => None,
         };
-        let role = match (kind, server.as_ref().map(|server| server.server_type())) {
+        let role = match (kind, server.as_ref().map(mongodb::ServerInfo::server_type)) {
             (TopologyType::Sharded | TopologyType::LoadBalanced, _)
             | (TopologyType::Single, Some(ServerType::Mongos)) => {
                 return Some(Self::Router);

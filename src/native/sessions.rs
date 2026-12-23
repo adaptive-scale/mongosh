@@ -16,7 +16,7 @@ use crate::{
     bson_bindings,
     convert::Conv,
     errors::{self, ErrorClass},
-    js::{instance_of, object},
+    js::{instance_of, number::to_u64, object},
 };
 
 pub(crate) struct StartedSession<'js> {
@@ -70,7 +70,7 @@ fn parse_transaction_options<'js>(
     let read_pref: Value = obj.get("readPreference")?;
     let read_pref = if read_pref.is_string() { object!(ctx; "mode" => read_pref).into_value() } else { read_pref };
     options.selection_criteria = parse_read_preference(ctx, conv, &read_pref)?;
-    options.max_commit_time = opt_number(&obj, "maxCommitTimeMS")?.map(|n| Duration::from_millis(n as u64));
+    options.max_commit_time = opt_number(&obj, "maxCommitTimeMS")?.map(|n| Duration::from_millis(to_u64(n)));
     Ok(Some(options))
 }
 

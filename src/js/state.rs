@@ -9,7 +9,7 @@ use rquickjs::{runtime::UserDataGuard, Ctx, Error, JsLifetime, Result};
 macro_rules! js_state {
     ($($name:ident),+ $(,)?) => {
         $(
-            // The type changes only the context lifetime of its fields.
+            // SAFETY: the type changes only the context lifetime of its fields.
             unsafe impl<'js> ::rquickjs::JsLifetime<'js> for $name<'js> {
                 type Changed<'to> = $name<'to>;
             }

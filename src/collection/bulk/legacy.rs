@@ -1,10 +1,21 @@
 //! Legacy bulk builder and its public result classes.
 
-use super::*;
+use rquickjs::{
+    function::{Rest, This},
+    object::Accessor,
+    Array, Ctx, Error, Exception, Object, Result, Value,
+};
+
+use super::{
+    array, build_batches, bulk_insert_document, bulk_write, check_bulk_update, execute_batches, insert_many, plan,
+    require_document, Kind, Operation, EMPTY_BATCH_ERROR,
+};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, ErrorClass, ErrorCode},
+    command::Execution,
+    errors::{self, invalid, ErrorClass, ErrorCode},
+    js::{argument, assign, call, constructor as class, hidden as hide, method, object, truthy},
 };
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {

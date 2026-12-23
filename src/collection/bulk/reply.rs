@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use rquickjs::{Array, Ctx, Object, Result, Value};
 
 use super::{array, get, hide, object, plan::Batch, throw, to_number, truthy, Kind};
-use crate::{classes::ShellClass, errors::ErrorClass};
+use crate::{classes::ShellClass, errors::ErrorClass, js::number::to_index};
 
 struct Counts<'js> {
     inserted: f64,
@@ -156,7 +156,7 @@ impl<'js> Outcome<'js> {
                 None => true,
             };
             if include {
-                self.counts.inserted_ids.set(key as u32, id)?;
+                self.counts.inserted_ids.set(to_index(key), id)?;
             }
         }
         Ok(())

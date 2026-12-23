@@ -20,7 +20,7 @@ mod terminal;
 /// Prompt shown while a statement continues on the next line.
 const CONTINUATION_PROMPT: &str = "| ";
 
-pub struct Options {
+pub(crate) struct Options {
     pub quiet: bool,
     pub norc: bool,
     pub stdin_tty: bool,
@@ -109,13 +109,12 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
         if !input.trim().is_empty() {
             crate::js::state::<ReplState>(&ctx).sources.borrow_mut().push(input.to_owned());
         }
-        let outcome = crate::shell::evaluate::evaluate(&ctx, crate::shell::evaluate::Input::Repl(input, scan))
-            .and_then(|value| {
-                Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
-                let printed = shell::output::print_result(&ctx, value)?;
-                crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| crate::js::thrown_value(&ctx, error))?;
-                Ok(printed)
-            });
+        let outcome = shell::evaluate::evaluate(&ctx, shell::evaluate::Input::Repl(input, scan)).and_then(|value| {
+            Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
+            let printed = shell::output::print_result(&ctx, value)?;
+            crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| crate::js::thrown_value(&ctx, error))?;
+            Ok(printed)
+        });
         drop(evaluating);
         let printed = match outcome {
             Ok(printed) => printed,
@@ -206,7 +205,7 @@ fn startup(engine: &Engine, options: &Options) {
     let _ = std::io::stdout().flush();
 }
 
-pub fn run(engine: &Engine, options: Options) -> i32 {
+pub(crate) fn run(engine: &Engine, options: Options) -> i32 {
     if let Err(error) =
         engine.context().with(|ctx| install_repl_globals(&ctx).catch(&ctx).map_err(|error| error.to_string()))
     {

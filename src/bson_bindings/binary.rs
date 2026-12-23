@@ -7,16 +7,18 @@ use rquickjs::{
     object::Accessor,
     Coerced, Constructor, Ctx, Error, Function, Object, Result, TypedArray, Value,
 };
-use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
 
 use super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
     tagged, typeof_name,
 };
 use crate::js::{
+    bytes,
+    number::{to_byte, to_i32, to_usize},
     text::{code_units, from_base64, from_hex},
     Builtin,
 };
+use vector::{pack_bits, unpack_bits, vector_array, vector_from_array, FLOAT32, INT8, PACKED};
 
 mod vector;
 
@@ -78,7 +80,7 @@ fn binary<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js
     let position = if empty { 0 } else { data.len() };
     let binary = tagged(&ctx, "buffer", data)?;
     let subtype = if nullish(&subtype) { ctor.get("BSON_BINARY_SUBTYPE_DEFAULT")? } else { subtype };
-    binary.set("sub_type", subtype.get::<Coerced<i32>>()?.0 as u8)?;
+    binary.set("sub_type", to_byte(subtype.get::<Coerced<i32>>()?.0))?;
     binary.set("position", position)?;
     Ok(binary)
 }
@@ -91,17 +93,12 @@ fn content<'js>(binary: &Object<'js>) -> Result<TypedArray<'js, u8>> {
     call(&buffer(binary)?, "subarray", (0, binary.get::<_, Value>("position")?))
 }
 
-fn bytes(data: &TypedArray<'_, u8>) -> Vec<u8> {
-    // Nothing within the copy invokes JavaScript or detaches the underlying buffer.
-    unsafe { data.as_bytes() }.unwrap_or_default().to_vec()
-}
-
 fn subtype(binary: &Object<'_>) -> Result<Option<i32>> {
     let value: Value = binary.get("sub_type")?;
     Ok(value
         .as_number()
-        .filter(|n| n.fract() == 0.0 && *n >= i32::MIN as f64 && *n <= i32::MAX as f64)
-        .map(|n| n as i32))
+        .filter(|n| n.fract() == 0.0 && *n >= f64::from(i32::MIN) && *n <= f64::from(i32::MAX))
+        .map(to_i32))
 }
 
 fn binary_render<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
@@ -200,7 +197,7 @@ fn write<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let length: usize = buffer.get("byteLength")?;
     let end = offset + input_length;
     let target =
-        if (length as f64) < end { grow(&binary, length.saturating_add(input_length as usize))? } else { buffer };
+        if (length as f64) < end { grow(&binary, length.saturating_add(to_usize(input_length)))? } else { buffer };
     let buffers: Object = Builtin::ArrayBuffer.get(ctx)?;
     if call::<bool>(&buffers, "isView", (input.clone(),))? {
         let data = as_view(ctx, &input)?;
@@ -236,7 +233,7 @@ fn value<'js>(This(binary): This<Object<'js>>) -> Result<Value<'js>> {
 fn binary_string<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let data = bytes(&content(&binary)?);
     let encoding = argument(binary.ctx(), &args, 0);
-    let encoding = encoding.as_string().map(|value| value.to_string()).transpose()?;
+    let encoding = encoding.as_string().map(rquickjs::String::to_string).transpose()?;
     Ok(match encoding.as_deref() {
         Some("hex") => hex::encode(data),
         Some("base64") => STANDARD.encode(data),
@@ -324,11 +321,16 @@ fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedA
     Err(ctx.throw(error.into_value()))
 }
 
-pub fn decoded_binary<'js>(ctx: &Ctx<'js>, input: Value<'js>, kind: Value<'js>, base64: bool) -> Result<Object<'js>> {
+pub(crate) fn decoded_binary<'js>(
+    ctx: &Ctx<'js>,
+    input: Value<'js>,
+    kind: Value<'js>,
+    base64: bool,
+) -> Result<Object<'js>> {
     constructor(ctx, "Binary")?.construct((decode(ctx, input, base64)?, kind))
 }
 
-pub fn register_binary<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
+pub(crate) fn register_binary<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     let ctx = bson.ctx();
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "Binary", 2, proto.clone(), binary)?;
@@ -399,7 +401,7 @@ pub(crate) fn valid_uuid(text: &str) -> bool {
         })
 }
 
-pub fn uuid_bytes(ctx: Ctx<'_>) -> Result<TypedArray<'_, u8>> {
+pub(crate) fn uuid_bytes(ctx: Ctx<'_>) -> Result<TypedArray<'_, u8>> {
     TypedArray::new_copy(ctx, Uuid::new().bytes())
 }
 
@@ -443,7 +445,7 @@ fn uuid_hex<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) ->
 
 fn uuid_string<'js>(This(uuid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let encoding = argument(uuid.ctx(), &args, 0);
-    let encoding = encoding.as_string().map(|value| value.to_string()).transpose()?;
+    let encoding = encoding.as_string().map(rquickjs::String::to_string).transpose()?;
     let buffer: TypedArray<u8> = uuid.get("buffer")?;
     match encoding.as_deref() {
         Some("hex") => Ok(hex::encode(bytes(&buffer))),
@@ -494,7 +496,7 @@ fn uuid_is_valid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<boo
     Ok(false)
 }
 
-pub fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Result<()> {
+pub(crate) fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Result<()> {
     let proto = Object::new_proto(bson.ctx().clone(), Some(&binary.get("prototype")?))?;
     let ctor = class(bson, "UUID", 1, proto.clone(), uuid)?;
     proto.prop(
@@ -542,22 +544,15 @@ pub(crate) fn to_bson(value: &Object<'_>) -> Result<Binary> {
     let position: Value = value.get("position")?;
     let mut bytes = uint8_bytes(&buffer).unwrap_or_default();
     if let Some(position) = position.as_number() {
-        bytes.truncate(position.max(0.0) as usize);
+        bytes.truncate(to_usize(position));
     }
-    Ok(Binary { subtype: BinarySubtype::from(subtype as u8), bytes })
-}
-
-fn read_uint8_bytes<T>(value: &Object<'_>, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
-    let array = value.as_typed_array::<u8>()?;
-    // The view stays alive, and the length/copy operation cannot run JavaScript
-    // while the buffer is borrowed.
-    Some(read(unsafe { array.as_bytes() }.unwrap_or_default()))
+    Ok(Binary { subtype: BinarySubtype::from(to_byte(subtype)), bytes })
 }
 
 pub(crate) fn uint8_len(value: &Object<'_>) -> Option<usize> {
-    read_uint8_bytes(value, <[u8]>::len)
+    value.as_typed_array::<u8>().map(crate::js::byte_length)
 }
 
 pub(crate) fn uint8_bytes(value: &Object<'_>) -> Option<Vec<u8>> {
-    read_uint8_bytes(value, <[u8]>::to_vec)
+    value.as_typed_array::<u8>().map(bytes)
 }

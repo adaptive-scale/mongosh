@@ -13,7 +13,7 @@ use crate::{
 };
 
 fn bson<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
-    crate::bson_bindings::library(ctx).get(name)
+    bson_bindings::library(ctx).get(name)
 }
 
 fn parse_date<'js>(ctx: &Ctx<'js>, mut value: Value<'js>) -> Result<Value<'js>> {

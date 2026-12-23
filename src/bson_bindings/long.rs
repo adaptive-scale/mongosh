@@ -9,7 +9,10 @@ use rquickjs::{
 use super::{
     argument, bson_error, call, class, constructor, describe, method, nullish, option, show, static_method, tagged,
 };
-use crate::js::Builtin;
+use crate::js::{
+    number::{to_i64, to_index, to_u32, to_u64},
+    Builtin,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Long {
@@ -19,7 +22,13 @@ pub(super) struct Long {
 
 impl Long {
     pub(super) fn new(low: i32, high: i32, unsigned: bool) -> Self {
-        Self { bits: (u64::from(high as u32) << 32) | u64::from(low as u32), unsigned }
+        Self { bits: (u64::from(high.cast_unsigned()) << 32) | u64::from(low.cast_unsigned()), unsigned }
+    }
+
+    /// The low and high halves.
+    fn words(self) -> (i32, i32) {
+        let [a, b, c, d, e, f, g, h] = self.bits.to_le_bytes();
+        (i32::from_le_bytes([a, b, c, d]), i32::from_le_bytes([e, f, g, h]))
     }
 
     pub(super) fn read(value: &Object<'_>) -> Result<Self> {
@@ -29,7 +38,8 @@ impl Long {
             if let Some(value) = value.as_int() {
                 return Ok(value);
             }
-            Ok(Builtin::BigInt.get::<Function>(ctx)?.call::<_, BigInt>((value,))?.to_i64()? as i32)
+            let value: BigInt = Builtin::BigInt.get::<Function>(ctx)?.call((value,))?;
+            Ok(Self { bits: value.to_i64()?.cast_unsigned(), unsigned: false }.words().0)
         };
         Ok(Self::new(read("low")?, read("high")?, value.get::<_, Coerced<bool>>("unsigned")?.0))
     }
@@ -38,7 +48,7 @@ impl Long {
         if self.unsigned {
             i128::from(self.bits)
         } else {
-            i128::from(self.bits as i64)
+            i128::from(self.bits.cast_signed())
         }
     }
 
@@ -46,18 +56,20 @@ impl Long {
         if self.unsigned {
             BigInt::from_u64(ctx, self.bits)
         } else {
-            BigInt::from_i64(ctx, self.bits as i64)
+            BigInt::from_i64(ctx, self.bits.cast_signed())
         }
     }
 
     fn object<'js>(self, ctx: &Ctx<'js>) -> Result<Object<'js>> {
-        constructor(ctx, "Long")?.construct((self.bits as i32, (self.bits >> 32) as i32, self.unsigned))
+        let (low, high) = self.words();
+        constructor(ctx, "Long")?.construct((low, high, self.unsigned))
     }
 
     pub(super) fn properties(self, ctx: Ctx<'_>) -> Result<Object<'_>> {
         let out = Object::new(ctx)?;
-        out.set("high", (self.bits >> 32) as i32)?;
-        out.set("low", self.bits as i32)?;
+        let (low, high) = self.words();
+        out.set("high", high)?;
+        out.set("low", low)?;
         out.set("unsigned", self.unsigned)?;
         Ok(out)
     }
@@ -92,7 +104,7 @@ fn from_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
 fn from_int<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let value = argument(&ctx, &args, 0).get::<Coerced<i32>>()?.0;
     let unsigned = argument(&ctx, &args, 1).get::<Coerced<bool>>()?.0;
-    Long { bits: (value as i64) as u64, unsigned }.object(&ctx)
+    Long { bits: i64::from(value).cast_unsigned(), unsigned }.object(&ctx)
 }
 
 fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -117,7 +129,7 @@ fn from_number<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     if let Some(name) = static_value {
         return constructor(&ctx, "Long")?.get(name);
     }
-    let bits = if unsigned { n as u64 } else { (n as i64) as u64 };
+    let bits = if unsigned { to_u64(n) } else { to_i64(n).cast_unsigned() };
     Long { bits, unsigned }.object(&ctx)
 }
 
@@ -127,7 +139,7 @@ fn from_bigint<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
     let Some(value) = value.as_big_int() else {
         return Err(Exception::throw_type(&ctx, "Cannot mix BigInt and other types, use explicit conversions"));
     };
-    Long { bits: value.clone().to_i64()? as u64, unsigned }.object(&ctx)
+    Long { bits: value.clone().to_i64()?.cast_unsigned(), unsigned }.object(&ctx)
 }
 
 fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -176,8 +188,9 @@ fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
         let end = (start + 8).min(units.len());
         let chunk: Value = slice.call((This(text.clone()), start, end))?;
         let parsed: f64 = parse_int.call((chunk, radix))?;
-        let power = radix.powi((end - start) as i32) as u64;
-        bits = bits.wrapping_mul(power).wrapping_add(parsed as u64);
+        let digits = i32::try_from(end - start).expect("a chunk has at most 8 digits");
+        let power = to_u64(radix.powi(digits));
+        bits = bits.wrapping_mul(power).wrapping_add(to_u64(parsed));
     }
     Long { bits: if first_digit % 2 != 0 { bits.wrapping_neg() } else { bits }, unsigned }.object(&ctx)
 }
@@ -225,9 +238,9 @@ fn from_string_strict<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resul
         return Err(bson_error(&ctx, "radix"));
     }
     let bits = if unsigned {
-        u64::from_str_radix(text.as_str(), radix as u32).ok()
+        u64::from_str_radix(text.as_str(), to_u32(radix)).ok()
     } else {
-        i64::from_str_radix(text.as_str(), radix as u32).ok().map(|number| number as u64)
+        i64::from_str_radix(text.as_str(), to_u32(radix)).ok().map(i64::cast_unsigned)
     };
     let Some(bits) = bits.filter(|bits| *bits != 0 || !text.starts_with('-')) else {
         let kind = if unsigned { "an unsigned" } else { "a signed" };
@@ -258,7 +271,7 @@ fn from_ordered_bytes<'js>(ctx: Ctx<'js>, args: Vec<Value<'js>>, little_endian: 
     for (word, bits) in words.iter_mut().enumerate() {
         for byte in 0..4 {
             let start = if little_endian { word } else { 1 - word } * 4;
-            let value = bytes.get::<_, Coerced<i32>>((start + byte) as u32)?.0;
+            let value = bytes.get::<_, Coerced<i32>>(to_index(start + byte))?.0;
             *bits |= value << (if little_endian { byte } else { 3 - byte } * 8);
         }
     }
@@ -287,10 +300,10 @@ fn long_string<'js>(This(value): This<Object<'js>>, Rest(args): Rest<Value<'js>>
 
     // The BSON Long formatter divides the magnitude into six-digit groups
     // using the fractional power, then renders each group in the integer radix.
-    let integer_radix = radix as u64;
-    let group_radix = radix.powi(6) as u64;
+    let integer_radix = to_u64(radix);
+    let group_radix = to_u64(radix.powi(6));
     let integer = number.integer();
-    let mut magnitude = integer.unsigned_abs() as u64;
+    let mut magnitude = u64::try_from(integer.unsigned_abs()).expect("a Long has 64 bits");
     let mut pieces = Vec::new();
     if integer == i128::from(i64::MIN) {
         let digit: String =
@@ -353,6 +366,7 @@ fn arithmetic<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, op: Operati
     if right == 0 && matches!(op, Operation::Divide | Operation::Modulo) {
         return Err(bson_error(value.ctx(), "division by zero"));
     }
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "Long arithmetic wraps at 64 bits")]
     let bits = match op {
         Operation::Add => number + right,
         Operation::Subtract => number - right,
@@ -366,7 +380,14 @@ fn arithmetic<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, op: Operati
     Long { bits, ..left }.object(value.ctx())
 }
 
-fn shift<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Result<Object<'js>> {
+#[derive(Clone, Copy)]
+enum Shift {
+    Left,
+    Right,
+    RightUnsigned,
+}
+
+fn shift<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, kind: Shift) -> Result<Object<'js>> {
     let mut distance = argument(value.ctx(), &args, 0);
     if is_long(&distance)? {
         distance = call(distance.as_object().expect("Long is an object"), "toInt", ())?;
@@ -374,9 +395,9 @@ fn shift<'js>(value: Object<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Res
     let distance = distance.get::<Coerced<i32>>()?.0 & 63;
     let value_bits = Long::read(&value)?;
     let bits = match kind {
-        0 => value_bits.bits << distance,
-        1 => ((value_bits.bits as i64) >> distance) as u64,
-        _ => value_bits.bits >> distance,
+        Shift::Left => value_bits.bits << distance,
+        Shift::Right => (value_bits.bits.cast_signed() >> distance).cast_unsigned(),
+        Shift::RightUnsigned => value_bits.bits >> distance,
     };
     Long { bits, ..value_bits }.object(value.ctx())
 }
@@ -439,8 +460,10 @@ fn register_operators<'js>(proto: &Object<'js>) -> Result<()> {
         let long = Long::read(&value)?;
         Long { bits: long.bits.wrapping_neg(), ..long }.object(value.ctx())
     })?;
-    for (kind, name) in ["shiftLeft", "shiftRight", "shiftRightUnsigned"].into_iter().enumerate() {
-        method(proto, name, 1, move |This(value), args| shift(value, args, kind as u8))?;
+    for (name, kind) in
+        [("shiftLeft", Shift::Left), ("shiftRight", Shift::Right), ("shiftRightUnsigned", Shift::RightUnsigned)]
+    {
+        method(proto, name, 1, move |This(value), args| shift(value, args, kind))?;
     }
     Ok(())
 }
@@ -485,7 +508,7 @@ fn register_conversions<'js>(proto: &Object<'js>) -> Result<()> {
         method(proto, name, 0, move |This(value): This<Object<'js>>| -> Result<Value<'js>> {
             let field: Value = value.get(field)?;
             if unsigned {
-                Ok(Value::new_number(value.ctx().clone(), f64::from(field.get::<Coerced<i32>>()?.0 as u32)))
+                Ok(Value::new_number(value.ctx().clone(), f64::from(field.get::<Coerced<i32>>()?.0.cast_unsigned())))
             } else {
                 Ok(field)
             }
@@ -497,8 +520,8 @@ fn register_conversions<'js>(proto: &Object<'js>) -> Result<()> {
     })?;
     method(proto, "toInt", 0, |This(value): This<Object<'js>>| {
         let long = Long::read(&value)?;
-        let low = if long.unsigned { f64::from(long.bits as u32) } else { f64::from(long.bits as i32) };
-        Ok::<_, Error>(low)
+        let (low, _) = long.words();
+        Ok::<_, Error>(if long.unsigned { f64::from(low.cast_unsigned()) } else { f64::from(low) })
     })?;
     method(
         proto,
@@ -565,9 +588,9 @@ fn register_constants<'js>(ctor: &Object<'js>) -> Result<()> {
         ("ONE", 1, false),
         ("UONE", 1, true),
         ("NEG_ONE", u64::MAX, false),
-        ("MAX_VALUE", i64::MAX as u64, false),
+        ("MAX_VALUE", i64::MAX.cast_unsigned(), false),
         ("MAX_UNSIGNED_VALUE", u64::MAX, true),
-        ("MIN_VALUE", i64::MIN as u64, false),
+        ("MIN_VALUE", i64::MIN.cast_unsigned(), false),
         ("TWO_PWR_24", 1 << 24, false),
     ] {
         ctor.set(name, Long { bits, unsigned }.object(ctx)?)?;
@@ -575,7 +598,7 @@ fn register_constants<'js>(ctor: &Object<'js>) -> Result<()> {
     Ok(())
 }
 
-pub fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
+pub(crate) fn register_long<'js>(bson: &Object<'js>) -> Result<Object<'js>> {
     let ctx = bson.ctx();
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "Long", 0, proto.clone(), new_long)?;
@@ -603,9 +626,9 @@ pub(super) fn wire_words(value: &Object<'_>) -> Result<(i32, i32)> {
 
 pub(crate) fn to_bson(value: &Object<'_>) -> Result<i64> {
     let (low, high) = wire_words(value)?;
-    Ok(Long::new(low, high, false).bits as i64)
+    Ok(Long::new(low, high, false).bits.cast_signed())
 }
 
 pub(crate) fn from_bson<'js>(ctx: &Ctx<'js>, value: i64) -> Result<Value<'js>> {
-    Ok(Long { bits: value as u64, unsigned: false }.object(ctx)?.into_value())
+    Ok(Long { bits: value.cast_unsigned(), unsigned: false }.object(ctx)?.into_value())
 }

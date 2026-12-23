@@ -12,8 +12,7 @@ use crate::{
     errors::ErrorClass,
     help,
     inspect::display::{inspect, options, unlimited_options},
-    js::text::display_text,
-    js::Builtin,
+    js::{number::to_usize, text::display_text, Builtin},
     process,
     settings::startup,
 };
@@ -25,7 +24,7 @@ fn color(ctx: &Ctx<'_>) -> bool {
     startup(ctx).colors
 }
 
-pub fn bold(text: &str, color: bool) -> String {
+pub(crate) fn bold(text: &str, color: bool) -> String {
     if color {
         format!("\x1b[1m{text}\x1b[22m")
     } else {
@@ -33,7 +32,7 @@ pub fn bold(text: &str, color: bool) -> String {
     }
 }
 
-pub fn tint(text: &str, code: u8, color: bool) -> String {
+pub(crate) fn tint(text: &str, code: u8, color: bool) -> String {
     if color {
         format!("\x1b[{code}m{text}\x1b[39m")
     } else {
@@ -88,7 +87,8 @@ fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     }
     let exponent = (bytes.ln() / 1024_f64.ln()).floor();
     let exponent = if exponent.is_nan() { exponent } else { exponent.min(5.0) };
-    let unit = if exponent.is_sign_negative() || exponent.is_nan() { "undefined" } else { SUFFIXES[exponent as usize] };
+    let unit =
+        if exponent.is_sign_negative() || exponent.is_nan() { "undefined" } else { SUFFIXES[to_usize(exponent)] };
     let number: Object = Builtin::Number.get(ctx)?;
     let proto: Object = number.get("prototype")?;
     let fixed: Function = proto.get("toFixed")?;
@@ -196,7 +196,7 @@ fn show_profile<'js>(value: Object<'js>, opts: &Object<'js>) -> Result<String> {
     Ok(rows.join("\n"))
 }
 
-pub fn show_banner(value: Value<'_>) -> Result<String> {
+pub(crate) fn show_banner(value: Value<'_>) -> Result<String> {
     if !value.get::<Coerced<bool>>()?.0 {
         return Ok(String::new());
     }
@@ -269,7 +269,7 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, disp
     typed(ctx, kind, printable, opts)
 }
 
-pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String>> {
+pub(crate) fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String>> {
     if value.is_undefined() {
         return Ok(None);
     }

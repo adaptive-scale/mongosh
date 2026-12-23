@@ -11,7 +11,7 @@ use crate::{
     bson_kind::Kind,
     errors::{validate_argument, ArgumentType as Arg},
     js::text::from_hex,
-    js::{state, Builtin},
+    js::{bytes, state, Builtin},
 };
 
 fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
@@ -127,9 +127,7 @@ fn legacy_uuid<'js>(
 ) -> Result<Object<'js>> {
     let hex = argument(&ctx, &args, 0);
     let hex = if hex.is_undefined() {
-        let data = binary::uuid_bytes(ctx.clone())?;
-        let bytes = unsafe { data.as_bytes() }.unwrap_or_default();
-        hex::encode(bytes)
+        hex::encode(bytes(&binary::uuid_bytes(ctx.clone())?))
     } else {
         validate_argument(&hex, &[Arg::String], 0, name)?;
         hex.get::<String>()?.replace(['{', '}', '-'], "")
@@ -169,7 +167,7 @@ where
     Ok(function)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
+pub(super) fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     let global = ctx.globals();
     for name in [
         "Long",

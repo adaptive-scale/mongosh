@@ -54,7 +54,7 @@ impl Operation {
                 updates.into_iter().all(|update| {
                     update
                         .ok()
-                        .and_then(|value| value.as_document())
+                        .and_then(RawBsonRef::as_document)
                         .is_some_and(|doc| doc.get_bool("multi").ok() != Some(true))
                 })
             }),
@@ -62,7 +62,7 @@ impl Operation {
                 deletes.into_iter().all(|delete| {
                     delete
                         .ok()
-                        .and_then(|value| value.as_document())
+                        .and_then(RawBsonRef::as_document)
                         .is_some_and(|doc| doc.get_i32("limit").ok() == Some(1))
                 })
             }),
@@ -72,7 +72,7 @@ impl Operation {
 }
 
 fn command_name(command: &RawDocument) -> Option<&str> {
-    command.iter().next().and_then(|entry| entry.ok()).map(|(name, _)| name)
+    command.iter().next().and_then(Result::ok).map(|(name, _)| name)
 }
 
 /// How an operation runs and how its reply is decoded.

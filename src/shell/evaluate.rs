@@ -20,15 +20,17 @@ fn eval_script<'js>(ctx: &Ctx<'js>, code: &str, filename: &str) -> rquickjs::Res
         let len = bytes.len();
         bytes.push(0);
         let flags = qjs::JS_EVAL_TYPE_GLOBAL | qjs::JS_EVAL_FLAG_ASYNC | qjs::JS_EVAL_FLAG_BACKTRACE_BARRIER;
-        // The buffers stay alive through evaluation. The source has a trailing
+        // SAFETY: the buffers stay alive through evaluation. The source has a trailing
         // terminator and the returned value belongs to this context.
-        let raw = unsafe {
-            qjs::JS_Eval(ctx.as_raw().as_ptr(), bytes.as_ptr().cast(), len as _, filename.as_ptr(), flags as _)
+        let value = unsafe {
+            let context = ctx.as_raw().as_ptr();
+            let flags = flags.cast_signed();
+            let result = qjs::JS_Eval(context, bytes.as_ptr().cast(), len as _, filename.as_ptr(), flags);
+            Value::from_raw(ctx.clone(), result)
         };
-        if unsafe { qjs::JS_IsException(raw) } {
+        if value.is_exception() {
             return Err(rquickjs::Error::Exception);
         }
-        let value = unsafe { Value::from_raw(ctx.clone(), raw) };
         return value.get();
     }
 

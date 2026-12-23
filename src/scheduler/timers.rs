@@ -12,7 +12,7 @@ use rquickjs::{
     Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
 };
 
-use crate::js::{install, js_state, Builtin};
+use crate::js::{install, js_state, number::to_u64, Builtin};
 
 #[derive(Clone)]
 struct Timer<'js> {
@@ -149,7 +149,7 @@ impl<'js> Timers<'js> {
     }
 }
 
-// Each JS reference is traced, and the queue stays within the owning context.
+// SAFETY: each JS reference is traced, and the queue stays within the owning context.
 unsafe impl<'js> JsLifetime<'js> for Timers<'js> {
     type Changed<'to> = Timers<'to>;
 }
@@ -275,7 +275,7 @@ fn cancel<'js>(ctx: Ctx<'js>, id: Opt<Value<'js>>, immediate: bool) -> Result<()
         value.as_number()
     };
     if let Some(number) = number {
-        let id = number as u64;
+        let id = to_u64(number);
         if id as f64 == number {
             let queue = queue(&ctx);
             let known = queue.try_borrow_mut()?.cancel_pending(id, immediate)?;
@@ -305,7 +305,7 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
         arguments: receiver.get("_timerArgs")?,
         receiver: receiver.clone(),
     };
-    let id = receiver.get::<_, f64>("_timerId")? as u64;
+    let id = to_u64(receiver.get("_timerId")?);
     queue(receiver.ctx()).try_borrow_mut()?.insert(id, deadline, timer);
     Ok(receiver)
 }
@@ -344,7 +344,7 @@ pub(crate) fn idle_delay(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
     Ok(queue(ctx).try_borrow()?.next_delay(None))
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let global = ctx.globals();
     let timeout_prototype = Object::new(ctx.clone())?;
     let immediate_prototype = Object::new(ctx.clone())?;
@@ -356,7 +356,7 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             crate::js::method(proto, method, 0, move |This(handle): This<Object<'js>>| {
                 handle.set("_timerReferenced", referenced)?;
                 if let Some(id) = handle.get::<_, Value>("_timerId")?.as_number() {
-                    queue(handle.ctx()).try_borrow_mut()?.set_referenced(id as u64, &handle, referenced);
+                    queue(handle.ctx()).try_borrow_mut()?.set_referenced(to_u64(id), &handle, referenced);
                 }
                 Ok::<_, rquickjs::Error>(handle)
             })?;
@@ -438,7 +438,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 const order = [];
                 setTimeout(() => { order.push('refresh'); later.refresh(); }, 0);
                 const later = setTimeout(() => order.push('later'), 5);
@@ -448,7 +448,7 @@ mod tests {
                 const before = order.join(',');
                 sleep(20);
                 before + '/' + order.join(',');
-                "#,
+                ",
                 "<timer refresh test>",
             )
             .unwrap();
@@ -505,7 +505,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 const order = [];
                 const timer = setInterval(() => {
                     order.push('start');
@@ -515,7 +515,7 @@ mod tests {
                 }, 1);
                 sleep(60);
                 order.join(',');
-                "#,
+                ",
                 "<slow interval test>",
             )
             .unwrap();
@@ -529,7 +529,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 await new Promise(resolve => {
                     const calls = [];
                     const interval = setInterval(() => calls.push('interval'), 1000);
@@ -541,7 +541,7 @@ mod tests {
                     }, 'first');
                     const cancelled = setTimeout(() => calls.push('cancelled'), 0);
                 })
-                "#,
+                ",
                 "<test>",
             )
             .unwrap();
@@ -555,7 +555,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 await new Promise(resolve => {
                     const calls = [];
                     setImmediate(() => {
@@ -568,7 +568,7 @@ mod tests {
                     const cancelled = setImmediate(() => calls.push('cancelled'));
                     setImmediate(() => resolve(calls.join(',')));
                 })
-                "#,
+                ",
                 "<timer checkpoint test>",
             )
             .unwrap();
@@ -581,13 +581,13 @@ mod tests {
         let engine = Engine::new().unwrap();
         engine.context().with(|ctx| {
             ctx.eval::<(), _>(
-                r#"
+                r"
                 const source = new AbortController();
                 let timeouts = Array.from({length: 24}, () => AbortSignal.timeout(60000));
                 let combined = Array.from({length: 24}, () => AbortSignal.any([source.signal]));
                 const observers = [...timeouts, ...combined].map(signal => new WeakRef(signal));
                 const live = AbortSignal.any([AbortSignal.timeout(50)]);
-                "#,
+                ",
             )
             .unwrap();
             assert_eq!(super::queue(&ctx).try_borrow().unwrap().pending.len(), 25);
@@ -608,7 +608,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 await new Promise(resolve => {
                     let calls = 0;
                     const interval = setInterval(() => {
@@ -618,7 +618,7 @@ mod tests {
                         }
                     }, 1);
                 })
-                "#,
+                ",
                 "<test>",
             )
             .unwrap();

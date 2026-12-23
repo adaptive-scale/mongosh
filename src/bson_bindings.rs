@@ -22,11 +22,11 @@ pub(crate) use aliases::{alias, DOCUMENTED_GLOBALS};
 
 pub(crate) const BSON_MAJOR_VERSION: i32 = 7;
 
-pub fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
+pub(crate) fn constructor<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Constructor<'js>> {
     state::<BsonState>(ctx).library.get(name)
 }
 
-pub fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+pub(crate) fn bson_error(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
     bson_error_named(ctx, "BSONError", message.into())
 }
 
@@ -119,7 +119,7 @@ fn create_error<'js>(ctx: Ctx<'js>, message: rquickjs::function::Opt<Value<'js>>
     error.construct((message.0.unwrap_or_else(|| Value::new_undefined(ctx)),))
 }
 
-pub fn object_id_from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<Value<'js>> {
+pub(crate) fn object_id_from_bytes<'js>(ctx: &Ctx<'js>, bytes: &[u8]) -> Result<Value<'js>> {
     let prototype: Object = constructor(ctx, "ObjectId")?.get("prototype")?;
     let oid = Object::new_proto(ctx.clone(), Some(&prototype))?;
     oid.set("buffer", TypedArray::new_copy(ctx.clone(), bytes)?)?;
@@ -172,7 +172,7 @@ pub(crate) fn register_help<'js>(ctx: &Ctx<'js>) -> Result<()> {
     Ok(())
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let bson = Object::new(ctx.clone())?;
     let classes = Object::new(ctx.clone())?;
     let symbol: Symbol = call(&Builtin::Symbol.get(ctx)?, "for", ("@@mdb.bson.version",))?;

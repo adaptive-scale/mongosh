@@ -17,7 +17,7 @@ fn database_prefix(name: &str) -> Regex {
 fn rows<'js>(source: &Object<'js>, query: Document, projection: Document, order: Document) -> Result<Array<'js>> {
     let ctx = source.ctx();
     let cursor = sort(find(source, (document(ctx, query)?, document(ctx, projection)?))?, order)?;
-    super::call(&cursor, "toArray", ())
+    call(&cursor, "toArray", ())
 }
 
 fn collections<'js>(config: &Object<'js>, database_names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
@@ -48,7 +48,7 @@ fn collections<'js>(config: &Object<'js>, database_names: &[&str]) -> Result<Has
 fn collections_for_database<'js>(config: &Object<'js>, name: &str) -> Result<Array<'js>> {
     let query = doc! { "_id": database_prefix(name), "$or": [{ "unsplittable": { "$exists": false } }, { "unsplittable": false }] };
     let cursor = find(&collection(config, "collections")?, (document(config.ctx(), query)?,))?;
-    super::call(&sort(cursor, doc! { "_id": 1 })?, "toArray", ())
+    call(&sort(cursor, doc! { "_id": 1 })?, "toArray", ())
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]

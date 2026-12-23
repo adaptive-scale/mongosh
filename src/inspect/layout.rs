@@ -1,6 +1,7 @@
 use rquickjs::{Exception, Object, Result, Value};
 
 use super::{text, Compact, Inspector};
+use crate::js::number::{to_index, to_usize};
 
 fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: f64) -> Result<Option<Vec<String>>> {
     let trailing = usize::from(state.limits().array_length < output.len() as f64);
@@ -30,7 +31,7 @@ fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: 
     if columns.fract() != 0.0 && columns < len as f64 - 1.0 {
         return Err(Exception::throw_type(value.ctx(), "cannot read property 'length' of undefined"));
     }
-    let columns = columns.ceil() as usize;
+    let columns = to_usize(columns.ceil());
     let mut column_widths = vec![0; columns];
     for (index, width) in widths.iter().enumerate() {
         let column = &mut column_widths[index % columns];
@@ -38,7 +39,7 @@ fn group(state: &Inspector<'_>, output: &[String], value: &Object<'_>, compact: 
     }
     let mut align_right = true;
     for index in 0..output.len() {
-        let element: Value = value.get(index as u32)?;
+        let element: Value = value.get(to_index(index))?;
         if !element.is_number() && !element.is_big_int() {
             align_right = false;
             break;

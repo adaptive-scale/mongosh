@@ -267,5 +267,5 @@ fn insert_overflow_offset(command: &bson::RawDocument, capacity: usize) -> usize
             }
         }
     }
-    capacity + std::mem::size_of::<i32>()
+    capacity + size_of::<i32>()
 }

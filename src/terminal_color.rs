@@ -11,7 +11,7 @@ use std::{
 
 use regex::Regex;
 
-pub fn enabled(stdout_tty: bool) -> bool {
+pub(crate) fn enabled(stdout_tty: bool) -> bool {
     if !stdout_tty {
         return false;
     }
@@ -28,10 +28,10 @@ pub fn enabled(stdout_tty: bool) -> bool {
 
 static TITLE_ENABLED: AtomicBool = AtomicBool::new(false);
 
-pub struct Title;
+pub(crate) struct Title;
 
 impl Title {
-    pub fn set(stdout_tty: bool) -> Option<Self> {
+    pub(crate) fn set(stdout_tty: bool) -> Option<Self> {
         if stdout_tty && std::env::var("TERM").is_ok_and(|term| !term.is_empty() && term != "dumb") {
             let _ = write!(io::stdout(), "\x1b]0;mongo-sh \x07");
             let _ = io::stdout().flush();
@@ -49,14 +49,14 @@ impl Drop for Title {
     }
 }
 
-pub fn reset_title() {
+pub(crate) fn reset_title() {
     if TITLE_ENABLED.swap(false, Ordering::Relaxed) {
         let _ = write!(io::stdout(), "\x1b]0;\x07");
         let _ = io::stdout().flush();
     }
 }
 
-pub fn highlight(line: &str) -> Cow<'_, str> {
+pub(crate) fn highlight(line: &str) -> Cow<'_, str> {
     static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?x)

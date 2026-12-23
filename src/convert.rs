@@ -75,7 +75,7 @@ impl Decoding {
 
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
-pub struct Conv<'js> {
+pub(crate) struct Conv<'js> {
     ctx: Ctx<'js>,
     date_ctor: Constructor<'js>,
     regexp_ctor: Constructor<'js>,
@@ -88,7 +88,7 @@ pub struct Conv<'js> {
 }
 
 impl<'js> Conv<'js> {
-    pub fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
+    pub(crate) fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
         let intrinsics = Intrinsics::get(ctx);
         Ok(Conv {
             ctx: ctx.clone(),
@@ -108,13 +108,13 @@ impl<'js> Conv<'js> {
     }
 
     /// Keep field order and repeated keys after UTF-16 names normalize to UTF-8.
-    pub fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
+    pub(crate) fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         encode::Encoder::<output::Wire>::new(self).document(value)
     }
 
-    pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
+    pub(crate) fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
         self.to_raw_document(value)?
             .to_document()
             .map_err(|error| Exception::throw_message(&self.ctx, &error.to_string()))
@@ -126,7 +126,7 @@ impl<'js> Conv<'js> {
         Ok(encode::Encoder::<output::Measure>::new(self).document(value)?.0)
     }
 
-    pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
+    pub(crate) fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         encode::Encoder::<output::Wire>::new(self)
@@ -140,7 +140,7 @@ impl<'js> Conv<'js> {
     // BSON -> JS
     // ----------------------------------------------------------------
 
-    pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
+    pub(crate) fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         self.decode_document(doc)
@@ -175,7 +175,7 @@ impl<'js> Conv<'js> {
         constructor(&self.ctx, "DBRef")?.construct((collection, id, database, obj))
     }
 
-    pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
+    pub(crate) fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         self.decode_value(value)
@@ -191,7 +191,6 @@ impl<'js> Conv<'js> {
             // new_float keeps negative zero, which new_number would fold to 0.
             Bson::Double(v) if !self.decoding.promote_values => constructor(ctx, "Double")?.construct((*v,))?,
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
-            Bson::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
             Bson::Document(doc) if self.decoding.raw => {
                 let bytes =
                     RawDocumentBuf::try_from(doc).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
@@ -254,14 +253,14 @@ impl<'js> Conv<'js> {
             Bson::Symbol(s) if !self.decoding.promote_values => {
                 constructor(ctx, "BSONSymbol")?.construct((s.as_str(),))?
             }
-            Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
+            Bson::String(s) | Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
             Bson::DbPointer(_) => {
                 // The driver type keeps its fields private; go through its
                 // extended JSON form to read them.
                 let ext = value.clone().into_canonical_extjson();
                 let ns = ext["$dbPointer"]["$ref"].as_str().unwrap_or_default().to_string();
                 let id = ext["$dbPointer"]["$id"]["$oid"].as_str().unwrap_or_default();
-                let id = ObjectId::parse_str(id).map(|oid| oid.bytes()).unwrap_or([0; 12]);
+                let id = ObjectId::parse_str(id).map_or([0; 12], |oid| oid.bytes());
                 constructor(ctx, "DBRef")?.construct((ns, object_id_from_bytes(ctx, &id)?))?
             }
         })
@@ -369,7 +368,7 @@ mod tests {
         engine.context().with(|ctx| {
             let value: Value = ctx
                 .eval(
-                    r#"
+                    r"
                 globalThis.visits = [];
                 ({
                     get array() {
@@ -386,7 +385,7 @@ mod tests {
                     map: new Map([['data', Decimal128('42')]]),
                     object: {toBSON() { visits.push('hook'); return {a: [1, 2, 3]}; }}
                 })
-            "#,
+            ",
                 )
                 .unwrap();
             let conv = Conv::new(&ctx).unwrap();

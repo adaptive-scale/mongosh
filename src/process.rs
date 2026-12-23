@@ -13,7 +13,7 @@ pub(crate) fn before_exit(cleanup: fn()) {
     CLEANUP.get_or_init(|| cleanup);
 }
 
-pub fn write_text(text: &str, to_stderr: bool) {
+pub(crate) fn write_text(text: &str, to_stderr: bool) {
     // A closed pipe (`mongo-sh ... | head`) is not an error worth reporting.
     if to_stderr {
         let mut err = std::io::stderr().lock();
@@ -44,7 +44,7 @@ macro_rules! print_line {
 }
 pub(crate) use print_line;
 
-pub fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
+pub(crate) fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     let path = if path.is_empty() { "." } else { path };
     let path = std::path::absolute(path).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
     let bytes = match std::fs::read(&path) {
@@ -82,26 +82,26 @@ fn file_error<'js>(ctx: &Ctx<'js>, path: &std::path::Path, err: std::io::Error) 
     Ok(error)
 }
 
-pub fn cwd() -> String {
+pub(crate) fn cwd() -> String {
     std::env::current_dir().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-pub fn chdir(ctx: &Ctx<'_>, path: &str) -> JsResult<()> {
+pub(crate) fn chdir(ctx: &Ctx<'_>, path: &str) -> JsResult<()> {
     std::env::set_current_dir(path)
         .map_err(|err| Exception::throw_message(ctx, &format!("cannot change directory to '{path}': {err}")))
 }
 
-pub fn password_prompt(ctx: &Ctx<'_>, prompt: Option<&str>) -> JsResult<String> {
+pub(crate) fn password_prompt(ctx: &Ctx<'_>, prompt: Option<&str>) -> JsResult<String> {
     read_password(prompt.unwrap_or("Enter password: "))
         .map_err(|err| Exception::throw_message(ctx, &format!("could not read password: {err}")))
 }
 
-pub fn read_password(prompt: &str) -> std::io::Result<String> {
+pub(crate) fn read_password(prompt: &str) -> std::io::Result<String> {
     let config = rpassword::ConfigBuilder::new().password_feedback_mask('*').build();
     rpassword::prompt_password_with_config(prompt, config)
 }
 
-pub fn exit_process(code: i32) -> ! {
+pub(crate) fn exit_process(code: i32) -> ! {
     crate::terminal_color::reset_title();
     let _ = std::io::stdout().flush();
     if let Some(cleanup) = CLEANUP.get() {

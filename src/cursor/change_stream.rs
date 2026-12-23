@@ -67,7 +67,7 @@ impl<'js> WatchArguments<'js> {
             (Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline })
         };
         if options.is_null() {
-            return Err(crate::errors::nullish_property(&options, "resumeAfter"));
+            return Err(errors::nullish_property(&options, "resumeAfter"));
         }
         let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
         Ok(Self { pipeline, options })
@@ -226,7 +226,7 @@ fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     })
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = super::cursor_class(ctx, ShellClass::ChangeStreamCursor, "Change Stream Cursor")?;
     class.printable(printable)?;
 

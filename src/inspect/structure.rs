@@ -1,10 +1,11 @@
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 
 use regex::Regex;
+use rquickjs::{function::This, Array, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Symbol, Value};
 
-use super::*;
+use super::{js_text, layout, quiet, text, Compact, Inspector};
 use crate::js::{
-    install, instance_of, js_state,
+    call, install, instance_of, js_state,
     properties::{own_named_property, own_property},
     stack::StackBudget,
     Builtin, Intrinsics,
@@ -89,7 +90,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
     let ctx = obj.ctx();
     let mut next = Some(obj.clone());
     let mut first = None;
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = HashSet::new();
     while let Some(current) = next {
         if !visited.insert(current.clone()) {
             break;
@@ -218,7 +219,7 @@ fn function_base(value: &Object<'_>, constructor: Option<&str>, tag: &str) -> Re
     if constructor.is_none() {
         base.push_str(" (null prototype)");
     }
-    match name.as_string().map(|name| name.to_string()).transpose()?.filter(|name| !name.is_empty()) {
+    match name.as_string().map(rquickjs::String::to_string).transpose()?.filter(|name| !name.is_empty()) {
         Some(name) => base.push_str(&format!(": {name}")),
         None => base.push_str(" (anonymous)"),
     }

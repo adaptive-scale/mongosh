@@ -23,7 +23,7 @@ fn get<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
 
 fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let input = setting_key(&ctx, &args, "set")?;
-    let name = input.as_string().map(|name| name.to_string()).transpose()?;
+    let name = input.as_string().map(rquickjs::String::to_string).transpose()?;
     let value = argument(&ctx, &args, 1);
     let user = user(&ctx);
     let key = Atom::from_value(ctx.clone(), &input)?;

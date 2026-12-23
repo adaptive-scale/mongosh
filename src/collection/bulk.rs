@@ -1,12 +1,14 @@
-use plan::build_batches;
-use reply::Outcome;
-use rquickjs::object::Accessor;
+use rquickjs::{function::This, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use super::*;
+use super::{array, database, name, require_document, required, run_write, text, to_number, writes};
 use crate::{
     classes::ShellClass,
-    errors::{self, ErrorClass},
+    command::{wire_fields, Execution, Fields, OperationOptions},
+    errors::{self, raise as throw, ErrorClass},
+    js::{assign, hidden as hide, number::to_index, object, property as get, truthy},
 };
+use plan::build_batches;
+use reply::Outcome;
 
 mod plan;
 mod reply;
@@ -162,7 +164,7 @@ fn insert_many<'js>(
     for index in 0..docs.len() {
         // Spreading an explicit undefined element yields an empty document.
         // A hole survives the shell's array map and is rejected by the driver.
-        if !docs.as_object().contains_key(index as u32)? {
+        if !docs.as_object().contains_key(to_index(index))? {
             return Err(errors::argument(
                 ctx,
                 "Collection.insertMany() cannot be called with an array that has null/undefined values",
@@ -193,7 +195,7 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
     let spec: Value = operation.get(key)?;
     if key == "insertOne" {
         if crate::js::nullish(&spec) {
-            return Err(crate::errors::nullish_property(&spec, "document"));
+            return Err(errors::nullish_property(&spec, "document"));
         }
         let document: Value = get(&spec, "document")?;
         let document = if crate::js::nullish(&document) { spec } else { document };
@@ -237,7 +239,7 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
         return Err(errors::argument(ctx, "Operation passed in cannot be an Array"));
     }
     if document.is_null() {
-        return Err(crate::errors::nullish_property(&document, "_id"));
+        return Err(errors::nullish_property(&document, "_id"));
     }
     if !document.is_object() {
         let kind = crate::js::typeof_name(&document);

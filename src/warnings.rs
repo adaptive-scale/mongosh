@@ -9,7 +9,7 @@ use crate::js::{install, state};
 #[derive(Default)]
 struct Printed(RefCell<HashSet<String>>);
 
-// The texts are plain Rust strings.
+// SAFETY: the texts are plain Rust strings.
 unsafe impl<'js> JsLifetime<'js> for Printed {
     type Changed<'to> = Self;
 }

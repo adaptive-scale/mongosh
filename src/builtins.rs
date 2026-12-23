@@ -64,7 +64,7 @@ fn atob<'js>(ctx: Ctx<'js>, Opt(input): Opt<Value<'js>>) -> Result<String> {
     Ok(from_base64(text)?.into_iter().map(char::from).collect())
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     ctx.eval::<(), _>(include_str!("builtins.js"))?;
     let global = ctx.globals();
     crate::js::Intrinsics::capture(ctx)?;

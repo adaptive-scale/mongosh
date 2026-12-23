@@ -5,7 +5,9 @@ use rquickjs::{Ctx, Exception, Result};
 use super::{Kind, Operation};
 use crate::{
     convert::{array_entry_size, Conv},
-    errors, write_batch,
+    errors,
+    js::number::to_index,
+    write_batch,
 };
 
 // Leave room for the command envelope in the server's BSON document limit.
@@ -43,7 +45,7 @@ impl<'a, 'js> Batch<'a, 'js> {
         self.operation(index, ctx)?;
         // mongosh offsets the batch-local index by the first operation's
         // original position, even when unordered writes group by command.
-        Ok((self.ops[0].index + index) as u32)
+        Ok(to_index(self.ops[0].index + index))
     }
 }
 

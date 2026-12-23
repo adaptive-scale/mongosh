@@ -271,7 +271,7 @@ pub(crate) fn describe_class<'js>(proto: &Object<'js>, class: ShellClass, help: 
     Ok(())
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     install(ctx, HelpState::default())?;
     let proto = Object::new(ctx.clone())?;
     proto.prop(
@@ -307,7 +307,7 @@ mod tests {
         engine.context().with(|ctx| {
             let unchanged: bool = ctx
                 .eval(
-                    r#"
+                    r"
                 (() => {
                     const method = internals.Collection.prototype.find;
                     const descriptor = Object.getOwnPropertyDescriptor(method, 'help');
@@ -328,7 +328,7 @@ mod tests {
                         first.help === 'Collection.find' && first.attr === second.attr &&
                         first.attr[0].description.includes('cursor') && method.help === callable;
                 })()
-            "#,
+            ",
                 )
                 .unwrap();
             assert!(unchanged);

@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use rquickjs::{function::Opt, object::Accessor, Coerced, Ctx, Exception, Function, Object, Result, Value};
 
-use crate::js::{install, js_state, state};
+use crate::js::{install, js_state, number::to_i32, state};
 
 struct ProcessState<'js> {
     exit_code: Cell<Option<f64>>,
@@ -13,14 +13,14 @@ struct ProcessState<'js> {
 
 js_state!(ProcessState);
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let process = Object::new(ctx.clone())?;
     process.prop("exitCode", Accessor::from(get_exit_code).set(set_exit_code).enumerable().configurable())?;
     crate::js::method(&process, "exit", 1, |ctx: Ctx<'_>, Opt(code): Opt<Value<'_>>| -> Result<()> {
         let code = match code.filter(|code| !code.is_undefined()) {
             None => exit_code(&ctx),
             Some(code) if code.is_null() => 0,
-            Some(code) => (parse_exit_code(&ctx, &code)? % 256.0) as i32,
+            Some(code) => to_i32(parse_exit_code(&ctx, &code)? % 256.0),
         };
         crate::process::exit_process(code);
     })?;
@@ -53,7 +53,7 @@ fn get_exit_code(ctx: Ctx<'_>) -> Option<f64> {
 }
 
 pub(crate) fn exit_code(ctx: &Ctx<'_>) -> i32 {
-    (state::<ProcessState>(ctx).exit_code.get().unwrap_or_default() % 256.0) as i32
+    to_i32(state::<ProcessState>(ctx).exit_code.get().unwrap_or_default() % 256.0)
 }
 
 fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {

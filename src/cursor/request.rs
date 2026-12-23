@@ -10,7 +10,10 @@ use rquickjs::{
 
 use crate::{
     command::{self, Execution, Operation},
-    js::{call, nullish},
+    js::{
+        call, nullish,
+        number::{to_u32, to_u64},
+    },
     native,
 };
 
@@ -30,7 +33,7 @@ pub(super) struct CursorCommand<'js> {
     session_id: Option<native::SessionId>,
 }
 
-// The stored JS values belong to the batch's context and are all traced.
+// SAFETY: the stored JS values belong to the batch's context and are all traced.
 unsafe impl<'js> JsLifetime<'js> for CursorCommand<'js> {
     type Changed<'to> = CursorCommand<'to>;
 }
@@ -105,9 +108,12 @@ pub(super) fn driver_options<'js>(options: &Object<'js>) -> Result<native::Curso
     let tailable = options.get::<_, Value>("tailable")?.as_bool() == Some(true);
     let await_data = options.get::<_, Value>("awaitData")?.as_bool() == Some(true);
     let cursor_type = tailable.then_some(if await_data { CursorType::TailableAwait } else { CursorType::Tailable });
-    let batch_size = options.get::<_, Value>("batchSize")?.as_number().filter(|n| *n > 0.0).map(|n| n as u32);
-    let max_time =
-        options.get::<_, Value>("maxTimeMS")?.as_number().filter(|n| *n > 0.0).map(|n| Duration::from_millis(n as u64));
+    let batch_size = options.get::<_, Value>("batchSize")?.as_number().filter(|n| *n > 0.0).map(to_u32);
+    let max_time = options
+        .get::<_, Value>("maxTimeMS")?
+        .as_number()
+        .filter(|n| *n > 0.0)
+        .map(|n| Duration::from_millis(to_u64(n)));
     let comment: Value = options.get("comment")?;
     Ok(native::CursorOptions {
         cursor_type,

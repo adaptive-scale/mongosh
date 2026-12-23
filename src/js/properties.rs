@@ -17,7 +17,7 @@ pub(crate) fn own_property<'js>(object: &Object<'js>, key: &Value<'js>) -> Resul
     let ctx = object.ctx();
     let mut buffer = MaybeUninit::uninit();
     let raw = ctx.as_raw().as_ptr();
-    // The engine initializes the descriptor only on success. Its values and
+    // SAFETY: the engine initializes the descriptor only on success. Its values and
     // the temporary atom belong to this context and must each be released once.
     unsafe {
         let atom = qjs::JS_ValueToAtom(raw, key.as_raw());
@@ -35,7 +35,7 @@ pub(crate) fn own_property<'js>(object: &Object<'js>, key: &Value<'js>) -> Resul
                     value: Value::from_raw(ctx.clone(), info.value),
                     getter: Value::from_raw(ctx.clone(), info.getter).into_function(),
                     setter: !Value::from_raw(ctx.clone(), info.setter).is_undefined(),
-                    enumerable: info.flags & qjs::JS_PROP_ENUMERABLE as i32 != 0,
+                    enumerable: info.flags & qjs::JS_PROP_ENUMERABLE.cast_signed() != 0,
                 }))
             }
         }
@@ -51,7 +51,7 @@ pub(crate) fn own_named_property<'js>(object: &Object<'js>, name: &str) -> Resul
 pub(crate) fn proxy_target<'js>(mut value: Value<'js>) -> Option<Value<'js>> {
     while value.is_proxy() {
         let ctx = value.ctx().clone();
-        // QuickJS duplicates the target for the caller without invoking the handler.
+        // SAFETY: QuickJS duplicates the target for the caller without invoking the handler.
         value = unsafe { Value::from_raw(ctx.clone(), qjs::JS_GetProxyTarget(ctx.as_raw().as_ptr(), value.as_raw())) };
         if value.is_exception() {
             ctx.catch();
@@ -63,7 +63,7 @@ pub(crate) fn proxy_target<'js>(mut value: Value<'js>) -> Option<Value<'js>> {
 
 /// Find a property without running a getter or a proxy trap.
 pub(crate) fn passive_property<'js>(object: Object<'js>, name: &str) -> Result<Option<OwnProperty<'js>>> {
-    for current in PrototypeChain::passive(object)? {
+    for current in PrototypeChain::passive(object) {
         if let Some(property) = own_named_property(&current?, name)? {
             return Ok(Some(property));
         }
@@ -81,14 +81,14 @@ pub(crate) struct PrototypeChain<'js> {
 }
 
 impl<'js> PrototypeChain<'js> {
-    pub(crate) fn new(object: Object<'js>) -> Result<Self> {
+    pub(crate) fn new(object: Object<'js>) -> Self {
         let get_prototype_of = Intrinsics::get(object.ctx()).prototype_getter.clone();
-        Ok(Self { current: Some(object), seen: HashSet::new(), get_prototype_of, passive: false })
+        Self { current: Some(object), seen: HashSet::new(), get_prototype_of, passive: false }
     }
 
     /// Visit the target of each proxy, so that reading the chain runs no user code.
-    pub(crate) fn passive(object: Object<'js>) -> Result<Self> {
-        Ok(Self { passive: true, ..Self::new(object)? })
+    pub(crate) fn passive(object: Object<'js>) -> Self {
+        Self { passive: true, ..Self::new(object) }
     }
 }
 

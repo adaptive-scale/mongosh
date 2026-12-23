@@ -58,7 +58,7 @@ impl Drop for BatchCursor<'_> {
     }
 }
 
-// The stored JS values belong to the cursor's context and are all traced.
+// SAFETY: the stored JS values belong to the cursor's context and are all traced.
 unsafe impl<'js> JsLifetime<'js> for BatchCursor<'js> {
     type Changed<'to> = BatchCursor<'to>;
 }

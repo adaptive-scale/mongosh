@@ -12,11 +12,11 @@ use super::{
     long::{is_long, wire_words, Long},
     method, nullish, show, static_method, tagged,
 };
-use crate::js::Builtin;
+use crate::js::{number::to_u32, Builtin};
 
 pub(crate) fn to_bson(value: &Object<'_>) -> Result<Timestamp> {
     let (low, high) = wire_words(value)?;
-    Ok(Timestamp { time: high as u32, increment: low as u32 })
+    Ok(Timestamp { time: high.cast_unsigned(), increment: low.cast_unsigned() })
 }
 
 pub(crate) fn from_bson<'js>(ctx: &Ctx<'js>, value: Timestamp) -> Result<Value<'js>> {
@@ -62,7 +62,7 @@ fn timestamp_part<'js>(ctx: &Ctx<'js>, value: Value<'js>, name: &str) -> Result<
             format!("Timestamp constructed from {{ t, i }} must provide {name} equal or less than uint32 max"),
         ));
     }
-    Ok(part as u32 as i32)
+    Ok(to_u32(part).cast_signed())
 }
 
 fn timestamp<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -70,7 +70,7 @@ fn timestamp<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
     let bits = if nullish(&value) {
         0
     } else if let Some(value) = value.as_big_int() {
-        value.clone().to_i64()? as u64
+        value.clone().to_i64()?.cast_unsigned()
     } else if is_long(&value)? {
         Long::read(value.as_object().expect("Long is an object"))?.bits
     } else if let Some(object) = value.as_object().filter(|_| !value.is_function()) {
@@ -137,7 +137,7 @@ pub(super) fn register<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result<()
 
 fn unsigned_part(value: &Object<'_>, field: &str) -> Result<f64> {
     // rquickjs's IntoJs for unsigned integers can wrap through i32.
-    Ok(f64::from(value.get::<_, Coerced<i32>>(field)?.0 as u32))
+    Ok(f64::from(value.get::<_, Coerced<i32>>(field)?.0.cast_unsigned()))
 }
 
 #[cfg(test)]

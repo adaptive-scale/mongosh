@@ -80,7 +80,7 @@ fn inherit_options<'js>(session: &Object<'js>, options: &Object<'js>) -> Result<
         [("readConcern", "_readConcern"), ("writeConcern", "_writeConcern"), ("readPreference", "_readPref")]
     {
         let explicit: Value = options.get(key)?;
-        let empty = explicit.as_object().is_some_and(|value| value.is_empty());
+        let empty = explicit.as_object().is_some_and(Object::is_empty);
         if empty {
             options.remove(key)?;
         }
@@ -253,7 +253,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 const withTransaction = internals.Session.prototype.withTransaction;
                 function run(code, labels) {
                     const log = [];
@@ -289,7 +289,7 @@ mod tests {
                     run(112, ['TransientTransactionError']),
                     run(50, ['UnknownTransactionCommitResult']),
                 ].join('|')
-                "#,
+                ",
                 "<transaction retry test>",
             ).unwrap();
             assert_eq!(

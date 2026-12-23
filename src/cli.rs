@@ -4,7 +4,7 @@ mod connection;
 
 pub(crate) use connection::build_conn_string;
 
-pub const USAGE: &str = r#"
+pub(crate) const USAGE: &str = r"
   $ mongo-sh [options] [db address] [file names (ending in .js or .mongodb)]
 
   Options:
@@ -71,10 +71,10 @@ pub const USAGE: &str = r#"
         $ mongo-sh mongodb://192.168.0.5:9999/ships
 
   For more information on usage: https://github.com/adaptive-scale/mongosh
-"#;
+";
 
 #[derive(Default)]
-pub struct Cli {
+pub(crate) struct Cli {
     pub help: bool,
     pub version: bool,
     pub build_info: bool,
@@ -161,7 +161,7 @@ impl From<String> for ParseError {
     }
 }
 
-pub fn parse(args: &[String]) -> Result<Cli, ParseError> {
+pub(crate) fn parse(args: &[String]) -> Result<Cli, ParseError> {
     let mut cli = Cli::default();
     let mut positionals = Vec::new();
     let mut arguments = args.iter().map(String::as_str).peekable();
@@ -359,7 +359,7 @@ mod tests {
     use super::*;
 
     fn cli(args: &[&str]) -> Cli {
-        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
+        parse(&args.iter().map(ToString::to_string).collect::<Vec<_>>()).unwrap()
     }
 
     fn uri(args: &[&str]) -> String {

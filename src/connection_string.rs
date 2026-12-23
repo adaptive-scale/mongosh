@@ -5,13 +5,15 @@ use std::{
     fmt::{self, Write as _},
 };
 
+use crate::js::text::hex_digit;
+
 mod address;
 pub(crate) use address::AddressError;
 
 pub(crate) const DEFAULT_APP_NAME: &str = concat!("mongo-sh+", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone, PartialEq)]
-pub struct ConnString {
+pub(crate) struct ConnString {
     srv: bool,
     pub username: Option<String>,
     pub password: Option<String>,
@@ -96,11 +98,10 @@ fn percent_bytes(input: &str, strict: bool) -> Result<Vec<u8>, &'static str> {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
     while i < bytes.len() {
         if bytes[i] == b'%' {
             if let (Some(hi), Some(lo)) =
-                (bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex))
+                (bytes.get(i + 1).copied().and_then(hex_digit), bytes.get(i + 2).copied().and_then(hex_digit))
             {
                 out.push(hi * 16 + lo);
                 i += 3;
@@ -146,7 +147,7 @@ fn query_options(query: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 impl ConnString {
-    pub fn parse(uri: &str) -> Result<ConnString, String> {
+    pub(crate) fn parse(uri: &str) -> Result<ConnString, String> {
         let (srv, rest) = if let Some(rest) = uri.strip_prefix("mongodb+srv://") {
             (true, rest)
         } else if let Some(rest) = uri.strip_prefix("mongodb://") {
@@ -187,7 +188,7 @@ impl ConnString {
         })
     }
 
-    pub fn has(&self, key: &str) -> bool {
+    pub(crate) fn has(&self, key: &str) -> bool {
         self.params.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
     }
 
@@ -195,20 +196,20 @@ impl ConnString {
         self.params.iter().map(|(key, value)| (key.as_str(), value.as_str()))
     }
 
-    pub fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.params.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
     }
 
     /// Set a parameter, replacing an existing one. `value` must already be
     /// safe to place in a query string.
-    pub fn set(&mut self, key: &str, value: &str) {
+    pub(crate) fn set(&mut self, key: &str, value: &str) {
         match self.params.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
             Some(entry) => entry.1 = value.to_string(),
             None => self.params.push((key.to_string(), value.to_string())),
         }
     }
 
-    pub fn remove(&mut self, key: &str) {
+    pub(crate) fn remove(&mut self, key: &str) {
         self.params.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
     }
 
@@ -231,7 +232,7 @@ impl ConnString {
     }
 
     /// The string handed to the driver.
-    pub fn to_uri(&self) -> String {
+    pub(crate) fn to_uri(&self) -> String {
         let credentials = self.username.as_ref().map(|user| match &self.password {
             Some(password) => format!("{}:{}", percent_encode(user), percent_encode(password)),
             None => percent_encode(user),
@@ -241,15 +242,15 @@ impl ConnString {
 
     /// The string shown to the user, with credentials (and the TLS key
     /// password) hidden.
-    pub fn to_redacted(&self) -> String {
+    pub(crate) fn to_redacted(&self) -> String {
         self.render(self.username.as_ref().map(|_| "<credentials>".to_string()), true)
     }
 
-    pub fn set_tls_key_password(&mut self, password: &str) {
+    pub(crate) fn set_tls_key_password(&mut self, password: &str) {
         self.set("tlsCertificateKeyFilePassword", &percent_encode(password));
     }
 
-    pub fn is_srv(&self) -> bool {
+    pub(crate) fn is_srv(&self) -> bool {
         self.srv
     }
 
@@ -261,11 +262,11 @@ impl ConnString {
         self.database.clear();
     }
 
-    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn hosts(&self) -> impl Iterator<Item = &str> {
         self.hosts.split(',')
     }
 
-    pub fn all_hosts_loopback(&self) -> bool {
+    pub(crate) fn all_hosts_loopback(&self) -> bool {
         !self.srv
             && self.hosts().all(|address| {
                 let host = if let Some(bracketed) = address.strip_prefix('[') {
@@ -279,7 +280,7 @@ impl ConnString {
             })
     }
 
-    pub fn needs_password(&self) -> bool {
+    pub(crate) fn needs_password(&self) -> bool {
         if self.username.is_none() || self.password.is_some() {
             return false;
         }

@@ -331,7 +331,7 @@ fn sort<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> R
 fn tailable<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
     let options = argument(cursor.ctx(), &args, 0);
     if options.is_null() {
-        return Err(crate::errors::nullish_property(&options, "awaitData"));
+        return Err(errors::nullish_property(&options, "awaitData"));
     }
     call::<Value>(&cursor, "_set", ("tailable", true))?;
     if crate::js::property::<Coerced<bool>>(&options, "awaitData")?.0 {
@@ -340,7 +340,7 @@ fn tailable<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
     Ok(cursor)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let mut class = super::cursor_class(ctx, ShellClass::Cursor, "Collection Cursor")?;
 
     crate::js::methods! { in class;

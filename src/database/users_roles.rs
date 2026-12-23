@@ -28,20 +28,20 @@ fn create_principal<'js>(
         .ok_or_else(|| Exception::throw_type(ctx, "Cannot convert undefined or null to object"))?;
     for key in fields {
         if principal.get::<_, Value>(*key)?.is_undefined() {
-            return Err(crate::errors::invalid(ctx, format!("Missing required property: \"{key}\"")));
+            return Err(errors::invalid(ctx, format!("Missing required property: \"{key}\"")));
         }
     }
     if kind == "user" {
         if db.get::<_, String>("_name")? == "$external" {
             if principal.contains_key("pwd")? {
-                return Err(crate::errors::invalid(ctx, "Cannot set password for users on the $external database"));
+                return Err(errors::invalid(ctx, "Cannot set password for users on the $external database"));
             }
         } else if principal.get::<_, Value>("pwd")?.is_undefined() {
-            return Err(crate::errors::invalid(ctx, "Missing required property: \"pwd\""));
+            return Err(errors::invalid(ctx, "Missing required property: \"pwd\""));
         }
     }
     if principal.get::<_, Coerced<bool>>(method)?.0 {
-        return Err(crate::errors::invalid(ctx, format!("Cannot set {method} field in helper method")));
+        return Err(errors::invalid(ctx, format!("Cannot set {method} field in helper method")));
     }
     let command =
         assign(ctx, (object!(ctx; method => principal.get::<_, Value>(kind)?), without(&principal, &[kind])?))?;
@@ -70,14 +70,14 @@ fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Resu
     if digestor.is_undefined() {
         return Ok(());
     }
-    let name = digestor.as_string().map(|value| value.to_string()).transpose()?;
+    let name = digestor.as_string().map(rquickjs::String::to_string).transpose()?;
     match name.as_deref() {
         Some("server") => command.set("digestPassword", true),
         Some("client") => {
             let password: Value = command.get("pwd")?;
             let Some(password) = password.as_string() else {
                 let kind = crate::js::typeof_name(&password);
-                return Err(crate::errors::invalid(
+                return Err(errors::invalid(
                     ctx,
                     format!("User passwords must be of type string. Was given password with type {kind}"),
                 ));
@@ -90,7 +90,7 @@ fn apply_password_digestor<'js>(command: &Object<'js>, user: Value<'js>) -> Resu
             command.set("pwd", hex::encode(md5.finalize()))?;
             command.set("digestPassword", false)
         }
-        _ => Err(crate::errors::invalid(
+        _ => Err(errors::invalid(
             ctx,
             format!(
                 "Invalid field: passwordDigestor must be 'client' or 'server', got {}",
@@ -137,7 +137,7 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
         [doc] => assign(ctx, (Object::new(ctx.clone())?, doc.clone()))?,
         [user, password] => object!(ctx; "user" => user.clone(), "pwd" => password.clone()),
         _ => {
-            return Err(crate::errors::invalid(
+            return Err(errors::invalid(
                 ctx,
                 "auth expects (username), (username, password), or ({ user: username, pwd: password })",
             ))
@@ -147,7 +147,7 @@ fn auth<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Resul
     let password: Value = credentials.get("pwd")?;
     let mechanism: Value = credentials.get("mechanism")?;
     if !(truthy(&mechanism)? || truthy(&user)? && truthy(&password)?) {
-        return Err(crate::errors::invalid(
+        return Err(errors::invalid(
             ctx,
             "auth expects user document with at least 'user' and 'pwd' or 'mechanism' fields",
         ));
@@ -231,7 +231,7 @@ fn get_all<'js>(db: Object<'js>, Rest(args): Rest<Value<'js>>, command: &str) ->
     run_raw(&db, cmd, CommandTarget::Database)
 }
 
-pub fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+pub(super) fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
         "createUser"(2) => |This(db), args| create_principal(db, args, "createUser", "user", &["user", "roles"]), "Creates a user in this database.";
         "updateUser"(3) => |This(db), args| update_principal(db, args, "updateUser"), "Replaces fields of a user's definition, such as roles or password.";
@@ -248,7 +248,7 @@ pub fn register_users<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     Ok(())
 }
 
-pub fn register_roles<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+pub(super) fn register_roles<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
     crate::js::methods! { in class;
         "createRole"(2) => |This(db), args| create_principal(db, args, "createRole", "role", &["role", "privileges", "roles"]), "Creates a role with the given privileges and inherited roles.";
         "updateRole"(3) => |This(db), args| update_principal(db, args, "updateRole"), "Replaces fields of a role's definition.";

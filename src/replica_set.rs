@@ -224,7 +224,7 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
     let ctx = receiver.ctx();
     let input = argument(ctx, &args, 0);
     let arbiter = argument(ctx, &args, 1);
-    crate::errors::validate_argument(&input, &[Arg::String, Arg::Object], 0, "ReplicaSet.add")?;
+    errors::validate_argument(&input, &[Arg::String, Arg::Object], 0, "ReplicaSet.add")?;
     if !arbiter.is_undefined() {
         errors::validate_argument(&arbiter, &[Arg::Boolean], 1, "ReplicaSet.add")?;
     }
@@ -319,7 +319,7 @@ fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
     call(&mongo(&database(&receiver)?)?, "setSecondaryOk", ())
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let mut class = ClassBuilder::new(ctx, ShellClass::ReplicaSet, "Replica Set Class")?.manual("js-replication");
     class.printable(printable)?;
     crate::js::methods! { in class;
@@ -358,7 +358,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"
+                r"
                 const replicaSet = new internals.ReplicaSet({});
                 const commands = [];
                 replicaSet._admin = command => { commands.push(command); };
@@ -367,7 +367,7 @@ mod tests {
                 replicaSet.stepDown(30, 5);
                 replicaSet.freeze(0);
                 JSON.stringify(commands);
-                "#,
+                ",
                 "<replica set command arguments>",
             )
             .unwrap();

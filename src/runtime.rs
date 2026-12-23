@@ -35,11 +35,11 @@ fn request_interrupt() {
     INTERRUPT_NOTIFY.notify_waiters();
 }
 
-pub fn clear_interrupt() {
+pub(crate) fn clear_interrupt() {
     INTERRUPTED.store(false, Ordering::SeqCst);
 }
 
-pub fn interrupt_requested() -> bool {
+pub(crate) fn interrupt_requested() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
 }
 
@@ -89,10 +89,11 @@ pub(crate) fn restore_terminal_on_termination() {
     use tokio::signal::unix::{signal, SignalKind};
 
     let mut saved = std::mem::MaybeUninit::uninit();
-    // tcgetattr fills the buffer when it returns 0.
+    // SAFETY: tcgetattr fills the buffer when it returns 0.
     if unsafe { libc::tcgetattr(libc::STDIN_FILENO, saved.as_mut_ptr()) } != 0 {
         return;
     }
+    // SAFETY: tcgetattr returned 0.
     let saved = unsafe { saved.assume_init() };
     let _guard = shared().enter();
     let Ok(mut listener) = signal(SignalKind::terminate()) else { return };
@@ -102,6 +103,7 @@ pub(crate) fn restore_terminal_on_termination() {
         }
         // The shell thread may hold the stdout lock, so write to the terminal directly.
         const BRACKETED_PASTE_OFF: &[u8] = b"\x1b[?2004l\r\n";
+        // SAFETY: the bytes and the saved settings outlive these calls, which keep no reference to them.
         unsafe {
             libc::write(libc::STDIN_FILENO, BRACKETED_PASTE_OFF.as_ptr().cast(), BRACKETED_PASTE_OFF.len());
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &saved);
@@ -134,7 +136,7 @@ pub(crate) fn block_on<F: Future>(fut: F) -> Result<F::Output, WasInterrupted> {
 pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
     match crate::errors::interrupted(ctx.clone()) {
         Ok(value) => {
-            // QuickJS owns the active context and recognizes this Error as an
+            // SAFETY: QuickJS owns the active context and recognizes this Error as an
             // interruption while unwinding JavaScript catch/finally blocks.
             unsafe { rquickjs::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw()) };
             ctx.throw(value.into_value())
