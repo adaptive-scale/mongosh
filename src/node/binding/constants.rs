@@ -64,7 +64,7 @@ pub(super) fn constants<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()
 #[cfg(windows)]
 pub(super) fn constants<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()> {
     let set = |name: &str, values: &[(&str, i32)]| -> Result<()> {
-        let object = Object::new(ctx.clone())?;
+        let object = table(ctx)?;
         for &(name, value) in values {
             object.set(name, value)?;
         }
