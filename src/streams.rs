@@ -54,7 +54,7 @@ fn new_streams<'js>(ctx: Ctx<'js>, This(receiver): This<Value<'js>>, database: D
 pub(crate) fn disconnected<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let streams = Object::new_proto(ctx.clone(), Some(&ShellClass::Streams.prototype(ctx)?))?;
     for name in METHODS {
-        let fail = |ctx: Ctx<'js>| Err::<(), _>(crate::shell::no_database(&ctx));
+        let fail = |ctx: Ctx<'js>| Err::<(), _>(crate::shell::commands::no_database(&ctx));
         hidden(&streams, name, Function::new(ctx.clone(), fail)?)?;
     }
     Ok(streams)

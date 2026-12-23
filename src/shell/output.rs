@@ -5,7 +5,7 @@ use rquickjs::{
     Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, call, js_whitespace};
+use super::{argument, call, commands::js_whitespace};
 use crate::{
     classes::ShellClass,
     diagnostics,

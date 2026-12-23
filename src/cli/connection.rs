@@ -6,18 +6,22 @@ use crate::connection_string::{encode_param, percent_decode, percent_encode, Add
 pub(crate) fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
     let mut conn =
         ConnString::from_address(cli.connection.as_deref().unwrap_or(""), cli.host.as_deref(), cli.port.as_deref())?;
-    if let Some(user) = &cli.username {
-        conn.username = Some(user.clone());
+    if cli.username.is_some() {
+        conn.username.clone_from(&cli.username);
     }
-    if let Some(password) = &cli.password {
-        conn.password = Some(password.clone());
+    if cli.password.is_some() {
+        conn.password.clone_from(&cli.password);
     }
-    if let Some(db) = &cli.auth_db {
-        conn.set("authSource", &encode_param(db));
-    }
-    if let Some(mechanism) = &cli.auth_mechanism {
-        conn.set("authMechanism", &encode_param(mechanism));
-    }
+
+    let encoded = |value: &Option<String>, encode: fn(&str) -> String| value.as_deref().map(encode);
+    let flag = |value: bool| value.then(|| "true".to_owned());
+    set_given(
+        &mut conn,
+        [
+            ("authSource", encoded(&cli.auth_db, encode_param)),
+            ("authMechanism", encoded(&cli.auth_mechanism, encode_param)),
+        ],
+    );
     if let Some(token) = &cli.aws_session_token {
         set_mechanism_property(&mut conn, "AWS_SESSION_TOKEN", token)?;
     }
@@ -30,34 +34,32 @@ pub(crate) fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
             set_mechanism_property(&mut conn, name, value)?;
         }
     }
-    if cli.tls {
-        conn.set("tls", "true");
-    }
-    if let Some(path) = &cli.tls_cert_key_file {
-        conn.set("tlsCertificateKeyFile", &percent_encode(path));
-    }
-    if let Some(password) = &cli.tls_cert_key_password {
-        conn.set("tlsCertificateKeyFilePassword", &percent_encode(password));
-    }
-    if let Some(path) = &cli.tls_ca_file {
-        conn.set("tlsCAFile", &percent_encode(path));
-    }
-    if cli.tls_allow_invalid_hostnames {
-        conn.set("tlsAllowInvalidHostnames", "true");
-    }
-    if cli.tls_allow_invalid_certificates {
-        conn.set("tlsAllowInvalidCertificates", "true");
-    }
-    if let Some(path) = &cli.tls_crl_file {
-        conn.set("tlsCRLFile", &percent_encode(path));
-    }
-    if let Some(retry) = cli.retry_writes {
-        conn.set("retryWrites", if retry { "true" } else { "false" });
-    }
+    set_given(
+        &mut conn,
+        [
+            ("tls", flag(cli.tls)),
+            ("tlsCertificateKeyFile", encoded(&cli.tls_cert_key_file, percent_encode)),
+            ("tlsCertificateKeyFilePassword", encoded(&cli.tls_cert_key_password, percent_encode)),
+            ("tlsCAFile", encoded(&cli.tls_ca_file, percent_encode)),
+            ("tlsAllowInvalidHostnames", flag(cli.tls_allow_invalid_hostnames)),
+            ("tlsAllowInvalidCertificates", flag(cli.tls_allow_invalid_certificates)),
+            ("tlsCRLFile", encoded(&cli.tls_crl_file, percent_encode)),
+            ("retryWrites", cli.retry_writes.map(|retry| retry.to_string())),
+        ],
+    );
     if !conn.has("appName") {
         conn.set("appName", crate::connection_string::DEFAULT_APP_NAME);
     }
     Ok(conn)
+}
+
+/// Set the parameters that the command line gives, which are safe for a query string.
+fn set_given<const N: usize>(conn: &mut ConnString, options: [(&str, Option<String>); N]) {
+    for (name, value) in options {
+        if let Some(value) = value {
+            conn.set(name, &value);
+        }
+    }
 }
 
 fn set_mechanism_property(conn: &mut ConnString, key: &str, value: &str) -> Result<(), AddressError> {

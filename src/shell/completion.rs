@@ -1,183 +1,28 @@
-//! The interactive prompt, startup banner, and tab completion.
+//! Tab completion.
 
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
 
-use rquickjs::{object::Filter, Coerced, Ctx, Function, IntoJs, Object, Result, Value};
+use rquickjs::{object::Filter, Ctx, Function, IntoJs, Object, Result, Value};
 
-use super::{call, output, require_mongo, DIRECT_COMMANDS};
+use super::commands::{require_mongo, DIRECT_COMMANDS};
 use crate::{
-    active::{Active, NameCache},
-    handles::{child_collection, Database, Mongo},
+    active::{Active, Helper, NameCache},
+    handles::{child_collection, Database},
     js::{
-        if_ok,
-        properties::{own_named_property, passive_property, proxy_target, PrototypeChain},
+        call, if_ok,
+        properties::{passive_property, proxy_target, PrototypeChain},
         state, Builtin, Intrinsics,
     },
-    native::{direct_display, prompt_topology, ClientId, Topology},
     pattern::regex,
 };
 
+mod arguments;
+
 /// How long completion reuses the names it read from the server.
 const NAME_LIFETIME: Duration = Duration::from_secs(5);
-
-mod completion;
-
-fn topology(client: ClientId, uri: &str) -> String {
-    let Some(topology) = prompt_topology(client) else { return String::new() };
-    let direct = direct_display(uri);
-    match topology {
-        Topology::Router => if direct { "[direct: mongos]" } else { "[mongos]" }.to_owned(),
-        Topology::Replica { name, role } if direct => format!("{name} [direct: {role}]"),
-        Topology::Replica { name, role } => format!("{name} [{}]", if role == "other" { "secondary" } else { role }),
-        Topology::Standalone => String::new(),
-    }
-}
-
-fn custom_prompt(ctx: &Ctx<'_>) -> Result<Option<String>> {
-    let Some(descriptor) = own_named_property(&ctx.globals(), "prompt")? else { return Ok(None) };
-    let value = descriptor.value;
-    let value = if let Some(function) = value.as_function() {
-        let value: Value = crate::js::completion_value(function.call(())?)?;
-        if let Some(promise) = value.as_promise() {
-            crate::scheduler::settle(ctx, promise).map_err(|error| ctx.throw(error))?
-        } else {
-            value
-        }
-    } else {
-        value
-    };
-    value.as_string().map(rquickjs::String::to_string).transpose()
-}
-
-pub(crate) fn prompt(ctx: &Ctx<'_>) -> String {
-    if let Some(custom) = if_ok(ctx, custom_prompt(ctx)).flatten() {
-        return custom;
-    }
-    let Some(db) = crate::active::database(ctx) else { return "> ".to_owned() };
-    let mongo = db.mongo();
-    let uri = mongo.uri();
-    let is_atlas = regex!(r"\.mongodb(-dev|-qa|-stage)?\.net(:[0-9]+)?([,/?]|$)").is_match(&uri);
-    if is_atlas && regex!(r"(?i)^mongodb(\+srv)?://([^@/]*@)?atlas-stream-").is_match(&uri) {
-        return "AtlasStreamProcessing> ".to_owned();
-    }
-    let host = if is_atlas {
-        "Atlas"
-    } else if state::<Active>(ctx).enterprise.get() {
-        "Enterprise"
-    } else {
-        ""
-    };
-    let label = topology(mongo.client(), &uri);
-    let database = db.name();
-    format!(
-        "{}> ",
-        [host, label.as_str(), database.as_str()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
-}
-
-fn is_enterprise(build_info: &Object<'_>) -> Result<bool> {
-    let modules: Value = build_info.get("modules")?;
-    let Some(modules) = modules.as_array() else { return Ok(false) };
-    Ok(modules
-        .iter::<Value>()
-        .flatten()
-        .any(|module| module.as_string().is_some_and(|name| name.to_string().is_ok_and(|name| name == "enterprise"))))
-}
-
-fn server_line<'js>(ctx: &Ctx<'js>, mongo: &Mongo<'js>) -> Result<String> {
-    let command = Object::new(ctx.clone())?;
-    command.set("buildInfo", 1)?;
-    let info: Object = crate::command::run_named(mongo, "admin", command, Default::default())?;
-    state::<Active>(ctx).enterprise.set(is_enterprise(&info)?);
-    let version = info.get::<_, Coerced<String>>("version")?.0;
-    Ok(match Topology::from_hello(&crate::command::hello(mongo)?)? {
-        Topology::Router => format!("{version}  (mongos)"),
-        Topology::Replica { name, role } => format!("{version}  (replica set {name}, {role})"),
-        Topology::Standalone => format!("{version}  (standalone)"),
-    })
-}
-
-fn startup_warnings<'js>(ctx: &Ctx<'js>, mongo: &Mongo<'js>) -> Result<String> {
-    let topic = rquickjs::String::from_str(ctx.clone(), "startupWarnings")?.into_value();
-    let warnings: Object =
-        crate::mongo::show::for_mongo(ctx, mongo, topic, Value::new_undefined(ctx.clone()))?.get()?;
-    output::show_banner(warnings.get("value")?)
-}
-
-pub(crate) fn banner(ctx: &Ctx<'_>) -> String {
-    let colors = crate::settings::startup(ctx).colors;
-    let green = |text: &str| if colors { format!("\x1b[38;5;35m{text}\x1b[39m") } else { text.to_owned() };
-    let dim = |text: &str| if colors { format!("\x1b[2m{text}\x1b[22m") } else { text.to_owned() };
-    let version = env!("CARGO_PKG_VERSION");
-    let title = format!("mongo-sh {version}");
-    let tagline = "MongoDB shell, written in Rust";
-    let rule = "─".repeat(title.len() + tagline.len() + 9);
-    let greets = !crate::settings::enabled(ctx, "disableGreetingMessage");
-    let mut lines = Vec::new();
-    if greets {
-        lines = vec![
-            green(&format!("╭{rule}╮")),
-            format!(
-                "{}  {}  {}  {tagline}  {}",
-                green("│"),
-                output::bold(&green(&title), colors),
-                dim("·"),
-                green("│")
-            ),
-            green(&format!("╰{rule}╯")),
-        ];
-    }
-    let mut rows = Vec::new();
-    let active = crate::active::database(ctx);
-    let mongo = active.as_ref().map(Database::mongo);
-    if let Some(mongo) = &mongo {
-        rows.push(("Connecting to", mongo.redacted_uri()));
-        if let Some(server) = if_ok(ctx, server_line(ctx, mongo)) {
-            rows.push(("Using MongoDB", server));
-        }
-    }
-    rows.push(("Using mongo-sh", version.to_owned()));
-    rows.push(("Database", active.map_or_else(|| "not connected (--nodb)".to_owned(), |db| db.name())));
-    if let Some(id) = crate::session_log::id() {
-        rows.push(("Current log ID", id));
-    }
-    let width = rows.iter().map(|(label, _)| label.len() + 1).max().unwrap_or(0);
-    lines.push(String::new());
-    for (label, value) in rows {
-        lines.push(format!("  {}  {value}", dim(&format!("{:<width$}", format!("{label}:")))));
-    }
-    if greets {
-        lines.push(String::new());
-        lines.push(format!(
-            "  {} help {} show dbs {} exit {}",
-            dim("Type"),
-            dim("for commands,"),
-            dim("to list databases,"),
-            dim("to quit.")
-        ));
-    }
-    if !crate::settings::startup(ctx).skip_startup_warnings {
-        if let Some(warnings) =
-            mongo.and_then(|mongo| if_ok(ctx, startup_warnings(ctx, &mongo))).filter(|warnings| !warnings.is_empty())
-        {
-            lines.push(String::new());
-            lines.push(warnings.strip_suffix('\n').unwrap_or(&warnings).to_owned());
-        }
-    }
-    if let Some(notice) = crate::updates::notice(ctx) {
-        lines.push(String::new());
-        lines.push(format!("  {notice}"));
-    }
-    lines.push(String::new());
-    lines.join("\n")
-}
 
 const SHOW_TOPICS: &[&str] =
     &["databases", "dbs", "collections", "tables", "profile", "users", "roles", "log", "logs", "startupWarnings"];
@@ -258,47 +103,40 @@ fn property_names(object: Object<'_>) -> Result<BTreeSet<String>> {
     Ok(names)
 }
 
-fn after_call<'js>(ctx: &Ctx<'js>, prefix: &str) -> Result<Option<Object<'js>>> {
+/// The position of the parenthesis that opens the call at the end of this text.
+fn call_start(text: &str) -> Option<usize> {
     let mut depth = 0;
-    for (index, ch) in prefix.char_indices().rev() {
+    text.char_indices().rev().find_map(|(index, ch)| {
         match ch {
             ')' => depth += 1,
-            '(' => {
-                depth -= 1;
-                if depth == 0 {
-                    let Some(member) = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(&prefix[..index]) else {
-                        return Ok(None);
-                    };
-                    let Some(receiver) = prefix[..member.start()].trim_end().strip_suffix('.') else {
-                        return Ok(None);
-                    };
-                    let receiver = receiver.trim_end();
-                    let object = if receiver.ends_with(')') {
-                        after_call(ctx, receiver)?
-                    } else if let Some(chain) =
-                        regex!(r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$").find(receiver)
-                    {
-                        member_target(ctx, chain.as_str())?.and_then(Value::into_object)
-                    } else {
-                        None
-                    };
-                    if let Some(object) = object {
-                        let prototype = crate::help::completion_result(&object, member.as_str())?;
-                        if prototype.is_some() {
-                            let args = &prefix[index + 1..prefix.len() - 1];
-                            if let Some(database) = completion::sibling_database(&object, member.as_str(), args)? {
-                                return database.into_js(ctx).map(Value::into_object);
-                            }
-                        }
-                        return Ok(prototype);
-                    }
-                    return Ok(None);
-                }
-            }
+            '(' => depth -= 1,
             _ => {}
         }
+        (ch == '(' && depth == 0).then_some(index)
+    })
+}
+
+/// What the call at the end of this text returns, going by the documented methods.
+fn after_call<'js>(ctx: &Ctx<'js>, text: &str) -> Result<Option<Object<'js>>> {
+    let Some(start) = call_start(text) else { return Ok(None) };
+    let Some(member) = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(&text[..start]) else { return Ok(None) };
+    let Some(receiver) = text[..member.start()].trim_end().strip_suffix('.') else { return Ok(None) };
+    let receiver = receiver.trim_end();
+    let object = if receiver.ends_with(')') {
+        after_call(ctx, receiver)?
+    } else {
+        match regex!(r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$").find(receiver) {
+            Some(chain) => member_target(ctx, chain.as_str())?,
+            None => None,
+        }
+    };
+    let Some(object) = object else { return Ok(None) };
+    let Some(prototype) = crate::help::completion_result(&object, member.as_str())? else { return Ok(None) };
+    let args = &text[start + 1..text.len() - 1];
+    match arguments::sibling_database(&object, member.as_str(), args)? {
+        Some(database) => database.into_js(ctx).map(Value::into_object),
+        None => Ok(Some(prototype)),
     }
-    Ok(None)
 }
 
 /// The object whose properties a value offers, looking through proxies.
@@ -312,16 +150,16 @@ fn boxed(value: Value<'_>) -> Result<Option<Object<'_>>> {
 
 /// Evaluate a chain of names. Pressing Tab must not run user code, so a
 /// getter or a proxy trap ends the lookup.
-fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>> {
+fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Object<'js>>> {
     let mut pieces = chain.split('.');
     let root = pieces.next().unwrap_or_default();
     let mut target: Value = match (root, passive_property(ctx.globals(), root)?) {
         ("db", _) => crate::active::database(ctx).into_js(ctx)?,
-        // The shell defines these as accessors until a script assigns them.
-        ("rs", Some(property)) if property.getter.is_some() => crate::active::replica_set(ctx).into_js(ctx)?,
-        ("sh", Some(property)) if property.getter.is_some() => crate::active::sharding(ctx).into_js(ctx)?,
-        ("sp", Some(property)) if property.getter.is_some() => crate::active::streams(ctx).into_js(ctx)?,
-        (_, Some(property)) => property.value,
+        // The shell defines the helpers as accessors until a script assigns them.
+        (name, Some(property)) => match Helper::named(name).filter(|_| property.getter.is_some()) {
+            Some(helper) => crate::active::helper(ctx, helper).into_js(ctx)?,
+            None => property.value,
+        },
         (_, None) => return Ok(None),
     };
     for piece in pieces {
@@ -334,81 +172,75 @@ fn member_target<'js>(ctx: &Ctx<'js>, chain: &str) -> Result<Option<Value<'js>>>
             },
         };
     }
-    Ok(boxed(target)?.map(Object::into_value))
+    boxed(target)
 }
 
-pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)> {
+/// The candidates that start with the last part of a line, and where that part starts.
+type Completion = (usize, Vec<String>);
+
+fn matching(line: &str, partial: &str, names: impl IntoIterator<Item = impl Into<String>>) -> Completion {
+    let names = names.into_iter().map(Into::into).filter(|name: &String| name.starts_with(partial));
+    (line.len() - partial.len(), names.collect())
+}
+
+pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<Completion> {
     if let Some(entry) = regex!(r"^\s*use\s+(\S*)$").captures(line) {
-        let mut names =
-            if_ok(ctx, require_mongo(ctx.clone()).and_then(|mongo| call::<Vec<String>>(&mongo, "getDBNames", ())))
-                .unwrap_or_default();
-        names.retain(|name| name.starts_with(&entry[1]));
+        let names = require_mongo(ctx.clone()).and_then(|mongo| call::<Vec<String>>(&mongo, "getDBNames", ()));
+        let mut names = if_ok(ctx, names).unwrap_or_default();
         names.sort();
-        return Ok((line.len() - entry[1].len(), names));
+        return Ok(matching(line, &entry[1], names));
     }
     if let Some(entry) = regex!(r"^\s*show\s+(\S*)$").captures(line) {
-        let names =
-            SHOW_TOPICS.iter().filter(|name| name.starts_with(&entry[1])).map(|name| (*name).to_owned()).collect();
-        return Ok((line.len() - entry[1].len(), names));
+        return Ok(matching(line, &entry[1], SHOW_TOPICS.iter().copied()));
     }
     if let Some(entry) = regex!(r"^\s*snippet\s+((?:\S+\s+)*)(\S*)$").captures(line) {
         let words: Vec<&str> =
             entry[1].split_whitespace().chain([entry.get(2).map_or("", |word| word.as_str())]).collect();
         return Ok((line.len() - entry[2].len(), crate::snippets::complete(ctx, &words)));
     }
-    if let Some(entry) =
-        regex!(r"(?:([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)|(\)))?\.([A-Za-z0-9_$]*)$").captures(line)
-    {
-        let target = if let Some(paren) = entry.get(2) {
-            if_ok(ctx, after_call(ctx, &line[..paren.end()])).flatten()
-        } else if let Some(chain) = entry.get(1) {
-            if_ok(ctx, member_target(ctx, chain.as_str())).flatten().and_then(Value::into_object)
-        } else {
-            None
+    let member = regex!(r"(?:([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)|(\)))?\.([A-Za-z0-9_$]*)$");
+    if let Some(entry) = member.captures(line) {
+        let target = match (entry.get(1), entry.get(2)) {
+            (Some(chain), _) => member_target(ctx, chain.as_str()),
+            (None, Some(paren)) => after_call(ctx, &line[..paren.end()]),
+            (None, None) => Ok(None),
         };
-        if let Some(target) = target {
-            let mut names = property_names(target.clone())?;
-            if let Some(db) = Database::find(target.into_value()) {
-                names.extend(collection_names(&db).into_iter().filter(|name| identifier(name)));
-            }
-            let names = names.into_iter().filter(|name| name.starts_with(&entry[3])).collect();
-            return Ok((line.len() - entry[3].len(), names));
-        }
-        return Ok((line.len(), Vec::new()));
+        let Some(target) = if_ok(ctx, target).flatten() else { return Ok((line.len(), Vec::new())) };
+        return Ok(matching(line, &entry[3], members(target)?));
     }
-    if let Some(partial) = regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(line) {
-        if let Some(names) = completion::arguments(ctx, line, partial.start()) {
-            return Ok((partial.start(), names));
-        }
-        let globals = ctx.globals();
-        let mut names = globals.own_keys::<String>(Filter::new().string()).collect::<Result<BTreeSet<_>>>()?;
-        names.extend(KEYWORDS.iter().map(|word| (*word).to_owned()));
-        if regex!(r"^\s*[A-Za-z_$][A-Za-z0-9_$]*$").is_match(line) {
-            names.extend(DIRECT_COMMANDS.iter().map(|name| (*name).to_owned()));
-        }
-        let names = names
-            .into_iter()
-            .filter(|name| name.starts_with(partial.as_str()) && !name.starts_with("__") && identifier(name))
-            .collect();
-        return Ok((partial.start(), names));
+    match regex!(r"([A-Za-z_$][A-Za-z0-9_$]*)$").find(line) {
+        Some(partial) => match arguments::arguments(ctx, line, partial.start()) {
+            Some(names) => Ok((partial.start(), names)),
+            None => Ok(matching(line, partial.as_str(), words(ctx, line[..partial.start()].trim().is_empty())?)),
+        },
+        None => Ok((line.len(), Vec::new())),
     }
-    Ok((line.len(), Vec::new()))
+}
+
+/// The properties of an object, and the collections of a database.
+fn members(target: Object<'_>) -> Result<BTreeSet<String>> {
+    let mut names = property_names(target.clone())?;
+    if let Some(db) = Database::find(target.into_value()) {
+        names.extend(collection_names(&db).into_iter().filter(|name| identifier(name)));
+    }
+    Ok(names)
+}
+
+/// The globals and keywords, and at the start of a line the commands.
+fn words(ctx: &Ctx<'_>, first: bool) -> Result<BTreeSet<String>> {
+    let mut names = ctx.globals().own_keys::<String>(Filter::new().string()).collect::<Result<BTreeSet<_>>>()?;
+    names.extend(KEYWORDS.iter().map(|word| (*word).to_owned()));
+    if first {
+        names.extend(DIRECT_COMMANDS.iter().map(|name| (*name).to_owned()));
+    }
+    names.retain(|name| !name.starts_with("__") && identifier(name));
+    Ok(names)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::ShellClass;
-    use crate::engine::Engine;
-
-    #[test]
-    fn the_prompt_shows_the_database_before_the_topology_is_known() {
-        Engine::new().unwrap().context().with(|ctx| {
-            let db = Mongo::sample(&ctx).unwrap().database("sample").unwrap();
-            crate::active::set_database(&ctx, db).unwrap();
-            assert_eq!(prompt(&ctx), "sample> ");
-        });
-    }
+    use crate::{classes::ShellClass, engine::Engine, handles::Mongo};
 
     #[test]
     fn completion_uses_receiver_identity_and_registered_methods() {

@@ -39,7 +39,7 @@ impl Completer for ShellHelper {
         _ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<String>)> {
         let prefix = &line[..pos];
-        Ok(self.context.with(|ctx| shell::interactive::complete(&ctx, prefix).catch(&ctx).unwrap_or((pos, Vec::new()))))
+        Ok(self.context.with(|ctx| shell::completion::complete(&ctx, prefix).catch(&ctx).unwrap_or((pos, Vec::new()))))
     }
 }
 

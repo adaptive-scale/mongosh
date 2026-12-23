@@ -66,6 +66,21 @@ pub(crate) fn read_text_file(ctx: &Ctx<'_>, path: &str) -> JsResult<String> {
     system_error::read_file(&path).map(text::from_utf8_lossy).map_err(|error| error.throw(ctx))
 }
 
+/// The name of this computer.
+pub(crate) fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .or_else(|| {
+            std::process::Command::new("hostname")
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                .filter(|h| !h.is_empty())
+        })
+        .unwrap_or_else(|| "localhost".to_string())
+}
+
 pub(crate) fn cwd() -> String {
     std::env::current_dir().map_or_default(|path| path.to_string_lossy().into_owned())
 }

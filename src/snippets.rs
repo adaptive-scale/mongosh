@@ -208,7 +208,7 @@ fn list(ctx: &Ctx<'_>, args: &[&str]) -> Result<String> {
 fn load(ctx: &Ctx<'_>, package: &str) -> Result<()> {
     let path = project(ctx)?.package(package);
     let file = crate::node::resolve_path(ctx, &path.to_string_lossy())?;
-    crate::shell::load_file(ctx, &file).map(drop)
+    crate::shell::commands::load_file(ctx, &file).map(drop)
 }
 
 fn load_all(ctx: &Ctx<'_>) -> Result<()> {

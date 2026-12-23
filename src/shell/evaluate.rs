@@ -4,7 +4,10 @@ use rquickjs::{
     context::EvalOptions, qjs, CatchResultExt, Class, Ctx, Exception, Object, Promise, ThrowResultExt, Value,
 };
 
-use super::{is_file_shell_command, output, run_direct_command};
+use super::{
+    commands::{is_file_shell_command, run_direct_command},
+    output,
+};
 use crate::{
     js::thrown_value,
     lexer, scheduler,

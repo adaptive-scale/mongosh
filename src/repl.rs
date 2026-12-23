@@ -31,7 +31,7 @@ pub(crate) struct Options {
 fn prompt(engine: &Engine) -> String {
     // A custom prompt() can run for any time, so let Ctrl+C stop it.
     let _evaluating = runtime::Evaluating::start();
-    engine.context().with(|ctx| shell::interactive::prompt(&ctx))
+    engine.context().with(|ctx| shell::prompt::prompt(&ctx))
 }
 
 /// `_` or `_error`, which stops following the results once a script assigns it.
@@ -160,7 +160,7 @@ fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
         }
         "break" | "clear" => Ok(true),
         "load" => {
-            if shell::load_file(ctx, args).catch(ctx).is_err() {
+            if shell::commands::load_file(ctx, args).catch(ctx).is_err() {
                 process::print_line!("Failed to load: {args}");
             }
             Ok(true)
@@ -183,7 +183,7 @@ fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
 fn startup(engine: &Engine, options: &Options) {
     engine.context().with(|ctx| {
         if !options.quiet {
-            process::print_line!("{}", shell::interactive::banner(&ctx));
+            process::print_line!("{}", shell::banner::banner(&ctx));
             if options.stdin_tty {
                 crate::updates::check(&ctx);
             }
@@ -204,7 +204,7 @@ fn startup(engine: &Engine, options: &Options) {
                 }
                 session_log::event(session_log::Event::LoadStartupFile, None);
                 let path = rc.to_string_lossy().into_owned();
-                if let Err(error) = shell::load_file(&ctx, &path) {
+                if let Err(error) = shell::commands::load_file(&ctx, &path) {
                     process::print_line!("Error while running ~/.mongoshrc.js:");
                     process::print_line!("{}", diagnostics::describe(&ctx, crate::js::thrown_value(&ctx, error)));
                 }

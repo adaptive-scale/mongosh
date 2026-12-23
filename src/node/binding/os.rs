@@ -218,7 +218,7 @@ pub(super) fn os<'js>(ctx: &Ctx<'js>, binding: &Object<'js>) -> Result<()> {
             }
             Ok(home)
         };
-        "getHostname" => |_error: Opt<Value<'js>>| crate::os_hostname();
+        "getHostname" => |_error: Opt<Value<'js>>| crate::process::hostname();
         "getInterfaceAddresses" => interfaces;
         "getLoadAvg" => |target: Value<'js>| {
             let load = System::load_average().map_or([0.0; 3], |load| [load.one, load.five, load.fifteen]);
