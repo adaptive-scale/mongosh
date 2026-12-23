@@ -51,7 +51,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # Adaptive endpoint pods need sh, tail and openssl. Kerberos authentication
 # uses the mounted ticket cache or a cache initialized with kinit.
 FROM alpine:3.25 AS alpine
-RUN apk add --no-cache ca-certificates krb5 libgcc openssl \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates krb5 libgcc openssl \
     && addgroup -g 65532 nonroot \
     && adduser -D -u 65532 -G nonroot -h /home/nonroot nonroot
 COPY --from=kerberos-build /mongo-sh /usr/local/bin/mongo-sh
