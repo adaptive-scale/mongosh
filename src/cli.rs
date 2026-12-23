@@ -42,6 +42,8 @@ pub(crate) const USAGE: &str = r"
         --authenticationMechanism [arg]        Authentication mechanism
         --awsIamSessionToken [arg]             AWS IAM Temporary Session Token ID
         --gssapiServiceName [arg]              Service name to use when authenticating using GSSAPI/Kerberos
+        --sspiHostnameCanonicalization [arg]   Specify the SSPI hostname canonicalization (none or forward, available on Windows)
+        --sspiRealmOverride [arg]              Specify the SSPI server realm (available on Windows)
 
   TLS Options:
 
@@ -61,6 +63,7 @@ pub(crate) const USAGE: &str = r"
         --awsAccessKeyId [arg]                 AWS Access Key for FLE Amazon KMS
         --awsSecretAccessKey [arg]             AWS Secret Key for FLE Amazon KMS
         --awsSessionToken [arg]                Optional AWS Session Token ID
+        --kmsURL [arg]                         Endpoint of the AWS KMS for new data keys that do not name one
         --keyVaultNamespace [arg]              database.collection to store encrypted FLE parameters
         --cryptSharedLibPath [arg]             MongoDB's crypt_shared library, for automatic encryption
 
@@ -124,8 +127,11 @@ pub(crate) struct Cli {
     pub auth_mechanism: Option<String>,
     pub aws_session_token: Option<String>,
     pub gssapi_service_name: Option<String>,
+    pub sspi_hostname_canonicalization: Option<String>,
+    pub sspi_realm_override: Option<String>,
     /// The credentials of the AWS key management service, by their names in its options.
     pub aws_kms: Vec<(&'static str, String)>,
+    pub kms_url: Option<String>,
     pub key_vault_namespace: Option<String>,
     pub crypt_shared_path: Option<String>,
     pub oidc: oidc::Options,
@@ -289,9 +295,12 @@ impl Cli {
             OptionId::AuthenticationMechanism => self.auth_mechanism = text,
             OptionId::AwsIamSessionToken => self.aws_session_token = text,
             OptionId::GssapiServiceName => self.gssapi_service_name = text,
+            OptionId::SspiHostnameCanonicalization => self.sspi_hostname_canonicalization = text,
+            OptionId::SspiRealmOverride => self.sspi_realm_override = text,
             OptionId::AwsAccessKeyId => self.aws_kms.extend(text.map(|value| ("accessKeyId", value))),
             OptionId::AwsSecretAccessKey => self.aws_kms.extend(text.map(|value| ("secretAccessKey", value))),
             OptionId::AwsSessionToken => self.aws_kms.extend(text.map(|value| ("sessionToken", value))),
+            OptionId::KmsURL => self.kms_url = text,
             OptionId::KeyVaultNamespace => self.key_vault_namespace = text,
             OptionId::CryptSharedLibPath => self.crypt_shared_path = text,
             OptionId::Tls => self.tls = flag(&text)?,
@@ -410,6 +419,7 @@ impl Cli {
         Ok(Some(EncryptionOptions {
             key_vault_namespace: self.key_vault_namespace.clone(),
             kms_providers,
+            aws_endpoint: self.kms_url.as_deref().filter(|url| !url.is_empty()).map(endpoint),
             crypt_shared_path: self.crypt_shared_path.clone(),
             ..EncryptionOptions::default()
         }))
@@ -424,20 +434,25 @@ impl Cli {
                 "MongoshRuntimeError: Cannot use --json without --eval or with --shell or with extra files".into()
             );
         }
-        if self.nodb
-            && (self.retry_writes.is_some()
-                || [
-                    &self.username,
-                    &self.password,
-                    &self.auth_db,
-                    &self.auth_mechanism,
-                    &self.aws_session_token,
-                    &self.gssapi_service_name,
-                ]
-                .into_iter()
-                .any(|value| value.as_ref().is_some_and(|text| !text.is_empty())))
-        {
-            return Err("MongoParseError: Invalid connection string".into());
+        if self.nodb {
+            let given = |options: &[&Option<String>]| {
+                options.iter().any(|value| value.as_ref().is_some_and(|text| !text.is_empty()))
+            };
+            let connection = [
+                &self.username,
+                &self.password,
+                &self.auth_db,
+                &self.auth_mechanism,
+                &self.aws_session_token,
+                &self.gssapi_service_name,
+            ];
+            if self.retry_writes.is_some() || given(&connection) {
+                return Err("MongoParseError: Invalid connection string".into());
+            }
+            // mongosh handles these later than the others.
+            if given(&[&self.sspi_hostname_canonicalization, &self.sspi_realm_override]) {
+                return Err("MongoParseError: Invalid connection string \"\"".into());
+            }
         }
         match self.api_version.as_deref() {
             Some("1") => {}
@@ -453,6 +468,12 @@ impl Cli {
         }
         Ok(())
     }
+}
+
+/// The host and port of an address, which is what a master key names.
+fn endpoint(url: &str) -> String {
+    let address = url.split_once("://").map_or(url, |(_, address)| address);
+    address.split('/').next().unwrap_or_default().to_owned()
 }
 
 fn is_connection_specifier(arg: &str) -> bool {
@@ -473,6 +494,12 @@ mod tests {
         let mut conn = build_conn_string(&cli(args)).unwrap();
         conn.remove("appName");
         conn.to_uri()
+    }
+
+    #[test]
+    fn kms_address_becomes_an_endpoint() {
+        assert_eq!(endpoint("https://kms.example.com:8443/path"), "kms.example.com:8443");
+        assert_eq!(endpoint("kms.example.com"), "kms.example.com");
     }
 
     #[test]

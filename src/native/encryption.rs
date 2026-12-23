@@ -38,6 +38,8 @@ pub(crate) struct EncryptionOptions {
     pub bypass_query_analysis: bool,
     /// Encrypt and decrypt only when a script asks for it.
     pub explicit_only: bool,
+    /// Where the key management service of AWS is, for data keys that do not say so.
+    pub aws_endpoint: Option<String>,
     pub crypt_shared_path: Option<String>,
 }
 

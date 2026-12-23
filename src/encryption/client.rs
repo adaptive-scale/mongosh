@@ -217,10 +217,16 @@ pub(super) fn create_data_key<'js>(
         None
     };
     let master_key: Value = property(options, "masterKey")?;
-    let master_key = conv.to_document(assign(ctx, (object!(ctx; "provider" => provider), master_key))?.as_value())?;
+    let mut master_key =
+        conv.to_document(assign(ctx, (object!(ctx; "provider" => provider), master_key))?.as_value())?;
 
     let mongo = mongo_of(client)?;
     let encryption = required(&mongo)?;
+    if let Some(endpoint) = &encryption.options.aws_endpoint {
+        if master_key.get_str("provider") == Ok("aws") && !master_key.contains_key("endpoint") {
+            master_key.insert("endpoint", endpoint);
+        }
+    }
     let key = native::encryption_run(ctx, mongo.client(), &encryption.options, |mut builder| {
         builder = builder.key_encryption_key(&master_key)?;
         for name in &names {

@@ -62,6 +62,7 @@ pub(super) fn parse<'js>(ctx: &Ctx<'js>, input: &Value<'js>) -> Result<(Encrypti
         bypass_auto_encryption: truthy(&get("bypassAutoEncryption")?)?,
         bypass_query_analysis: truthy(&get("bypassQueryAnalysis")?)?,
         explicit_only: truthy(&explicit_only)?,
+        aws_endpoint: None,
         crypt_shared_path: crate::settings::startup(ctx).crypt_shared_path.clone(),
     };
     Ok((options, key_vault_client))

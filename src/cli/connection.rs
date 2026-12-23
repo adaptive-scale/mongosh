@@ -21,8 +21,14 @@ pub(crate) fn build_conn_string(cli: &Cli) -> Result<ConnString, AddressError> {
     if let Some(token) = &cli.aws_session_token {
         set_mechanism_property(&mut conn, "AWS_SESSION_TOKEN", token)?;
     }
-    if let Some(service) = &cli.gssapi_service_name {
-        set_mechanism_property(&mut conn, "SERVICE_NAME", service)?;
+    for (name, value) in [
+        ("SERVICE_NAME", &cli.gssapi_service_name),
+        ("SERVICE_REALM", &cli.sspi_realm_override),
+        ("CANONICALIZE_HOST_NAME", &cli.sspi_hostname_canonicalization),
+    ] {
+        if let Some(value) = value.as_deref().filter(|value| !value.is_empty()) {
+            set_mechanism_property(&mut conn, name, value)?;
+        }
     }
     if cli.tls {
         conn.set("tls", "true");
@@ -92,6 +98,19 @@ mod tests {
             Some("SERVICE_REALM:EXAMPLE.COM,AWS_SESSION_TOKEN:example+/=,SERVICE_NAME:mongodb"),
         );
         assert!(!conn.to_redacted().contains("example+/="));
+    }
+
+    #[test]
+    fn sspi_options_are_authentication_properties() {
+        let cli = Cli {
+            sspi_realm_override: Some("EXAMPLE.COM".into()),
+            sspi_hostname_canonicalization: Some("forward".into()),
+            ..Cli::default()
+        };
+        assert_eq!(
+            build_conn_string(&cli).unwrap().get("authMechanismProperties").map(percent_decode).as_deref(),
+            Some("SERVICE_REALM:EXAMPLE.COM,CANONICALIZE_HOST_NAME:forward"),
+        );
     }
 
     #[test]
