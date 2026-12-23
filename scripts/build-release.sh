@@ -70,12 +70,13 @@ for platform in "${platforms[@]}"; do
     stage="$(mktemp -d)"
     cp "${CARGO_TARGET_DIR:-target}/${target}/release/${exe}" "$stage/"
     cp LICENSE Readme.md "$stage/"
+    cp vendor/node/LICENSE "$stage/LICENSE.node"
     rm -f "${DIST_DIR}/${name}.tar.gz" "${DIST_DIR}/${name}.zip"
     if [ "$os" = windows ]; then
-        (cd "$stage" && zip -q "${DIST_DIR}/${name}.zip" "$exe" LICENSE Readme.md)
+        (cd "$stage" && zip -q "${DIST_DIR}/${name}.zip" "$exe" LICENSE LICENSE.node Readme.md)
         built+=("${name}.zip")
     else
-        tar -czf "${DIST_DIR}/${name}.tar.gz" -C "$stage" "$exe" LICENSE Readme.md
+        tar -czf "${DIST_DIR}/${name}.tar.gz" -C "$stage" "$exe" LICENSE LICENSE.node Readme.md
         built+=("${name}.tar.gz")
     fi
     rm -rf "$stage"

@@ -21,7 +21,7 @@ RUN case "$TARGETARCH" in \
     && rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$(cat /rust-target)"
 
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY vendor ./vendor
 COPY src ./src
 # The registry cache is shared by both architectures' builds: lock it so they
@@ -38,7 +38,7 @@ FROM rust:1.100.1-alpine3.25 AS kerberos-build
 ARG TARGETARCH
 RUN apk add --no-cache build-base clang-dev cmake krb5-dev pkgconf
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY vendor ./vendor
 COPY src ./src
 ENV RUSTFLAGS="-C target-feature=-crt-static"
@@ -58,6 +58,7 @@ RUN apk upgrade --no-cache \
 COPY --from=kerberos-build /mongo-sh /usr/local/bin/mongo-sh
 RUN ln -s mongo-sh /usr/local/bin/mongosh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
+COPY vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
 USER 65532:65532
 WORKDIR /home/nonroot
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]
@@ -68,4 +69,5 @@ ENTRYPOINT ["/usr/local/bin/mongo-sh"]
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /mongo-sh /usr/local/bin/mongo-sh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
+COPY vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]
