@@ -141,7 +141,7 @@ impl<'a> DecimalText<'a> {
         static FINITE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^([+-]?)([0-9]+|[0-9]*\.[0-9]*)?([eE])?([+-]?)([0-9]*)$").unwrap());
         let parts = FINITE.captures(text).ok_or(DecimalError::Invalid)?;
-        let part = |index| parts.get(index).map(|part| part.as_str()).unwrap_or_default();
+        let part = |index| parts.get(index).map_or_default(|part| part.as_str());
         let (sign, base, exponent_sign, exponent) = (part(1), part(2), part(4), part(5));
         let has_exponent = parts.get(3).is_some();
         if has_exponent && exponent.is_empty() {

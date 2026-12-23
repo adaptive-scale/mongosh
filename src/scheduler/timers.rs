@@ -340,7 +340,7 @@ pub(crate) fn run_due(
     Ok(delay)
 }
 
-pub(crate) fn idle_delay(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
+pub(super) fn idle_delay(ctx: &Ctx<'_>) -> Result<Option<Duration>> {
     Ok(queue(ctx).try_borrow()?.next_delay(None))
 }
 

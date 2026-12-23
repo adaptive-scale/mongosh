@@ -1,7 +1,7 @@
 //! Source preparation for QuickJS evaluation.
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::Statement;
+use oxc_ast::{ast::Statement, AstKind};
 use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
@@ -87,6 +87,24 @@ fn completion_edits(source: &str, scan: &mut Scan) {
         }
         _ => {}
     }
+}
+
+/// The assertion call at an offset, or the only call there. The engine reports
+/// the last position before the call, which can be inside an argument.
+pub(crate) fn assertion_at(source: &str, offset: usize) -> Option<std::ops::Range<usize>> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::unambiguous()).parse();
+    let analysis = SemanticBuilder::new().build(&parsed.program);
+    let mut calls = Vec::new();
+    for node in analysis.semantic.nodes() {
+        let AstKind::CallExpression(call) = node.kind() else { continue };
+        let span = call.span.start as usize..call.span.end as usize;
+        if span.contains(&offset) {
+            calls.push((matches!(call.callee_name(), Some("assert" | "ok" | "strict")), span));
+        }
+    }
+    let assertion = calls.iter().filter(|(asserts, _)| *asserts).min_by_key(|(_, span)| span.len());
+    assertion.or(if let [only] = calls.as_slice() { Some(only) } else { None }).map(|(_, span)| span.clone())
 }
 
 pub(crate) fn waits_for_statement(source: &str) -> bool {
@@ -274,6 +292,17 @@ mod tests {
 
     fn rewrite_toplevel(source: &str) -> std::borrow::Cow<'_, str> {
         prepare(source, false, None).unwrap().code
+    }
+
+    #[test]
+    fn finds_the_assertion_around_a_position() {
+        let find = |source: &str, offset| assertion_at(source, offset).map(|range| source[range].to_owned());
+        let nested = "check(assert.ok(Math.max(0, 0)))";
+        assert_eq!(find(nested, nested.find("max").unwrap()).as_deref(), Some("assert.ok(Math.max(0, 0))"));
+        assert_eq!(find("let is = f; is(0)", 12).as_deref(), Some("is(0)"));
+        // It is not clear which of these calls failed.
+        assert_eq!(find("a(b(c(0)))", 4), None);
+        assert_eq!(find("assert(0)", 20), None);
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
     if let Some(parts) = ISO_DATE.captures(&text) {
         let n = |name| parts.name(name).and_then(|text| text.as_str().parse::<i32>().ok()).unwrap_or_default();
         let (year, month, day, hour, minute, seconds) = (n("Y"), n("M"), n("D"), n("h"), n("m"), n("s"));
-        let fraction = parts.name("ms").map(|part| part.as_str()).unwrap_or_default();
+        let fraction = parts.name("ms").map_or_default(|part| part.as_str());
         let ms = fraction
             .bytes()
             .chain(std::iter::repeat(b'0'))

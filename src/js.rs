@@ -303,6 +303,24 @@ pub(crate) fn instance_of<'js>(value: &Object<'js>, class: &Object<'js>) -> Resu
     }
 }
 
+/// The engine's own name for the class of an object. Scripts cannot change it.
+pub(crate) fn class_name(value: &Value<'_>) -> Option<String> {
+    let ctx = value.ctx();
+    let raw = ctx.as_raw().as_ptr();
+    // SAFETY: the value is alive. The atom and the string made from it are owned here.
+    let name = unsafe {
+        let id = qjs::JS_GetClassID(value.as_raw());
+        let atom = qjs::JS_GetClassName(qjs::JS_GetRuntime(raw), id);
+        if atom == qjs::JS_ATOM_NULL {
+            return None;
+        }
+        let name = Value::from_raw(ctx.clone(), qjs::JS_AtomToString(raw, atom));
+        qjs::JS_FreeAtom(raw, atom);
+        name
+    };
+    name.get().ok()
+}
+
 pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Object<'js>> {
     Intrinsics::get(ctx).assign.clone().call((Flat(args),))
 }

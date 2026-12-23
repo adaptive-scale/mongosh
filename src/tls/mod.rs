@@ -125,6 +125,11 @@ fn process_options() -> &'static ProcessOptions {
 // FIPS
 // --------------------------------------------------------------------
 
+/// Whether --tlsFIPSMode is on.
+pub(crate) fn fips_mode() -> bool {
+    process_options().fips
+}
+
 /// Check that --tlsFIPSMode can be honored. mongosh does this at startup and
 /// exits when it cannot.
 pub(crate) fn check_fips() -> Result<(), String> {

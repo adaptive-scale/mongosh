@@ -89,6 +89,21 @@ fn source_position(frame: &SourceFrame, capture: &regex::Captures<'_>) -> Option
     Some((range, column))
 }
 
+/// The source text of the call that captured the error's stack.
+pub(crate) fn call_expression(error: Object<'_>) -> Result<Option<String>> {
+    let (Some(frame), stack) = source_and_stack(&error)? else { return Ok(None) };
+    let first = stack.lines().next().unwrap_or_default();
+    let Some(position) = regex!(r":([0-9]+):([0-9]+)").captures(first) else { return Ok(None) };
+    let frame = frame.try_borrow()?;
+    let Some((line, column)) = source_position(&frame, &position) else { return Ok(None) };
+    let column = frame.source[line.clone()].char_indices().nth(column).map_or(line.len(), |(offset, _)| offset);
+    let offset = line.start + column;
+    // A position in `--eval` code is one column too low.
+    let call = [offset, offset + 1].into_iter().find_map(|offset| crate::lexer::assertion_at(&frame.source, offset));
+    // Node.js reads one line of the source.
+    Ok(call.map(|call| frame.source[call.start..call.end.min(line.end.max(call.start))].to_owned()))
+}
+
 fn syntax_location(error: &Object<'_>) -> Result<String> {
     let (source, stack) = source_and_stack(error)?;
     if source.as_ref().is_some_and(|frame| frame.try_borrow().is_ok_and(|frame| !frame.syntax_error)) {

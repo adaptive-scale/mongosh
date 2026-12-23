@@ -92,7 +92,7 @@ fn file_error<'js>(ctx: &Ctx<'js>, path: &std::path::Path, err: std::io::Error) 
 }
 
 pub(crate) fn cwd() -> String {
-    std::env::current_dir().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()
+    std::env::current_dir().map_or_default(|path| path.to_string_lossy().into_owned())
 }
 
 pub(crate) fn chdir(ctx: &Ctx<'_>, path: &str) -> JsResult<()> {

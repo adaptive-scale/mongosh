@@ -3,7 +3,7 @@
 use rquickjs::{
     function::Rest,
     object::{Accessor, Property},
-    Array, Coerced, Ctx, Error, Function, Object, Result, Value,
+    Array, Ctx, Error, Function, Object, Result, Value,
 };
 
 use crate::{
@@ -74,8 +74,9 @@ fn iterate(ctx: Ctx<'_>) -> Result<Value<'_>> {
 fn exit<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let code = argument(&ctx, &args, 0);
     errors::validate_argument(&code, &[Arg::Number, Arg::Undefined], 0, "exit")?;
-    let code = code.as_number().unwrap_or_default();
-    process::exit_process(to_i32(code))
+    let code = to_i32(code.as_number().unwrap_or_default());
+    crate::node::emit_exit(&ctx, code)?;
+    process::exit_process(code)
 }
 
 fn clear(ctx: Ctx<'_>) -> Result<()> {
@@ -127,18 +128,6 @@ fn load<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<bool> {
 }
 
 fn cat(ctx: Ctx<'_>, filename: String) -> Result<String> {
-    process::read_text_file(&ctx, &filename)
-}
-
-fn read_file_sync<'js>(ctx: Ctx<'js>, filename: String, options: Value<'js>) -> Result<String> {
-    let encoding = if let Some(options) = options.as_object() {
-        options.get::<_, Option<String>>("encoding")?
-    } else {
-        options.get::<Option<String>>()?
-    };
-    if !encoding.is_some_and(|encoding| matches!(encoding.to_ascii_lowercase().as_str(), "utf8" | "utf-8")) {
-        return Err(rquickjs::Exception::throw_type(&ctx, "fs.readFileSync requires UTF-8 encoding"));
-    }
     process::read_text_file(&ctx, &filename)
 }
 
@@ -259,14 +248,6 @@ fn build_info(ctx: Ctx<'_>) -> Result<Object<'_>> {
     ))
 }
 
-fn require<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let json: Object = Builtin::JSON.get(&ctx)?;
-    let name: Coerced<String> = call(&json, "stringify", (argument(&ctx, &args, 0),))?;
-    let message =
-        format!("require({}) is not available: mongo-sh does not embed Node.js. Use load() for local scripts.", name.0);
-    Err(unavailable(&ctx, message))
-}
-
 fn change_directory<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
     let string: Function = Builtin::String.get(&ctx)?;
     let path: String = string.call((argument(&ctx, &args, 0),))?;
@@ -323,7 +304,6 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
         "snippet"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
             Err(unavailable(&ctx, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
         };
-        "require"(1, true) => require;
     }
     install("tojson", commands.get("tojson")?, false)?;
     install("tojsononeline", commands.get("tojsononeline")?, false)?;
@@ -360,9 +340,6 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         )?;
     }
     global.set("cat", Function::new(ctx.clone(), cat)?.with_name("cat")?.with_length(1)?)?;
-    let fs = Object::new(ctx.clone())?;
-    fs.set("readFileSync", Function::new(ctx.clone(), read_file_sync)?.with_name("readFileSync")?.with_length(2)?)?;
-    global.set("fs", fs)?;
     let commands = Object::new(ctx.clone())?;
     output::register_commands(ctx, &commands)?;
     register_commands(ctx, &commands)?;

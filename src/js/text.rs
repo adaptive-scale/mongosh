@@ -47,6 +47,21 @@ pub(crate) fn code_units(value: JsString<'_>) -> Result<Vec<u16>> {
     with_code_units(&value, <[u16]>::to_vec)
 }
 
+/// Create a string that may hold lone surrogates, which Rust strings cannot.
+pub(crate) fn from_code_units<'js>(ctx: &Ctx<'js>, units: &[u16]) -> Result<Value<'js>> {
+    use rquickjs::qjs;
+
+    // SAFETY: QuickJS copies the units before it returns a new string or an exception.
+    let value = unsafe {
+        let raw = qjs::JS_NewStringUTF16(ctx.as_raw().as_ptr(), units.as_ptr(), units.len() as _);
+        if qjs::JS_IsException(raw) {
+            return Err(Error::Exception);
+        }
+        Value::from_raw(ctx.clone(), raw)
+    };
+    Ok(value)
+}
+
 /// Accept both alphabets, skip other characters and stop at padding, as Node does.
 pub(crate) fn decode_base64(units: &[u16]) -> Vec<u8> {
     let mut output = Vec::with_capacity(units.len() / 4 * 3);
