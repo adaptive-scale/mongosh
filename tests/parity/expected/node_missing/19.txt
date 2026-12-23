@@ -1,0 +1,9 @@
+[
+  'Performance function',
+  'PerformanceEntry function',
+  'PerformanceMark function',
+  'PerformanceMeasure function',
+  'PerformanceObserver function',
+  'PerformanceResourceTiming function'
+]
+[exit 0]

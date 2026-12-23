@@ -1,0 +1,9 @@
+[
+  [ 'timeout', true, 'SIGTERM', null ],
+  [
+    'buffer',
+    'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+    'stdout maxBuffer length exceeded',
+    10
+  ]
+][exit 0]

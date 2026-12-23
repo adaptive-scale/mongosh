@@ -1,0 +1,13 @@
+TypeError ERR_INVALID_ARG_TYPE The "directory" argument must be of type string. Received type number (5)
+TypeError ERR_INVALID_ARG_VALUE The argument 'mask' must be a 32-bit unsigned integer or an octal string. Received '9'
+27
+22
+TypeError ERR_INVALID_ARG_TYPE The "time" argument must be an instance of Array. Received type number (5)
+RangeError ERR_OUT_OF_RANGE The value of "time" is out of range. It must be 2. Received 1
+TypeError ERR_INVALID_ARG_TYPE The "pid" argument must be of type number. Received type string ('x')
+TypeError ERR_INVALID_ARG_TYPE The "code" argument must be of type number. Received type string ('nope')
+Error ERR_DOMAIN_CANNOT_SET_UNCAUGHT_EXCEPTION_CAPTURE The `domain` module is in use, which is mutually exclusive with calling process.setUncaughtExceptionCaptureCallback()
+TypeError ERR_INVALID_ARG_TYPE The "prevValue.user" property must be of type number. Received undefined
+TypeError ERR_INVALID_ARG_TYPE The "id" argument must be of type string. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "warning" argument must be of type string or an instance of Error. Received type number (5)
+[exit 0]

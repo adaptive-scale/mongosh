@@ -1,4 +1,3 @@
-0
 spawned number
 exit 4 null
 close 4 typed end

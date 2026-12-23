@@ -1,3 +1,2 @@
-0
 finished stopped
 [exit 0]

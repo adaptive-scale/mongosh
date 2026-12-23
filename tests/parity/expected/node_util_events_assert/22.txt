@@ -1,0 +1,2 @@
+Map(1) { 1 => { a: 1 } } [Object: null prototype] {} Error: x Symbol(s) Invalid Date [ 1, -0, 5n ] WeakSet { <items unknown> } [Function: f] [class A extends Set] [AsyncFunction (anonymous)] [Symbol: Symbol(b)]
+[exit 0]

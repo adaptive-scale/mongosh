@@ -1,0 +1,14 @@
+_cache object
+_extensions object
+_load f3
+_nodeModulePaths f1
+_pathCache object
+_resolveFilename f4
+_resolveLookupPaths f2
+builtinModules object
+createRequire f1
+findSourceMap f1
+globalPaths object
+isBuiltin f1
+syncBuiltinESMExports f0
+[exit 0]

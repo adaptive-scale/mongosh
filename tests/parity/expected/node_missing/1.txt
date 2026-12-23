@@ -1,0 +1,2 @@
+function function function Not Found Infinity
+[exit 0]

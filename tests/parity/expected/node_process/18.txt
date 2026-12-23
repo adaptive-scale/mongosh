@@ -1,0 +1,5 @@
+false  true undefined
+1 null { value: '1', writable: true, enumerable: true, configurable: true }
+1Asia/Tokyo
+
+[exit 0]

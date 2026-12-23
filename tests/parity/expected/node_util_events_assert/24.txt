@@ -1,0 +1,10 @@
+<ref *1> {
+  x: 1,
+  self: [Circular *1],
+  list: [ [Circular *1], Map(1) { [Circular *1] => [Circular *1] } ]
+} Uint8Array(3) [ 0, 0, 0 ] ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 } DataView {
+  [byteLength]: 1,
+  [byteOffset]: 0,
+  [buffer]: ArrayBuffer { [Uint8Contents]: <00>, [byteLength]: 1 }
+} Promise { 4 } Promise { <pending> } [Arguments] { '0': 1 }
+[exit 0]

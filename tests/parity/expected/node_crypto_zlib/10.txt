@@ -1,3 +1,2 @@
-0
 null null hi
 [exit 0]

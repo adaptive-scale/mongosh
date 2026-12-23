@@ -1,0 +1,7 @@
+907060870 907060870 23 78da4b4c4c4c040003ce0185 abc
+RangeError ERR_OUT_OF_RANGE The value of "options.level" is out of range. It must be >= -1 and <= 9. Received 99
+RangeError ERR_OUT_OF_RANGE The value of "options.windowBits" is out of range. It must be >= 8 and <= 15. Received 1
+RangeError ERR_BROTLI_INVALID_PARAM 99 is not a valid Brotli parameter
+RangeError ERR_BUFFER_TOO_LARGE Cannot create a Buffer larger than 10 bytes
+TypeError ERR_INVALID_ARG_TYPE The "buffer" argument must be of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received undefined
+[exit 0]

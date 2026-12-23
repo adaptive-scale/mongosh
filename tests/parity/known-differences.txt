@@ -139,10 +139,63 @@ inspect_proxies:8  class and bound function string representations differ
 inspect_proxies:9  print has a different function name
 inspect_proxies:14  JSON.stringify uses different wording for the BigInt TypeError
 method_argument_types:6  mongosh leaks internal TypeErrors for missing arguments; mongo-sh names the argument
+node_async:19  mongosh awaits every print(), so promise callbacks run between two of them; mongo-sh prints synchronously
+node_async:20  mongosh ends --eval and scripts without waiting for timers and callbacks; mongo-sh waits for them
 node_crypto_zlib:7  ciphers are not included; the error names the missing function
+node_crypto_zlib:15  the SHAKE and BLAKE2 hashes are not included
+node_globals:14  mongosh's structuredClone() creates errors of another realm, which fail instanceof
 node_import_script:1  mongosh rejects import() in scripts and --eval; mongo-sh supports it
+node_missing:1  the modules http, https and http2 are not included
+node_missing:2  the modules net, tls and dgram are not included
+node_missing:3  the modules dns and dns/promises are not included
+node_missing:4  the module async_hooks, with AsyncLocalStorage, is not included
+node_missing:5  the module perf_hooks is not included
+node_missing:6  the module readline is not included
+node_missing:7  the module vm is not included
+node_missing:8  the module v8 is not included
+node_missing:9  the modules worker_threads and cluster are not included
+node_missing:10  the module stream/consumers is not included
+node_missing:11  the module stream/web is not included
+node_missing:12  the modules node:sqlite, node:test and node:sea are not included
+node_missing:13  the modules domain, repl, inspector, wasi and console are not included
+node_missing:14  the deprecated modules _http_*, _stream_* and _tls_* are not included
+node_missing:15  the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
+node_missing:16  the globals Blob and File are absent
+node_missing:17  the globals for web streams and compression streams are absent
+node_missing:18  the globals MessageChannel, MessagePort, MessageEvent and BroadcastChannel are absent
+node_missing:19  the global classes of performance measurements are absent
+node_missing:20  Web Crypto has only getRandomValues() and randomUUID()
+node_missing:21  WebAssembly is absent
+node_missing:22  the globals navigator and Navigator are absent
+node_missing:23  the global URLPattern is absent
+node_missing:24  authenticated ciphers are not included
+node_missing:25  crypto lists no ciphers and has no getCipherInfo()
+node_missing:26  signatures and key pairs are not included
+node_missing:27  RSA encryption is not included
+node_missing:28  elliptic-curve key exchange is not included
+node_missing:29  Diffie-Hellman and prime numbers are not included
+node_missing:30  certificates are not supported
+node_missing:31  Argon2 is not included
+node_missing:32  crypto.generateKeySync() and the OpenSSL constants are not included
+node_missing:33  child_process.fork() is not available
+node_missing:34  a child process gets only the three standard streams
+node_missing:35  fs.watch() is not available
+node_missing:36  fs.watchFile() is not available
+node_missing:37  tty.ReadStream and tty.WriteStream cannot be created
+node_missing:38  process lacks reports, finalization, execve, dlopen, user changes and thread times
+node_missing:39  the module "module" lacks hooks, the compile cache, source maps and findPackageJSON
+node_missing:40  native addons cannot be loaded
+node_missing:41  mongosh hides db, print and the other shell globals inside modules; mongo-sh shows them
+node_missing:42  a CommonJS file that an ES module imports runs before the other modules it imports
+node_missing:43  TypeScript files are not supported
+node_module_edges:3  QuickJS words the failed conversion of a module namespace to text differently
+node_module_edges:4  QuickJS words a missing export differently
 node_process:5  mongosh ignores process.exitCode in --eval; mongo-sh exits with it
+node_process:16  mongosh does not show what print() writes while it exits
+node_process:17  mongosh ignores an error that an exit listener throws
+node_process:20  mongosh's emitWarning() refuses the errors of its own scripts
 node_util_events_assert:16  mongosh's code rewriter leaves only "(0)" of the failed assert(0) in the message
+node_util_events_assert:33  QuickJS cannot show the entries of an iterator without advancing it
 operation_results:20  Map insertion errors omit ERR_INVALID_ARG_TYPE
 operation_results:21  setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 operation_validation:5  stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake

@@ -1,3 +1,2 @@
-0
 exec null "out\n" "err\n"
 [exit 0]

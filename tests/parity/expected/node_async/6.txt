@@ -1,4 +1,3 @@
-0
 [stderr]
 RangeError: in callback
 [exit 1]

@@ -1,0 +1,14 @@
+URL f1 { constructor hash host hostname href origin password pathname port protocol search searchParams toJSON toString username }
+URLSearchParams f0 { append constructor delete entries forEach get getAll has keys set size sort toString values }
+Url f0 { constructor format parse parseHost resolve resolveObject }
+domainToASCII f1
+domainToUnicode f1
+fileURLToPath f1
+fileURLToPathBuffer f1
+format f2
+parse f3
+pathToFileURL f2
+resolve f2
+resolveObject f2
+urlToHttpOptions f1
+[exit 0]

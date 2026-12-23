@@ -1,0 +1,29 @@
+[
+  'fs/promises object false',
+  'path/posix object false',
+  'path/win32 object false',
+  'stream/promises object false',
+  'timers/promises object false',
+  'util/types object false',
+  'assert/strict function false'
+]
+[
+  'AbortController function 0',
+  'AbortSignal function 0',
+  'CustomEvent function 1',
+  'DOMException function 0',
+  'Event function 1',
+  'EventTarget function 0',
+  'TextDecoder function 0',
+  'TextEncoder function 0',
+  'URL function 1',
+  'URLSearchParams function 0',
+  'atob function 1',
+  'btoa function 1',
+  'clearImmediate function 1',
+  'global object undefined',
+  'queueMicrotask function 1',
+  'setImmediate function 1',
+  'structuredClone function 2'
+]
+[exit 0]

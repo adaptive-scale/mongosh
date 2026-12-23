@@ -1,0 +1,7 @@
+[
+  'MessageChannel function',
+  'MessagePort function',
+  'MessageEvent function',
+  'BroadcastChannel function'
+]
+[exit 0]

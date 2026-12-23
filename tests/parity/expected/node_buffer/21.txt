@@ -1,0 +1,15 @@
+RangeError ERR_OUT_OF_RANGE The value of "value" is out of range. It must be >= 0 and <= 255. Received 256
+RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be >= 0 and <= 0. Received 1
+RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be >= 0 and <= 1. Received 2
+RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be an integer. Received 0.5
+RangeError ERR_OUT_OF_RANGE The value of "byteLength" is out of range. It must be >= 1 and <= 6. Received 7
+TypeError ERR_INVALID_ARG_VALUE The argument 'value' is invalid. Received 'zz'
+TypeError ERR_INVALID_ARG_TYPE The "target" argument must be an instance of Buffer or Uint8Array. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE argument must be a string
+TypeError ERR_UNKNOWN_ENCODING Unknown encoding: nope
+TypeError ERR_INVALID_ARG_TYPE The "otherBuffer" argument must be an instance of Buffer or Uint8Array. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "value" argument must be one of type number or string or an instance of Buffer or Uint8Array. Received an instance of Object
+TypeError ERR_INVALID_ARG_TYPE The "list[0]" argument must be an instance of Buffer or Uint8Array. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "buf1" argument must be an instance of Buffer or Uint8Array. Received type number (1)
+RangeError ERR_INVALID_BUFFER_SIZE Buffer size must be a multiple of 64-bits
+[exit 0]

@@ -1,0 +1,8 @@
+utf8 <Buffer 61 ef bf bd 62 f0 9f 98 80 63> 10
+utf16le <Buffer 61 00 00 d8 62 00 3d d8 00 de 63 00> 12
+latin1 <Buffer 61 00 62 3d 00 63> 6
+ascii <Buffer 61 00 62 3d 00 63> 6
+base64 <Buffer 69 b7> 4
+hex <Buffer > 3
+� a�b <Buffer 00 01 02 03 04> <Buffer 6b ef db fb> <Buffer >
+[exit 0]

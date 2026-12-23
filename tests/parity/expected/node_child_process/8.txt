@@ -1,3 +1,2 @@
-0
 ENOENT spawn no-such-cmd ENOENT -2 spawn no-such-cmd no-such-cmd [ 'x' ]
 [exit 0]

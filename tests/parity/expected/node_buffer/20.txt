@@ -1,0 +1,8 @@
+writeInt8 1
+writeUInt16LE 3
+writeInt32BE 7
+writeFloatLE 11
+writeBigInt64BE 19
+writeUIntLE 22
+<Buffer fb ff ff ff ff ff fe 00 00 c0 3f ff ff ff ff ff ff ff fd 56 34 12 00 00> -5 65535 -2 1.5 -3n 1193046
+[exit 0]

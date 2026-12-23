@@ -16,3 +16,13 @@ path = 5; print(path, require("path").sep); var fs = "mine"; print(fs, typeof re
 const os = require("os"); const util = require("util"); const { join } = path; print(typeof os.EOL, util.inspect(1), join("a", "b"))
 ###
 print(new Event("x").type, new DOMException("m", "AbortError").code, new DOMException("m").name); const t = new EventTarget(); t.addEventListener("a", e => print(e.type, e.target === t), { once: true }); print(t.dispatchEvent(new Event("a")), t.dispatchEvent(new Event("a")))
+###
+const s = [Object(5n), Object("s"), new DataView(new ArrayBuffer(2)), [, 1], new Date(NaN), Object.create({ inherited: 1 }), new (class P { a = 1 })(), new BigInt64Array(1), new Map([[{}, new Set([1])]])]; print(s.map(v => { const c = structuredClone(v); return [c, c.constructor.name] })); const e = Object.assign(new TypeError("t"), { extra: 1, code: "C" }), f = structuredClone(new RangeError("r", { cause: 5 })); print(f.name, f.message, f.cause, typeof f.stack); print(structuredClone(e).extra, structuredClone(e).code)
+###
+for (const f of [() => structuredClone(), () => structuredClone(Math.max), () => structuredClone({ a: { b: Symbol("x") } }), () => structuredClone(1, 5), () => structuredClone({}, { transfer: [{}] }), () => structuredClone(new Proxy({}, {})), () => structuredClone(new WeakRef({})), () => { const b = new ArrayBuffer(1); structuredClone(b, { transfer: [b] }); structuredClone(b) }]) try { print(f()) } catch (e) { print(e.name, e.code, e.message) }
+###
+print(["utf8", "UTF-16", "iso-8859-2", "windows-1251", "shift_jis", "gbk", "euc-kr", "x-user-defined"].map(l => { try { return new TextDecoder(l).encoding } catch (e) { return e.code } })); print(new TextDecoder("windows-1251").decode(new Uint8Array([0xcf, 0xf0])), new TextDecoder("shift_jis").decode(new Uint8Array([0x82, 0xa0])), new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array([0xef, 0xbb, 0xbf, 65])).length, new TextDecoder().decode(new Uint8Array([0xf0, 0x9f, 65])))
+###
+const t = new EventTarget(); const h = { handleEvent(e) { print("object", e.type, e.cancelable, e.defaultPrevented) } }; t.addEventListener("x", h); t.addEventListener("x", e => { e.preventDefault(); e.stopImmediatePropagation() }); t.addEventListener("x", () => print("unreached")); print(t.dispatchEvent(new Event("x", { cancelable: true }))); const c = new CustomEvent("c", { detail: { a: 1 } }); print(c.detail, c instanceof Event, c.type); try { t.dispatchEvent(5) } catch (e) { print(e.name, e.code, e.message) }
+###
+print(structuredClone(new RangeError("r")) instanceof RangeError)

@@ -1,0 +1,5 @@
+false
+{ a: 1 } x
+true true x
+2
+[exit 0]

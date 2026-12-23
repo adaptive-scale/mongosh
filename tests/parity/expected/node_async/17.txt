@@ -1,0 +1,4 @@
+finally
+ENOENT
+
+[exit 0]

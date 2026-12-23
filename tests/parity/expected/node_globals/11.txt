@@ -1,0 +1,9 @@
+TypeError ERR_MISSING_ARGS The "The value argument must be specified" argument must be specified
+DataCloneError 25 function max() { [native code] } could not be cloned.
+DataCloneError 25 Symbol(x) could not be cloned.
+TypeError ERR_INVALID_ARG_TYPE Failed to execute 'structuredClone': Options cannot be converted to a dictionary
+DataCloneError 25 Found invalid value in transferList.
+DataCloneError 25 [object Object] could not be cloned.
+DataCloneError 25 [object WeakRef] could not be cloned.
+DataCloneError 25 An ArrayBuffer is detached and could not be cloned.
+[exit 0]

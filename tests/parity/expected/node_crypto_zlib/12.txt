@@ -1,0 +1,17 @@
+Error  Digest method not supported
+TypeError ERR_INVALID_ARG_TYPE The "algorithm" argument must be of type string. Received undefined
+TypeError ERR_CRYPTO_INVALID_DIGEST Invalid digest: nope
+TypeError ERR_INVALID_ARG_TYPE The "key" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received undefined
+RangeError ERR_OUT_OF_RANGE The value of "size" is out of range. It must be >= 0 && <= 2147483647. Received -1
+TypeError ERR_INVALID_ARG_TYPE The "size" argument must be of type number. Received type string ('1')
+RangeError ERR_OUT_OF_RANGE The value of "max" is out of range. It must be greater than the value of "min" (5). Received 1
+RangeError ERR_OUT_OF_RANGE The value of "max - min" is out of range. It must be <= 281474976710655. Received 1_125_899_906_842_624
+RangeError ERR_OUT_OF_RANGE The value of "iterations" is out of range. It must be >= 1 && <= 2147483647. Received 0
+TypeError ERR_CRYPTO_INVALID_DIGEST Invalid digest: nope
+RangeError ERR_CRYPTO_INVALID_SCRYPT_PARAMS Invalid scrypt params
+RangeError ERR_CRYPTO_INVALID_SCRYPT_PARAMS Invalid scrypt params: error:030000AC:digital envelope routines::memory limit exceeded
+RangeError ERR_CRYPTO_INVALID_KEYLEN Invalid key length
+RangeError ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH Input buffers must have the same byte length
+TypeError ERR_INVALID_ARG_TYPE The "buf1" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.
+TypeError ERR_INVALID_ARG_TYPE The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)
+[exit 0]

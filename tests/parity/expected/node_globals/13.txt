@@ -1,0 +1,5 @@
+object x true false
+false
+{ a: 1 } true c
+TypeError ERR_INVALID_ARG_TYPE The "event" argument must be an instance of Event. Received type number (5)
+[exit 0]

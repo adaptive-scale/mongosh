@@ -1,0 +1,5 @@
+scheduler object
+setImmediate f1
+setInterval f2
+setTimeout f2
+[exit 0]

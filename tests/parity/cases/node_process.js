@@ -20,3 +20,21 @@ try { process.kill(process.pid, 0); print("alive"); process.kill(process.pid, "S
 process.emitWarning("careful", { code: "W1", type: "Custom" }); print("after")
 ###
 print(process.getBuiltinModule("fs") === require("fs"), process.getBuiltinModule("nope"), process.features.inspector !== undefined, process.config !== undefined, process === require("process"))
+###
+const attempt = f => { try { print(f()) } catch (e) { print(e.name, e.code, String(e.message).split("\n")[0].replaceAll(process.cwd(), ".")) } }; for (const f of [() => process.chdir(5), () => process.umask("9"), () => { process.umask(0o27); return process.umask("022").toString(8) }, () => process.umask().toString(8), () => process.hrtime(5), () => process.hrtime([1]), () => process.kill("x"), () => process.exit("nope"), () => process.setUncaughtExceptionCaptureCallback(5), () => process.cpuUsage({}), () => process.getBuiltinModule(5), () => process.emitWarning(5)]) attempt(f)
+###
+process.on("warning", w => print("warning", w.name, w.message, w.code, w.detail)); process.emitWarning("m", { type: "T", code: "C", detail: "D" }); process.emitWarning("plain"); new Promise(done => setTimeout(done, 1000))
+###
+process.nextTick((...a) => print("tick", a), 1, 2); Promise.resolve().then(() => print("micro")); queueMicrotask(() => print("queued")); process.nextTick(() => { print("tick 2"); process.nextTick(() => print("nested")) }); print("sync"); new Promise(done => setTimeout(done, 1000))
+###
+print(Object.keys(process.cpuUsage()), Object.keys(process.resourceUsage()), Object.keys(process.versions).includes("node"), process.title.length > 0, process.exitCode, process.argv0.length > 0, Array.isArray(process.execArgv), process.execPath.startsWith("/"))
+###
+process.on("exit", () => { print("first"); process.exitCode = 7 }); process.on("exit", c => print("second", c, process.exitCode)); 0
+###
+process.on("exit", () => { throw new Error("in exit") }); 0
+###
+print("A" in process.env, process.env.A = undefined, "A" in process.env, process.env.A); Object.assign(process.env, { B: 1, C: null }); print(process.env.B, process.env.C, Object.getOwnPropertyDescriptor(process.env, "B")); process.env.TZ = "Asia/Tokyo"; print(child_process.execSync("echo $B$TZ").toString())
+###
+fs.writeFileSync(os.tmpdir() + "/msh.env", "A=1\nB=\"two words\"\n# no\nexport C='x' # tail\nD=\n"); process.loadEnvFile(os.tmpdir() + "/msh.env"); print(process.env.A, process.env.B, process.env.C, JSON.stringify(process.env.D)); print(util.parseEnv("X=`a\nb`\nY = 2 \nbad line\nZ=\"a\\nb\""))
+###
+process.on("warning", w => print("warning", w.name, w.message)); process.emitWarning(new RangeError("r")); new Promise(done => setTimeout(done, 1000))

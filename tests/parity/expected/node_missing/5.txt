@@ -1,0 +1,2 @@
+number function function
+[exit 0]

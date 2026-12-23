@@ -1,0 +1,7 @@
+Channel f1 { bindStore constructor hasSubscribers publish runStores subscribe unbindStore unsubscribe }
+channel f1
+hasSubscribers f1
+subscribe f2
+tracingChannel f1
+unsubscribe f2
+[exit 0]

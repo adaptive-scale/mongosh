@@ -1,0 +1,9 @@
+true {
+  mode: 'cbc',
+  name: 'aes-128-cbc',
+  nid: 419,
+  blockSize: 16,
+  ivLength: 16,
+  keyLength: 16
+}
+[exit 0]

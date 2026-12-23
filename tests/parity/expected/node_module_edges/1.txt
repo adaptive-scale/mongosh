@@ -1,0 +1,10 @@
+Error ERR_INVALID_PACKAGE_CONFIG Invalid package config ./node_modules/bad-config/package.json.
+Error ERR_INVALID_PACKAGE_TARGET Invalid "exports" main target "../outside.js" defined in the package config ./node_modules/bad-target/package.json; targets must start with "./"
+ok
+Error ERR_PACKAGE_PATH_NOT_EXPORTED Package subpath './none' is not defined by "exports" in ./node_modules/bad-target/package.json
+[ 'dep', 'dep', 'cjs', 'ERR_PACKAGE_IMPORT_NOT_DEFINED', 'TypeError' ]
+{ kind: 'cjs' }
+SyntaxError  ./empty.json: Unexpected end of JSON input
+[stderr]
+TypeError: Cannot read properties of null (reading 'name')
+[exit 1]

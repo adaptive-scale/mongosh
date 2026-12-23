@@ -1,0 +1,7 @@
+a=1&b=%C3%A9+%7E*%28%29%27%21 x=1&y=2%2C3 a=%25zz&b=+&=c&d= [ [ 'a', '1' ], [ 'a', '2' ] ]
+a 1 true
+b é ~*()'! true
+TypeError ERR_MISSING_ARGS The "name" and "value" arguments must be specified
+TypeError ERR_INVALID_TUPLE Each query pair must be an iterable [name, value] tuple
+TypeError ERR_MISSING_ARGS The "name" argument must be specified
+[exit 0]

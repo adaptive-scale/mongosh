@@ -1,0 +1,3 @@
+[stderr]
+TypeError: The "warning" argument must be of type string or an instance of Error. Received an instance of RangeError
+[exit 1]

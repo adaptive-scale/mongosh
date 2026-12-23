@@ -276,6 +276,11 @@ drop_scratch_databases() {
 }
 
 if [ "$mode" = record ]; then
+    # `docker cp` also changes a stopped container, so check this first.
+    if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2> /dev/null)" != true ]; then
+        echo "The container $CONTAINER with the reference mongosh is not running" >&2
+        exit 2
+    fi
     if [ -n "${PARITY_REFERENCE:-}" ]; then
         REFERENCE_SHELL=/tmp/parity-mongosh
         docker cp "$PARITY_REFERENCE" "$CONTAINER:$REFERENCE_SHELL" > /dev/null || exit 2

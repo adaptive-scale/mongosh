@@ -1,0 +1,3 @@
+function
+SystemError ERR_TTY_INIT_FAILED
+[exit 0]
