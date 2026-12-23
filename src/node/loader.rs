@@ -91,6 +91,12 @@ pub(super) fn module_class(ctx: Ctx<'_>) -> Result<Value<'_>> {
     loader(&ctx)?.get("Module")
 }
 
+/// The file that a path leads to, such as the main file of a package.
+pub(crate) fn resolve_path(ctx: &Ctx<'_>, path: &str) -> Result<String> {
+    let require: Object = shell_require(ctx)?.get()?;
+    require.get::<_, Function>("resolve")?.call((path,))
+}
+
 /// The global `require`, which resolves names from where the shell started.
 pub(super) fn shell_require<'js>(ctx: &Ctx<'js>) -> Result<Value<'js>> {
     let interactive = crate::settings::startup(ctx).interactive;

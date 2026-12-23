@@ -368,6 +368,11 @@ pub(crate) fn complete(ctx: &Ctx<'_>, line: &str) -> Result<(usize, Vec<String>)
             SHOW_TOPICS.iter().filter(|name| name.starts_with(&entry[1])).map(|name| (*name).to_owned()).collect();
         return Ok((line.len() - entry[1].len(), names));
     }
+    if let Some(entry) = regex!(r"^\s*snippet\s+((?:\S+\s+)*)(\S*)$").captures(line) {
+        let words: Vec<&str> =
+            entry[1].split_whitespace().chain([entry.get(2).map_or("", |word| word.as_str())]).collect();
+        return Ok((line.len() - entry[2].len(), crate::snippets::complete(ctx, &words)));
+    }
     if let Some(entry) =
         regex!(r"(?:([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)|(\)))?\.([A-Za-z0-9_$]*)$").captures(line)
     {

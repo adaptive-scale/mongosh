@@ -24,7 +24,7 @@ mod log;
 pub(crate) mod output;
 pub(crate) mod script;
 
-const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls", "edit"];
+const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls", "edit", "snippet"];
 
 pub(crate) fn no_database(ctx: &Ctx<'_>) -> Error {
     errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotConnected, "No connected database")
@@ -252,15 +252,12 @@ fn register_commands<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> 
         "isInteractive"(0) => |ctx: Ctx<'js>| crate::settings::startup(&ctx).interactive;
         "passwordPrompt"(0) => |ctx: Ctx<'js>| process::password_prompt(&ctx, Some("Enter password\n"));
         "connect"(3) => connect;
+        "snippet"(0) => crate::snippets::command;
     }
     commands.set("quit", commands.get::<_, Function>("exit")?)?;
     help::attach_help(&commands.get("print")?, "print({ some: \"value\" })", None, Some(PRINT_HELP))?;
     let page = format!("{}/connect", help::MANUAL);
     help::attach_help(&commands.get("connect")?, "", Some(&page), Some(CONNECT_HELP))
-}
-
-fn unavailable(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
-    errors::coded(ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, message)
 }
 
 fn build_info(ctx: Ctx<'_>) -> Result<Object<'_>> {
@@ -303,6 +300,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
         "passwordPrompt",
         "load",
         "connect",
+        "snippet",
         "print",
         "printjson",
     ] {
@@ -325,9 +323,6 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
         };
         "buildInfo"(0, true) => build_info;
         "edit"(1, true) => |ctx: Ctx<'js>, Opt(code): Opt<String>| editor::edit(&ctx, code.unwrap_or_default().trim());
-        "snippet"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(unavailable(&ctx, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
-        };
     }
     install("tojson", commands.get("tojson")?, false)?;
     install("tojsononeline", commands.get("tojsononeline")?, false)?;

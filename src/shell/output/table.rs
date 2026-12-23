@@ -28,10 +28,25 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         return print_formatted(&ctx, vec![data], opts);
     };
 
-    let (index, columns, rows) = if let Some((columns, rows)) = collection_rows(&ctx, object)? {
+    crate::process::write_text(&format_table(&ctx, object, explicit, opts)?, false);
+    Ok(())
+}
+
+/// The text that `console.table()` prints for a list of documents.
+pub(crate) fn render<'js>(ctx: &Ctx<'js>, list: &Object<'js>) -> Result<String> {
+    format_table(ctx, list, None, print_options(ctx, false)?)
+}
+
+fn format_table<'js>(
+    ctx: &Ctx<'js>,
+    object: &Object<'js>,
+    explicit: Option<Vec<String>>,
+    opts: Object<'js>,
+) -> Result<String> {
+    let (index, columns, rows) = if let Some((columns, rows)) = collection_rows(ctx, object)? {
         ("(iteration index)", columns, rows)
     } else {
-        let (columns, rows) = record_rows(&ctx, object, explicit)?;
+        let (columns, rows) = record_rows(ctx, object, explicit)?;
         ("(index)", columns, rows)
     };
 
@@ -45,15 +60,14 @@ pub(super) fn console_table<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) ->
         .map(|(index, mut values)| {
             let mut cells = vec![index];
             for column in &columns {
-                let cell = values.remove(column).map(|value| inspect(&ctx, value, opts.clone())).transpose()?;
+                let cell = values.remove(column).map(|value| inspect(ctx, value, opts.clone())).transpose()?;
                 cells.push(cell.unwrap_or_default());
             }
             Ok(cells)
         })
         .collect::<Result<Vec<_>>>()?;
     let header = std::iter::once(index.to_owned()).chain(columns).collect();
-    crate::process::write_text(&render_table(header, body), false);
-    Ok(())
+    Ok(render_table(header, body))
 }
 
 fn invalid_properties<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>) -> Result<rquickjs::Error> {

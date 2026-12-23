@@ -129,6 +129,7 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
                         .catch(&ctx)
                         .map(Object::into_value)
                         .unwrap_or(thrown);
+                    let _ = crate::snippets::advise(&ctx, &thrown).catch(&ctx);
                     session_log::error(&ctx, &thrown, true);
                     Slot::update(&crate::js::state::<ReplState>(&ctx).error, thrown.clone());
                     process::print_line!("{}", diagnostics::describe_interactive(&ctx, thrown));
@@ -186,6 +187,10 @@ fn startup(engine: &Engine, options: &Options) {
             if options.stdin_tty {
                 crate::updates::check(&ctx);
             }
+        }
+        if let Err(error) = crate::snippets::autoload(&ctx) {
+            process::print_line!("Error while loading snippets:");
+            process::print_line!("{}", diagnostics::describe(&ctx, crate::js::thrown_value(&ctx, error)));
         }
         if !options.norc {
             if let Some(rc) =

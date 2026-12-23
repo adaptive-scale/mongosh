@@ -41,6 +41,7 @@ mod session_log;
 mod settings;
 mod sharding;
 mod shell;
+mod snippets;
 mod source;
 mod state_file;
 mod streams;

@@ -25,6 +25,7 @@ mod tests;
 
 pub(crate) use esm::Modules;
 pub(crate) use globals::register;
+pub(crate) use loader::resolve_path;
 pub(crate) use process::emit_exit;
 use sources::{find_script, script};
 

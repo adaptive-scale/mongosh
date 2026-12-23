@@ -1,6 +1,10 @@
 //! Terminal and operating-system operations exposed to shell commands.
 
-use std::{fmt, io::Write, sync::OnceLock};
+use std::{
+    fmt,
+    io::{IsTerminal, Write},
+    sync::OnceLock,
+};
 
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult};
 
@@ -108,6 +112,26 @@ pub(crate) fn password_prompt(ctx: &Ctx<'_>, prompt: Option<&str>) -> JsResult<S
 pub(crate) fn read_password(prompt: &str) -> std::io::Result<String> {
     let config = rpassword::ConfigBuilder::new().password_feedback_mask('*').build();
     rpassword::prompt_password_with_config(prompt, config)
+}
+
+/// Ask a yes-or-no question. Without a terminal to ask it in, the answer is yes.
+pub(crate) fn confirm(ctx: &Ctx<'_>, question: &str) -> JsResult<bool> {
+    let input = std::io::stdin();
+    if !input.is_terminal() {
+        return Ok(true);
+    }
+    write_text(&format!("{question} "), false);
+    // The terminal delivers complete lines, so reading does not wait after this.
+    #[cfg(unix)]
+    {
+        let ready = async { tokio::io::unix::AsyncFd::new(std::io::stdin())?.readable().await.map(drop) };
+        let _ = crate::runtime::block_on(ready).map_err(|_| crate::runtime::throw_interrupted(ctx))?;
+    }
+    let mut answer = String::new();
+    input
+        .read_line(&mut answer)
+        .map_err(|error| Exception::throw_message(ctx, &format!("could not read the answer: {error}")))?;
+    Ok(!answer.trim().to_lowercase().starts_with('n'))
 }
 
 pub(crate) fn exit_process(code: i32) -> ! {

@@ -18,7 +18,7 @@ use crate::{
 };
 
 pub(super) mod console;
-mod table;
+pub(crate) mod table;
 
 fn color(ctx: &Ctx<'_>) -> bool {
     startup(ctx).colors
