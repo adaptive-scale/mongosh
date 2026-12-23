@@ -64,11 +64,29 @@ mongo-sh works with MongoDB 3.6 and later. The [compatibility check](tests/compa
 - **Shell** — `use`, `show dbs|collections|users|roles|profile|logs|log`, `it`, `help`, `load()`, `print`/`printjson`, `config`, `--eval`, script files, `--json`, `--shell`, `--nodb`, `~/.mongoshrc.js`, command history, tab completion, multi-line input, Ctrl-C to interrupt a running operation.
 - **Errors** — the same error classes, codes and messages (`MongoServerError`, `MongoBulkWriteError`, `MongoshInvalidInputError: [COMMON-10001] …`), on stderr with exit code 1 in scripts.
 
+### Node.js modules
+
+Scripts can use `require()` and `import()` with local files, npm packages in `node_modules`, and these Node.js modules: `assert`, `buffer`, `child_process`, `crypto`, `diagnostics_channel`, `events`, `fs`, `module`, `os`, `path`, `process`, `punycode`, `querystring`, `stream`, `string_decoder`, `timers`, `tty`, `url`, `util` and `zlib`. As in mongosh, they are also global variables, next to `Buffer`, `URL`, `TextEncoder`, `structuredClone` and the other usual globals.
+
+```js
+const { groupBy } = require("lodash");
+fs.writeFileSync("users.json", JSON.stringify(db.users.find().toArray()));
+```
+
+These modules are Node.js 24's own library files, on top of a native layer written in Rust. They load when a script first uses them, so they do not slow down the start of the shell. The differences from mongosh:
+
+- Any other Node.js module fails with an error that names it. Packages that load such a module do not work.
+- `crypto` has hashes, HMAC, key derivation and random values, but no ciphers, signatures or key pairs. With `--tlsFIPSMode` it refuses to run.
+- `child_process.fork()` is not available, and a child process can only have the three standard streams.
+- Modules can see the globals of the shell, such as `db` and `print`. mongosh hides them.
+- `import()` also works in scripts and `--eval`. mongosh supports it only at the prompt.
+- An imported CommonJS file runs just before the ES module that imports it, instead of in the order of the imports.
+
 ### Where it differs
 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
-- **Limited Node.js APIs.** Use `load()` for local scripts, and `fs.readFileSync(path, "utf8")` or the legacy `cat(path)` for text files. npm packages, other Node built-in modules, `Buffer`, `URL`, `structuredClone` and mongosh snippets are not available.
+- **Node.js APIs for scripting only.** See [Node.js modules](#nodejs-modules) for what works. Networking modules (`http`, `net`, `tls`, `dns`), `worker_threads`, native addons, ciphers and mongosh snippets are not available.
 - **Not included:** client-side field level encryption, OIDC authentication, the `edit` command and the `log` global. No telemetry is collected.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
@@ -83,7 +101,7 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 ### From source
 
-Requires Rust 1.94.1 or later and a C compiler (QuickJS is compiled from source).
+Requires Rust 1.99 or later and a C compiler (QuickJS is compiled from source).
 
 ```bash
 git clone https://github.com/adaptive-scale/mongosh.git
@@ -329,7 +347,9 @@ src/
   warnings.rs           warnings printed once per session
   pattern.rs            regular expressions compiled on first use
   tls/                  TLS configuration, certificate stores
-vendor/                 patched MongoDB driver and rustyline
+  node/                 Node.js modules: loaders and native functions
+build.rs                compiles the scripts of src/node to bytecode
+vendor/                 patched MongoDB driver and rustyline, Node.js library files
 tests/                  parity, TLS and compatibility tests
 ```
 
@@ -347,4 +367,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](vendor/node/LICENSE).
