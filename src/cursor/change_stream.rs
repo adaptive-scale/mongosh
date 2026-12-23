@@ -8,7 +8,7 @@ use crate::{
     command::{wire_fields, Accept, Fields},
     errors::{self, ErrorClass},
     handles::Database,
-    js::{assign, define, object, Param},
+    js::{assign, clone_object, define, object, Param},
 };
 
 const AGGREGATE_OPTIONS: &Fields = &[
@@ -66,7 +66,7 @@ impl<'js> WatchArguments<'js> {
         if options.is_null() {
             return Err(errors::nullish_property(&options, "resumeAfter"));
         }
-        let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
+        let options = clone_object(&ctx, options)?;
         Ok(Self { pipeline, options })
     }
 

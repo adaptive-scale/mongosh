@@ -46,9 +46,10 @@ fn option_yes(enabled: bool) -> &'static str {
     }
 }
 
-fn find_status<'js>(db: &Database<'js>, name: &str, sort_field: &str) -> Result<Array<'js>> {
-    let cursor = find(&db.collection(name)?, ())?;
-    call(&sort(cursor, doc! { sort_field: 1 })?, "toArray", ())
+/// All documents of a collection, in the order of their IDs.
+fn documents<'js>(db: &Database<'js>, collection: &str) -> Result<Array<'js>> {
+    let cursor = find(&db.collection(collection)?, ())?;
+    call(&sort(cursor, doc! { "_id": 1 })?, "toArray", ())
 }
 
 fn mongos<'js>(report: &Object<'js>, config: &Database<'js>, verbose: bool) -> Result<()> {
@@ -200,7 +201,7 @@ fn migrations<'js>(db: &Database<'js>, balancer: &Object<'js>) -> Result<()> {
 }
 
 fn new_database_list<'js>(db: &Database<'js>) -> Result<Vec<(String, Object<'js>)>> {
-    let databases = find_status(db, "databases", "_id")?;
+    let databases = documents(db, "databases")?;
     let mut out = Vec::with_capacity(databases.len() + 1);
     for database in databases.iter::<Object>() {
         let database = database?;
@@ -338,7 +339,7 @@ pub(crate) fn printable_status<'js>(
     let Some(version) = call::<Option<Object>>(&version, "findOne", ())? else {
         return Err(errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotMongos, "This db does not have sharding enabled. Be sure you are connecting to a mongos from the shell and not to a mongod."));
     };
-    let result = object!(ctx; "shardingVersion" => version.clone(), "shards" => find_status(config, "shards", "_id")?);
+    let result = object!(ctx; "shardingVersion" => version.clone(), "shards" => documents(config, "shards")?);
     mongos(&result, config, verbose)?;
     settings(config, &result, &version)?;
     let admin = config.sibling("admin")?;

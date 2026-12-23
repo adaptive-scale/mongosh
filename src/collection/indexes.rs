@@ -9,7 +9,10 @@ use crate::{
     classes::ShellClass,
     errors::{self, invalid, required},
     handles::Collection,
-    js::{array, assign, call, hidden as hide, nullish, object, object_or_empty as or_object, truthy, Builtin, Param},
+    js::{
+        array, call, clone_object, hidden as hide, nullish, object, object_or_empty as or_object, truthy, Builtin,
+        Param,
+    },
 };
 
 const INDEX_OPTIONS: &[&str] = &[
@@ -63,7 +66,7 @@ fn validate_options(options: &Value<'_>) -> Result<()> {
 fn index_specification<'js>(key: Value<'js>, options: &Value<'js>) -> Result<Object<'js>> {
     let ctx = key.ctx();
     let specification = Object::new(ctx.clone())?;
-    for option in assign(ctx, (Object::new(ctx.clone())?, options.clone()))?.props::<String, Value>() {
+    for option in clone_object(ctx, options.clone())?.props::<String, Value>() {
         let (name, value) = option?;
         if INDEX_OPTIONS.contains(&name.as_str()) {
             specification.set(if name == "version" { "v" } else { &name }, value)?;
@@ -74,7 +77,7 @@ fn index_specification<'js>(key: Value<'js>, options: &Value<'js>) -> Result<Obj
     }
     if !key.is_object() || key.is_array() {
         // Index specifications use a document even when the caller supplied a scalar or array.
-        specification.set("key", assign(ctx, (Object::new(ctx.clone())?, key.clone()))?)?;
+        specification.set("key", clone_object(ctx, key.clone())?)?;
     } else {
         specification.set("key", key.clone())?;
     }
@@ -225,7 +228,7 @@ fn create_search_index<'js>(
         } else {
             kind
         };
-        spec.set("definition", assign(ctx, (Object::new(ctx.clone())?, definition))?)?;
+        spec.set("definition", clone_object(ctx, definition)?)?;
         spec.into_value()
     };
     call::<Array>(&collection, "createSearchIndexes", (array(ctx, [spec])?,))?.get(0)

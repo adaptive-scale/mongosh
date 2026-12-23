@@ -12,7 +12,7 @@ use crate::{
     command::{session_of, wire_fields, write_concern, Accept, Fields, OperationOptions},
     errors::required,
     handles::Collection,
-    js::{assign, call, nullish, object, set_defined, truthy, Param},
+    js::{assign, call, clone_object, nullish, object, set_defined, truthy, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -143,7 +143,7 @@ fn modify_method<'js>(
     if options.is_null() {
         return Err(crate::errors::nullish_property(&options, "explain"));
     }
-    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let options = clone_object(ctx, options)?;
     let change = match update {
         None => Change::Remove,
         Some(update) => {
@@ -165,7 +165,7 @@ fn legacy_modify<'js>(This(collection): This<Collection<'js>>, Param(options): P
     if options.is_function() || query.is_undefined() {
         return Err(invalid(ctx, "Missing required property: \"query\""));
     }
-    let reduced = assign(ctx, (Object::new(ctx.clone())?, options.clone()))?;
+    let reduced = clone_object(ctx, options.clone())?;
     reduced.remove("query")?;
     reduced.remove("update")?;
     let fields: Value = reduced.get("fields")?;

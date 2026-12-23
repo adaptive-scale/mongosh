@@ -6,7 +6,7 @@ use super::{run, run_named, Options, Session, WriteConcern};
 use crate::{
     errors,
     handles::{Database, Mongo},
-    js::{assign, object, property, recover},
+    js::{clone_object, object, property, recover},
 };
 
 /// How long the reply to `hello` stays current enough for the shell's own use.
@@ -33,11 +33,7 @@ pub(crate) fn run_on<'js, T: FromJs<'js>>(
     target: Target,
 ) -> Result<T> {
     let options = Options { session: session_of(db)?, ..options };
-    let command = if command.is_array() {
-        assign(db.ctx(), (Object::new(db.ctx().clone())?, command))?.into_value()
-    } else {
-        command
-    };
+    let command = if command.is_array() { clone_object(db.ctx(), command)?.into_value() } else { command };
     let name = match target {
         Target::Database => &db.name(),
         Target::Admin => "admin",

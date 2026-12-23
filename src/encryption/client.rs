@@ -16,7 +16,7 @@ use crate::{
     convert::{Conv, Decoding},
     errors::{self, ArgumentType as Arg, ErrorClass},
     handles::Mongo,
-    js::{assign, call, hidden, nullish, object, property, thrown_value, truthy, typeof_name, Param},
+    js::{assign, call, clone_object, hidden, nullish, object, property, thrown_value, truthy, typeof_name, Param},
     native,
 };
 
@@ -313,7 +313,7 @@ pub(crate) fn create_encrypted_collection<'js>(
     }
     let collection_options: Value = property(&options, "createCollectionOptions")?;
     let fields: Value = property(&collection_options, "encryptedFields")?;
-    let fields = assign(ctx, (Object::new(ctx.clone())?, fields))?;
+    let fields = clone_object(ctx, fields)?;
     if let Some(list) = fields.get::<_, Value>("fields")?.as_array() {
         let key_options = object!(ctx; "masterKey" => property::<Value>(&options, "masterKey")?);
         let (completed, failure) =

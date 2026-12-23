@@ -10,8 +10,8 @@ use crate::{
     command::{wire_fields, Accept, Fields, OperationOptions},
     handles::Collection,
     js::{
-        array, assign, call, nullish, object, object_or_empty as or_object, pick, property as get, truthy, typeof_name,
-        without, Param,
+        array, assign, call, clone_object, nullish, object, object_or_empty as or_object, pick, property as get,
+        truthy, typeof_name, without, Param,
     },
 };
 
@@ -47,7 +47,7 @@ pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options:
         let text = text(options)?;
         return Err(Exception::throw_type(ctx, &format!("Cannot create property 'projection' on {kind} '{text}'")));
     }
-    let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let opts = clone_object(ctx, options)?;
     if projected {
         opts.set("projection", projection)?;
     }
@@ -178,7 +178,7 @@ fn count_documents<'js>(
     pipeline
         .set(pipeline.len(), object!(ctx; "$group" => object!(ctx; "_id" => 1, "n" => object!(ctx; "$sum" => 1))))?;
     let explain: Value = get(&options, "explain")?;
-    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let options = clone_object(ctx, options)?;
     // db.collection.aggregate() warns about this option, but the driver's count does not.
     options.remove("background")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;

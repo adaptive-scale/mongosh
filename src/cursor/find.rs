@@ -5,10 +5,10 @@ use rquickjs::{function::This, Coerced, Ctx, Function, Object, Result, Value};
 use super::{assert_number, call, new_abstract, open_batch, set_defined, sort_document, truthy};
 use crate::{
     classes::ShellClass,
-    command::{wire_fields, Accept, Execution, Fields, OperationOptions},
+    command::{wire_fields, Accept, Fields, OperationOptions},
     errors::{self, ErrorClass},
     handles::Collection,
-    js::{assign, define, instance_of, nullish, object, Param},
+    js::{assign, clone_object, define, instance_of, nullish, object, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -53,7 +53,7 @@ fn new_find<'js>(
     let filter = if filter.is_undefined() { Object::new(ctx.clone())?.into_value() } else { filter };
     crate::convert::prepare_query(&filter)?;
     let resolved = OperationOptions::resolve(&options)?;
-    let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
+    let options = clone_object(&ctx, options)?;
     let sort: Value = options.get("sort")?;
     if !nullish(&sort) {
         options.set("sort", sort_document(sort)?)?;
@@ -102,7 +102,7 @@ fn copy_hint(command: &Object<'_>) -> Result<()> {
     let ctx = command.ctx();
     let hint: Value = command.get("hint")?;
     if hint.is_object() && !hint.is_function() {
-        command.set("hint", assign(ctx, (Object::new(ctx.clone())?, hint))?)?;
+        command.set("hint", clone_object(ctx, hint)?)?;
     }
     Ok(())
 }
@@ -137,21 +137,14 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
-    let ctx = cursor.ctx();
     let collection: Collection = cursor.get("_collection")?;
     let database = collection.database();
     let read_preference = cursor.get("_readPref")?;
     let opts: Object = cursor.get("_options")?;
-    let options = wire_fields(ctx, opts.as_value(), Execution::FIELDS)?;
-    let size: Value = opts.get("batchSize")?;
-    if size.as_number().is_some_and(|size| size > 0.0) {
-        options.set("batchSize", size)?;
-    }
+    let options = super::request::execution_options(&opts)?;
     let tailable: Value = opts.get("tailable")?;
     let await_data: Value = opts.get("awaitData")?;
     set_defined(&options, "maxTimeMS", cursor.get("_maxAwaitTimeMS")?)?;
-    set_defined(&options, "comment", opts.get("comment")?)?;
-    set_defined(&options, "signal", opts.get("signal")?)?;
     if truthy(&tailable)? {
         options.set("tailable", tailable)?;
     }

@@ -366,6 +366,11 @@ pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Ob
     Intrinsics::get(ctx).assign.clone().call((Flat(args),))
 }
 
+/// A new object with the own properties of a value.
+pub(crate) fn clone_object<'js>(ctx: &Ctx<'js>, value: impl IntoJs<'js>) -> Result<Object<'js>> {
+    assign(ctx, (Object::new(ctx.clone())?, value))
+}
+
 /// Copy the named properties, including the undefined ones.
 pub(crate) fn copy<'js>(from: &Object<'js>, to: &Object<'js>, names: &[&str]) -> Result<()> {
     names.iter().try_for_each(|name| to.set(*name, from.get::<_, Value>(*name)?))

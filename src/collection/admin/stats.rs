@@ -7,7 +7,7 @@ use crate::{
     collection::{reads, to_number},
     errors,
     handles::Collection,
-    js::{array, assign, call, object, truthy, typeof_name, unless_thrown, Builtin, Param},
+    js::{array, call, clone_object, object, truthy, typeof_name, unless_thrown, Builtin, Param},
 };
 
 fn aggregate<'js>(collection: &Collection<'js>, stages: Array<'js>) -> Result<Array<'js>> {
@@ -112,7 +112,7 @@ impl<'js> Totals<'js> {
 /// The statistics of one shard, with its sizes scaled.
 fn scaled_shard<'js>(storage: &Object<'js>, factor: f64) -> Result<Object<'js>> {
     let ctx = storage.ctx();
-    let copy = assign(ctx, (Object::new(ctx.clone())?, storage.clone()))?;
+    let copy = clone_object(ctx, storage.clone())?;
     for field in SCALED {
         let value: Value = copy.get(*field)?;
         if !value.is_undefined() {
@@ -190,7 +190,7 @@ pub(in crate::collection) fn stats<'js>(
             let value: String = string.call((options,))?;
             return Err(Exception::throw_type(ctx, &format!("Cannot create property 'scale' on {kind} '{value}'")));
         }
-        assign(ctx, (Object::new(ctx.clone())?, options))?
+        clone_object(ctx, options)?
     };
     let key: Value = options.get("indexDetailsKey")?;
     let index: Value = options.get("indexDetailsName")?;

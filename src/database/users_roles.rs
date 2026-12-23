@@ -10,7 +10,7 @@ use super::{assign, run_raw, run_with_options, truthy, without, write, Database,
 use crate::{
     class_builder::ClassBuilder,
     errors::{self, required, validate_argument, ArgumentType as Arg},
-    js::{object, strict_equal, typeof_name, Param},
+    js::{clone_object, object, strict_equal, typeof_name, Param},
 };
 
 fn create_principal<'js>(
@@ -143,7 +143,7 @@ fn auth<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Res
     let ctx = db.ctx();
     let credentials = match args.as_slice() {
         [user] if user.is_string() => object!(ctx; "user" => user.clone(), "pwd" => prompt(ctx)?),
-        [doc] => assign(ctx, (Object::new(ctx.clone())?, doc.clone()))?,
+        [doc] => clone_object(ctx, doc.clone())?,
         [user, password] => object!(ctx; "user" => user.clone(), "pwd" => password.clone()),
         _ => {
             return Err(errors::invalid(

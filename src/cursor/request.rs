@@ -9,11 +9,12 @@ use rquickjs::{
 };
 
 use crate::{
-    command::{self, session_of, Execution, Operation},
+    command::{self, session_of, wire_fields, Execution, Operation},
     handles::{Database, Mongo},
     js::{
-        call, nullish,
+        array, call, nullish,
         number::{to_u32, to_u64},
+        object, set_defined,
     },
     native,
 };
@@ -61,9 +62,7 @@ impl<'js> CursorCommand<'js> {
         let Source::Find { explain: Some(verbosity), .. } = &self.source else { return Ok(None) };
         let ctx = self.owner.ctx();
         let plan: Value = call(&self.owner, "explain", (verbosity.clone(),))?;
-        let docs = rquickjs::Array::new(ctx.clone())?;
-        docs.set(0, plan)?;
-        use crate::js::object;
+        let docs = array(ctx, [plan])?;
         Ok(Some(object!(ctx; "cursor" => object!(ctx; "id" => 0, "firstBatch" => docs)).into_value()))
     }
 
@@ -91,6 +90,15 @@ impl<'js> CursorCommand<'js> {
             command::Options { operation, session, read_preference, execution },
         )
     }
+}
+
+/// The options of a cursor that matter once it opens. The others are in its command.
+pub(super) fn execution_options<'js>(options: &Object<'js>) -> Result<Object<'js>> {
+    let kept = wire_fields(options.ctx(), options.as_value(), Execution::FIELDS)?;
+    for name in ["batchSize", "comment", "signal"] {
+        set_defined(&kept, name, options.get(name)?)?;
+    }
+    Ok(kept)
 }
 
 pub(super) fn driver_options<'js>(options: &Object<'js>) -> Result<native::CursorOptions<'js>> {

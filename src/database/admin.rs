@@ -7,7 +7,7 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, ArgumentType as Arg},
-    js::{define, object, recover, typeof_name, Param},
+    js::{clone_object, define, object, recover, typeof_name, Param},
 };
 
 fn current_operations<'js>(This(db): This<Database<'js>>, Param(options): Param<'js>) -> Result<Array<'js>> {
@@ -97,11 +97,7 @@ fn stats<'js>(This(db): This<Database<'js>>, Param(value): Param<'js>) -> Result
     if value.is_null() {
         return Err(errors::nullish_property(&value, "scale"));
     }
-    let options = if value.is_number() {
-        object!(ctx; "scale" => value)
-    } else {
-        assign(ctx, (Object::new(ctx.clone())?, value))?
-    };
+    let options = if value.is_number() { object!(ctx; "scale" => value) } else { clone_object(ctx, value)? };
     let mut scale: Value = options.get("scale")?;
     if scale.is_undefined() {
         scale = Value::new_int(ctx.clone(), 1);

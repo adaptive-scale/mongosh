@@ -13,7 +13,7 @@ use crate::{
     classes::ShellClass,
     errors::{self, ErrorClass},
     js::{
-        argument, array, assign, call, callback_value, hidden, object, set_defined, thrown_value, truthy, Param,
+        argument, array, call, callback_value, clone_object, hidden, object, set_defined, thrown_value, truthy, Param,
         ShellSymbol,
     },
 };
@@ -39,7 +39,7 @@ pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) 
                 &format!("Cannot use 'in' operator to search for 'background' in {value}"),
             ));
         }
-        let options = assign(ctx, (Object::new(ctx.clone())?, input))?;
+        let options = clone_object(ctx, input)?;
         return Ok((pipeline.clone(), options));
     }
     Ok((array(ctx, args)?, Object::new(ctx.clone())?))

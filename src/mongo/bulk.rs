@@ -11,7 +11,7 @@ use crate::{
     errors::{self, ErrorClass},
     handles::Mongo,
     js::{
-        assign, call, nullish,
+        assign, call, clone_object, nullish,
         number::{to_index, to_u32},
         object, pick, truthy, typeof_name, Builtin, Param,
     },
@@ -284,7 +284,7 @@ fn execute<'js>(
     let ctx = mongo.ctx();
     let models = properties(models, "length")?;
     let length = model_count(&models)?;
-    let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let opts = clone_object(ctx, options)?;
     let verbose = opts.get::<_, Coerced<bool>>("verboseResults")?.0;
     let ordered_option: Value = opts.get("ordered")?;
     let ordered_option = if nullish(&ordered_option) { true.into_js(ctx)? } else { ordered_option };

@@ -5,7 +5,7 @@ use rquickjs::{function::This, Array, Ctx, Object, Result, Value};
 use super::{call, cursor_class, find, new_abstract, open_batch, set_defined, truthy};
 use crate::{
     classes::ShellClass,
-    command::{wire_fields, Accept, Execution, Fields, OperationOptions},
+    command::{wire_fields, Accept, Fields, OperationOptions},
     errors,
     handles::Database,
     js::{assign, nullish, object, Builtin, Param},
@@ -104,18 +104,11 @@ fn command(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn open_aggregation(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
-    let ctx = cursor.ctx();
     let database: Database = cursor.get("_database")?;
     let opts: Object = cursor.get("_options")?;
-    let options = wire_fields(ctx, opts.as_value(), Execution::FIELDS)?;
+    let options = super::request::execution_options(&opts)?;
     let write_stage = call(&cursor, "_hasWriteStage", ())?;
     let read_preference = if write_stage { None } else { Some(cursor.get("_readPref")?) };
-    let size: Value = opts.get("batchSize")?;
-    if size.as_number().is_some_and(|size| size > 0.0) {
-        options.set("batchSize", size)?;
-    }
-    set_defined(&options, "comment", opts.get("comment")?)?;
-    set_defined(&options, "signal", opts.get("signal")?)?;
     open_batch(&cursor, database, options, super::request::Source::Aggregate { write_stage, read_preference })
 }
 

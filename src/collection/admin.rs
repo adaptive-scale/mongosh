@@ -7,8 +7,8 @@ use crate::{
     errors::{self, invalid, required, ArgumentType as Arg, ErrorClass},
     handles::Collection,
     js::{
-        assign, call, object, object_or_empty as or_object, pick, property as get, recover, set_defined, truthy,
-        typeof_name, Param,
+        assign, call, clone_object, object, object_or_empty as or_object, pick, property as get, recover, set_defined,
+        truthy, typeof_name, Param,
     },
 };
 use shards::{admin_run, shard_distribution, shard_location};
@@ -144,11 +144,7 @@ pub(super) fn map_reduce_command<'js>(
     options: Value<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let options = if options.is_string() {
-        object!(ctx; "out" => options)
-    } else {
-        assign(ctx, (Object::new(ctx.clone())?, options))?
-    };
+    let options = if options.is_string() { object!(ctx; "out" => options) } else { clone_object(ctx, options)? };
     if options.get::<_, Value>("out")?.is_undefined() {
         return Err(invalid(ctx, "Missing 'out' option"));
     }
