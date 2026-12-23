@@ -65,8 +65,7 @@ impl<'js> ClassBuilder<'js> {
         self.proto.prop(ShellSymbol::Printable.get(ctx), Property::from(function).writable().configurable())
     }
 
-    /// Describe a method. The help lists methods in the order they are described.
-    /// A second description of a method replaces the first.
+    /// Describe a method. A second description of a method replaces the first.
     pub(crate) fn describe(&mut self, method: &'static str, description: &'static str) {
         match self.help.methods.iter_mut().find(|(name, _)| *name == method) {
             Some(entry) => entry.1 = description,
@@ -78,11 +77,6 @@ impl<'js> ClassBuilder<'js> {
         for (method, description) in methods {
             self.describe(method, description);
         }
-    }
-
-    /// List the methods by name in the help.
-    pub(crate) fn sort_help(&mut self) {
-        self.help.methods.sort_unstable();
     }
 
     /// Make a method available under a second name.

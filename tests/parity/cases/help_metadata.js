@@ -49,3 +49,21 @@ for (const [label, documented] of [["print", print], ["connect", connect]]) {
     print(help);
 }
 print("shell title", help.help);
+###
+// The help lists the methods in the order of their classes.
+const collection = db.c;
+const bulk = collection.initializeOrderedBulkOp();
+// mongo-sh describes these as well, or does not have them.
+const others = [
+    "toJSON", "connect", "setSlaveOk", "use", "show", "cloneDatabase", "cloneCollection", "copyDatabase",
+    "batchSize", "close", "explain", "forEach", "isClosed", "isExhausted", "itcount", "map", "maxTimeMS",
+    "objsLeftInBatch", "pretty", "projection", "skip", "sort", "toArray", "tryNext"
+];
+for (const [name, value] of Object.entries({
+    db, collection, bulk, rs, sh, mongo: db.getMongo(), found: bulk.find({}), cursor: collection.find()
+})) {
+    print(name, value.help().attr.map(method => method.name).filter(method => !others.includes(method)).join(" "));
+}
+for (const value of [collection.explain(), collection.getPlanCache()]) {
+    print(value.help().attr.map(method => method.name).join(" "));
+}

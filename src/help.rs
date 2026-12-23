@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod methods;
+mod order;
 pub(crate) use methods::completion_result;
 
 /// Base address of the pages that method help links to.
@@ -229,8 +230,9 @@ pub(crate) struct ClassHelp {
     pub(crate) inspect_as_printable: bool,
 }
 
-pub(crate) fn describe_class<'js>(proto: &Object<'js>, class: ShellClass, help: ClassHelp) -> Result<()> {
+pub(crate) fn describe_class<'js>(proto: &Object<'js>, class: ShellClass, mut help: ClassHelp) -> Result<()> {
     let ctx = proto.ctx();
+    order::sort(class, &mut help.methods);
     let docs = help.docs.into_js(ctx)?;
     let docs = if docs.is_null() { Value::new_undefined(ctx.clone()) } else { docs };
     proto.prop(ShellSymbol::ApiType.get(ctx), Property::from(class.name()).configurable())?;

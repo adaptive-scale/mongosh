@@ -183,7 +183,6 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
     class.describe_all(super::documentation::READING);
     class.describe_all(super::documentation::RESULTS);
     class.describe("maxTimeMS", "Sets a time limit in milliseconds for the pipeline on the server.");
-    class.sort_help();
     class.finish(5, aggregation).map(drop)
 }
 
@@ -200,7 +199,6 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
         ("forEach", "Calls a function for each document."),
         ("maxTimeMS", "Sets a time limit in milliseconds for each getMore."),
     ]);
-    class.sort_help();
     class.finish(4, run_command).map(drop)
 }
 

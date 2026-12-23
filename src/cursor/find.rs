@@ -362,7 +362,7 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "limit"(1) => |This(cursor), args| integer_option(cursor, args, "limit"), "Sets the maximum number of documents the cursor returns.";
         "max"(1) => |This(cursor), args| option(cursor, args, "max"), "Sets the exclusive upper index bound for the query. Requires hint().";
         "maxAwaitTimeMS"(1) => max_await, "Sets how long a tailable awaitData cursor waits for new documents on each getMore.";
-        "maxScan"(0) => max_scan;
+        "maxScan"(0) => max_scan, "Removed. It was deprecated in MongoDB 4.0.";
         "min"(1) => |This(cursor), args| option(cursor, args, "min"), "Sets the inclusive lower index bound for the query. Requires hint().";
         "noCursorTimeout"(0) => |This(cursor)| flag(cursor, "noCursorTimeout"), "Keeps the server from closing the cursor after ten idle minutes.";
         "oplogReplay"(0) => |This(cursor)| flag(cursor, "oplogReplay"), "Legacy flag for oplog queries. Ignored by servers since MongoDB 4.4.";
@@ -376,7 +376,6 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "sort"(1) => sort, "Sets the order in which matching documents are returned.";
         "tailable"(1) => tailable, "Makes the cursor tailable so it stays open on a capped collection.";
     }
-    class.sort_help();
     class.proto.set("showDiskLoc", class.proto.get::<_, Function>("showRecordId")?)?;
     class.finish(4, new_find).map(drop)
 }
