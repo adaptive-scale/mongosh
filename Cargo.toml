@@ -65,6 +65,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 semver = { version = "1", features = ["serde"] }
 # The system-wide configuration file (see src/settings).
 yaml-rust2 = { version = "0.13", default-features = false }
+hdrhistogram = { version = "7", default-features = false }
 # Node.js modules (see src/node).
 url = "2.5"
 idna = "1"

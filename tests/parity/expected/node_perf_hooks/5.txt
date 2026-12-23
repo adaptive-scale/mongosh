@@ -1,0 +1,8 @@
+RangeError ERR_OUT_OF_RANGE The value of "val" is out of range. It must be >= 1 && <= 9007199254740991. Received 0
+TypeError ERR_INVALID_ARG_TYPE The "val" argument must be of type number. Received type string ('x')
+TypeError ERR_ILLEGAL_CONSTRUCTOR Illegal constructor
+RangeError ERR_OUT_OF_RANGE The value of "percentile" is out of range. It must be > 0 && <= 100. Received 0
+RangeError ERR_OUT_OF_RANGE The value of "options.figures" is out of range. It must be >= 1 && <= 5. Received 9
+SyntaxError 12 The "none" performance mark has not been set
+TypeError ERR_MISSING_ARGS The "name" argument must be specified
+[exit 0]

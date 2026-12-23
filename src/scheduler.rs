@@ -29,6 +29,12 @@ const OUTSIDE_WORK_AT_PROMPT: Duration = Duration::from_millis(20);
 thread_local! {
     /// How many jobs run inside each other, and how many outer ones have run.
     static JOBS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+    /// How long scripts have waited with nothing to run.
+    static IDLE: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+pub(crate) fn idle_time() -> Duration {
+    IDLE.get()
 }
 
 /// A number that changes with each job, but not while a job waits and runs
@@ -181,13 +187,15 @@ fn wait(ctx: &Ctx<'_>, delay: Duration) -> JsResult<()> {
     if delay.is_zero() {
         return Ok(());
     }
-    runtime::block_on(async {
+    let started = Instant::now();
+    let result = runtime::block_on(async {
         tokio::select! {
             () = pending::finished() => {}
             () = tokio::time::sleep(delay) => {}
         }
-    })
-    .map_err(|_| runtime::throw_interrupted(ctx))
+    });
+    IDLE.set(IDLE.get() + started.elapsed());
+    result.map_err(|_| runtime::throw_interrupted(ctx))
 }
 
 /// Keep the pipe REPL alive briefly at EOF, as the reference does while it

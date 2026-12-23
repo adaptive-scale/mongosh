@@ -1,15 +1,16 @@
 //! The native functions that Node's library files reach through
 //! `internalBinding(name)`.
 
-use rquickjs::{function::Opt, Ctx, Object, Result, Value};
+use rquickjs::{function::Opt, Class, Ctx, Object, Result, Value};
 
-use crate::js::continuation;
+use crate::{js::continuation, scheduler};
 
 mod buffer;
 mod child;
 mod constants;
 mod crypto;
 pub(super) mod fs;
+mod histogram;
 mod os;
 mod string_decoder;
 mod text;
@@ -72,10 +73,14 @@ pub(super) fn create<'js>(ctx: Ctx<'js>, name: String) -> Result<Object<'js>> {
         "fs" => fs::fs(&ctx, &binding)?,
         "icu" => text::icu(&ctx, &binding)?,
         "os" => os::os(&ctx, &binding)?,
-        "performance" => functions!(ctx, binding;
-            "now" => super::process::milliseconds;
-            "origin" => super::process::origin;
-        ),
+        "performance" => {
+            functions!(ctx, binding;
+                "now" => super::process::milliseconds;
+                "origin" => super::process::origin;
+                "idleTime" => || scheduler::idle_time().as_secs_f64() * 1000.0;
+            );
+            binding.set("Histogram", Class::<histogram::Histogram>::create_constructor(&ctx)?)?;
+        }
         "process_methods" => super::process::methods(&ctx, &binding)?,
         "process_wrap" => child::processes(&ctx, &binding)?,
         "string_decoder" => string_decoder::string_decoder(&ctx, &binding)?,

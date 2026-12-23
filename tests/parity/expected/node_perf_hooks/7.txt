@@ -1,0 +1,15 @@
+[ 'nodeTiming', 'timeOrigin', 'eventLoopUtilization' ] [
+  'name',
+  'entryType',
+  'startTime',
+  'duration',
+  'nodeStart',
+  'v8Start',
+  'environment',
+  'loopStart',
+  'loopExit',
+  'bootstrapComplete',
+  'idleTime',
+  'uvMetricsInfo'
+] true -1
+[exit 0]

@@ -63,12 +63,6 @@
                 return typeof result === "number" ? result : new (requireBuiltin("internal/buffer").FastBuffer)(result.buffer);
             },
         }),
-        performance({ now, origin }) {
-            return {
-                now, milestones: new Float64Array([0, origin()]),
-                constants: { NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN: 0, NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP: 1 },
-            };
-        },
         task_queue: () => ({
             enqueueMicrotask: realm.queueMicrotask, tickInfo: new Int32Array(2), promiseRejectEvents: {},
             runMicrotasks() {}, setTickCallback() {}, setPromiseRejectCallback() {},
