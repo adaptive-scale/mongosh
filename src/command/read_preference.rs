@@ -3,7 +3,7 @@
 use rquickjs::{Ctx, Object, Result, Value};
 
 use crate::{
-    errors::{self},
+    errors,
     js::{json_string, nullish, object, truthy, Param},
     native::ReadPreferenceMode as Mode,
 };

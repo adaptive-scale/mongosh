@@ -137,7 +137,7 @@ pub(super) fn update_statement<'js>(
     }
     let statement = assign(ctx, (statement, wire_fields(ctx, options, UPDATE_STATEMENT_FIELDS)?))?;
     if !multi {
-        let sort = crate::cursor::sort_document(get(options, "sort")?, None)?;
+        let sort = crate::cursor::sort_document(get(options, "sort")?)?;
         set_defined(&statement, "sort", sort)?;
     }
     Ok(statement)

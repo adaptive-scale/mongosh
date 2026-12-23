@@ -84,7 +84,7 @@ fn update_operation<'js>(model: &Object<'js>, name: &str) -> Result<Object<'js>>
     let operation = filter_and_options(operation, model, options)?;
     let sort: Value = if multi { Value::new_undefined(ctx.clone()) } else { model.get("sort")? };
     if !nullish(&sort) {
-        operation.set("sort", crate::cursor::sort_document(sort, None)?)?;
+        operation.set("sort", crate::cursor::sort_document(sort)?)?;
     }
     Ok(operation)
 }

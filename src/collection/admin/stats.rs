@@ -5,7 +5,7 @@ use rquickjs::{function::This, Array, Coerced, Exception, IntoJs, Object, Result
 use super::{active_namespace, full_name_method, invalid, or_object, text};
 use crate::{
     collection::{reads, to_number},
-    errors::{self},
+    errors,
     handles::Collection,
     js::{array, assign, call, object, truthy, typeof_name, unless_thrown, Builtin, Param},
 };

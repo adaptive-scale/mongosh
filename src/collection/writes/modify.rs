@@ -64,7 +64,7 @@ fn modify_command<'js>(
     let upsert = !remove && options.get::<_, Value>("upsert")?.as_bool() == Some(true);
     let command = object!(ctx; "findAndModify" => collection.name(), "query" => or_object(ctx, query)?,
         "remove" => remove, "new" => after, "upsert" => upsert);
-    set_defined(&command, "sort", crate::cursor::sort_document(options.get("sort")?, None)?)?;
+    set_defined(&command, "sort", crate::cursor::sort_document(options.get("sort")?)?)?;
     let projection: Value = options.get("projection")?;
     if truthy(&projection)? {
         command.set("fields", projection)?;

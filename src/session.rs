@@ -5,7 +5,7 @@ use rquickjs::{function::This, Ctx, Object, Result, Value};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self},
+    errors,
     handles::{Database, Mongo, Session},
     js::{call, constructor_prototype, if_ok, nullish, pick, Param},
     native,

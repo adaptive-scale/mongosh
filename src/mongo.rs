@@ -7,8 +7,7 @@ use rquickjs::{function::This, Array, Ctx, Function, Object, Result, Value};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    encryption,
-    errors::{self},
+    encryption, errors,
     handles::{Collection, Database, Mongo, Session},
     js::{array, assign, call, if_ok, object, Param},
 };

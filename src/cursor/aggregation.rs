@@ -6,7 +6,7 @@ use super::{call, cursor_class, find, new_abstract, open_batch, set_defined, tru
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
-    errors::{self},
+    errors,
     handles::Database,
     js::{assign, nullish, object, Builtin, Param},
 };

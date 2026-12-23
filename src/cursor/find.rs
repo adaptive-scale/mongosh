@@ -56,7 +56,7 @@ fn new_find<'js>(
     let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
     let sort: Value = options.get("sort")?;
     if !nullish(&sort) {
-        options.set("sort", sort_document(sort, None)?)?;
+        options.set("sort", sort_document(sort)?)?;
     }
     options.set("readConcern", resolved.read_concern)?;
     super::initial_max_time(&cursor, &options)?;
@@ -319,7 +319,7 @@ fn set_pref<'js>(
 
 fn sort<'js>(This(cursor): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     reject_tailable(&cursor, "sorting")?;
-    let spec = sort_document(value, None)?;
+    let spec = sort_document(value)?;
     call(&cursor, "_set", ("sort", spec))
 }
 
