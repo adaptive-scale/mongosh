@@ -111,6 +111,7 @@
         } finally {
             if (!module.loaded) modules.delete(id);
         }
+        if (id === "buffer") native.adoptBuffers(requireBuiltin("internal/buffer").FastBuffer);
         return module.exports;
     }
 

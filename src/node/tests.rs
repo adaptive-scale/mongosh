@@ -202,6 +202,19 @@ fn destroying_a_pipe_stops_its_child() {
 }
 
 #[test]
+fn bson_buffers_become_buffers_on_first_use() {
+    let output = run(
+        &[],
+        "const id = UUID('00112233-4455-6677-8899-aabbccddeeff'), before = id.buffer;
+         log(before.length, before[1]);
+         log(before.toString('hex'), before instanceof Buffer, Buffer.isBuffer(before), before.constructor === Buffer);
+         const later = new Binary(Buffer.from('hi')).buffer;
+         log(later, Object.getPrototypeOf(later) === Buffer.prototype, 'readInt8' in before, before.subarray(1, 2).toString('hex'))",
+    );
+    assert_eq!(output, "16 17\n00112233445566778899aabbccddeeff true true true\nhi true true 11");
+}
+
+#[test]
 fn library_classes_keep_their_source() {
     let output = run(
         &[],

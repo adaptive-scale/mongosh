@@ -179,6 +179,7 @@ fn create_realm<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
         "hasSource" => Function::new(ctx.clone(), |id: String| sources::has_library(&id))?,
         "createBinding" => Function::new(ctx.clone(), binding::create)?,
         "script" => Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String| script(&ctx, &name))?,
+        "adoptBuffers" => Function::new(ctx.clone(), crate::bson_bindings::buffer::adopt)?,
         "callExpression" => Function::new(ctx.clone(), crate::diagnostics::call_expression)?,
         "publicModules" => PUBLIC_MODULES.to_vec(),
         "timerFunctions" => node.timer_functions.clone(),
