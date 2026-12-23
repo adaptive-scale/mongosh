@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use cbc::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
+use cbc::cipher::{block_padding::Pkcs7, BlockCipherDecrypt, BlockModeDecrypt, KeyInit, KeyIvInit};
 use md5::{Digest, Md5};
 use rustls::pki_types::{
     CertificateDer, CertificateRevocationListDer, PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer,
@@ -98,13 +98,20 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    read_file(path).map_err(|error| error.to_string())
+}
+
+fn parse_pem(path: &Path, data: &[u8]) -> Result<Vec<PemBlock>, String> {
+    pem_blocks(data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))
+}
+
 /// The certificate chain and private key of a `--tlsCertificateKeyFile`.
 pub(super) fn load_cert_key_file(
     path: &Path,
     password: Option<&[u8]>,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), String> {
-    let data = read_file(path).map_err(|error| error.to_string())?;
-    let blocks = pem_blocks(&data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))?;
+    let blocks = parse_pem(path, &read(path)?)?;
     let certs: Vec<CertificateDer<'static>> =
         blocks.iter().filter(|b| b.label == "CERTIFICATE").map(|b| CertificateDer::from(b.der.clone())).collect();
     if certs.is_empty() {
@@ -194,28 +201,29 @@ fn decrypt_legacy(data: &[u8], dek_info: &str, password: &[u8]) -> Result<Vec<u8
         return Err("malformed IV in DEK-Info header".into());
     }
     let key = evp_bytes_to_key(password, &iv[..8], key_len);
-    let result = match cipher.trim().to_ascii_uppercase().as_str() {
-        "AES-128-CBC" => {
-            cbc::Decryptor::<aes::Aes128>::new_from_slices(&key, &iv).map(|d| d.decrypt_padded_vec::<Pkcs7>(data))
-        }
-        "AES-192-CBC" => {
-            cbc::Decryptor::<aes::Aes192>::new_from_slices(&key, &iv).map(|d| d.decrypt_padded_vec::<Pkcs7>(data))
-        }
-        "AES-256-CBC" => {
-            cbc::Decryptor::<aes::Aes256>::new_from_slices(&key, &iv).map(|d| d.decrypt_padded_vec::<Pkcs7>(data))
-        }
-        "DES-EDE3-CBC" => {
-            cbc::Decryptor::<des::TdesEde3>::new_from_slices(&key, &iv).map(|d| d.decrypt_padded_vec::<Pkcs7>(data))
-        }
-        _ => cbc::Decryptor::<des::Des>::new_from_slices(&key, &iv).map(|d| d.decrypt_padded_vec::<Pkcs7>(data)),
-    };
-    match result {
-        // A wrong password almost always leaves bad padding; otherwise the
-        // result is not the DER SEQUENCE a key starts with.
-        Ok(Ok(plain)) if plain.first() == Some(&0x30) => Ok(plain),
-        Ok(_) => Err(KeyError::BadDecrypt),
-        Err(_) => Err("malformed IV in DEK-Info header".into()),
+    let plain = match cipher.trim().to_ascii_uppercase().as_str() {
+        "AES-128-CBC" => decrypt_cbc::<aes::Aes128>(&key, &iv, data),
+        "AES-192-CBC" => decrypt_cbc::<aes::Aes192>(&key, &iv, data),
+        "AES-256-CBC" => decrypt_cbc::<aes::Aes256>(&key, &iv, data),
+        "DES-EDE3-CBC" => decrypt_cbc::<des::TdesEde3>(&key, &iv, data),
+        _ => decrypt_cbc::<des::Des>(&key, &iv, data),
+    }?;
+    // A wrong password almost always leaves bad padding; otherwise the
+    // result is not the DER SEQUENCE a key starts with.
+    if plain.first() == Some(&0x30) {
+        Ok(plain)
+    } else {
+        Err(KeyError::BadDecrypt)
     }
+}
+
+fn decrypt_cbc<C>(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, KeyError>
+where
+    C: BlockCipherDecrypt + KeyInit,
+{
+    let cipher =
+        cbc::Decryptor::<C>::new_from_slices(key, iv).map_err(|_| KeyError::from("malformed IV in DEK-Info header"))?;
+    cipher.decrypt_padded_vec::<Pkcs7>(data).map_err(|_| KeyError::BadDecrypt)
 }
 
 fn evp_bytes_to_key(password: &[u8], salt: &[u8], len: usize) -> Vec<u8> {
@@ -242,8 +250,7 @@ pub(super) fn hex_decode(text: &str) -> Option<Vec<u8>> {
 
 /// The certificates of a `--tlsCAFile`.
 pub(super) fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, String> {
-    let data = read_file(path).map_err(|error| error.to_string())?;
-    let blocks = pem_blocks(&data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))?;
+    let blocks = parse_pem(path, &read(path)?)?;
     let certs: Vec<CertificateDer<'static>> = blocks
         .into_iter()
         .filter(|b| b.label == "CERTIFICATE" || b.label == "TRUSTED CERTIFICATE")
@@ -258,11 +265,11 @@ pub(super) fn load_ca_file(path: &Path) -> Result<Vec<CertificateDer<'static>>, 
 /// The revocation lists of a `--tlsCRLFile`: PEM (`X509 CRL` blocks), or a
 /// single DER-encoded list.
 pub(super) fn load_crl_file(path: &Path) -> Result<Vec<CertificateRevocationListDer<'static>>, String> {
-    let data = read_file(path).map_err(|error| error.to_string())?;
+    let data = read(path)?;
     if data.first() == Some(&0x30) {
         return Ok(vec![CertificateRevocationListDer::from(data)]);
     }
-    let blocks = pem_blocks(&data).map_err(|err| format!("Unable to parse {}: {err}", path.display()))?;
+    let blocks = parse_pem(path, &data)?;
     let crls: Vec<CertificateRevocationListDer<'static>> = blocks
         .into_iter()
         .filter(|b| b.label == "X509 CRL")
