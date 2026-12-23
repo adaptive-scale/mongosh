@@ -385,6 +385,7 @@ fn format(value: Value<'_>, locale: &Locale, settings: &Settings) -> Result<Form
     } else {
         format_full(ctx, &mut decimal, locale, settings)?
     };
+    formatted.split_signs();
     if settings.style == "percent" {
         if matches!(locale.id.language.as_str(), "de" | "fr") {
             formatted.push("literal", "\u{a0}");
