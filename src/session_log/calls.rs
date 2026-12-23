@@ -103,7 +103,7 @@ fn target<'js>(class: &str, receiver: Value<'js>) -> Result<Vec<(String, Json)>>
     let attributes = [
         ("db", database.map(|database| database.name())),
         ("coll", collection.map(|collection| collection.name())),
-        ("uri", Mongo::find(receiver).map(|mongo| mongo.uri())),
+        ("uri", Mongo::find(receiver).map(|mongo| mongo.redacted_uri())),
     ];
     Ok(attributes.into_iter().filter_map(|(name, value)| Some((name.to_owned(), json!(value?)))).collect())
 }
