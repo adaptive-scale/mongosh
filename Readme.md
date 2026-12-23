@@ -294,6 +294,7 @@ src/
   runtime_globals.rs    process, queueMicrotask and AbortSignal
   js.rs                 helpers for QuickJS values and per-context state
   classes.rs            the shell's JavaScript classes
+  class_builder.rs      defines a class together with its help
   lexer.rs              source preparation, multi-line input
   repl.rs               read-eval-print loop, input and history
   shell.rs              shell commands, script evaluation, tab completion
