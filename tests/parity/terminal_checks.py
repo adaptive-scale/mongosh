@@ -1,9 +1,11 @@
-"""Shared parts of the terminal probes: starting a shell and describing a check."""
+"""Shared parts of the probes: starting a shell and describing a check."""
 
 from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import selectors
+import subprocess
 from typing import Callable
 
 from pty_fixture import spawn_terminal
@@ -37,6 +39,33 @@ def open_shell(binary, home, *, uri=None, prompt=None, color=False):
     with spawn_terminal([binary, uri or "--nodb", "--quiet"], env, size=(24, 120)) as terminal:
         terminal.expect(prompt, seconds=20)
         yield terminal
+
+
+@contextmanager
+def started(binary, home, *args):
+    """A shell that is running, and that does not outlive the block."""
+    with subprocess.Popen(
+        [binary, *args], cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+
+
+def ready_line(process):
+    """Wait until the script prints READY, without reading what follows."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        if not selector.select(timeout=20):
+            raise RuntimeError("shell did not signal readiness")
+        first = os.read(process.stdout.fileno(), len(b"READY\n"))
+    if first != b"READY\n":
+        raise RuntimeError(f"expected READY, got {first!r}")
+    return first
 
 
 def in_terminal(probe):

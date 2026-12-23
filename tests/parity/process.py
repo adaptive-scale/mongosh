@@ -6,13 +6,11 @@ Usage: python3 tests/parity/process.py [shell-binary] [--strict] [--uri REPLICA_
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import re
 import resource
-import selectors
 import shutil
 import signal
 import subprocess
@@ -23,7 +21,7 @@ from urllib.parse import urlsplit
 from network_fixtures import running, SnippetServer, SocksProxy, UpdateServer
 from pty_fixture import spawn_terminal
 from results import write_results
-from terminal_checks import DIRECTORY, environment, PROMPT
+from terminal_checks import DIRECTORY, environment, PROMPT, ready_line, started
 
 
 def run(binary, home, *args, stdin=b""):
@@ -35,32 +33,6 @@ def run(binary, home, *args, stdin=b""):
 
 def eval_code(binary, home, code):
     return run(binary, home, "--eval", code)
-
-
-@contextmanager
-def started(binary, home, *args):
-    """A shell that is running, and that does not outlive the block."""
-    with subprocess.Popen(
-        [binary, *args], cwd=home, env=environment(home), stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as process:
-        try:
-            yield process
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
-
-
-def ready_line(process):
-    with selectors.DefaultSelector() as selector:
-        selector.register(process.stdout, selectors.EVENT_READ)
-        if not selector.select(timeout=15):
-            raise RuntimeError("shell did not signal readiness")
-        first = os.read(process.stdout.fileno(), len(b"READY\n"))
-    if first != b"READY\n":
-        raise RuntimeError(f"expected READY, got {first!r}")
-    return first
 
 
 def interrupt(binary, home, signum, *, script_file=False, uri=None, source=None):
