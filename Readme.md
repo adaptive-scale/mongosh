@@ -397,6 +397,9 @@ src/
   source.rs             evaluated sources that error locations refer to
   warnings.rs           warnings printed once per session
   pattern.rs            regular expressions compiled on first use
+  encryption.rs         field level encryption: options, keys and encrypted collections
+  oidc.rs               signing in with OpenID Connect
+  session_log.rs        the log file of a session
   tls/                  TLS configuration, certificate stores
   node/                 Node.js modules
     loader.rs, esm.rs   require() and import()
