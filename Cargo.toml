@@ -80,6 +80,15 @@ fips = ["rustls/fips"]
 mongodb = { path = "vendor/mongodb" }
 rustyline = { path = "vendor/rustyline" }
 
+# The tests start the shell thousands of times. Unoptimized, each start spends
+# most of its time in the password hashing of the login and in QuickJS.
+[profile.dev.package]
+rquickjs-sys.opt-level = 2
+sha2.opt-level = 3
+hmac.opt-level = 3
+digest.opt-level = 3
+block-buffer.opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"
