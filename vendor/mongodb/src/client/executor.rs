@@ -1118,7 +1118,9 @@ impl Client {
         session: &mut Option<&mut ClientSession>,
     ) {
         if let Some(ref cluster_time) = cluster_time {
-            if self.inner.topology.watcher().should_advance_cluster_time(cluster_time) {
+            // Most replies repeat a time the topology already knows, and an update costs a
+            // round trip to its worker.
+            if self.inner.topology.watcher().cluster_time().as_ref() < Some(cluster_time) {
                 self.inner
                     .topology
                     .updater()

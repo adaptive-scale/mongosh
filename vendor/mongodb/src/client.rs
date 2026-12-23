@@ -523,7 +523,7 @@ impl Client {
             let result = server_selection::attempt_to_select_server(
                 effective_criteria,
                 &state.description,
-                |address| state.server(address),
+                &state.servers(),
                 deprioritized,
             );
             match result {
@@ -563,12 +563,6 @@ impl Client {
                                 failure: state.description.selection_failure().map(Box::new),
                             }
                             .into();
-
-                            let error = if let Some(source) = state.description.shutdown_selection_error() {
-                                error.with_source(source)
-                            } else {
-                                error
-                            };
 
                             #[cfg(feature = "tracing-unstable")]
                             event_emitter.emit_failed_event(&state.description, &error);
@@ -670,7 +664,7 @@ impl Client {
             let Ok(Some(_)) = attempt_to_select_server(
                 &selection_criteria,
                 &state.description,
-                |address| state.server(address),
+                &state.servers(),
                 None,
             ) else {
                 // If a suitable server is not available, do not proceed with the operation to avoid

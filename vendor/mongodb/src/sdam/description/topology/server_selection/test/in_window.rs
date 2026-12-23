@@ -80,7 +80,7 @@ async fn run_test(test_file: TestFile) {
         let selection = server_selection::attempt_to_select_server(
             &read_pref,
             &topology_description,
-            |address| servers.get(address).cloned(),
+            &servers,
             None,
         )
         .expect("selection should not fail")

@@ -2,7 +2,7 @@
 mod test;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fmt,
     ops::Deref,
     sync::Arc,
@@ -59,7 +59,7 @@ impl Drop for SelectedServer {
 pub(crate) fn attempt_to_select_server<'a>(
     criteria: &'a SelectionCriteria,
     topology_description: &'a TopologyDescription,
-    server_for: impl Fn(&ServerAddress) -> Option<Arc<Server>>,
+    servers: &'a HashMap<ServerAddress, Arc<Server>>,
     deprioritized: Option<&HashSet<ServerAddress>>,
 ) -> Result<Option<SelectedServer>> {
     if let Some(message) = topology_description.compatibility_error() {
@@ -81,7 +81,7 @@ pub(crate) fn attempt_to_select_server<'a>(
     topology_description.retain_servers_within_latency_window(&mut servers_matching_criteria);
     let in_window_servers = servers_matching_criteria
         .into_iter()
-        .filter_map(|description| server_for(&description.address))
+        .flat_map(|description| servers.get(&description.address))
         .collect::<Vec<_>>();
 
     let selected_server = if in_window_servers.len() < 2 {
@@ -90,7 +90,7 @@ pub(crate) fn attempt_to_select_server<'a>(
         super::choose_n(&in_window_servers, 2).min_by_key(|s| s.operation_count())
     }
     .cloned();
-    Ok(selected_server.map(SelectedServer::new))
+    Ok(selected_server.map(|s| SelectedServer::new(s.clone())))
 }
 
 impl TopologyDescription {
@@ -106,16 +106,6 @@ impl TopologyDescription {
         } else {
             format!("Server selection timeout: No available servers. Topology: {self}")
         }
-    }
-
-    pub(crate) fn shutdown_selection_error(&self) -> Option<crate::error::Error> {
-        let mut servers = self.servers.values();
-        let server = servers.next()?;
-        if servers.next().is_some() {
-            return None;
-        }
-        let error = server.reply.as_ref().err()?;
-        error.is_shutting_down().then(|| error.clone())
     }
 
     /// The first server, by address, whose last check failed.

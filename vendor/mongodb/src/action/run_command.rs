@@ -8,7 +8,7 @@ use crate::{
     coll::options::CursorType,
     db::options::{RunCommandOptions, RunCursorCommandOptions},
     error::{ErrorKind, Result},
-    operation::{run_command, run_cursor_command},
+    operation::{run_command, run_cursor_command, Retryability},
     selection_criteria::SelectionCriteria,
     ClientSession,
     Cursor,
@@ -44,8 +44,7 @@ impl Database {
             command: RawDocumentBuf::try_from(&command),
             options: None,
             session: None,
-            shell_retryable_write: false,
-            shell_retryable_read: false,
+            shell_retryability: Retryability::None,
         }
     }
 
@@ -66,8 +65,7 @@ impl Database {
             command: Ok(command),
             options: None,
             session: None,
-            shell_retryable_write: false,
-            shell_retryable_read: false,
+            shell_retryability: Retryability::None,
         }
     }
 
@@ -83,7 +81,7 @@ impl Database {
             command: RawDocumentBuf::try_from(&command),
             options: None,
             session: ImplicitSession,
-            shell_retryable_read: false,
+            shell_retryability: Retryability::None,
         }
     }
 
@@ -99,7 +97,7 @@ impl Database {
             command: Ok(command),
             options: None,
             session: ImplicitSession,
-            shell_retryable_read: false,
+            shell_retryability: Retryability::None,
         }
     }
 }
@@ -157,17 +155,6 @@ impl crate::sync::Database {
     }
 }
 
-/// Commands in a transaction use its read preference unless they set their own.
-fn transaction_criteria(
-    session: &ClientSession,
-    criteria: Option<SelectionCriteria>,
-) -> Option<SelectionCriteria> {
-    if criteria.is_some() || !session.in_transaction() {
-        return criteria;
-    }
-    session.transaction.options.as_ref()?.selection_criteria.clone()
-}
-
 /// Run a database-level command.  Create with [`Database::run_command`].
 #[must_use]
 pub struct RunCommand<'a> {
@@ -175,26 +162,23 @@ pub struct RunCommand<'a> {
     command: RawResult<RawDocumentBuf>,
     options: Option<RunCommandOptions>,
     session: Option<&'a mut ClientSession>,
-    shell_retryable_write: bool,
-    shell_retryable_read: bool,
+    shell_retryability: Retryability,
 }
 
 #[option_setters(crate::db::options::RunCommandOptions)]
 #[export_doc(run_command)]
 impl<'a> RunCommand<'a> {
-    /// Opt a shell-generated write command into the driver's retryable write machinery.
-    /// mongo-sh patch.
+    /// Let the driver retry this write command. mongo-sh patch.
     #[doc(hidden)]
-    pub fn shell_retryable_write(mut self, enabled: bool) -> Self {
-        self.shell_retryable_write = enabled;
+    pub fn shell_retryable_write(mut self) -> Self {
+        self.shell_retryability = Retryability::Write;
         self
     }
 
-    /// Opt a shell-generated read command into the driver's retryable read machinery.
-    /// mongo-sh patch.
+    /// Let the driver retry this read command. mongo-sh patch.
     #[doc(hidden)]
-    pub fn shell_retryable_read(mut self, enabled: bool) -> Self {
-        self.shell_retryable_read = enabled;
+    pub fn shell_retryable_read(mut self) -> Self {
+        self.shell_retryability = Retryability::Read;
         self
     }
 
@@ -221,21 +205,32 @@ impl<'a> Action for RunCommand<'a> {
                         }
                         .into());
                     }
+                    selection_criteria = match selection_criteria {
+                        Some(selection_criteria) => Some(selection_criteria),
+                        None => {
+                            if let Some(ref options) = session.transaction.options {
+                                options.selection_criteria.clone()
+                            } else {
+                                None
+                            }
+                        }
+                    };
                 }
                 _ => {}
             }
         }
 
-        if let Some(session) = &self.session {
-            selection_criteria = transaction_criteria(session, selection_criteria);
-        }
-        let client = self.db.client();
-        let retryable_write = self.shell_retryable_write
-            && client.options().retry_writes != Some(false)
-            && !self.session.as_ref().is_some_and(|session| session.in_transaction());
-        let operation = run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None)
-            .with_retryable_write(retryable_write)
-            .with_retryable_read(self.shell_retryable_read);
+        let operation =
+            run_command::RunCommand::new(self.db.clone(), command, selection_criteria, None)
+                .with_retryability(match self.shell_retryability {
+                    Retryability::Write
+                        if self.session.as_ref().is_some_and(|session| session.in_transaction()) =>
+                    {
+                        Retryability::None
+                    }
+                    Retryability::Write => Retryability::write(self.db.client().options()),
+                    other => other,
+                });
         self.db
             .client()
             .execute_operation(operation, self.session)
@@ -251,17 +246,16 @@ pub struct RunCursorCommand<'a, Session = ImplicitSession> {
     command: RawResult<RawDocumentBuf>,
     options: Option<RunCursorCommandOptions>,
     session: Session,
-    shell_retryable_read: bool,
+    shell_retryability: Retryability,
 }
 
 #[option_setters(crate::db::options::RunCursorCommandOptions)]
 #[export_doc(run_cursor_command, extra = [session, batch])]
 impl<Session> RunCursorCommand<'_, Session> {
-    /// Opt a shell-generated find or read-only aggregation into the driver retry loop.
-    /// mongo-sh patch.
+    /// Let the driver retry this find or read-only aggregation. mongo-sh patch.
     #[doc(hidden)]
-    pub fn shell_retryable_read(mut self, enabled: bool) -> Self {
-        self.shell_retryable_read = enabled;
+    pub fn shell_retryable_read(mut self) -> Self {
+        self.shell_retryability = Retryability::Read;
         self
     }
 }
@@ -277,7 +271,7 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
             command: self.command,
             options: self.options,
             session: ExplicitSession(value.into()),
-            shell_retryable_read: self.shell_retryable_read,
+            shell_retryability: self.shell_retryability,
         }
     }
 }
@@ -297,8 +291,9 @@ impl<'a> RunCursorCommand<'a, ImplicitSession> {
             .options
             .as_ref()
             .and_then(|options| options.selection_criteria.clone());
-        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
-            .with_retryable_read(self.shell_retryable_read);
+        let rcc =
+            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
+                .with_retryability(self.shell_retryability);
         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
         let client = self.db.client();
         client.execute_cursor_operation(&mut rc_command, None).await
@@ -324,10 +319,15 @@ impl<'a> RunCursorCommand<'a, ExplicitSession<'a>> {
         let selection_criteria = self
             .options
             .as_ref()
-            .and_then(|options| options.selection_criteria.clone());
-        let selection_criteria = transaction_criteria(self.session.0, selection_criteria);
-        let rcc = run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
-            .with_retryable_read(self.shell_retryable_read);
+            .and_then(|options| options.selection_criteria.clone())
+            // mongo-sh patch: like other commands, use the read preference of the transaction.
+            .or_else(|| {
+                let session = Some(&*self.session.0).filter(|session| session.in_transaction())?;
+                session.transaction.options.as_ref()?.selection_criteria.clone()
+            });
+        let rcc =
+            run_command::RunCommand::new(self.db.clone(), self.command?, selection_criteria, None)
+                .with_retryability(self.shell_retryability);
         let mut rc_command = run_cursor_command::RunCursorCommand::new(rcc, self.options)?;
         let client = self.db.client();
         client

@@ -166,7 +166,7 @@ impl Topology {
         &self.watcher
     }
 
-    pub(crate) fn latest(&self) -> Ref<'_, Arc<TopologyState>> {
+    pub(crate) fn latest(&self) -> Ref<'_, TopologyState> {
         self.watcher.peek_latest()
     }
 
@@ -190,23 +190,23 @@ impl TryFrom<ClientOptions> for TopologySpec {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct TopologyState {
     pub(crate) description: TopologyDescription,
     servers: HashMap<ServerAddress, Weak<Server>>,
 }
 
 impl TopologyState {
-    pub(crate) fn server(&self, address: &ServerAddress) -> Option<Arc<Server>> {
-        self.servers.get(address)?.upgrade()
-    }
-
-    #[cfg(test)]
+    /// Get a HashMap of strong references to the underlying servers in the state, filtering out any
+    /// servers that are no longer part of the current topology.
     pub(crate) fn servers(&self) -> HashMap<ServerAddress, Arc<Server>> {
-        self.servers
-            .iter()
-            .filter_map(|(address, server)| Some((address.clone(), server.upgrade()?)))
-            .collect()
+        let mut out = HashMap::new();
+        for (k, v) in self.servers.iter() {
+            if let Some(server) = v.upgrade() {
+                out.insert(k.clone(), server);
+            }
+        }
+        out
     }
 }
 
@@ -318,7 +318,10 @@ impl TopologyWorker {
                         let (update, ack) = update.into_parts();
                         let ack = Some(ack);
                         let changed = match update {
-                            UpdateMessage::AdvanceClusterTime(to) => self.advance_cluster_time(to),
+                            UpdateMessage::AdvanceClusterTime(to) => {
+                                self.advance_cluster_time(to);
+                                true
+                            }
                             UpdateMessage::SyncHosts(hosts) => {
                                 self.sync_hosts(hosts).await
                             }
@@ -434,14 +437,9 @@ impl TopologyWorker {
         })
     }
 
-    fn advance_cluster_time(&mut self, to: ClusterTime) -> bool {
-        // A concurrent reply may already have advanced the clock since the caller checked it.
-        if self.topology_description.advance_cluster_time(&to) {
-            self.publish_state();
-            true
-        } else {
-            false
-        }
+    fn advance_cluster_time(&mut self, to: ClusterTime) {
+        self.topology_description.advance_cluster_time(&to);
+        self.publish_state()
     }
 
     async fn sync_hosts(&mut self, hosts: HashSet<ServerAddress>) -> bool {
@@ -879,7 +877,7 @@ impl TopologyUpdateReceiver {
 pub(crate) struct TopologyWatcher {
     /// Receiver for the latest set of servers and latest TopologyDescription published by the
     /// topology.
-    receiver: watch::Receiver<Arc<TopologyState>>,
+    receiver: watch::Receiver<TopologyState>,
 
     /// Sender used to request a check of the entire topology. The number indicates how many
     /// operations have requested an update and are waiting for the topology to change.
@@ -896,7 +894,7 @@ impl TopologyWatcher {
     fn channel(initial_state: TopologyState) -> (TopologyWatcher, TopologyPublisher) {
         #[cfg(test)]
         let (initialized_sender, initialized_receiver) = watch::channel(false);
-        let (tx, rx) = watch::channel(Arc::new(initial_state));
+        let (tx, rx) = watch::channel(initial_state);
         let watcher = TopologyWatcher {
             receiver: rx,
             sender: Arc::new(watch::channel(0).0),
@@ -923,8 +921,8 @@ impl TopologyWatcher {
         self.receiver.borrow().description.server(address).cloned()
     }
 
-    /// Get a shared snapshot of the latest state, marking it as seen.
-    pub(crate) fn observe_latest(&mut self) -> Arc<TopologyState> {
+    /// Clone the latest state, marking it as seen.
+    pub(crate) fn observe_latest(&mut self) -> TopologyState {
         self.receiver.borrow_and_update().clone()
     }
 
@@ -977,9 +975,10 @@ impl TopologyWatcher {
 
     /// Borrow the latest state. This does not mark it as seen.
     ///
-    /// This method holds a read lock on the state. Clone the `Arc` or use
-    /// `observe_latest` if the snapshot must outlive the lock.
-    pub(crate) fn peek_latest(&self) -> Ref<'_, Arc<TopologyState>> {
+    /// Note: this method holds a read lock on the state, so it is best if the borrow is
+    /// short-lived. For longer use-cases, clone the `TopologyState` or use `observe_latest`
+    /// instead.
+    pub(crate) fn peek_latest(&self) -> Ref<'_, TopologyState> {
         self.receiver.borrow()
     }
 
@@ -994,10 +993,6 @@ impl TopologyWatcher {
     /// Get the topology's currently highest seen cluster time.
     pub(crate) fn cluster_time(&self) -> Option<ClusterTime> {
         self.peek_latest().description.cluster_time().cloned()
-    }
-
-    pub(crate) fn should_advance_cluster_time(&self, to: &ClusterTime) -> bool {
-        self.peek_latest().description.cluster_time() < Some(to)
     }
 
     /// Gets the latest information on whether transactions are supported or not.
@@ -1055,7 +1050,7 @@ impl Drop for TopologyWatcher {
 
 /// Struct used to broadcast the latest view of the topology.
 struct TopologyPublisher {
-    state_sender: watch::Sender<Arc<TopologyState>>,
+    state_sender: watch::Sender<TopologyState>,
 
     /// Sender used (in tests) to indicate when the Topology has been initialized from the inital
     /// seed list and options.
@@ -1069,7 +1064,7 @@ impl TopologyPublisher {
     /// Note that even if the provided state is equivalent to the previously broadcasted
     /// `TopologyState`, the watchers will still be notified.
     fn publish_new_state(&self, state: TopologyState) {
-        let _ = self.state_sender.send(Arc::new(state));
+        let _ = self.state_sender.send(state);
     }
 }
 

@@ -20,8 +20,7 @@ pub(crate) struct RunCommand<'conn> {
     command: RawDocumentBuf,
     selection_criteria: Option<SelectionCriteria>,
     pinned_connection: Option<&'conn PinnedConnectionHandle>,
-    retryable_write: bool,
-    retryable_read: bool,
+    retryability: Retryability,
     force_session_support: bool,
 }
 
@@ -37,19 +36,13 @@ impl<'conn> RunCommand<'conn> {
             command,
             selection_criteria,
             pinned_connection,
-            retryable_write: false,
-            retryable_read: false,
+            retryability: Retryability::None,
             force_session_support: false,
         }
     }
 
-    pub(crate) fn with_retryable_write(mut self, enabled: bool) -> Self {
-        self.retryable_write = enabled;
-        self
-    }
-
-    pub(crate) fn with_retryable_read(mut self, enabled: bool) -> Self {
-        self.retryable_read = enabled;
+    pub(crate) fn with_retryability(mut self, retryability: Retryability) -> Self {
+        self.retryability = retryability;
         self
     }
 
@@ -78,7 +71,9 @@ impl BaseOperation for RunCommand<'_> {
         if !self.command.is_empty() && self.command_name().is_none() {
             return Err(Error::invalid_argument("invalid BSON document passed to a run_command operation"));
         }
-        self.retryable_write &= description.supports_retryable_writes();
+        if self.retryability == Retryability::Write && !description.supports_retryable_writes() {
+            self.retryability = Retryability::None;
+        }
         Ok(Command::from_operation(self, self.command.clone()))
     }
 
@@ -100,7 +95,7 @@ impl BaseOperation for RunCommand<'_> {
     ) -> Result<Self::O> {
         // mongo-sh patch: let the executor retry a write whose concern failed
         // with a retryable error. Other replies keep the error for the shell.
-        if self.retryable_write {
+        if self.retryability == Retryability::Write {
             if let Ok(concern) = response.raw_body().get_document("writeConcernError") {
                 let concern: WriteConcernError =
                     crate::bson_compat::deserialize_from_slice(concern.as_bytes())?;
@@ -141,19 +136,16 @@ impl BaseOperation for RunCommand<'_> {
     }
 
     fn retryability(&self, options: &ClientOptions) -> Retryability {
-        if self.retryable_write {
-            Retryability::Write
-        } else if self.retryable_read && options.retry_reads != Some(false) {
-            Retryability::Read
-        } else {
-            Retryability::None
+        match self.retryability {
+            Retryability::Read => Retryability::read(options),
+            other => other,
         }
     }
 
     fn handle_error(&self, mut error: Error) -> Result<Self::O> {
         // mongo-sh patch: the Node driver labels eligible command failures
         // by their code even when a server omits the label.
-        if self.retryable_write
+        if self.retryability == Retryability::Write
             && error.sdam_code().is_some_and(|code| RETRYABLE_READ_CODES.contains(&code))
         {
             error.add_label(RETRYABLE_WRITE_ERROR);
@@ -162,11 +154,8 @@ impl BaseOperation for RunCommand<'_> {
     }
 
     fn is_backpressure_retryable(&self, options: &ClientOptions) -> bool {
-        if self.retryable_read {
-            options.retry_reads != Some(false)
-        } else {
-            options.retry_reads != Some(false) && options.retry_writes != Some(false)
-        }
+        options.retry_reads != Some(false)
+            && (self.retryability == Retryability::Read || options.retry_writes != Some(false))
     }
 
     fn pinned_connection(&self) -> Option<&PinnedConnectionHandle> {

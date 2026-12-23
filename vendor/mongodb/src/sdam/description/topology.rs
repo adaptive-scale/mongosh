@@ -341,13 +341,12 @@ impl TopologyDescription {
     }
 
     /// Sets the topology's cluster time to the provided one if it is higher than the currently
-    /// recorded one. Returns whether the time advanced.
-    pub(crate) fn advance_cluster_time(&mut self, cluster_time: &ClusterTime) -> bool {
+    /// recorded one.
+    pub(crate) fn advance_cluster_time(&mut self, cluster_time: &ClusterTime) {
         if self.cluster_time.as_ref() >= Some(cluster_time) {
-            return false;
+            return;
         }
         self.cluster_time = Some(cluster_time.clone());
-        true
     }
 
     /// Returns the diff between this topology description and the provided one, or `None` if

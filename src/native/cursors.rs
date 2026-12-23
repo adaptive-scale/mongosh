@@ -65,7 +65,10 @@ impl CursorSource {
         command: &RawDocument,
         session: Option<&mut ClientSession>,
     ) -> Result<(DriverCursor, Option<RawBatch>), MongoError> {
-        let mut action = self.db.run_raw_cursor_command(command.to_owned()).shell_retryable_read(self.retryable);
+        let mut action = self.db.run_raw_cursor_command(command.to_owned());
+        if self.retryable {
+            action = action.shell_retryable_read();
+        }
         if let Some(criteria) = self.criteria.clone() {
             action = action.selection_criteria(criteria);
         }
