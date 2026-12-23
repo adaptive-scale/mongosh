@@ -6,7 +6,14 @@
 use rquickjs::{runtime::UserDataGuard, Ctx, Error, JsLifetime, Result};
 
 /// Implement `JsLifetime` for state types whose only lifetime is that of the context.
+/// The `'static` form is for state without JavaScript values.
 macro_rules! js_state {
+    ('static $name:ident) => {
+        // SAFETY: the type has no lifetime to change.
+        unsafe impl<'js> ::rquickjs::JsLifetime<'js> for $name {
+            type Changed<'to> = $name;
+        }
+    };
     ($($name:ident),+ $(,)?) => {
         $(
             // SAFETY: the type changes only the context lifetime of its fields.

@@ -14,6 +14,7 @@ use crate::{
     convert::{Conv, Decoding},
     errors::{add_error_label, construct, ErrorClass},
     js::Builtin,
+    oidc::OidcError,
 };
 
 pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
@@ -46,21 +47,7 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             }
         }
         ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, error, concern)?,
-        ErrorKind::Authentication { .. } => {
-            if let Some(command_error) = error
-                .source()
-                .and_then(|source| {
-                    source
-                        .downcast_ref::<MongoError>()
-                        .or_else(|| source.downcast_ref::<Box<MongoError>>().map(Box::as_ref))
-                })
-                .filter(|source| matches!(source.kind.as_ref(), ErrorKind::Command(_)))
-            {
-                translate(ctx, conv, command_error)?
-            } else {
-                authentication_error(ctx, authentication_message(&kind.to_string()))?
-            }
-        }
+        ErrorKind::Authentication { .. } => failed_authentication(ctx, conv, error)?,
         ErrorKind::ServerSelection { .. } => selection_error(ctx, conv, error)?,
         ErrorKind::Io(error) if error.kind() == io::ErrorKind::TimedOut => {
             construct(ctx, ErrorClass::MongoNetworkTimeoutError, (error.to_string(),))?
@@ -81,10 +68,10 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             };
             construct(ctx, ErrorClass::MongoTransactionError, (message,))?
         }
-        _ => match error.get_custom::<TimeoutError>() {
-            Some(timeout) => timeout_error(ctx, conv, timeout)?,
-            None => construct(ctx, ErrorClass::MongoRuntimeError, (kind.to_string(),))?,
-        },
+        ErrorKind::Encryption(error) => {
+            construct(ctx, ErrorClass::MongoCryptError, (error.message.as_deref().unwrap_or_default(),))?
+        }
+        _ => custom_error(ctx, conv, error)?,
     };
     // The driver keeps labels unordered. mongosh adds the one for its pool last.
     let mut labels: Vec<&String> = error.labels().iter().collect();
@@ -94,6 +81,39 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
         add_error_label(This(translated.clone()), label)?;
     }
     Ok(translated)
+}
+
+fn failed_authentication<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
+    let command_error = error
+        .source()
+        .and_then(|source| {
+            source.downcast_ref::<MongoError>().or_else(|| source.downcast_ref::<Box<MongoError>>().map(Box::as_ref))
+        })
+        .filter(|source| matches!(source.kind.as_ref(), ErrorKind::Command(_)));
+    if let Some(command_error) = command_error {
+        return translate(ctx, conv, command_error);
+    }
+    let message = error.kind.to_string();
+    if message.contains("not in the allowed list of hosts") {
+        let message = "The server is not a trusted endpoint for OIDC authentication. Use --oidcTrustedEndpoint, \
+                       or the setting oidcTrustedEndpoints, if you trust it with your access token";
+        return construct(ctx, ErrorClass::MongoInvalidArgumentError, (message,));
+    }
+    authentication_error(ctx, authentication_message(&message))
+}
+
+/// The shell's own errors, which pass through the driver.
+fn custom_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
+    if let Some(timeout) = error.get_custom::<TimeoutError>() {
+        return timeout_error(ctx, conv, timeout);
+    }
+    let Some(failure) = error.get_custom::<OidcError>() else {
+        return construct(ctx, ErrorClass::MongoRuntimeError, (error.kind.to_string(),));
+    };
+    let error = construct(ctx, ErrorClass::MongoDBOIDCError, (failure.message.as_str(),))?;
+    // mongosh's class has no name of its own.
+    error.prop("name", Property::from("Error").writable().configurable())?;
+    Ok(error)
 }
 
 fn timeout_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, timeout: &TimeoutError) -> Result<Object<'js>> {
@@ -119,7 +139,7 @@ fn selection_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) ->
         return construct(ctx, ErrorClass::MongoServerSelectionError, (message,));
     };
     let cause = &failure.error;
-    if let ErrorKind::Authentication { .. } = cause.kind.as_ref() {
+    if matches!(cause.kind.as_ref(), ErrorKind::Authentication { .. }) || cause.get_custom::<OidcError>().is_some() {
         return translate(ctx, conv, cause);
     }
     if let ErrorKind::Command(command) = cause.kind.as_ref() {

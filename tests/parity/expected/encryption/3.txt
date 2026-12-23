@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: E11000 duplicate key error collection: parity_encryption_3.keys index: keyAltNames_1 dup key: { keyAltNames: "a" }
+[exit 1]

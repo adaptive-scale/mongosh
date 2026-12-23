@@ -24,8 +24,9 @@
 # without a server; "// parity: nodb cwd=DIR" also starts the shell in
 # fixtures/DIR, with NODE_PATH set to its sibling directory "node-path".
 #
-# Select mongos_*, secondary_*, and standalone_* cases explicitly against a
-# disposable sharded cluster, multi-member replica set, or standalone server.
+# Select mongos_*, secondary_*, standalone_* and enterprise_* cases explicitly
+# against a disposable sharded cluster, multi-member replica set, standalone
+# server, or replica set of MongoDB Enterprise.
 # Point PARITY_URI (and PARITY_CONTAINER when recording) at that deployment.
 #
 # Environment:
@@ -62,6 +63,7 @@ case_topology() {
         mongos_*) echo sharded ;;
         secondary_*) echo secondary ;;
         standalone_*) echo standalone ;;
+        enterprise_*) echo enterprise ;;
         *) echo replica ;;
     esac
 }
@@ -85,7 +87,7 @@ done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
     case "$LANE" in
-        default|offline|replica|failpoint|sharded|secondary|standalone)
+        default|offline|replica|failpoint|sharded|secondary|standalone|enterprise)
             for f in "${DIR}"/cases/*.{js,repl,cli} "${DIR}"/cases/failpoint/*.js; do
                 [ -f "$f" ] || continue
                 case_name="${f#"${DIR}/cases/"}"

@@ -97,8 +97,10 @@ These parts of Node.js are not available. A module or `crypto` function that is 
 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
-- **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing. mongosh snippets are not available.
-- **Not included:** client-side field level encryption, OIDC authentication, the `edit` command and the `log` global. No telemetry is collected.
+- **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing.
+- **Automatic encryption needs a file from MongoDB.** mongosh includes MongoDB's `crypt_shared` library, whose licence does not allow that here. See [Field level encryption](#field-level-encryption).
+- **Not included:** mongosh snippets and telemetry.
+- **Log files:** each session writes a structured log to `~/.mongodb/mongo-sh/<id>_log`, as mongosh does. It has the commands you enter, except those that can hold a password. `log.getPath()` shows the file, and `config.set("disableLogging", true)` turns logging off. Unlike mongosh, it does not list every shell method that a command calls.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
 - **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it.
@@ -189,13 +191,29 @@ Settings and command history are stored in `~/.mongodb/mongo-sh`. `~/.mongoshrc.
 
 ## Authentication
 
-SCRAM (user name and password), X.509 and AWS IAM are supported in every default build. Kerberos is a build option. For X.509, pass a client certificate as described under [TLS](#tls).
+SCRAM (user name and password), X.509, AWS IAM and OpenID Connect are supported in every default build. Kerberos is a build option. For X.509, pass a client certificate as described under [TLS](#tls).
 
 ### AWS IAM
 
 Set `authMechanism=MONGODB-AWS&authSource=%24external` in the connection string. Credentials come from the AWS SDK credential chain: the workload's environment or a shared credentials profile.
 
 To pass temporary credentials explicitly, put the access key and secret in the URI userinfo, and the session token in `--awsIamSessionToken` or as `AWS_SESSION_TOKEN` in `authMechanismProperties`. Builds with `--no-default-features` leave out AWS IAM.
+
+### OpenID Connect
+
+`--authenticationMechanism MONGODB-OIDC` opens your browser to sign in with the identity provider of the server, as mongosh does. The tokens stay in memory: every connection of the session shares them, and the shell refreshes them when the provider allows that.
+
+| Option | Setting | Notes |
+|---|---|---|
+| `--oidcFlows` | | `auth-code` (the default) uses the browser of this machine. `device-auth` shows an address and a code for a browser on any device, such as when you work over SSH. With `auth-code,device-auth`, the second is used when the browser does not open. |
+| `--browser` | `browser` | Command that opens the browser, or `false` for none. |
+| `--oidcRedirectUri` | `oidcRedirectURI` | Where the provider sends the browser after you sign in. The shell listens there. Default: `http://localhost:27097/redirect`. |
+| `--oidcTrustedEndpoint` | `oidcTrustedEndpoints` | Without this, only MongoDB Atlas and servers on your own machine get your token. The option trusts the servers of the connection string; the setting has a list of host names. |
+| `--oidcIdTokenAsAccessToken` | | For providers whose access tokens are not JSON Web Tokens. |
+| `--oidcNoNonce` | | For providers that do not support a nonce. |
+| `--oidcDumpTokens` | | Prints the claims of the tokens, to find configuration problems. `=include-secrets` prints the tokens too. |
+
+The certificate of the provider must chain to a Mozilla root CA or to `--tlsCAFile`. Workloads on Azure, Google Cloud and Kubernetes can use `authMechanismProperties=ENVIRONMENT:azure`, `gcp` or `k8s` instead of a browser.
 
 ### Kerberos
 
@@ -225,6 +243,25 @@ The deprecated `--ssl*` spellings of these options are accepted with mongosh's d
 **FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
 
 TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
+
+## Field level encryption
+
+Client-side field level encryption and queryable encryption work as in mongosh: pass the options to `Mongo()`, or the options for the key vault and AWS on the command line.
+
+```javascript
+const encrypted = Mongo("mongodb://localhost", {
+  keyVaultNamespace: "encryption.keys",
+  kmsProviders: { local: { key: BinData(0, "<96 random bytes>") } },
+})
+encrypted.getKeyVault().createKey("local", ["personal"])
+encrypted.getClientEncryption().encrypt(UUID("..."), "secret", "AEAD_AES_256_CBC_HMAC_SHA_512-Random")
+encrypted.getDB("app").createEncryptedCollection("people", { provider: "local", createCollectionOptions: { ... } })
+```
+
+- **Explicit encryption** with `getClientEncryption()`, and reading encrypted documents, need nothing else. Pass `explicitEncryptionOnly: true` or `bypassQueryAnalysis: true` to use it on MongoDB Community.
+- **Automatic encryption** needs MongoDB Enterprise or Atlas, as in mongosh. It also needs a component from MongoDB that reads your queries: either the [`crypt_shared` library](https://www.mongodb.com/docs/manual/core/queryable-encryption/install-library/), named with `--cryptSharedLibPath`, or `mongocryptd` in your `PATH`. The static Linux binaries cannot load a library, so they need `mongocryptd`.
+- Range queries on Decimal128 values are not available.
+- `--tlsFIPSMode` turns encryption off, because its cryptography is not FIPS-validated.
 
 ## Shell examples
 
@@ -286,9 +323,9 @@ bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS 
 bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
-`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
+`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. `make verify SUITES=enterprise` checks automatic encryption, and `SUITES=oidc` checks OpenID Connect. They only run when you name them, because they download the image of MongoDB Enterprise, whose licence limits it to evaluation and development. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
 
-mongo-sh is built with a patched MongoDB driver and rustyline, and with files from the Node.js library. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
+mongo-sh is built with a patched MongoDB driver and rustyline, with files from the Node.js library, and with MongoDB's C libraries libmongocrypt and libbson, which need a C compiler. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
@@ -360,6 +397,9 @@ src/
   source.rs             evaluated sources that error locations refer to
   warnings.rs           warnings printed once per session
   pattern.rs            regular expressions compiled on first use
+  encryption.rs         field level encryption: options, keys and encrypted collections
+  oidc.rs               signing in with OpenID Connect
+  session_log.rs        the log file of a session
   tls/                  TLS configuration, certificate stores
   node/                 Node.js modules
     loader.rs, esm.rs   require() and import()
@@ -368,11 +408,11 @@ src/
     binding/            the native functions behind internalBinding()
     js/                 the scripts of this layer, one for each binding
 build.rs                compiles the scripts of src/node to bytecode
-vendor/                 patches for the MongoDB driver, rustyline and the Node.js library
+vendor/                 versions of and patches for the MongoDB driver, rustyline, the Node.js library and libmongocrypt
 tests/                  parity, TLS and compatibility tests
 ```
 
-The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md) and [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md).
+The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md), [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md) and [libmongocrypt](vendor/mongocrypt-sys-patches/MONGO_SH_PATCHES.md).
 
 ## Coming from go-mongosh 1.x
 
@@ -386,4 +426,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE), which the release archives include.
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE). libmongocrypt and libbson have the Apache License 2.0. The release archives include these licences.

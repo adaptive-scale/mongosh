@@ -1,7 +1,8 @@
 //! Shell commands, active database state, and script loading.
 
+use mongodb::bson::doc;
 use rquickjs::{
-    function::Rest,
+    function::{Opt, Rest},
     object::{Accessor, Property},
     Array, Ctx, Error, Function, Object, Result, Value,
 };
@@ -12,16 +13,18 @@ use crate::{
     handles::{Database, Mongo},
     help,
     js::{argument, call, js_state, number::to_i32, object, Builtin},
-    process,
+    process, session_log,
 };
 
 mod config;
+pub(crate) mod editor;
 pub(crate) mod evaluate;
 pub(crate) mod interactive;
+mod log;
 pub(crate) mod output;
 pub(crate) mod script;
 
-const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls"];
+const DIRECT_COMMANDS: &[&str] = &["use", "show", "it", "exit", "quit", "cls", "edit"];
 
 fn no_database(ctx: &Ctx<'_>) -> Error {
     errors::coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::NotConnected, "No connected database")
@@ -106,6 +109,10 @@ pub(crate) fn is_file_shell_command(source: &str) -> bool {
 
 pub(crate) fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Option<Value<'js>>> {
     let Some((name, args)) = direct_parts(source) else { return Ok(None) };
+    if name == "edit" {
+        // Its argument is code, not words.
+        return editor::edit(ctx, args.trim_matches(js_whitespace)).map(|()| Some(Value::new_undefined(ctx.clone())));
+    }
     let mut values: Vec<&str> = args.split(js_whitespace).filter(|word| !word.is_empty()).collect();
     if args.ends_with(js_whitespace) {
         values.push("");
@@ -116,6 +123,7 @@ pub(crate) fn run_direct_command<'js>(ctx: &Ctx<'js>, source: &str) -> Result<Op
 
 /// Evaluate files from both the CLI and the `load()` helper.
 pub(crate) fn load_file<'js>(ctx: &Ctx<'js>, filename: &str) -> Result<bool> {
+    session_log::event(session_log::Event::LoadFile, Some(doc! { "filename": filename }));
     let source = process::read_text_file(ctx, filename)?;
     evaluate::evaluate_file(ctx, &source, filename)?;
     Ok(true)
@@ -136,8 +144,25 @@ pub(crate) fn connect_initial(ctx: &Ctx<'_>, uri: String, redacted: String) -> R
     input.set("__normalized", true)?;
     input.set("uri", uri)?;
     input.set("redacted", redacted)?;
-    let mongo: Mongo = ShellClass::Mongo.construct(ctx, (input,))?;
+    let mongo: Mongo = ShellClass::Mongo.construct(ctx, (input,)).map_err(|error| suggest_device_flow(ctx, error))?;
     crate::active::set_database(ctx, mongo.default_database()?)
+}
+
+/// The user can be on a machine without a browser, and not know the other way to sign in.
+fn suggest_device_flow(ctx: &Ctx<'_>, error: Error) -> Error {
+    const HINT: &str = "Consider specifying --oidcFlows=auth-code,device-auth if you are running mongo-sh in an \
+                        environment without browser access.";
+    if !error.is_exception() || crate::settings::startup(ctx).oidc.allows_device_flow() {
+        return error;
+    }
+    let thrown = ctx.catch();
+    if errors::is_instance(&thrown, ErrorClass::MongoDBOIDCError).unwrap_or(false) {
+        if let Some(error) = thrown.as_object() {
+            let message: String = error.get("message").unwrap_or_default();
+            let _ = error.set("message", format!("{message}\n{HINT}"));
+        }
+    }
+    ctx.throw(thrown)
 }
 
 fn connect<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
@@ -289,6 +314,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
     for (name, value) in config::register(ctx)? {
         install(name, value.into_value(), true)?;
     }
+    install("log", log::register(ctx)?.into_value(), true)?;
     def! {
         "enableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "enable");
         "disableTelemetry"(0, true) => |ctx: Ctx<'js>| telemetry(&ctx, "disable");
@@ -298,9 +324,7 @@ fn register_globals<'js>(ctx: &Ctx<'js>, commands: &Object<'js>, console: Object
             call::<Value>(&mongo, "convertShardKeyToHashed", (value,))
         };
         "buildInfo"(0, true) => build_info;
-        "edit"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(unavailable(&ctx, "edit is not available in mongo-sh: there is no external editor integration"))
-        };
+        "edit"(1, true) => |ctx: Ctx<'js>, Opt(code): Opt<String>| editor::edit(&ctx, code.unwrap_or_default().trim());
         "snippet"(0, true) => |ctx: Ctx<'js>| -> Result<()> {
             Err(unavailable(&ctx, "snippet is not available in mongo-sh: the npm-based snippet system needs Node.js"))
         };
@@ -340,6 +364,7 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         )?;
     }
     global.set("cat", Function::new(ctx.clone(), cat)?.with_name("cat")?.with_length(1)?)?;
+    editor::register(ctx)?;
     let commands = Object::new(ctx.clone())?;
     output::register_commands(ctx, &commands)?;
     register_commands(ctx, &commands)?;

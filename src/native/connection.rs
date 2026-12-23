@@ -7,16 +7,22 @@ use std::{
 
 use mongodb::{
     bson,
+    client_encryption::ClientEncryption,
     error::Error as MongoError,
     event::{sdam::SdamEvent, EventHandler},
-    options::{ClientOptions, DriverInfo, ServerApi, ServerApiVersion},
+    options::{ClientOptions, DriverInfo, ServerApi, ServerApiVersion, Tls},
     Client,
 };
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::{
-    cursors::CursorEntry, drive, drop_driver_resource, opt_object, registry::Pending, throw_driver_error, ClientId,
-    CursorId, Registry, STATE,
+    client_for,
+    cursors::CursorEntry,
+    drive, drop_driver_resource,
+    encryption::{encrypted_client, EncryptionOptions},
+    opt_object,
+    registry::Pending,
+    throw_driver_error, ClientId, CursorId, Registry, STATE,
 };
 use crate::{
     connection_string::{encode_param, percent_decode, percent_encode, ConnString, DEFAULT_APP_NAME},
@@ -31,6 +37,8 @@ pub(super) struct ClientEntry {
     pub(super) client: Client,
     pub(super) prompt_topology: Arc<Mutex<Option<Topology>>>,
     pub(super) cursors: Registry<CursorId, CursorEntry>,
+    /// For explicit encryption, from its first use.
+    pub(super) encryption: Option<Rc<ClientEncryption>>,
     /// Held by every cursor operation in progress.
     pub(super) in_use: Rc<()>,
 }
@@ -60,7 +68,12 @@ struct DriverUri {
     negative_write_count: Option<i32>,
 }
 
-pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsResult<ConnectionInfo<'js>> {
+pub(crate) fn connect<'js>(
+    ctx: &Ctx<'js>,
+    uri: &str,
+    api: &Value<'js>,
+    encryption: Option<&EncryptionOptions>,
+) -> JsResult<ConnectionInfo<'js>> {
     let conv = Conv::new(ctx)?;
     let DriverUri { uri, parsed, tls, database, negative_write_count } = prepare_uri(ctx, uri)?;
     let mut options = match runtime::block_on(async { ClientOptions::parse(&uri).await })
@@ -82,6 +95,19 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
             }
         }
     }));
+    if let Some(credential) = &mut options.credential {
+        let mut sign_in = crate::settings::oidc(ctx)?;
+        if sign_in.trust_endpoint {
+            sign_in.trusted_endpoints = parsed.as_ref().map(ConnString::trusted_endpoints);
+        }
+        let ca_file = match &options.tls {
+            Some(Tls::Enabled(tls)) => tls.ca_file_path.clone(),
+            _ => None,
+        };
+        let settings = crate::tls::Settings { ca_file, ..Default::default() };
+        crate::oidc::prepare(credential, sign_in, &settings)
+            .map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
+    }
     crate::tls::apply(&mut options, &tls).map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         options.server_api = Some(server_api(ctx, &api)?);
@@ -89,13 +115,17 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     let hosts = options.hosts.iter().map(ToString::to_string).collect();
     let default_database = database.or_else(|| options.default_database.clone());
     let write_concern = connection_write_concern(ctx, &conv, &options, negative_write_count)?;
-    let client = {
-        let _guard = runtime::shared().enter();
-        Client::with_options(options)
-    };
-    let client = match client {
-        Ok(client) => client,
-        Err(err) => return Err(throw_driver_error(ctx, &conv, err)),
+    let client = match encryption.filter(|encryption| !encryption.explicit_only) {
+        Some(encryption) => {
+            let key_vault = encryption.key_vault_client.map(|id| client_for(ctx, id)).transpose()?;
+            runtime::block_on(encrypted_client(options, encryption, key_vault))
+                .map_err(|_| runtime::throw_interrupted(ctx))?
+                .map_err(|error| error.throw(ctx, &conv))?
+        }
+        None => {
+            let _guard = runtime::shared().enter();
+            Client::with_options(options).map_err(|error| throw_driver_error(ctx, &conv, error))?
+        }
     };
     // Authenticate before publishing a handle. A failed constructor or login
     // must not change the shell's current connection or retain an unused pool.
@@ -107,8 +137,16 @@ pub(crate) fn connect<'js>(ctx: &Ctx<'js>, uri: &str, api: &Value<'js>) -> JsRes
     let id = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = ClientId(s.new_id());
-        s.clients
-            .insert(id, ClientEntry { client, prompt_topology, cursors: Registry::default(), in_use: Rc::new(()) });
+        s.clients.insert(
+            id,
+            ClientEntry {
+                client,
+                prompt_topology,
+                cursors: Registry::default(),
+                encryption: None,
+                in_use: Rc::new(()),
+            },
+        );
         id
     });
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
@@ -335,11 +373,12 @@ fn uri_parse_error<'js>(
 }
 
 pub(crate) fn client_close(id: ClientId) {
-    let Some(ClientEntry { client, cursors, in_use, .. }) = STATE.with(|state| state.borrow_mut().clients.remove(&id))
+    let Some(ClientEntry { client, cursors, encryption, in_use, .. }) =
+        STATE.with(|state| state.borrow_mut().clients.remove(&id))
     else {
         return;
     };
-    drop_driver_resource(cursors);
+    drop_driver_resource((cursors, encryption));
     if Rc::strong_count(&in_use) == 1 {
         shutdown_client(client);
     } else {

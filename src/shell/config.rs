@@ -16,6 +16,12 @@ fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<V
     Ok(key)
 }
 
+/// Save the settings, and let the ones about logging take effect.
+fn changed(ctx: &Ctx<'_>) -> Result<()> {
+    save_user_config(ctx)?;
+    crate::session_log::configure(ctx)
+}
+
 fn get<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let key = setting_key(&ctx, &args, "get")?;
     user(&ctx).get(Atom::from_value(ctx, &key)?)
@@ -35,7 +41,7 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
         return Ok(message);
     }
     user.set(key, value)?;
-    save_user_config(&ctx)?;
+    changed(&ctx)?;
     let key = input.get::<Coerced<String>>()?.0;
     Ok(format!("Setting \"{key}\" has been changed"))
 }
@@ -46,7 +52,7 @@ fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     let defaults = defaults(&ctx);
     if defaults.contains_key(key.clone())? {
         user(&ctx).set(key.clone(), defaults.get::<_, Value>(key)?)?;
-        save_user_config(&ctx)?;
+        changed(&ctx)?;
     }
     let key = input.get::<Coerced<String>>()?.0;
     Ok(format!("Setting \"{key}\" has been reset to its default value"))

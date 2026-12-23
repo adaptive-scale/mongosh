@@ -1,0 +1,19 @@
+6 true 82
+x
+1
+2
+ISODate('1970-01-01T00:00:00.000Z')
+ObjectId('<oid>')
+Binary.createFromBase64('aaaa', 0)
+Decimal128('1.5')
+true
+{
+  a: [
+    1
+  ]
+}
+[
+  1,
+  'b'
+]
+[exit 0]

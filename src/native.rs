@@ -29,6 +29,7 @@ mod change_stream;
 mod connection;
 mod cursors;
 mod deadline;
+mod encryption;
 mod errors;
 mod read_preference;
 mod registry;
@@ -40,6 +41,8 @@ pub(crate) use connection::{client_close, connect, normalize_uri, with_credentia
 pub(crate) use cursors::{
     cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, cursor_session_ended, CursorOptions,
 };
+pub(crate) use encryption::{encryption_run, prepare_encryption, EncryptionOptions};
+pub(crate) use errors::tls_setup_error;
 pub(crate) use read_preference::{validate_connection_hedge, ReadPreferenceMode};
 pub(crate) use registry::{ClientId, CursorId, SessionId};
 pub(crate) use request::{Execution, Operation, Request, Selection};
@@ -113,7 +116,7 @@ async fn end_server_work(state: State) {
     drop(sessions);
     let idle = |in_use: &Rc<()>| Rc::strong_count(in_use) == 1;
     let clients = clients.into_values().filter(|entry| idle(&entry.in_use)).map(|entry| {
-        drop(entry.cursors);
+        drop((entry.cursors, entry.encryption));
         entry.client.shutdown().into_future()
     });
     join_all(clients.collect::<Vec<_>>()).await;

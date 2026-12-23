@@ -10,6 +10,7 @@ use rquickjs::{
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
+    encryption,
     errors::{self, ErrorClass, ErrorCode},
     handles::{Collection, Database, Mongo, Session},
     js::{argument, assign, call, object},
@@ -120,15 +121,6 @@ fn hashed<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> R
     Err(errors::coded(ctx, ErrorClass::MongoshRuntimeError, ErrorCode::CommandFailed, "Could not find a suitable way to run convertShardKeyToHashed() -- tried $documents and aggregating on admin.system.version and local.oplog.rs"))
 }
 
-fn fle_unavailable(ctx: &Ctx<'_>) -> Error {
-    errors::coded(
-        ctx,
-        ErrorClass::MongoshUnimplementedError,
-        ErrorCode::NotImplemented,
-        "Client-side field level encryption is not available in mongo-sh",
-    )
-}
-
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     bulk::register_result(ctx)?;
     lifecycle::register_close_promise(ctx)?;
@@ -168,8 +160,8 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
             let ctx = mongo.ctx();
             show::for_mongo(ctx, &mongo, argument(ctx, &args, 0), argument(ctx, &args, 1))
         }, "Runs a `show` command and returns its result.";
-        "getKeyVault"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
-        "getClientEncryption"(0) => |This(mongo): This<Mongo<'js>>| -> Result<()> { Err(fle_unavailable(mongo.ctx())) }, "Not available: requires client-side field level encryption.";
+        "getKeyVault"(0) => |This(mongo): This<Mongo<'js>>| encryption::key_vault(&mongo), "Returns the KeyVault object, which manages the data keys for client-side field level encryption.";
+        "getClientEncryption"(0) => |This(mongo): This<Mongo<'js>>| encryption::client_encryption(&mongo), "Returns the ClientEncryption object, which encrypts and decrypts values explicitly.";
     }
     let ctor = class.finish(3, constructor_mongo)?;
     let callable: Function = ctx.eval(

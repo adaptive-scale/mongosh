@@ -280,6 +280,22 @@ impl ConnString {
             })
     }
 
+    /// The hosts that this address can lead to, as patterns for the driver.
+    pub(crate) fn trusted_endpoints(&self) -> Vec<String> {
+        let pattern = |address: &str| {
+            if let Some(bracketed) = address.strip_prefix('[') {
+                return bracketed.split_once(']').map_or(bracketed, |(host, _)| host).to_owned();
+            }
+            let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+            match host.split_once('.') {
+                // The SRV record of a.example.com lists hosts in example.com.
+                Some((_, domain)) if self.srv => format!("*.{domain}"),
+                _ => host.to_owned(),
+            }
+        };
+        self.hosts().map(pattern).collect()
+    }
+
     pub(crate) fn needs_password(&self) -> bool {
         if self.username.is_none() || self.password.is_some() {
             return false;
@@ -354,6 +370,17 @@ mod tests {
         assert_eq!(redacted, "mongodb://<credentials>@example.com/?authMechanismProperties=<credentials>&tlsCertificateKeyFilePassword=<credentials>&appName=test");
         assert!(!format!("{connection:?}").contains("secret"));
         assert!(connection.to_uri().contains("aws-secret"));
+    }
+
+    #[test]
+    fn trusts_the_servers_of_an_address() {
+        for (uri, trusted) in [
+            ("mongodb://a.example.com:27018,b", vec!["a.example.com", "b"]),
+            ("mongodb://[::1]:27017/", vec!["::1"]),
+            ("mongodb+srv://cluster.example.com/", vec!["*.example.com"]),
+        ] {
+            assert_eq!(ConnString::parse(uri).unwrap().trusted_endpoints(), trusted);
+        }
     }
 
     #[test]

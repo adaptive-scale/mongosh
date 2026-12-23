@@ -28,7 +28,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use mongodb::options::{ClientOptions, RustlsClientConfig, Tls};
+use mongodb::options::{ClientOptions, RustlsClientConfig, Tls, TlsOptions};
 use rustls::{
     client::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -280,15 +280,34 @@ pub(crate) fn apply(options: &mut ClientOptions, extra: &UriOptions) -> Result<(
     };
     let settings = Settings {
         ca_file: tls.ca_file_path.clone(),
+        trust_public_authorities: false,
         cert_key_file: tls.cert_key_file_path.clone(),
         cert_key_password: tls.tls_certificate_key_file_password.clone(),
         crl_file: extra.crl_file.clone(),
         allow_invalid_certificates: tls.allow_invalid_certificates.unwrap_or(false),
         allow_invalid_hostnames: extra.allow_invalid_hostnames,
     };
-    let config = client_config(&settings, process_options())?;
-    tls.rustls_client_config = Some(RustlsClientConfig(Arc::new(config)));
+    *tls = driver_options(&settings)?;
     Ok(())
+}
+
+/// The driver's TLS options for a connection.
+pub(crate) fn driver_options(settings: &Settings) -> Result<TlsOptions, String> {
+    let mut options = TlsOptions::default();
+    let config = client_config(settings, process_options())?;
+    options.rustls_client_config = Some(RustlsClientConfig(Arc::new(config)));
+    Ok(options)
+}
+
+/// For requests to other servers than MongoDB's, such as an identity provider. The
+/// CA file of the connection adds to the public authorities here.
+pub(crate) fn web_config(settings: &Settings) -> Result<ClientConfig, String> {
+    let process = process_options();
+    let process =
+        ProcessOptions { client_cert: None, disabled_protocols: process.disabled_protocols, fips: process.fips };
+    let settings =
+        Settings { ca_file: settings.ca_file.clone(), trust_public_authorities: true, ..Settings::default() };
+    client_config(&settings, &process)
 }
 
 // --------------------------------------------------------------------
@@ -299,6 +318,8 @@ pub(crate) fn apply(options: &mut ClientOptions, extra: &UriOptions) -> Result<(
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Settings {
     pub ca_file: Option<PathBuf>,
+    /// Trust the public authorities as well, which a CA file replaces otherwise.
+    pub trust_public_authorities: bool,
     pub cert_key_file: Option<PathBuf>,
     pub cert_key_password: Option<Vec<u8>>,
     pub crl_file: Option<PathBuf>,
@@ -316,20 +337,18 @@ fn client_config(settings: &Settings, process: &ProcessOptions) -> Result<Client
         Arc::new(NoCertificateCheck(provider))
     } else {
         let mut roots = RootCertStore::empty();
-        match &settings.ca_file {
-            Some(path) => {
-                let (added, _ignored) = roots.add_parsable_certificates(keys::load_ca_file(path)?);
-                if added == 0 {
-                    return Err(format!("No usable certificate in CA file {}", path.display()));
-                }
+        if let Some(path) = &settings.ca_file {
+            let (added, _ignored) = roots.add_parsable_certificates(keys::load_ca_file(path)?);
+            if added == 0 {
+                return Err(format!("No usable certificate in CA file {}", path.display()));
             }
-            None => {
-                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                if let Some(certs) =
-                    std::env::var_os("SSL_CERT_FILE").and_then(|path| keys::load_ca_file(Path::new(&path)).ok())
-                {
-                    roots.add_parsable_certificates(certs);
-                }
+        }
+        if settings.ca_file.is_none() || settings.trust_public_authorities {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            if let Some(certs) =
+                std::env::var_os("SSL_CERT_FILE").and_then(|path| keys::load_ca_file(Path::new(&path)).ok())
+            {
+                roots.add_parsable_certificates(certs);
             }
         }
         let mut builder = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider);

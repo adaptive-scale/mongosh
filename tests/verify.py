@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 from deployment import LOOPBACK, deployment, forwarded, free_ports
@@ -39,14 +40,18 @@ class Run:
     log: Path
     environment: dict = field(default_factory=dict)
 
-    def command(self, *args, **environment):
+    @property
+    def container(self):
+        return f"mongo-sh-verify-{os.getpid()}-{self.name}"
+
+    def command(self, *args, cwd=ROOT, **environment):
         with self.log.open("ab") as log:
             subprocess.run(
-                [str(arg) for arg in args], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log, check=True,
+                [str(arg) for arg in args], cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, check=True,
                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **environment})
 
     def deployment(self, kind):
-        return deployment(kind, f"mongo-sh-verify-{os.getpid()}-{self.name}", self.bind)
+        return deployment(kind, self.container, self.bind)
 
     def last_line(self):
         lines = self.log.read_text(errors="replace").split("\n") if self.log.exists() else []
@@ -63,6 +68,21 @@ def parity(kind, lane, **options):
             run.command("bash", "tests/parity/parity.sh", MONGO_SH_BIN=str(run.shell), PARITY_URI=f"mongodb://{address}",
                         PARITY_LANE=lane, PARITY_FRESH_SERVER="1", PARITY_JOBS="4", **options)
     return suite
+
+
+def enterprise(run):
+    """Automatic encryption, with the program for it from the server's image."""
+    with run.deployment("enterprise") as address, tempfile.TemporaryDirectory() as programs:
+        run.command("docker", "cp", f"{run.container}:/usr/bin/mongocryptd", programs)
+        # It writes a file with its process ID to the current directory.
+        run.command("bash", ROOT / "tests/parity/parity.sh", cwd=programs, MONGO_SH_BIN=str(run.shell),
+                    PARITY_URI=f"mongodb://{address}", PARITY_LANE="enterprise", PARITY_FRESH_SERVER="1",
+                    PATH=f"{programs}{os.pathsep}{os.environ['PATH']}")
+
+
+def oidc(run):
+    """Signing in, with a provider and a server on the loopback address."""
+    run.command(*PYTHON, "tests/oidc/run.py", run.shell, "--container", run.container)
 
 
 def connected(program):
@@ -105,6 +125,8 @@ SUITES = {
     "vendor": script(*PYTHON, "scripts/vendor.py", "--check"),
     "results": script(*PYTHON, "tests/parity/test_results.py"),
 }
+# These only run when they are named.
+OPTIONAL = {"enterprise": enterprise, "oidc": oidc}
 
 
 def execute(suite, run):
@@ -123,7 +145,7 @@ def execute(suite, run):
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="suites: " + " ".join([*CARGO, *SUITES]))
+        epilog="suites: " + " ".join([*CARGO, *SUITES]) + "; only when named: " + " ".join(OPTIONAL))
     parser.add_argument("suites", nargs="*", metavar="suite", help="suites to run (default: all)")
     parser.add_argument("--shell", type=Path, help="shell to test (default: build target/debug/mongo-sh)")
     parser.add_argument("--jobs", type=int, default=5, help="suites to run at once (default: %(default)s)")
@@ -131,7 +153,7 @@ def main():
                         help="host address for published Docker ports (default: $VERIFY_BIND or %(default)s)")
     parser.add_argument("--logs", type=Path, default=ROOT / "target/verify", help="log directory (default: target/verify)")
     args = parser.parse_args()
-    if unknown := set(args.suites) - {*CARGO, *SUITES}:
+    if unknown := set(args.suites) - {*CARGO, *SUITES, *OPTIONAL}:
         parser.error(f"unknown suites: {' '.join(sorted(unknown))}")
     selected = args.suites or [*CARGO, *SUITES]
     try:
@@ -169,9 +191,10 @@ def main():
     with ThreadPoolExecutor(args.jobs) as executor:
         compiled = executor.submit(cargo)
         runs = {}
-        for name in filter(selected.__contains__, SUITES):
-            run = new_run(name)
-            runs[executor.submit(execute, SUITES[name], run)] = run
+        for name, suite in {**SUITES, **OPTIONAL}.items():
+            if name in selected:
+                run = new_run(name)
+                runs[executor.submit(execute, suite, run)] = run
         for future in as_completed(runs):
             report(runs[future], *future.result())
         compiled.result()

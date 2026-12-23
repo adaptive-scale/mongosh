@@ -1,0 +1,57 @@
+{
+  acknowledged: true,
+  insertedId: 1
+}
+{
+  acknowledged: true,
+  insertedIds: {
+    '0': 2,
+    '1': 3
+  }
+}
+{
+  acknowledged: true,
+  insertedId: null,
+  matchedCount: 1,
+  modifiedCount: 1,
+  upsertedCount: 0
+}
+3 6
+[
+  {
+    _id: 1,
+    name: 'A',
+    ssn: '999'
+  }
+]
+[
+  {
+    _id: 3,
+    ssn: '5'
+  },
+  {
+    _id: 2,
+    ssn: '4'
+  },
+  {
+    _id: 1,
+    name: 'A',
+    ssn: '999'
+  }
+]
+{
+  acknowledged: true,
+  insertedCount: 1,
+  insertedIds: {
+    '0': 9
+  },
+  matchedCount: 0,
+  modifiedCount: 0,
+  deletedCount: 1,
+  upsertedCount: 0,
+  upsertedIds: {}
+}
+1
+Cannot encrypt element of type int because schema requires that type is one of: [ string ]
+Invalid match expression operator on encrypted field 'ssn': { ssn: { $gt: "1" } }
+[exit 0]

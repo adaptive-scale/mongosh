@@ -39,11 +39,11 @@ oxc_ast = "0.90"
 oxc_parser = { version = "0.90", default-features = false }
 oxc_semantic = "0.90"
 oxc_span = "0.90"
-mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "zstd-compression", "cert-key-password"] }
+mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "zstd-compression", "cert-key-password", "in-use-encryption", "azure-kms", "gcp-kms", "azure-oidc", "gcp-oidc"] }
 rquickjs = { version = "0.15", features = ["loader", "properties"] }
 # Preserve unread terminal input between readline calls on Unix.
 rustyline = { version = "18", features = ["buffer-redux"] }
-tokio = { version = "1", features = ["rt-multi-thread", "io-util", "process", "signal", "time", "macros", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "net", "process", "signal", "time", "macros", "sync"] }
 futures-util = { version = "0.3", default-features = false }
 rpassword = "7"
 # TLS: mongo-sh builds the rustls configuration itself (see src/tls) and hands
@@ -54,6 +54,13 @@ ring = "0.17"
 pkcs8 = { version = "0.11", features = ["encryption", "pem", "3des", "des-insecure", "sha1-insecure"] }
 md-5 = "0.11"
 memchr = "2"
+# Signing in with OpenID Connect (see src/oidc), with what the driver also uses.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # Node.js modules (see src/node).
 url = "2.5"
 idna = "1"
@@ -128,6 +135,7 @@ fips = ["rustls/fips"]
 # MONGO_SH_PATCHES.md that explains them.
 [patch.crates-io]
 mongodb = { path = "vendor/mongodb" }
+mongocrypt-sys = { path = "vendor/mongocrypt-sys" }
 rustyline = { path = "vendor/rustyline" }
 
 # The tests start the shell thousands of times. Unoptimized, each start spends
@@ -137,6 +145,7 @@ rquickjs-sys.opt-level = 2
 sha2.opt-level = 3
 hmac.opt-level = 3
 digest.opt-level = 3
+mongocrypt-sys.opt-level = 2
 block-buffer.opt-level = 3
 
 [profile.release]

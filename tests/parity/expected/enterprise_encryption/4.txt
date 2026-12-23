@@ -1,0 +1,46 @@
+true
+{
+  '0': 10,
+  '1': 11,
+  '2': 12,
+  '3': 13,
+  '4': 14
+}
+[
+  1,
+  10,
+  11,
+  12,
+  13,
+  14
+]
+6
+a_1
+{
+  ok: 1,
+  '$clusterTime': {
+    clusterTime: Timestamp(<ts>),
+    signature: {
+      hash: Binary.createFromBase64('<hash>', 0),
+      keyId: Long('<keyId>')
+    }
+  },
+  operationTime: Timestamp(<ts>)
+}
+1
+MongoCryptError: command not supported for auto encryption: getParameter
+1
+DeprecationWarning: Collection.mapReduce() is deprecated. Use an aggregation instead.
+See https://mongodb.com/docs/manual/core/map-reduce for details.
+MongoCryptError: command not supported for auto encryption: mapReduce
+{
+  ok: 1
+}
+true
+true
+
+{
+  ok: 1,
+  dropped: 'parity_enterprise_encryption_4'
+}
+[exit 0]

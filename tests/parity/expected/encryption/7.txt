@@ -1,0 +1,29 @@
+true
+{
+  bulkWriteResult: BulkWriteResult {
+    insertedCount: 0,
+    matchedCount: 1,
+    modifiedCount: 1,
+    deletedCount: 0,
+    upsertedCount: 0,
+    upsertedIds: {},
+    insertedIds: {}
+  }
+}
+{
+  provider: 'local:name'
+}
+{}
+{
+  bulkWriteResult: BulkWriteResult {
+    insertedCount: 0,
+    matchedCount: 2,
+    modifiedCount: 2,
+    deletedCount: 0,
+    upsertedCount: 0,
+    upsertedIds: {},
+    insertedIds: {}
+  }
+}
+MongoCryptError: expected UTF-8 key
+[exit 0]

@@ -12,6 +12,7 @@ use crate::{
 };
 
 pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
+    crate::session_log::error(ctx, &thrown, false);
     if json {
         // The script failed already, so a failed write does not change the exit code.
         let _ = writeln!(std::io::stdout().lock(), "{}", diagnostics::describe_json(ctx, thrown));
@@ -50,6 +51,7 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool,
             if json {
                 return fail(ctx, thrown, true);
             }
+            crate::session_log::error(ctx, &thrown, false);
             let diagnostic = diagnostics::script_task_error(ctx, thrown.clone(), rejection)
                 .catch(ctx)
                 .unwrap_or_else(|_| diagnostics::describe(ctx, thrown));
@@ -90,6 +92,7 @@ fn run_sources<'js>(
 fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String], tasks: &ScriptTasks<'js>) -> Result<(), Failure<'js>> {
     let mut last = None;
     for script in evals {
+        crate::session_log::input(script);
         last = Some(
             crate::shell::evaluate::evaluate(ctx, crate::shell::evaluate::Input::Eval(script))
                 .map_err(Failure::Input)?,

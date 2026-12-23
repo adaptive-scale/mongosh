@@ -22,6 +22,7 @@ fn drop_collection<'js>(This(collection): This<Collection<'js>>, options: Value<
     if options.is_null() {
         return Err(errors::nullish_property(&options, "encryptedFields"));
     }
+    crate::encryption::drop_state_collections(&collection.database(), &collection.name(), &options)?;
     let command =
         assign(ctx, (object!(ctx; "drop" => collection.name()), pick(ctx, options, &["writeConcern", "comment"])?))?;
     crate::command::apply_default_write_concern(&collection.database(), &command)?;

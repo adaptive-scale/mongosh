@@ -68,6 +68,8 @@ COPY --from=kerberos-build /mongo-sh /usr/local/bin/mongo-sh
 RUN ln -s mongo-sh /usr/local/bin/mongosh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
 COPY --from=vendor /src/vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
+COPY --from=vendor /src/vendor/libmongocrypt/LICENSE /usr/share/doc/mongo-sh/LICENSE.libmongocrypt
+COPY --from=vendor /src/vendor/mongo-c-driver/THIRD_PARTY_NOTICES /usr/share/doc/mongo-sh/THIRD_PARTY_NOTICES.libbson
 USER 65532:65532
 WORKDIR /home/nonroot
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]
@@ -79,4 +81,6 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /mongo-sh /usr/local/bin/mongo-sh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
 COPY --from=vendor /src/vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
+COPY --from=vendor /src/vendor/libmongocrypt/LICENSE /usr/share/doc/mongo-sh/LICENSE.libmongocrypt
+COPY --from=vendor /src/vendor/mongo-c-driver/THIRD_PARTY_NOTICES /usr/share/doc/mongo-sh/THIRD_PARTY_NOTICES.libbson
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]

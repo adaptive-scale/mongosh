@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: Unrecognized FLE Client Option other
+[exit 1]

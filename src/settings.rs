@@ -3,10 +3,17 @@
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
 use rquickjs::{object::Property, Atom, Ctx, Error, Object, Result, Value};
-use DefaultValue::{Bool, Null, Number, Text};
-use Shape::{Boolean, Compact, Nonnegative, NullableInteger, NullableString, Positive, Redaction};
+use DefaultValue::{Bool, Null, Number, Text, Undefined};
+use Shape::{
+    AbsolutePath, Boolean, Compact, Hostnames, Nonnegative, NullableInteger, NullableString, OpenCommand,
+    OptionalNumber, Positive, Redaction, WebAddress,
+};
 
-use crate::js::{call, install, js_state, state, strict_equal, Builtin};
+use crate::{
+    js::{call, install, js_state, state, strict_equal, Builtin},
+    native::EncryptionOptions,
+    oidc::{self, Browser},
+};
 
 #[derive(Clone, Copy)]
 enum Shape {
@@ -17,6 +24,11 @@ enum Shape {
     NullableInteger,
     NullableString,
     Boolean,
+    AbsolutePath,
+    OptionalNumber,
+    WebAddress,
+    Hostnames,
+    OpenCommand,
 }
 
 enum DefaultValue {
@@ -24,6 +36,7 @@ enum DefaultValue {
     Bool(bool),
     Text(&'static str),
     Null,
+    Undefined,
 }
 
 struct Setting {
@@ -44,6 +57,15 @@ const SETTINGS: &[Setting] = &[
     Setting { name: "redactHistory", default: Text("remove"), shape: Redaction },
     Setting { name: "enableTelemetry", default: Bool(false), shape: Boolean },
     Setting { name: "editor", default: Null, shape: NullableString },
+    Setting { name: "oidcRedirectURI", default: Undefined, shape: WebAddress },
+    Setting { name: "oidcTrustedEndpoints", default: Undefined, shape: Hostnames },
+    Setting { name: "browser", default: Undefined, shape: OpenCommand },
+    Setting { name: "disableLogging", default: Bool(false), shape: Boolean },
+    Setting { name: "logLocation", default: Undefined, shape: AbsolutePath },
+    Setting { name: "logRetentionDays", default: Number(30), shape: Nonnegative },
+    Setting { name: "logMaxFileCount", default: Number(100), shape: Nonnegative },
+    Setting { name: "logCompressionEnabled", default: Bool(false), shape: Boolean },
+    Setting { name: "logRetentionGB", default: Undefined, shape: OptionalNumber },
 ];
 
 fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
@@ -54,6 +76,7 @@ fn default_settings<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
             Bool(value) => user.set(setting.name, value)?,
             Text(value) => user.set(setting.name, value)?,
             Null => user.set(setting.name, Value::new_null(ctx.clone()))?,
+            Undefined => user.set(setting.name, Value::new_undefined(ctx.clone()))?,
         }
     }
     Ok(user)
@@ -83,6 +106,7 @@ impl Shape {
             InputSource::Shell => !number.is_none_or(|num| num < 0.0),
             InputSource::LegacyFile => integer_at_least(0.0),
         };
+        let text = || value.as_string().and_then(|text| text.to_string().ok());
         match self {
             Positive => match source {
                 InputSource::Shell => number.is_some_and(|num| num > 0.0),
@@ -93,12 +117,19 @@ impl Shape {
             NullableString => value.is_null() || value.is_string(),
             NullableInteger => value.is_null() || number.is_some_and(|num| num.is_finite() && num > 0.0),
             Boolean => value.is_bool(),
+            AbsolutePath => value.is_undefined() || text().is_some_and(|path| Path::new(&path).is_absolute()),
+            OptionalNumber => value.is_undefined() || nonnegative(),
+            WebAddress => value.is_undefined() || text().is_some_and(|url| url::Url::parse(&url).is_ok()),
+            Hostnames => {
+                value.is_undefined()
+                    || value
+                        .as_array()
+                        .is_some_and(|hosts| hosts.iter::<Value>().all(|host| host.is_ok_and(|host| host.is_string())))
+            }
+            OpenCommand => value.is_undefined() || value.as_bool() == Some(false) || value.is_string(),
             Redaction => {
                 matches!(source, InputSource::Shell)
-                    && value
-                        .as_string()
-                        .and_then(|value| value.to_string().ok())
-                        .is_some_and(|value| matches!(value.as_str(), "keep" | "remove" | "remove-redact"))
+                    && text().is_some_and(|value| matches!(value.as_str(), "keep" | "remove" | "remove-redact"))
             }
         }
     }
@@ -110,6 +141,11 @@ impl Shape {
             NullableString => "a string or null",
             NullableInteger => "null or a positive integer",
             Boolean => "a boolean",
+            AbsolutePath => "a valid absolute path or undefined",
+            OptionalNumber => "a positive number or undefined",
+            WebAddress => "undefined or a valid URL",
+            Hostnames => "undefined or an array of hostnames",
+            OpenCommand => "undefined, false, or a command string",
             Redaction => "one of 'keep', 'remove', or 'remove-redact'",
         }
     }
@@ -167,6 +203,26 @@ pub(crate) fn user<'js>(ctx: &Ctx<'js>) -> Object<'js> {
 
 pub(crate) fn max_time(ctx: &Ctx<'_>) -> Result<Option<f64>> {
     Ok(user(ctx).get::<_, Value>("maxTimeMS")?.as_number().filter(|n| n.is_finite() && *n > 0.0))
+}
+
+/// How to sign in. The command line goes before the settings.
+pub(crate) fn oidc(ctx: &Ctx<'_>) -> Result<oidc::Options> {
+    let mut options = startup(ctx).oidc.clone();
+    let user = user(ctx);
+    if options.redirect_uri.is_none() {
+        options.redirect_uri = user.get("oidcRedirectURI")?;
+    }
+    if options.trusted_endpoints.is_none() {
+        options.trusted_endpoints = user.get("oidcTrustedEndpoints")?;
+    }
+    if options.browser.is_none() {
+        let browser: Value = user.get("browser")?;
+        options.browser = match browser.as_string() {
+            Some(command) => Some(Browser::Command(command.to_string()?)),
+            None => (browser.as_bool() == Some(false)).then_some(Browser::Disabled),
+        };
+    }
+    Ok(options)
 }
 
 pub(crate) fn defaults<'js>(ctx: &Ctx<'js>) -> Object<'js> {
@@ -269,6 +325,11 @@ pub(crate) struct StartupOptions {
     pub deep_inspect: Option<bool>,
     pub skip_startup_warnings: bool,
     pub server_api: Option<ServerApi>,
+    /// The options for client-side field level encryption on the command line.
+    pub encryption: Option<EncryptionOptions>,
+    pub crypt_shared_path: Option<String>,
+    /// The options for signing in on the command line.
+    pub oidc: oidc::Options,
 }
 
 pub(crate) struct ServerApi {

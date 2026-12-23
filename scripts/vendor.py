@@ -29,6 +29,7 @@ STAMP = ".mongo-sh.json"
 # The label in the first line of a series, and where its archive comes from.
 SOURCES = {
     "Published crate": "https://static.crates.io/crates/{name}/{name}-{version}.crate",
+    "MongoDB release": "https://github.com/mongodb/{name}/archive/refs/tags/{version}.tar.gz",
     "Node.js release": "https://nodejs.org/dist/v{version}/{name}-v{version}.tar.xz",
 }
 # Node's build adds its bundled packages to the library under another name.
@@ -65,12 +66,12 @@ class Library:
         self.url = SOURCES[label].format(name=self.name, version=self.version)
         # The patches, each with the files that it changes.
         self.patches = [(line.split()[0], line.split()[1:]) for line in lines if line and not line.startswith("#")]
-        # The published files to use. Without a list, that is all of them.
+        # The published files and directories to use. Without a list, that is all of them.
         listed = self.directory / "files"
         self.files = listed.read_text().split() if listed.is_file() else None
 
     def archive(self):
-        path = DOWNLOADS / self.url.rpartition("/")[2]
+        path = DOWNLOADS / f"{self.name}-{self.version}"
         if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == self.checksum:
             return path.read_bytes()
         print(f"{self.name}: downloading {self.url}", flush=True)
@@ -91,13 +92,16 @@ class Library:
         for path in self.files or []:
             source = next((path.replace(new, old, 1) for new, old in MOVED.items() if path.startswith(new)), path)
             wanted[source] = path
+        directories = tuple(path for path in wanted if path.endswith("/"))
         found = {}
         with tarfile.open(fileobj=io.BytesIO(self.archive())) as archive:
             for member in archive:
                 path = member.name.partition("/")[2]
-                if member.isfile() and (self.files is None or path in wanted):
+                chosen = self.files is None or path in wanted or path.startswith(directories)
+                if member.isfile() and chosen:
                     found[wanted.get(path, path)] = archive.extractfile(member).read()
-        if missing := set(self.files or []) - found.keys():
+        missing = {path for path in self.files or [] if not any(name.startswith(path) for name in found)}
+        if missing:
             raise SystemExit(f"{self.name} {self.version} does not have " + ", ".join(sorted(missing)))
         return found
 

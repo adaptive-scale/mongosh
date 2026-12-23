@@ -2,6 +2,14 @@
 
 mod connection;
 
+use mongodb::mongocrypt::ctx::KmsProvider;
+
+use crate::{
+    native::EncryptionOptions,
+    oidc::{self, Browser},
+    settings::ServerApi,
+};
+
 pub(crate) use connection::build_conn_string;
 
 pub(crate) const USAGE: &str = r"
@@ -47,6 +55,24 @@ pub(crate) const USAGE: &str = r"
         --tlsCRLFile [arg]                     Specifies the .pem file that contains the Certificate Revocation List
         --tlsDisabledProtocols [arg]           Comma separated list of TLS protocols to disable [TLS1_0,TLS1_1,TLS1_2]
         --tlsFIPSMode                          Enable the system TLS library's FIPS mode
+
+  FLE Options:
+
+        --awsAccessKeyId [arg]                 AWS Access Key for FLE Amazon KMS
+        --awsSecretAccessKey [arg]             AWS Secret Key for FLE Amazon KMS
+        --awsSessionToken [arg]                Optional AWS Session Token ID
+        --keyVaultNamespace [arg]              database.collection to store encrypted FLE parameters
+        --cryptSharedLibPath [arg]             MongoDB's crypt_shared library, for automatic encryption
+
+  OIDC auth options:
+
+        --oidcFlows [arg]                      Supported OIDC auth flows [auth-code,device-auth] (default: auth-code)
+        --oidcRedirectUri [arg]                Local auth code flow redirect URL [http://localhost:27097/redirect]
+        --oidcTrustedEndpoint                  Treat the cluster/database as a trusted endpoint
+        --oidcIdTokenAsAccessToken             Use ID tokens in place of access tokens for auth
+        --oidcDumpTokens[=mode]                Debug OIDC by printing tokens to the output [redacted|include-secrets]
+        --oidcNoNonce                          Don't send a nonce argument in the OIDC auth request
+        --browser [arg]                        Command that opens the browser to sign in, or false for none
 
   API version options:
 
@@ -98,6 +124,11 @@ pub(crate) struct Cli {
     pub auth_mechanism: Option<String>,
     pub aws_session_token: Option<String>,
     pub gssapi_service_name: Option<String>,
+    /// The credentials of the AWS key management service, by their names in its options.
+    pub aws_kms: Vec<(&'static str, String)>,
+    pub key_vault_namespace: Option<String>,
+    pub crypt_shared_path: Option<String>,
+    pub oidc: oidc::Options,
     pub tls: bool,
     pub tls_cert_key_file: Option<String>,
     pub tls_cert_key_password: Option<String>,
@@ -228,7 +259,6 @@ impl Cli {
                 self.quiet_explicit = true;
             }
             OptionId::Verbose => self.verbose = flag(&text)?,
-            OptionId::Browser => self.browser_missing = text.as_deref().is_none_or(str::is_empty),
             // mongosh accepts --locale without changing the JS runtime locale.
             OptionId::Locale => (),
             OptionId::Ipv6 => {
@@ -259,6 +289,11 @@ impl Cli {
             OptionId::AuthenticationMechanism => self.auth_mechanism = text,
             OptionId::AwsIamSessionToken => self.aws_session_token = text,
             OptionId::GssapiServiceName => self.gssapi_service_name = text,
+            OptionId::AwsAccessKeyId => self.aws_kms.extend(text.map(|value| ("accessKeyId", value))),
+            OptionId::AwsSecretAccessKey => self.aws_kms.extend(text.map(|value| ("secretAccessKey", value))),
+            OptionId::AwsSessionToken => self.aws_kms.extend(text.map(|value| ("sessionToken", value))),
+            OptionId::KeyVaultNamespace => self.key_vault_namespace = text,
+            OptionId::CryptSharedLibPath => self.crypt_shared_path = text,
             OptionId::Tls => self.tls = flag(&text)?,
             OptionId::TlsCertificateKeyFile => self.tls_cert_key_file = text,
             OptionId::TlsCertificateKeyFilePassword => self.tls_cert_key_password = text,
@@ -282,6 +317,49 @@ impl Cli {
             }
             OptionId::RetryWrites => self.retry_writes = Some(text.as_deref().is_none_or(|value| value == "true")),
             OptionId::DeepInspect => self.deep_inspect = Some(flag(&text)?),
+            OptionId::Browser
+            | OptionId::OidcFlows
+            | OptionId::OidcRedirectUri
+            | OptionId::OidcTrustedEndpoint
+            | OptionId::OidcIdTokenAsAccessToken
+            | OptionId::OidcNoNonce
+            | OptionId::OidcDumpTokens => self.apply_oidc_option(id, name, text)?,
+        }
+        Ok(())
+    }
+
+    fn apply_oidc_option(&mut self, id: OptionId, name: &str, text: Option<String>) -> Result<(), ParseError> {
+        let flag = |value: &Option<String>| parse_bool(name, value.as_deref().unwrap_or(""));
+        let options = &mut self.oidc;
+        match id {
+            OptionId::Browser => {
+                self.browser_missing = text.as_deref().is_none_or(str::is_empty);
+                options.browser = text.map(|command| match command.as_str() {
+                    "false" => Browser::Disabled,
+                    _ => Browser::Command(command),
+                });
+            }
+            OptionId::OidcFlows => {
+                let flows = text.unwrap_or_default();
+                options.flows = (!flows.is_empty()).then(|| flows.split(',').map(str::to_owned).collect());
+            }
+            OptionId::OidcRedirectUri => options.redirect_uri = text,
+            OptionId::OidcTrustedEndpoint => options.trust_endpoint = flag(&text)?,
+            OptionId::OidcIdTokenAsAccessToken => options.id_token_as_access_token = flag(&text)?,
+            OptionId::OidcNoNonce => options.skip_nonce = flag(&text)?,
+            OptionId::OidcDumpTokens => {
+                options.dump = match text.as_deref().unwrap_or("redacted") {
+                    "false" => None,
+                    "" | "true" | "redacted" => Some(oidc::Dump::Redacted),
+                    "include-secrets" => Some(oidc::Dump::IncludeSecrets),
+                    _ => {
+                        return Err(ParseError::Invalid(
+                            "--oidcDumpTokens can only have the values redacted, include-secrets",
+                        ))
+                    }
+                };
+            }
+            _ => unreachable!("only called for the options above"),
         }
         Ok(())
     }
@@ -306,6 +384,35 @@ impl Cli {
         } else {
             LaunchMode::Batch
         }
+    }
+
+    pub(crate) fn server_api(&self) -> Option<ServerApi> {
+        self.api_version.as_deref().map(|version| ServerApi {
+            version: version.to_owned(),
+            strict: self.api_strict.unwrap_or(false),
+            deprecation_errors: self.api_deprecation_errors.unwrap_or(false),
+        })
+    }
+
+    /// The options for client-side field level encryption, if there are any.
+    pub(crate) fn encryption(&self) -> Result<Option<EncryptionOptions>, String> {
+        if self.aws_kms.is_empty() && self.key_vault_namespace.is_none() {
+            return Ok(None);
+        }
+        crate::encryption::available().map_err(|message| format!("Error: {message}"))?;
+        let mut kms_providers = Vec::new();
+        if !self.aws_kms.is_empty() {
+            let credentials = self.aws_kms.iter().map(|(name, value)| ((*name).to_owned(), value.into())).collect();
+            let tls = crate::tls::driver_options(&crate::tls::Settings::default());
+            let tls = tls.map_err(|message| format!("Error: {message}"))?;
+            kms_providers.push((KmsProvider::aws(), credentials, Some(tls)));
+        }
+        Ok(Some(EncryptionOptions {
+            key_vault_namespace: self.key_vault_namespace.clone(),
+            kms_providers,
+            crypt_shared_path: self.crypt_shared_path.clone(),
+            ..EncryptionOptions::default()
+        }))
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
