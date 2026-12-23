@@ -62,46 +62,51 @@ impl Program {
         })
     }
 
+    /// Set the arguments, and what depends on the operating system.
+    #[cfg(unix)]
+    fn configure(&self, command: &mut Command) {
+        if let Some(name) = self.arguments.first() {
+            command.arg0(name);
+        }
+        command.args(self.arguments.iter().skip(1));
+        if let Some(user) = self.user {
+            command.uid(user);
+        }
+        if let Some(group) = self.group {
+            command.gid(group);
+        }
+        if self.detached {
+            // SAFETY: the new process leads its own session. `setsid` is safe to
+            // call between fork and exec, and touches no memory.
+            unsafe {
+                command.pre_exec(|| if libc::setsid() < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
+            }
+        }
+    }
+
+    /// Set the arguments, and what depends on the operating system.
+    #[cfg(windows)]
+    fn configure(&self, command: &mut Command) {
+        const DETACHED_PROCESS: u32 = 0x8;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        for argument in self.arguments.iter().skip(1) {
+            if self.verbatim {
+                command.raw_arg(argument);
+            } else {
+                command.arg(argument);
+            }
+        }
+        command.creation_flags(match (self.detached, self.hide_window) {
+            (true, _) => DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+            (false, true) => CREATE_NO_WINDOW,
+            (false, false) => 0,
+        });
+    }
+
     pub(super) fn start(&self) -> io::Result<Child> {
         let mut command = Command::new(&self.file);
-        #[cfg(unix)]
-        {
-            if let Some(name) = self.arguments.first() {
-                command.arg0(name);
-            }
-            command.args(self.arguments.iter().skip(1));
-            if let Some(user) = self.user {
-                command.uid(user);
-            }
-            if let Some(group) = self.group {
-                command.gid(group);
-            }
-            if self.detached {
-                // SAFETY: the new process leads its own session. `setsid` is safe to
-                // call between fork and exec, and touches no memory.
-                unsafe {
-                    command.pre_exec(|| if libc::setsid() < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
-                }
-            }
-        }
-        #[cfg(windows)]
-        {
-            const DETACHED_PROCESS: u32 = 0x8;
-            const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            for argument in self.arguments.iter().skip(1) {
-                if self.verbatim {
-                    command.raw_arg(argument);
-                } else {
-                    command.arg(argument);
-                }
-            }
-            command.creation_flags(match (self.detached, self.hide_window) {
-                (true, _) => DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-                (false, true) => CREATE_NO_WINDOW,
-                (false, false) => 0,
-            });
-        }
+        self.configure(&mut command);
         if let Some(directory) = &self.directory {
             command.current_dir(directory);
         }

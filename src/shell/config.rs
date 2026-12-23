@@ -6,7 +6,7 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{validate_argument, ArgumentType},
-    js::{call, Builtin, Param},
+    js::{call, copy, Builtin, Param},
     settings::{self, defaults, legacy_batch_size, user},
 };
 
@@ -83,9 +83,8 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<[(&'static str, Object<'js
     class.finish(0, |ctx: Ctx<'js>| Object::new(ctx))?;
     let config_object: Object = ShellClass::ShellConfig.construct(ctx, ())?;
     let public_defaults = Object::new(ctx.clone())?;
-    for key in ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor", "disableSchemaSampling"] {
-        public_defaults.set(key, defaults.get::<_, Value>(key)?)?;
-    }
+    let public = ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor", "disableSchemaSampling"];
+    copy(&defaults, &public_defaults, &public)?;
     config_object.set("defaults", public_defaults)?;
 
     let query = Object::new(ctx.clone())?;

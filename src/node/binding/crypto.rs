@@ -8,6 +8,7 @@ use rquickjs::{Class, Ctx, Exception, Function, IntoJs, Object, Result, TypedArr
 
 use super::functions;
 use crate::{
+    js::argument,
     js::number::{to_u32, to_u64, to_usize},
     node::{bytes, encoding::Encoding},
     scheduler::pending,
@@ -148,69 +149,96 @@ fn invalid_digest(name: &str) -> Failure {
     ("ERR_CRYPTO_INVALID_DIGEST", name.to_owned())
 }
 
+/// The arguments of a key derivation.
+struct Arguments<'a, 'js> {
+    ctx: &'a Ctx<'js>,
+    values: &'a [Value<'js>],
+}
+
+impl Arguments<'_, '_> {
+    fn text(&self, index: usize) -> Result<String> {
+        argument(self.ctx, self.values, index).get()
+    }
+
+    fn data(&self, index: usize) -> Result<Vec<u8>> {
+        bytes::to_vec(&argument(self.ctx, self.values, index))
+    }
+
+    fn number(&self, index: usize) -> Result<f64> {
+        argument(self.ctx, self.values, index).get()
+    }
+
+    fn length(&self, index: usize) -> Result<usize> {
+        self.number(index).map(to_usize)
+    }
+}
+
+fn pbkdf2(arguments: &Arguments<'_, '_>) -> Result<Derivation> {
+    let (password, salt, rounds) = (arguments.data(0)?, arguments.data(1)?, to_u32(arguments.number(2)?));
+    let (length, hash) = (arguments.length(3)?, arguments.text(4)?);
+    Ok(Box::new(move || {
+        let mut key = vec![0; length];
+        with_hash!(hash, D => {
+            pbkdf2::pbkdf2::<SimpleHmac<D>>(&password, &salt, rounds, &mut key).expect("HMAC takes keys of any length");
+        })
+        .ok_or_else(|| invalid_digest(&hash))?;
+        Ok(key)
+    }))
+}
+
+fn scrypt(arguments: &Arguments<'_, '_>) -> Result<Derivation> {
+    let (password, salt) = (arguments.data(0)?, arguments.data(1)?);
+    let (cost, block, parallel) = (arguments.number(2)?, arguments.number(3)?, arguments.number(4)?);
+    let (memory, length) = (arguments.number(5)?, arguments.length(6)?);
+    Ok(Box::new(move || {
+        let invalid = |details: &str| ("ERR_CRYPTO_INVALID_SCRYPT_PARAMS", details.to_owned());
+        if 128.0 * cost * block > memory {
+            return Err(invalid(": error:030000AC:digital envelope routines::memory limit exceeded"));
+        }
+        if cost < 2.0 || !to_u64(cost).is_power_of_two() {
+            return Err(invalid(""));
+        }
+        let parameters = scrypt::Params::new(to_u64(cost).ilog2().to_le_bytes()[0], to_u32(block), to_u32(parallel))
+            .map_err(|_| invalid(""))?;
+        let mut key = vec![0; length];
+        if length > 0 {
+            scrypt::scrypt(&password, &salt, &parameters, &mut key).map_err(|_| invalid(""))?;
+        }
+        Ok(key)
+    }))
+}
+
+fn hkdf(arguments: &Arguments<'_, '_>) -> Result<Derivation> {
+    let (hash, key, salt) = (arguments.text(0)?, arguments.data(1)?, arguments.data(2)?);
+    let (info, length) = (arguments.data(3)?, arguments.length(4)?);
+    Ok(Box::new(move || {
+        let mut output = vec![0; length];
+        with_hash!(hash, D => hkdf::SimpleHkdf::<D>::new(Some(&salt), &key).expand(&info, &mut output))
+            .ok_or_else(|| invalid_digest(&hash))?
+            .map_err(|_| ("ERR_CRYPTO_INVALID_KEYLEN", String::new()))?;
+        Ok(output)
+    }))
+}
+
+fn random(arguments: &Arguments<'_, '_>) -> Result<Derivation> {
+    let length = arguments.length(0)?;
+    Ok(Box::new(move || {
+        let mut output = vec![0; length];
+        fill(&mut output).map_err(|()| ("ERR_CRYPTO_OPERATION_FAILED", String::new()))?;
+        Ok(output)
+    }))
+}
+
 /// Read the arguments of a key derivation. The result needs no JavaScript.
-fn prepare<'js>(ctx: &Ctx<'js>, kind: &str, arguments: &[Value<'js>]) -> Result<Derivation> {
-    let argument = |index: usize| crate::js::argument(ctx, arguments, index);
-    let data = |index: usize| bytes::to_vec(&argument(index));
-    let number = |index: usize| argument(index).get::<f64>();
-    let length = |index: usize| Ok::<_, rquickjs::Error>(to_usize(number(index)?));
-    Ok(match kind {
-        "pbkdf2" => {
-            let (password, salt, rounds) = (data(0)?, data(1)?, to_u32(number(2)?));
-            let (length, hash) = (length(3)?, argument(4).get::<String>()?);
-            Box::new(move || {
-                let mut key = vec![0; length];
-                with_hash!(hash, D => {
-                    pbkdf2::pbkdf2::<SimpleHmac<D>>(&password, &salt, rounds, &mut key)
-                        .expect("HMAC takes keys of any length");
-                })
-                .ok_or_else(|| invalid_digest(&hash))?;
-                Ok(key)
-            })
-        }
-        "scrypt" => {
-            let (password, salt) = (data(0)?, data(1)?);
-            let (cost, block, parallel, memory) = (number(2)?, number(3)?, number(4)?, number(5)?);
-            let length = length(6)?;
-            Box::new(move || {
-                let invalid = |details: &str| ("ERR_CRYPTO_INVALID_SCRYPT_PARAMS", details.to_owned());
-                if 128.0 * cost * block > memory {
-                    return Err(invalid(": error:030000AC:digital envelope routines::memory limit exceeded"));
-                }
-                if cost < 2.0 || !to_u64(cost).is_power_of_two() {
-                    return Err(invalid(""));
-                }
-                let parameters =
-                    scrypt::Params::new(to_u64(cost).ilog2().to_le_bytes()[0], to_u32(block), to_u32(parallel))
-                        .map_err(|_| invalid(""))?;
-                let mut key = vec![0; length];
-                if length > 0 {
-                    scrypt::scrypt(&password, &salt, &parameters, &mut key).map_err(|_| invalid(""))?;
-                }
-                Ok(key)
-            })
-        }
-        "hkdf" => {
-            let (hash, key) = (argument(0).get::<String>()?, data(1)?);
-            let (salt, info, length) = (data(2)?, data(3)?, length(4)?);
-            Box::new(move || {
-                let mut output = vec![0; length];
-                with_hash!(hash, D => hkdf::SimpleHkdf::<D>::new(Some(&salt), &key).expand(&info, &mut output))
-                    .ok_or_else(|| invalid_digest(&hash))?
-                    .map_err(|_| ("ERR_CRYPTO_INVALID_KEYLEN", String::new()))?;
-                Ok(output)
-            })
-        }
-        "random" => {
-            let length = length(0)?;
-            Box::new(move || {
-                let mut output = vec![0; length];
-                fill(&mut output).map_err(|()| ("ERR_CRYPTO_OPERATION_FAILED", String::new()))?;
-                Ok(output)
-            })
-        }
-        _ => return Err(Exception::throw_message(ctx, &format!("crypto operation '{kind}' is not available"))),
-    })
+fn prepare<'js>(ctx: &Ctx<'js>, kind: &str, values: &[Value<'js>]) -> Result<Derivation> {
+    let arguments = Arguments { ctx, values };
+    match kind {
+        "pbkdf2" => pbkdf2(&arguments),
+        "scrypt" => scrypt(&arguments),
+        "hkdf" => hkdf(&arguments),
+        "random" => random(&arguments),
+        _ => Err(Exception::throw_message(ctx, &format!("crypto operation '{kind}' is not available"))),
+    }
 }
 
 /// Fill a buffer from the random generator of the system.

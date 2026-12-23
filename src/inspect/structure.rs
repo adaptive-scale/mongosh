@@ -489,9 +489,9 @@ impl<'js> Inspector<'js> {
             Display::Complete(text) => return Ok(text),
             Display::Expand(shape) => shape,
         };
+        let name = prefix(ctor, &tag, "Object", "");
+        let name = name.trim_end();
         if self.over_depth(depth) {
-            let name = prefix(ctor, &tag, "Object", "");
-            let name = name.trim_end();
             return if ctor.is_some() {
                 self.stylize(&format!("[{name}]"), "special")
             } else {
@@ -510,22 +510,12 @@ impl<'js> Inspector<'js> {
                 if !self.is_stack_overflow(&error)? {
                     return Err(self.ctx.throw(error));
                 }
-                let name = prefix(ctor, &tag, "Object", "");
                 let problem = "Inspection interrupted prematurely. Maximum call stack size exceeded.";
-                return self.stylize(&format!("[{}: {problem}]", name.trim_end()), "special");
+                return self.stylize(&format!("[{name}: {problem}]"), "special");
             }
             Err(error) => return Err(error),
         };
-        if let Some(index) = self.circular.iter().position(|candidate| candidate == value) {
-            let reference = self.stylize(&format!("<ref *{}>", index + 1), "special")?;
-            if self.settings.compact == Compact::True {
-                shape.open = format!("{reference} {}", shape.open);
-            } else if shape.base.is_empty() {
-                shape.base = reference;
-            } else {
-                shape.base = format!("{reference} {}", shape.base);
-            }
-        }
+        self.mark_circular(value, &mut shape)?;
         if self.settings.sorted.get::<Coerced<bool>>()?.0 {
             self.sort(&mut output, shape.contents.is_array(), shape.keys.len())?;
         }
@@ -538,6 +528,20 @@ impl<'js> Inspector<'js> {
             shape.contents.is_array().then_some(value),
             depth + 1,
         )
+    }
+
+    /// Number an object that one of its own properties refers to.
+    fn mark_circular(&self, value: &Object<'js>, shape: &mut Shape<'js>) -> Result<()> {
+        let Some(index) = self.circular.iter().position(|candidate| candidate == value) else { return Ok(()) };
+        let reference = self.stylize(&format!("<ref *{}>", index + 1), "special")?;
+        if self.settings.compact == Compact::True {
+            shape.open = format!("{reference} {}", shape.open);
+        } else if shape.base.is_empty() {
+            shape.base = reference;
+        } else {
+            shape.base = format!("{reference} {}", shape.base);
+        }
+        Ok(())
     }
 
     fn sort(&self, output: &mut [String], is_array: bool, key_count: usize) -> Result<()> {

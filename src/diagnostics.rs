@@ -149,6 +149,23 @@ fn skip_space_before(source: &[u16], mut index: isize) -> isize {
     index
 }
 
+/// Find the bracket that belongs to the closing one at `end`.
+fn opening_bracket(source: &[u16], end: isize, close: char) -> Option<isize> {
+    let open = if close == ')' { '(' } else { '[' };
+    let mut depth = 0;
+    for i in (0..=end).rev() {
+        match unit(source, i) {
+            Some(ch) if ch == close => depth += 1,
+            Some(ch) if ch == open => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(i);
+        }
+    }
+    None
+}
+
 /// Find the beginning of a receiver expression ending in a name, property
 /// access, indexed value, quoted value, or parenthesized expression.
 fn expression_start(source: &[u16], end: isize) -> Option<usize> {
@@ -157,24 +174,7 @@ fn expression_start(source: &[u16], end: isize) -> Option<usize> {
         i = skip_space_before(source, i);
         match unit(source, i)? {
             end @ (')' | ']') => {
-                let open = if end == ')' { '(' } else { '[' };
-                let mut depth = 1;
-                i -= 1;
-                while let Some(ch) = unit(source, i) {
-                    if ch == end {
-                        depth += 1;
-                    } else if ch == open {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    i -= 1;
-                }
-                if depth != 0 {
-                    return None;
-                }
-                let before = i - 1;
+                let before = opening_bracket(source, i, end)? - 1;
                 i = skip_space_before(source, before);
                 let previous = unit(source, i);
                 if !word(previous) && !matches!(previous, Some(')' | ']')) {
@@ -182,14 +182,8 @@ fn expression_start(source: &[u16], end: isize) -> Option<usize> {
                 }
             }
             quote @ ('"' | '\'' | '`') => {
-                i -= 1;
-                while i >= 0 {
-                    if unit(source, i) == Some(quote) && unit(source, i - 1) != Some('\\') {
-                        return usize::try_from(i).ok();
-                    }
-                    i -= 1;
-                }
-                return None;
+                let opens = |&i: &isize| unit(source, i) == Some(quote) && unit(source, i - 1) != Some('\\');
+                return usize::try_from((0..i).rev().find(opens)?).ok();
             }
             ch if word(Some(ch)) => {
                 while word(unit(source, i)) {

@@ -13,7 +13,7 @@ use crate::{
     convert::Conv,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{array, assign, call, hidden, object, property, thrown_value, truthy, Param},
+    js::{array, assign, call, copy, hidden, object, property, thrown_value, truthy, Param},
     native,
 };
 
@@ -87,9 +87,7 @@ fn create_key<'js>(
             is_options |= object.contains_key(name)?;
         }
         if is_options {
-            for name in ["masterKey", "keyAltNames", "keyMaterial"] {
-                options.set(name, object.get::<_, Value>(name)?)?;
-            }
+            copy(object, &options, &["masterKey", "keyAltNames", "keyMaterial"])?;
         } else {
             options.set("masterKey", second.clone())?;
         }

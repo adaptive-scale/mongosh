@@ -12,7 +12,7 @@ use crate::{
     command::Execution,
     errors::{self, required, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{array, assign, call, constructor as class, hidden as hide, method, object, truthy, Param},
+    js::{array, assign, call, constructor as class, copy, hidden as hide, method, object, truthy, Param},
 };
 
 fn bulk_constructor<'js>(ctx: Ctx<'js>, collection: Value<'js>, ordered: Value<'js>) -> Result<Object<'js>> {
@@ -198,9 +198,7 @@ fn write_error<'js>(ctx: &Ctx<'js>) -> Result<()> {
     method(&proto, "toJSON", 0, |This(o): This<Object<'js>>| {
         let err: Object = o.get("err")?;
         let value = Object::new(o.ctx().clone())?;
-        for key in ["code", "index", "errmsg", "op"] {
-            value.set(key, err.get::<_, Value>(key)?)?;
-        }
+        copy(&err, &value, &["code", "index", "errmsg", "op"])?;
         Ok::<_, Error>(value)
     })?;
     method(&proto, "toString", 0, |This(o): This<Object<'js>>| {
@@ -217,17 +215,19 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
         2,
         |ctx: Ctx<'js>, acknowledged: Value<'js>, counts: Object<'js>| -> Result<Object<'js>> {
             let result = object!(&ctx; "acknowledged" => acknowledged);
-            for key in [
-                "insertedCount",
-                "insertedIds",
-                "matchedCount",
-                "modifiedCount",
-                "deletedCount",
-                "upsertedCount",
-                "upsertedIds",
-            ] {
-                result.set(key, counts.get::<_, Value>(key)?)?;
-            }
+            copy(
+                &counts,
+                &result,
+                &[
+                    "insertedCount",
+                    "insertedIds",
+                    "matchedCount",
+                    "modifiedCount",
+                    "deletedCount",
+                    "upsertedCount",
+                    "upsertedIds",
+                ],
+            )?;
             Ok(result)
         },
     )?;
@@ -254,17 +254,19 @@ fn result<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let ctor =
         class(driver_proto, "BulkWriteResult", 1, |ctx: Ctx<'js>, counts: Object<'js>| -> Result<Object<'js>> {
             let result = Object::new(ctx)?;
-            for key in [
-                "insertedCount",
-                "matchedCount",
-                "modifiedCount",
-                "deletedCount",
-                "upsertedCount",
-                "upsertedIds",
-                "insertedIds",
-            ] {
-                result.set(key, counts.get::<_, Value>(key)?)?;
-            }
+            copy(
+                &counts,
+                &result,
+                &[
+                    "insertedCount",
+                    "matchedCount",
+                    "modifiedCount",
+                    "deletedCount",
+                    "upsertedCount",
+                    "upsertedIds",
+                    "insertedIds",
+                ],
+            )?;
             Ok(result)
         })?;
     ShellClass::DriverBulkWriteResult.define(ctx, ctor)

@@ -7,7 +7,7 @@ use crate::{
     bson_kind::Kind,
     errors::{validate_argument, ArgumentType as Arg},
     js::text::from_hex,
-    js::{bytes, state, Builtin, Param},
+    js::{bytes, copy, state, Builtin, Param},
 };
 
 fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
@@ -176,15 +176,11 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
         constructor(&ctx, "ObjectId")?.construct::<_, Object>((value,))
     })?;
     let source = constructor(ctx, "ObjectId")?;
-    for name in ["generate", "isValid", "createFromTime", "createFromHexString", "createFromBase64"] {
-        oid.set(name, source.get::<_, Value>(name)?)?;
-    }
+    copy(&source, &oid, &["generate", "isValid", "createFromTime", "createFromHexString", "createFromBase64"])?;
     global.set("ObjectId", oid)?;
     let time = alias(ctx, "Timestamp", 2, Some("Timestamp"), timestamp)?;
     let source = constructor(ctx, "Timestamp")?;
-    for name in ["fromBits", "fromInt", "fromNumber", "fromString", "MAX_VALUE"] {
-        time.set(name, source.get::<_, Value>(name)?)?;
-    }
+    copy(&source, &time, &["fromBits", "fromInt", "fromNumber", "fromString", "MAX_VALUE"])?;
     global.set("Timestamp", time)?;
     let uuid = alias(ctx, "UUID", 1, Some("Binary"), uuid)?;
     global.set("UUID", uuid)?;

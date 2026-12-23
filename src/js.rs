@@ -366,6 +366,11 @@ pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Ob
     Intrinsics::get(ctx).assign.clone().call((Flat(args),))
 }
 
+/// Copy the named properties, including the undefined ones.
+pub(crate) fn copy<'js>(from: &Object<'js>, to: &Object<'js>, names: &[&str]) -> Result<()> {
+    names.iter().try_for_each(|name| to.set(*name, from.get::<_, Value>(*name)?))
+}
+
 /// Copy the defined values of the specified options, reading each getter once.
 pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Result<Object<'js>> {
     let output = Object::new(ctx.clone())?;
