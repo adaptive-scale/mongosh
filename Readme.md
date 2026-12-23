@@ -289,7 +289,7 @@ bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 
 `make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
 
-mongo-sh is built with a patched MongoDB driver and rustyline, and with files from the Node.js library. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
+mongo-sh is built with a patched MongoDB driver and rustyline, with files from the Node.js library, and with MongoDB's C libraries libmongocrypt and libbson, which need a C compiler. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
@@ -369,11 +369,11 @@ src/
     binding/            the native functions behind internalBinding()
     js/                 the scripts of this layer, one for each binding
 build.rs                compiles the scripts of src/node to bytecode
-vendor/                 patches for the MongoDB driver, rustyline and the Node.js library
+vendor/                 versions of and patches for the MongoDB driver, rustyline, the Node.js library and libmongocrypt
 tests/                  parity, TLS and compatibility tests
 ```
 
-The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md) and [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md).
+The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md), [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md) and [libmongocrypt](vendor/mongocrypt-sys-patches/MONGO_SH_PATCHES.md).
 
 ## Coming from go-mongosh 1.x
 
@@ -387,4 +387,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE), which the release archives include.
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE). libmongocrypt and libbson have the Apache License 2.0. The release archives include these licences.

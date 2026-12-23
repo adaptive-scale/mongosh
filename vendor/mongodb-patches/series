@@ -9,3 +9,4 @@
 0007-shell-server-compatibility.patch src/sdam/description/server.rs src/client/auth/scram.rs
 0008-srv-polling-shutdown.patch src/sdam/srv_polling.rs
 0009-raw-command-read-concern.patch src/cmap/conn/command.rs
+0010-client-side-encryption.patch Cargo.toml src/client/csfle.rs src/client/csfle/client_encryption.rs src/client/csfle/crypto.rs src/client/csfle/state_machine.rs

@@ -1,0 +1,194 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 7e8020b7fdc79907c12d11f97be60cedd606e19d..ab6499b556759581329b92442952d1faede4f410 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -108,6 +108,10 @@ gssapi-auth = [
+ ]
+ in-use-encryption = [
+     "dep:mongocrypt",
++    "dep:aes",
++    "dep:cbc",
++    "dep:ctr",
++    "dep:ring",
+     "dep:rayon",
+     "dep:num_cpus",
+ ]
+@@ -262,6 +266,23 @@ version = "0.5.1"
+ [dependencies.md-5]
+ version = "0.11.0"
+ 
++[dependencies.aes]
++version = "0.9"
++optional = true
++
++[dependencies.cbc]
++version = "0.2"
++features = ["alloc", "block-padding"]
++optional = true
++
++[dependencies.ctr]
++version = "0.10"
++optional = true
++
++[dependencies.ring]
++version = "0.17"
++optional = true
++
+ [dependencies.mongocrypt]
+ version = "0.4.0"
+ optional = true
+diff --git a/src/client/csfle/client_encryption.rs b/src/client/csfle/client_encryption.rs
+index a64117ffdc4220637ccf0d2104b7be1deea76f8e..c8138667e68be70dfa567ed1c629e583c568247a 100644
+--- a/src/client/csfle/client_encryption.rs
++++ b/src/client/csfle/client_encryption.rs
+@@ -116,6 +116,15 @@ impl ClientEncryption {
+         }
+     }
+ 
++    /// Runs an operation of libmongocrypt that `build` prepares and returns its result.
++    pub async fn run(
++        &self,
++        build: impl FnOnce(mongocrypt::ctx::CtxBuilder) -> mongocrypt::error::Result<mongocrypt::ctx::Ctx>,
++    ) -> Result<RawDocumentBuf> {
++        let ctx = build(self.crypt.ctx_builder())?;
++        self.exec.run_ctx(ctx, None).await
++    }
++
+     // pub async fn rewrap_many_data_key(&self, _filter: Document, _opts: impl
+     // Into<Option<RewrapManyDataKeyOptions>>) -> Result<RewrapManyDataKeyResult> {
+     // todo!("RUST-1441") }
+@@ -256,7 +265,7 @@ impl ClientEncryptionBuilder {
+         let kms_providers = KmsProviders::new(self.kms_providers)?;
+         kms_providers.validate_credential_providers(&self.credential_providers)?;
+ 
+-        let mut crypt_builder = Crypt::builder()
++        let mut crypt_builder = super::crypto::install(Crypt::builder())?
+             .kms_providers(&kms_providers.credentials_doc()?)?
+             .use_need_kms_credentials_state()
+             .use_range_v2()?
+diff --git a/src/client/csfle/crypto.rs b/src/client/csfle/crypto.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..106b62e9cc770c67dacdd925773e9617ceec37d1
+--- /dev/null
++++ b/src/client/csfle/crypto.rs
+@@ -0,0 +1,83 @@
++//! The cryptography that libmongocrypt needs, for builds of it without OpenSSL.
++
++use std::{fmt::Display, io::Write};
++
++use aes::{
++    cipher::{block_padding::NoPadding, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, StreamCipher},
++    Aes256,
++};
++use mongocrypt::{
++    error::{Error, ErrorKind, Result},
++    CryptBuilder,
++};
++use ring::{digest, hmac, rand, rand::SecureRandom, signature};
++
++fn failed(error: impl Display) -> Error {
++    Error {
++        kind: ErrorKind::Client,
++        code: None,
++        message: Some(error.to_string()),
++    }
++}
++
++fn write(output: &mut dyn Write, bytes: &[u8]) -> Result<()> {
++    output.write_all(bytes).map_err(failed)
++}
++
++// libmongocrypt pads the text itself.
++fn cbc_encrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++    let cipher = cbc::Encryptor::<Aes256>::new_from_slices(key, iv).map_err(failed)?;
++    write(output, &cipher.encrypt_padded_vec::<NoPadding>(input))
++}
++
++fn cbc_decrypt(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++    let cipher = cbc::Decryptor::<Aes256>::new_from_slices(key, iv).map_err(failed)?;
++    write(output, &cipher.decrypt_padded_vec::<NoPadding>(input).map_err(failed)?)
++}
++
++/// Encryption and decryption are the same operation.
++fn ctr(key: &[u8], iv: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++    let mut text = input.to_vec();
++    ctr::Ctr128BE::<Aes256>::new_from_slices(key, iv)
++        .map_err(failed)?
++        .apply_keystream(&mut text);
++    write(output, &text)
++}
++
++fn random(output: &mut dyn Write, count: u32) -> Result<()> {
++    let mut bytes = vec![0; count as usize];
++    rand::SystemRandom::new().fill(&mut bytes).map_err(failed)?;
++    write(output, &bytes)
++}
++
++fn hmac(algorithm: hmac::Algorithm, key: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++    write(output, hmac::sign(&hmac::Key::new(algorithm, key), input).as_ref())
++}
++
++/// Signs the requests to Google Cloud. The key is in PKCS#8 form.
++fn sign_rsa_sha256(key: &[u8], input: &[u8], output: &mut dyn Write) -> Result<()> {
++    let key = signature::RsaKeyPair::from_pkcs8(key).map_err(failed)?;
++    let mut signed = vec![0; key.public().modulus_len()];
++    key.sign(
++        &signature::RSA_PKCS1_SHA256,
++        &rand::SystemRandom::new(),
++        input,
++        &mut signed,
++    )
++    .map_err(failed)?;
++    write(output, &signed)
++}
++
++pub(super) fn install(builder: CryptBuilder) -> Result<CryptBuilder> {
++    builder
++        .crypto_hooks(
++            cbc_encrypt,
++            cbc_decrypt,
++            random,
++            |key, input, output| hmac(hmac::HMAC_SHA512, key, input, output),
++            |key, input, output| hmac(hmac::HMAC_SHA256, key, input, output),
++            |input, output| write(output, digest::digest(&digest::SHA256, input).as_ref()),
++        )?
++        .aes_256_ctr(ctr, ctr)?
++        .crypto_hook_sign_rsassa_pkcs1_v1_5(sign_rsa_sha256)
++}
+diff --git a/src/client/csfle/state_machine.rs b/src/client/csfle/state_machine.rs
+index 672e4cd87faf406a0d62135ea8c76e9a457b3d8e..ecc9dc820ed588d5fefd856040e47a06972a8372 100644
+--- a/src/client/csfle/state_machine.rs
++++ b/src/client/csfle/state_machine.rs
+@@ -430,10 +430,8 @@ impl CryptExecutor {
+                 s => return Err(Error::internal(format!("unhandled state {s:?}"))),
+             }
+         }
+-        match result {
+-            Some(doc) => Ok(doc),
+-            None => Err(Error::internal("libmongocrypt terminated without output")),
+-        }
++        // Rewrapping keys has no output if no key matches.
++        Ok(result.unwrap_or_default())
+     }
+ }
+ 
+diff --git a/src/client/csfle.rs b/src/client/csfle.rs
+index 22ba8d8e9308c4cf4eb643c0e4015c83a88a9ce7..0f4ece0ff3ec65d6f6f82401a68b8eb532220890 100644
+--- a/src/client/csfle.rs
++++ b/src/client/csfle.rs
+@@ -1,5 +1,6 @@
+ pub(crate) mod client_builder;
+ pub mod client_encryption;
++mod crypto;
+ pub mod options;
+ pub(crate) mod state_machine;
+ 
+@@ -104,7 +105,7 @@ impl ClientState {
+     }
+ 
+     fn make_crypt(opts: &AutoEncryptionOptions) -> Result<Crypt> {
+-        let mut builder = Crypt::builder()
++        let mut builder = crypto::install(Crypt::builder())?
+             .kms_providers(&opts.kms_providers.credentials_doc()?)?
+             .use_need_kms_credentials_state()
+             .retry_kms(true)?

@@ -1,0 +1,175 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index fcb60a83000e1b54a7a3952cf82f8c6f13141012..e227de54128637867d425d206c2c8193b0c3a179 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -52,3 +52,6 @@ version = "2.6.0"
+ 
+ [dev-dependencies.serde_json]
+ version = "1.0.81"
++
++[build-dependencies.cc]
++version = "1.2"
+diff --git a/build.rs b/build.rs
+index 09325f44ae7efe8772f8eef27e3b974a6fbbc510..2bdaca4be2e513d074af5f77607fca3ce19914f5 100644
+--- a/build.rs
++++ b/build.rs
+@@ -1,10 +1,153 @@
+-use std::env;
++//! Compile libmongocrypt, and the libbson that it needs, from the sources in
++//! `vendor`. This replaces their CMake builds, which would need OpenSSL. The
++//! library is built without cryptography: the driver supplies it.
++
++use std::{
++    env, fs,
++    path::{Path, PathBuf},
++};
++
++/// The version in the series file of mongo-c-driver.
++const LIBBSON_VERSION: &str = "2.3.0";
++
++struct Target {
++    windows: bool,
++    apple: bool,
++    generated: PathBuf,
++}
++
++/// The C files directly in a directory.
++fn sources(directory: &Path) -> Vec<PathBuf> {
++    let mut files: Vec<_> = fs::read_dir(directory)
++        .unwrap_or_else(|error| panic!("{}: {error}. Run `make vendor`", directory.display()))
++        .map(|entry| entry.unwrap().path())
++        .filter(|path| path.extension().is_some_and(|extension| extension == "c"))
++        .collect();
++    files.sort();
++    files
++}
++
++/// Fill in the `@NAME@` placeholders of a CMake template.
++fn configure(template: &Path, output: &Path, value: impl Fn(&str) -> String) {
++    let mut text = fs::read_to_string(template).unwrap();
++    let is_name = |name: &str| !name.is_empty() && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
++    let names: Vec<_> = text.split('@').filter(|part| is_name(part)).map(str::to_owned).collect();
++    for name in names {
++        let placeholder = format!("@{name}@");
++        if text.contains(&placeholder) {
++            text = text.replace(&placeholder, &value(&name));
++        }
++    }
++    fs::create_dir_all(output.parent().unwrap()).unwrap();
++    fs::write(output, text).unwrap();
++}
++
++/// The answers of CMake's checks for the platforms that mongo-sh supports.
++fn libbson_setting(name: &str, target: &Target) -> String {
++    let enabled = match name {
++        "BSON_BYTE_ORDER" => return "1234".to_owned(),
++        "BSON_OS" => return if target.windows { "2" } else { "1" }.to_owned(),
++        "BSON_HAVE_CLOCK_GETTIME" | "BSON_HAVE_GMTIME_R" | "BSON_HAVE_RAND_R" | "BSON_HAVE_ALIGNED_ALLOC" => {
++            !target.windows
++        }
++        "BSON_HAVE_STRLCPY" => target.apple,
++        _ => true,
++    };
++    u8::from(enabled).to_string()
++}
++
++/// `name` is the end of a placeholder such as `libbson_VERSION_MAJOR`.
++fn version_part(version: &str, name: &str) -> String {
++    let mut parts = version.split('.');
++    match name.rsplit('_').next() {
++        Some("MAJOR") => parts.next(),
++        Some("MINOR") => parts.nth(1),
++        Some("PATCH") => parts.nth(2),
++        Some("PRERELEASE") => Some(""),
++        _ => Some(version),
++    }
++    .unwrap_or_default()
++    .to_owned()
++}
++
++fn library(target: &Target) -> cc::Build {
++    let mut build = cc::Build::new();
++    build
++        .std("gnu11")
++        .warnings(false)
++        .flag_if_supported("-w")
++        .include(&target.generated)
++        .define("BSON_STATIC", None)
++        .define("KMS_MSG_STATIC", None)
++        .define("MONGOCRYPT_STATIC_DEFINE", None)
++        .define("MONGOCRYPT_LITTLE_ENDIAN", None)
++        .define("MLIB_USER", None);
++    if !target.windows {
++        build
++            .define("MLIB_HAVE_STRINGS_H", None)
++            // For the POSIX clocks and strerror_l() in the headers of musl and macOS.
++            .define("_DEFAULT_SOURCE", None)
++            .define("_XOPEN_SOURCE", "700");
++    }
++    if target.apple {
++        build.define("_DARWIN_C_SOURCE", None);
++    }
++    build
++}
+ 
+ fn main() {
+-    const LIB_DIR: &str = "MONGOCRYPT_LIB_DIR";
+-    println!("cargo:rerun-if-env-changed={}", LIB_DIR);
+-    if let Ok(path) = env::var(LIB_DIR) {
+-        println!("cargo:rustc-link-search=native={}", path);
++    let vendor = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("..");
++    let (crypt, driver) = (vendor.join("libmongocrypt"), vendor.join("mongo-c-driver"));
++    let target = Target {
++        windows: env::var("CARGO_CFG_WINDOWS").is_ok(),
++        apple: env::var("CARGO_CFG_TARGET_VENDOR").is_ok_and(|vendor| vendor == "apple"),
++        generated: PathBuf::from(env::var("OUT_DIR").unwrap()),
++    };
++    assert_eq!(env::var("CARGO_CFG_TARGET_ENDIAN").as_deref(), Ok("little"), "only little-endian targets are supported");
++    for path in ["build.rs", "../libmongocrypt/.mongo-sh.json", "../mongo-c-driver/.mongo-sh.json"] {
++        println!("cargo:rerun-if-changed={path}");
++    }
++
++    let (bson, common) = (driver.join("src/libbson/src"), driver.join("src/common/src"));
++    let generated = |name: &str| target.generated.join(name);
++    configure(&bson.join("bson/config.h.in"), &generated("bson/config.h"), |name| libbson_setting(name, &target));
++    configure(&bson.join("bson/version.h.in"), &generated("bson/version.h"), |name| {
++        version_part(LIBBSON_VERSION, name)
++    });
++    configure(&common.join("common-config.h.in"), &generated("common-config.h"), |_| "0".to_owned());
++    configure(&crypt.join("src/mongocrypt-config.h.in"), &generated("mongocrypt-config.h"), |name| match name {
++        "MONGOCRYPT_BUILD_VERSION" => env!("CARGO_PKG_VERSION").rsplit('+').next().unwrap().to_owned(),
++        _ => "0".to_owned(),
++    });
++    // CMake generates this one. A static library exports nothing.
++    fs::write(generated("mongocrypt-export.h"), "#define MONGOCRYPT_EXPORT\n#define MONGOCRYPT_NO_EXPORT\n").unwrap();
++
++    // A library comes before the ones that it uses.
++    let messages = crypt.join("kms-message/src");
++    let mut mongocrypt = library(&target);
++    mongocrypt.includes([&crypt.join("src"), &messages, &bson, &common]);
++    for directory in ["src", "src/crypto", "src/os_posix", "src/os_win", "src/unicode"] {
++        mongocrypt.files(sources(&crypt.join(directory)));
++    }
++    mongocrypt.compile("mongocrypt");
++
++    let mut kms_message = library(&target);
++    kms_message.include(&messages).define("KMS_MSG_COMPILATION", None).define("KMS_MESSAGE_LITTLE_ENDIAN", None);
++    if !target.windows {
++        kms_message.define("KMS_MESSAGE_HAVE_GMTIME_R", None);
++    }
++    kms_message.files(sources(&messages)).compile("kms_message");
++
++    library(&target)
++        .includes([&bson, &common])
++        .define("BSON_COMPILATION", None)
++        .define("JSONSL_PARSE_NAN", None)
++        .define("MCOMMON_NAME_PREFIX", "_bson_mcommon")
++        .files(sources(&bson.join("bson")))
++        .files(sources(&bson.join("jsonsl")))
++        .files(sources(&common))
++        .compile("bson2");
++    if target.windows {
++        println!("cargo:rustc-link-lib=ws2_32");
+     }
+-    println!("cargo:rustc-link-lib=dylib=mongocrypt");
+ }

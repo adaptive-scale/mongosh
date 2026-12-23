@@ -1,0 +1,46 @@
+diff --git a/src/mongocrypt-crypto-private.h b/src/mongocrypt-crypto-private.h
+index 99e1919186c1bf1f2ab6b2dc248cb9a60efd2c9c..0ccec96266e203d019892aa4edcef0f3f5a90105 100644
+--- a/src/mongocrypt-crypto-private.h
++++ b/src/mongocrypt-crypto-private.h
+@@ -43,6 +43,7 @@ typedef struct {
+     mongocrypt_hmac_fn hmac_sha_256;
+     mongocrypt_hash_fn sha_256;
+     void *ctx;
++    void *ctr_ctx;
+ } _mongocrypt_crypto_t;
+ 
+ typedef uint32_t (*_mongocrypt_ciphertextlen_fn)(uint32_t plaintext_len, mongocrypt_status_t *status);
+diff --git a/src/mongocrypt-crypto.c b/src/mongocrypt-crypto.c
+index 4ba284c1a7a1783c6b61804d80a17240c7f875e4..f0c6f6360e894858b1d0ef94cd8b5f2628ae8afa 100644
+--- a/src/mongocrypt-crypto.c
++++ b/src/mongocrypt-crypto.c
+@@ -174,7 +174,7 @@ static bool _crypto_aes_256_ctr_encrypt(_mongocrypt_crypto_t *crypto, aes_256_ar
+         _mongocrypt_buffer_to_binary(args.out, &out_bin);
+         _mongocrypt_buffer_to_binary(args.in, &in_bin);
+ 
+-        ret = crypto->aes_256_ctr_encrypt(crypto->ctx,
++        ret = crypto->aes_256_ctr_encrypt(crypto->ctr_ctx,
+                                           &enc_key_bin,
+                                           &iv_bin,
+                                           &in_bin,
+@@ -243,7 +243,7 @@ static bool _crypto_aes_256_ctr_decrypt(_mongocrypt_crypto_t *crypto, aes_256_ar
+         _mongocrypt_buffer_to_binary(args.out, &out_bin);
+         _mongocrypt_buffer_to_binary(args.in, &in_bin);
+ 
+-        ret = crypto->aes_256_ctr_decrypt(crypto->ctx,
++        ret = crypto->aes_256_ctr_decrypt(crypto->ctr_ctx,
+                                           &enc_key_bin,
+                                           &iv_bin,
+                                           &in_bin,
+diff --git a/src/mongocrypt.c b/src/mongocrypt.c
+index 810b58199a50ef3d1a7dcf212e28d85286961b44..35897d11fcc2bd165f2bb77a1836aaaf08fe7f48 100644
+--- a/src/mongocrypt.c
++++ b/src/mongocrypt.c
+@@ -1029,6 +1029,7 @@ bool mongocrypt_setopt_aes_256_ctr(mongocrypt_t *crypt,
+ 
+     crypt->crypto->aes_256_ctr_encrypt = aes_256_ctr_encrypt;
+     crypt->crypto->aes_256_ctr_decrypt = aes_256_ctr_decrypt;
++    crypt->crypto->ctr_ctx = ctx;
+ 
+     return true;
+ }
