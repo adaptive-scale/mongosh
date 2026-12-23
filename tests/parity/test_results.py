@@ -52,6 +52,15 @@ class TranscriptResultsTest(unittest.TestCase):
         self.assertEqual(report["unexpected"], 1)
         self.assertEqual(report["known"], 0)
 
+    def test_a_known_difference_keeps_its_exit_status(self):
+        differences = self.root / "known-differences.txt"
+        self.binary.write_text("#!/bin/sh\nprintf 'candidate\\n'\nexit 97\n", encoding="utf-8")
+        for reason, status in (("recorded difference", 1), ("[exit 97] recorded difference", 0)):
+            differences.write_text(f"strict_syntax:1  {reason}\n", encoding="utf-8")
+            result, report = self.replay()
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(report["unexpected"], status)
+
     def test_missing_expected_transcript_is_a_harness_failure(self):
         self.expected.unlink()
         result, report = self.replay()

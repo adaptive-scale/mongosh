@@ -299,6 +299,13 @@ if [ -f "${DIR}/known-differences.txt" ]; then
     done < "${DIR}/known-differences.txt"
 fi
 
+# How a transcript ends. The reason of a known difference can state another
+# exit status than mongosh has, as in "[exit 0] mongo-sh accepts this".
+exit_status() {
+    local pattern='^\[exit [0-9]+\]'
+    if [[ "${2:-}" =~ $pattern ]]; then echo "${BASH_REMATCH[0]}"; else tail -n 1 "$1" | grep -oE "$pattern\$"; fi
+}
+
 result_row() {
     if [ -n "$RESULTS" ]; then
         printf '%s\t%s\t%s\n' "$id" "$1" "$topology" >> "$tmp/rows"
@@ -335,7 +342,7 @@ for name in "${cases[@]}"; do
             if [ -n "$reason" ]; then stale+=("$id"); fi
             result_row matched
         else
-            if [ -n "$reason" ]; then
+            if [ -n "$reason" ] && [ "$(exit_status "$expected" "$reason")" = "$(exit_status "$actual")" ]; then
                 result_row known
                 known=$((known + 1)); case_known=$((case_known + 1))
                 if [ "${PARITY_SHOW_KNOWN:-}" = 1 ]; then
