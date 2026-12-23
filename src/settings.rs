@@ -8,7 +8,10 @@ use Shape::{
     AbsolutePath, Boolean, Compact, Nonnegative, NullableInteger, NullableString, OptionalNumber, Positive, Redaction,
 };
 
-use crate::js::{call, install, js_state, state, strict_equal, Builtin};
+use crate::{
+    js::{call, install, js_state, state, strict_equal, Builtin},
+    native::EncryptionOptions,
+};
 
 #[derive(Clone, Copy)]
 enum Shape {
@@ -291,6 +294,9 @@ pub(crate) struct StartupOptions {
     pub deep_inspect: Option<bool>,
     pub skip_startup_warnings: bool,
     pub server_api: Option<ServerApi>,
+    /// The options for client-side field level encryption on the command line.
+    pub encryption: Option<EncryptionOptions>,
+    pub crypt_shared_path: Option<String>,
 }
 
 pub(crate) struct ServerApi {

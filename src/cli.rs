@@ -2,6 +2,10 @@
 
 mod connection;
 
+use mongodb::mongocrypt::ctx::KmsProvider;
+
+use crate::{native::EncryptionOptions, settings::ServerApi};
+
 pub(crate) use connection::build_conn_string;
 
 pub(crate) const USAGE: &str = r"
@@ -47,6 +51,14 @@ pub(crate) const USAGE: &str = r"
         --tlsCRLFile [arg]                     Specifies the .pem file that contains the Certificate Revocation List
         --tlsDisabledProtocols [arg]           Comma separated list of TLS protocols to disable [TLS1_0,TLS1_1,TLS1_2]
         --tlsFIPSMode                          Enable the system TLS library's FIPS mode
+
+  FLE Options:
+
+        --awsAccessKeyId [arg]                 AWS Access Key for FLE Amazon KMS
+        --awsSecretAccessKey [arg]             AWS Secret Key for FLE Amazon KMS
+        --awsSessionToken [arg]                Optional AWS Session Token ID
+        --keyVaultNamespace [arg]              database.collection to store encrypted FLE parameters
+        --cryptSharedLibPath [arg]             MongoDB's crypt_shared library, for automatic encryption
 
   API version options:
 
@@ -98,6 +110,10 @@ pub(crate) struct Cli {
     pub auth_mechanism: Option<String>,
     pub aws_session_token: Option<String>,
     pub gssapi_service_name: Option<String>,
+    /// The credentials of the AWS key management service, by their names in its options.
+    pub aws_kms: Vec<(&'static str, String)>,
+    pub key_vault_namespace: Option<String>,
+    pub crypt_shared_path: Option<String>,
     pub tls: bool,
     pub tls_cert_key_file: Option<String>,
     pub tls_cert_key_password: Option<String>,
@@ -259,6 +275,11 @@ impl Cli {
             OptionId::AuthenticationMechanism => self.auth_mechanism = text,
             OptionId::AwsIamSessionToken => self.aws_session_token = text,
             OptionId::GssapiServiceName => self.gssapi_service_name = text,
+            OptionId::AwsAccessKeyId => self.aws_kms.extend(text.map(|value| ("accessKeyId", value))),
+            OptionId::AwsSecretAccessKey => self.aws_kms.extend(text.map(|value| ("secretAccessKey", value))),
+            OptionId::AwsSessionToken => self.aws_kms.extend(text.map(|value| ("sessionToken", value))),
+            OptionId::KeyVaultNamespace => self.key_vault_namespace = text,
+            OptionId::CryptSharedLibPath => self.crypt_shared_path = text,
             OptionId::Tls => self.tls = flag(&text)?,
             OptionId::TlsCertificateKeyFile => self.tls_cert_key_file = text,
             OptionId::TlsCertificateKeyFilePassword => self.tls_cert_key_password = text,
@@ -306,6 +327,35 @@ impl Cli {
         } else {
             LaunchMode::Batch
         }
+    }
+
+    pub(crate) fn server_api(&self) -> Option<ServerApi> {
+        self.api_version.as_deref().map(|version| ServerApi {
+            version: version.to_owned(),
+            strict: self.api_strict.unwrap_or(false),
+            deprecation_errors: self.api_deprecation_errors.unwrap_or(false),
+        })
+    }
+
+    /// The options for client-side field level encryption, if there are any.
+    pub(crate) fn encryption(&self) -> Result<Option<EncryptionOptions>, String> {
+        if self.aws_kms.is_empty() && self.key_vault_namespace.is_none() {
+            return Ok(None);
+        }
+        crate::encryption::available().map_err(|message| format!("Error: {message}"))?;
+        let mut kms_providers = Vec::new();
+        if !self.aws_kms.is_empty() {
+            let credentials = self.aws_kms.iter().map(|(name, value)| ((*name).to_owned(), value.into())).collect();
+            let tls = crate::tls::driver_options(&crate::tls::Settings::default());
+            let tls = tls.map_err(|message| format!("Error: {message}"))?;
+            kms_providers.push((KmsProvider::aws(), credentials, Some(tls)));
+        }
+        Ok(Some(EncryptionOptions {
+            key_vault_namespace: self.key_vault_namespace.clone(),
+            kms_providers,
+            crypt_shared_path: self.crypt_shared_path.clone(),
+            ..EncryptionOptions::default()
+        }))
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {

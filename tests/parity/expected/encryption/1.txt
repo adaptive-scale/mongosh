@@ -1,0 +1,29 @@
+[
+  UUID('<uuid>'),
+  4,
+  true,
+  true
+]
+[
+  '_id',
+  'keyAltNames',
+  'keyMaterial',
+  'creationDate',
+  'updateDate',
+  'status',
+  'masterKey'
+]
+[
+  {
+    provider: 'local'
+  },
+  [
+    'two',
+    'one'
+  ],
+  0,
+  undefined
+]
+true
+null
+[exit 0]

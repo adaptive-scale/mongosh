@@ -54,6 +54,7 @@ impl Engine {
                 ("EJSON", ejson::register),
                 ("sessions", session::register),
                 ("Mongo", mongo::register),
+                ("encryption", crate::encryption::register),
                 ("cursors", cursor::register),
                 ("collections", crate::collection::register),
                 ("Database", database::register),

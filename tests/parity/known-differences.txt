@@ -17,8 +17,6 @@ api_arguments:3  [exit 0] mongosh has no DBQuery.Option; mongo-sh keeps this leg
 api_arguments:10  [exit 0] mongosh silently ignores a Map here; mongo-sh uses its entries
 api_arguments:25  mongosh fails on a minified internal name; mongo-sh gives a readable result
 api_arguments:29  mongosh fails on a minified internal name; mongo-sh gives a readable result
-api_arguments:33  mongo-sh does not support client-side field level encryption
-api_arguments:34  mongo-sh does not support client-side field level encryption
 api_surface:5  BSON prototypes omit shell metadata
 api_surface:6  legacy Binary alias constructors expose a different prototype
 api_surface:7  shell globals, DBQuery and EJSON omit help metadata
@@ -86,10 +84,10 @@ cli_modes:21  [exit 1] --oidcIdTokenAsAccessToken is unimplemented
 cli_modes:22  [exit 1] --oidcDumpTokens is unimplemented
 cli_modes:23  [exit 1] --oidcNoNonce is unimplemented
 cli_modes:24  [exit 1] --kmsURL is unimplemented
-cli_modes:25  --keyVaultNamespace is unimplemented
-cli_modes:26  --awsAccessKeyId is unimplemented
-cli_modes:27  --awsSecretAccessKey is unimplemented
-cli_modes:28  --awsSessionToken is unimplemented
+cli_modes:25  --nodb does not check the options for field level encryption
+cli_modes:26  --nodb does not check the options for field level encryption
+cli_modes:27  --nodb does not check the options for field level encryption
+cli_modes:28  --nodb does not check the options for field level encryption
 cli_modes:29  --sspiHostnameCanonicalization is unimplemented
 cli_modes:30  --sspiRealmOverride is unimplemented
 cli_option_values:6  [exit 1] mongo-sh has no async rewriter to expose

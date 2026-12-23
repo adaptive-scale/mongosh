@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [COMMON-10001] explicitEncryptionOnly and schemaMap are mutually exclusive
+[exit 1]

@@ -1,0 +1,15 @@
+MongoCryptError: BSON type invalid for deterministic encryption
+MongoCryptError: unsupported algorithm string "nope"
+MongoCryptError: unsupported algorithm string "undefined"
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (ClientEncryption.encrypt)
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 1 (ClientEncryption.encrypt)
+MongoCryptError: not all keys requested were satisfied. Verify that key vault DB/collection name was correctly specified.
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (ClientEncryption.decrypt)
+Binary.createFromBase64('AAAA', 6)
+MongoCryptError: decryption expected BSON binary subtype 6, got 0
+MongoCryptError: invalid msg, 'v' must contain a binary
+MongoCryptInvalidArgumentError: "options" cannot contain both "keyId" and "keyAltName"
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (ClientEncryption.encrypt)
+MongoCryptError: expected 16 byte UUID
+MongoCryptError: either key id or key alt name required
+[exit 0]

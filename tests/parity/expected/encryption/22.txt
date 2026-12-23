@@ -1,0 +1,25 @@
+6
+{
+  _id: 1,
+  secret: 'hidden',
+  list: [
+    'hidden'
+  ]
+}
+[
+  {
+    _id: 1,
+    secret: 'hidden',
+    list: [
+      'hidden'
+    ]
+  }
+]
+[
+  {
+    _id: 1,
+    secret: 'hidden'
+  }
+]
+{ _id: 1, secret: 'hidden', list: [ 'hidden' ] }
+[exit 0]

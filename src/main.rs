@@ -15,6 +15,7 @@ mod cursor;
 mod database;
 mod diagnostics;
 mod ejson;
+mod encryption;
 mod engine;
 mod errors;
 mod handles;
@@ -120,6 +121,15 @@ fn prepare_connection(cli: &cli::Cli) -> Result<Option<connection_string::ConnSt
     Ok(Some(connection))
 }
 
+/// Everything that must be valid before the shell starts.
+fn prepare(
+    cli: &cli::Cli,
+) -> Result<(Option<connection_string::ConnString>, Option<native::EncryptionOptions>), String> {
+    prepare_tls(cli)?;
+    // The options for encryption use the process-wide TLS settings.
+    Ok((prepare_connection(cli)?, cli.encryption()?))
+}
+
 fn run(cli: cli::Cli) -> i32 {
     if let Err(message) = cli.validate() {
         eprintln!("{message}");
@@ -129,8 +139,8 @@ fn run(cli: cli::Cli) -> i32 {
     let stdout_tty = std::io::stdout().is_terminal();
     let stdin_tty = std::io::stdin().is_terminal();
     let colors = terminal_color::enabled(stdout_tty);
-    let conn = match prepare_tls(&cli).and_then(|()| prepare_connection(&cli)) {
-        Ok(conn) => conn,
+    let (conn, encryption) = match prepare(&cli) {
+        Ok(prepared) => prepared,
         Err(message) => {
             eprintln!("{message}");
             return 1;
@@ -154,11 +164,9 @@ fn run(cli: cli::Cli) -> i32 {
         json: cli.json,
         deep_inspect: cli.deep_inspect,
         skip_startup_warnings: cli.skip_startup_warnings,
-        server_api: cli.api_version.as_deref().map(|version| settings::ServerApi {
-            version: version.to_owned(),
-            strict: cli.api_strict.unwrap_or(false),
-            deprecation_errors: cli.api_deprecation_errors.unwrap_or(false),
-        }),
+        server_api: cli.server_api(),
+        encryption,
+        crypt_shared_path: cli.crypt_shared_path.clone(),
     };
     let setup = engine.context().with(|ctx| -> Result<(), i32> {
         if let Err(error) = settings::setup(&ctx, options) {

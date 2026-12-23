@@ -6,10 +6,9 @@ use rquickjs::{
     Coerced, Ctx, Function, Object, Promise, Result, Value,
 };
 
-use super::fle_unavailable;
 use crate::{
     connection_string::ReadOptions,
-    errors,
+    encryption::Encryption,
     handles::{Address, Mongo},
     js::{argument, call, constructor_prototype, install, js_state, object, state, truthy, Builtin},
     native, session_log,
@@ -54,19 +53,11 @@ pub(super) fn constructor_mongo<'js>(
             };
             native::normalize_uri(&ctx, uri)?
         };
-    if truthy(&fle)? {
-        for key in ["keyVaultNamespace", "kmsProviders"] {
-            if fle
-                .as_object()
-                .map(|options| options.get::<_, Value>(key))
-                .transpose()?
-                .is_none_or(|value| value.is_undefined())
-            {
-                return Err(errors::invalid(&ctx, format!("Missing required property: \"{key}\"")));
-            }
-        }
-        return Err(fle_unavailable(&ctx));
-    }
+    let encryption = if truthy(&fle)? {
+        Some(Encryption::from_js(&ctx, &fle)?)
+    } else {
+        crate::settings::startup(&ctx).encryption.clone().map(Encryption::from)
+    };
     let prototype = constructor_prototype(&ctx, &receiver)?;
     let server_api = options
         .as_object()
@@ -83,9 +74,10 @@ pub(super) fn constructor_mongo<'js>(
     };
     let address = Address { uri: normalized.get("uri")?, redacted: normalized.get("redacted")? };
     session_log::event(session_log::Event::Connect, Some(doc! { "connectionUri": &address.redacted }));
-    let connection = native::connect(&ctx, &address.uri, &server_api)?;
+    let connection =
+        native::connect(&ctx, &address.uri, &server_api, encryption.as_ref().map(|encryption| &encryption.options))?;
     let read_options = ReadOptions::from_uri(&address.uri);
-    let mongo = Mongo::new(&prototype, address, server_api, &connection)?;
+    let mongo = Mongo::new(&prototype, address, server_api, encryption, &connection)?;
     super::preferences::apply_uri_read_options(&mongo, read_options)?;
     connection.client.publish();
     Ok(mongo)
@@ -97,7 +89,9 @@ pub(crate) fn reconnect<'js>(mongo: &Mongo<'js>, changes: &Object<'js>) -> Resul
     let previous = mongo.client();
     let rewritten = native::with_credentials(ctx, &mongo.uri(), changes)?;
     let address = Address { uri: rewritten.get("uri")?, redacted: rewritten.get("redacted")? };
-    let replacement = native::connect(ctx, &address.uri, &mongo.server_api())?;
+    let encryption = mongo.encryption();
+    let options = encryption.as_ref().map(|encryption| &encryption.options);
+    let replacement = native::connect(ctx, &address.uri, &mongo.server_api(), options)?;
     end_sessions(mongo)?;
     mongo.replace_client(address, replacement.client.id());
     replacement.client.publish();

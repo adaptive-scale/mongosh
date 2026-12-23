@@ -28,7 +28,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use mongodb::options::{ClientOptions, RustlsClientConfig, Tls};
+use mongodb::options::{ClientOptions, RustlsClientConfig, Tls, TlsOptions};
 use rustls::{
     client::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -286,9 +286,16 @@ pub(crate) fn apply(options: &mut ClientOptions, extra: &UriOptions) -> Result<(
         allow_invalid_certificates: tls.allow_invalid_certificates.unwrap_or(false),
         allow_invalid_hostnames: extra.allow_invalid_hostnames,
     };
-    let config = client_config(&settings, process_options())?;
-    tls.rustls_client_config = Some(RustlsClientConfig(Arc::new(config)));
+    *tls = driver_options(&settings)?;
     Ok(())
+}
+
+/// The driver's TLS options for a connection.
+pub(crate) fn driver_options(settings: &Settings) -> Result<TlsOptions, String> {
+    let mut options = TlsOptions::default();
+    let config = client_config(settings, process_options())?;
+    options.rustls_client_config = Some(RustlsClientConfig(Arc::new(config)));
+    Ok(options)
 }
 
 // --------------------------------------------------------------------

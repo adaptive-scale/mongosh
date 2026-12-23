@@ -1,0 +1,3 @@
+[stderr]
+Error: Automatic encryption is only available with Atlas and MongoDB Enterprise
+[exit 1]

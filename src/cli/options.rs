@@ -106,6 +106,11 @@ options! {
     AuthenticationMechanism: "authenticationMechanism", Value, None, None, None;
     AwsIamSessionToken: "awsIamSessionToken", Value, None, None, None;
     GssapiServiceName: "gssapiServiceName", Value, None, None, None;
+    AwsAccessKeyId: "awsAccessKeyId", Value, None, None, None;
+    AwsSecretAccessKey: "awsSecretAccessKey", Value, None, None, None;
+    AwsSessionToken: "awsSessionToken", Value, None, None, None;
+    KeyVaultNamespace: "keyVaultNamespace", Value, None, None, None;
+    CryptSharedLibPath: "cryptSharedLibPath", Value, Some("csfleLibraryPath"), None, None;
     Tls: "tls", Flag, None, None, Some("ssl");
     TlsCertificateKeyFile: "tlsCertificateKeyFile", Value, None, None, Some("sslPEMKeyFile");
     TlsCertificateKeyFilePassword: "tlsCertificateKeyFilePassword", Value, None, None, Some("sslPEMKeyPassword");

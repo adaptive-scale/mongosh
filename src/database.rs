@@ -11,6 +11,7 @@ use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     command::{apply_default_write_concern, run_on, write_concern, Options, ReadPreference, Target},
+    encryption,
     errors::{self, ArgumentType as Arg, ErrorClass, ErrorCode},
     handles::{Collection, Database, Mongo, Session},
     help,
@@ -243,7 +244,7 @@ fn create_collection<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<
     let name = argument(ctx, &args, 0);
     errors::validate_argument(&name, &[Arg::String], 0, "Database.createCollection")?;
     let options = argument(ctx, &args, 1);
-    let command = assign(ctx, (object!(ctx; "create" => name), options.clone()))?;
+    let command = assign(ctx, (object!(ctx; "create" => name.clone()), options.clone()))?;
     for key in command.keys::<Atom>().collect::<Result<Vec<_>>>()? {
         let value: Value = command.get(key.clone())?;
         if crate::js::nullish(&value)
@@ -256,8 +257,18 @@ fn create_collection<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<
     if let Some(concern) = write_concern(&db, &options)? {
         command.set("writeConcern", concern)?;
     }
-    run_raw::<Value>(&db, command, Target::Database)?;
+    encryption::create_collection(&db, &name.get::<String>()?, command)?;
     Ok(object!(ctx; "ok" => 1))
+}
+
+fn create_encrypted_collection<'js>(
+    This(db): This<Database<'js>>,
+    Rest(args): Rest<Value<'js>>,
+) -> Result<Object<'js>> {
+    let ctx = db.ctx();
+    let client = encryption::client_encryption(&db.mongo())?;
+    let name = rquickjs::String::from_str(ctx.clone(), &db.name())?.into_value();
+    encryption::create_encrypted_collection(&client, name, argument(ctx, &args, 0), argument(ctx, &args, 1))
 }
 
 fn create_view<'js>(This(db): This<Database<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
@@ -397,9 +408,7 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     users_roles::register_users(&mut class)?;
     crate::js::methods! { in class;
         "createCollection"(2) => create_collection, "Creates a collection explicitly, for example a capped or time-series collection.";
-        "createEncryptedCollection"(0) => |This(db): This<Database<'js>>| -> Result<()> {
-            Err(errors::coded(db.ctx(), ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, "Client-side field level encryption is not available in mongo-sh"))
-        }, "Not available: requires client-side field level encryption.";
+        "createEncryptedCollection"(2) => create_encrypted_collection, "Creates a collection with encrypted fields, and a data key for each field without one.";
         "createView"(4) => create_view, "Creates a read-only view backed by an aggregation pipeline.";
     }
     users_roles::register_roles(&mut class)?;

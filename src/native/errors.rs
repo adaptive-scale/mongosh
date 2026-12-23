@@ -81,6 +81,9 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
             };
             construct(ctx, ErrorClass::MongoTransactionError, (message,))?
         }
+        ErrorKind::Encryption(error) => {
+            construct(ctx, ErrorClass::MongoCryptError, (error.message.as_deref().unwrap_or_default(),))?
+        }
         _ => match error.get_custom::<TimeoutError>() {
             Some(timeout) => timeout_error(ctx, conv, timeout)?,
             None => construct(ctx, ErrorClass::MongoRuntimeError, (kind.to_string(),))?,

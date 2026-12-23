@@ -98,7 +98,8 @@ These parts of Node.js are not available. A module or `crypto` function that is 
 mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and the official MongoDB Rust driver instead of Node.js and the Node driver. Most differences come from that:
 
 - **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing. mongosh snippets are not available.
-- **Not included:** client-side field level encryption and OIDC authentication. No telemetry is collected.
+- **Automatic encryption needs a file from MongoDB.** mongosh includes MongoDB's `crypt_shared` library, whose licence does not allow that here. See [Field level encryption](#field-level-encryption).
+- **Not included:** OIDC authentication. No telemetry is collected.
 - **Log files:** each session writes a structured log to `~/.mongodb/mongo-sh/<id>_log`, as mongosh does. It has the commands you enter, except those that can hold a password. `log.getPath()` shows the file, and `config.set("disableLogging", true)` turns logging off. Unlike mongosh, it does not list every shell method that a command calls.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
@@ -227,6 +228,25 @@ The deprecated `--ssl*` spellings of these options are accepted with mongosh's d
 
 TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
 
+## Field level encryption
+
+Client-side field level encryption and queryable encryption work as in mongosh: pass the options to `Mongo()`, or the options for the key vault and AWS on the command line.
+
+```javascript
+const encrypted = Mongo("mongodb://localhost", {
+  keyVaultNamespace: "encryption.keys",
+  kmsProviders: { local: { key: BinData(0, "<96 random bytes>") } },
+})
+encrypted.getKeyVault().createKey("local", ["personal"])
+encrypted.getClientEncryption().encrypt(UUID("..."), "secret", "AEAD_AES_256_CBC_HMAC_SHA_512-Random")
+encrypted.getDB("app").createEncryptedCollection("people", { provider: "local", createCollectionOptions: { ... } })
+```
+
+- **Explicit encryption** with `getClientEncryption()`, and reading encrypted documents, need nothing else. Pass `explicitEncryptionOnly: true` or `bypassQueryAnalysis: true` to use it on MongoDB Community.
+- **Automatic encryption** needs MongoDB Enterprise or Atlas, as in mongosh. It also needs a component from MongoDB that reads your queries: either the [`crypt_shared` library](https://www.mongodb.com/docs/manual/core/queryable-encryption/install-library/), named with `--cryptSharedLibPath`, or `mongocryptd` in your `PATH`. The static Linux binaries cannot load a library, so they need `mongocryptd`.
+- Range queries on Decimal128 values are not available.
+- `--tlsFIPSMode` turns encryption off, because its cryptography is not FIPS-validated.
+
 ## Shell examples
 
 ```javascript
@@ -287,7 +307,7 @@ bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS 
 bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
-`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
+`make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. `make verify SUITES=enterprise` checks automatic encryption. It only runs when you name it, because it downloads the image of MongoDB Enterprise, whose licence limits it to evaluation and development. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
 
 mongo-sh is built with a patched MongoDB driver and rustyline, with files from the Node.js library, and with MongoDB's C libraries libmongocrypt and libbson, which need a C compiler. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 

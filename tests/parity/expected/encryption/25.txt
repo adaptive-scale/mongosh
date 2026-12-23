@@ -1,0 +1,22 @@
+undefined undefined
+ClientEncryption KeyVault
+The ClientEncryption object for the current database collection. https://mongodb.com/docs/manual/core/security-client-side-encryption/ [
+  'encrypt',
+  'decrypt',
+  'encryptExpression',
+  'createEncryptedCollection'
+]
+The key vault object for the current MongoDB connection https://mongodb.com/docs/manual/core/security-client-side-encryption/ [
+  'createKey',
+  'getKey',
+  'getKeyByAltName',
+  'getKeys',
+  'deleteKey',
+  'addKeyAlternateName',
+  'removeKeyAlternateName',
+  'rewrapManyDataKey',
+  'createDataKey',
+  'removeKeyAltName',
+  'addKeyAltName'
+]
+[exit 0]

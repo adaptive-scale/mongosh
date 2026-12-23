@@ -1,0 +1,3 @@
+[stderr]
+TypeError: Failed to parse KMS provider `local`: local key must be 96 bytes
+[exit 1]

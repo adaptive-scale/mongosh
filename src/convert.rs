@@ -126,12 +126,14 @@ impl<'js> Conv<'js> {
         Ok(encode::Encoder::<output::Measure>::new(self).document(value)?.0)
     }
 
-    pub(crate) fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
+    pub(crate) fn to_raw_value(&self, value: &Value<'js>) -> JsResult<RawBson> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
-        encode::Encoder::<output::Wire>::new(self)
-            .value(value)?
-            .unwrap_or(RawBson::Null)
+        Ok(encode::Encoder::<output::Wire>::new(self).value(value)?.unwrap_or(RawBson::Null))
+    }
+
+    pub(crate) fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
+        self.to_raw_value(value)?
             .try_into()
             .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))
     }

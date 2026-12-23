@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: [SHAPI-10005] Cannot call getClientEncryption() without field-level encryption options
+[exit 1]

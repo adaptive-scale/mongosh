@@ -59,6 +59,10 @@ error_classes! {
     MongoBulkWriteError(MongoServerError, BulkWrite);
     MongoClientBulkWriteError(MongoServerError, Server);
     MongoClientBulkWriteExecutionError(MongoRuntimeError, Driver);
+    MongoCryptError(MongoError, Driver);
+    MongoCryptInvalidArgumentError(MongoCryptError, Driver);
+    MongoCryptCreateDataKeyError(MongoCryptError, Driver);
+    MongoCryptCreateEncryptedCollectionError(MongoCryptError, Driver);
 }
 
 /// The `code` of a mongosh error, which also appears in its message.
@@ -73,6 +77,7 @@ pub(crate) enum ErrorCode {
     NoReplicaSet,
     NotMongos,
     NotConnected,
+    NotUsingEncryption,
 }
 
 impl ErrorCode {
@@ -87,6 +92,7 @@ impl ErrorCode {
             Self::NoReplicaSet => "SHAPI-10002",
             Self::NotMongos => "SHAPI-10003",
             Self::NotConnected => "SHAPI-10004",
+            Self::NotUsingEncryption => "SHAPI-10005",
         }
     }
 }
