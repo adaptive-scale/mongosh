@@ -342,7 +342,8 @@ pub(crate) fn client_close(id: ClientId) {
     } else {
         // A callback invoked by a cursor operation can close its own client.
         // The driver can finish closing once that operation releases its handle.
-        runtime::shared().spawn(async move { client.shutdown().await });
+        let closing = runtime::shared().spawn(async move { client.shutdown().await });
+        STATE.with(|state| state.borrow_mut().closing.push(closing));
     }
 }
 

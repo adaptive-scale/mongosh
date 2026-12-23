@@ -16,6 +16,7 @@ use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database}
 use read_preference::{parse_read_preference, selection_criteria};
 use registry::{Completion, Registry};
 use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
+use tokio::task::JoinHandle;
 
 use crate::{
     convert::Conv,
@@ -52,6 +53,8 @@ struct State {
     next_id: u32,
     clients: HashMap<ClientId, connection::ClientEntry>,
     sessions: Registry<SessionId, ClientSession>,
+    /// Clients that finish closing in the background.
+    closing: Vec<JoinHandle<()>>,
 }
 
 impl State {
@@ -85,29 +88,32 @@ impl Drop for DriverScope {
 fn shutdown() {
     // An unreachable server must not hold up the exit.
     const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
-    let (mut sessions, mut clients) = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        (std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
-    });
-    if sessions.is_empty() && clients.is_empty() {
+    let state = STATE.take();
+    if state.sessions.is_empty() && state.clients.is_empty() && state.closing.is_empty() {
         return;
     }
     // Dropping a handle only schedules its cleanup, and the process would
     // exit before that runs.
-    let cleanup = async { tokio::time::timeout(CLEANUP_LIMIT, end_server_work(&mut sessions, &mut clients)).await };
+    let cleanup = async { tokio::time::timeout(CLEANUP_LIMIT, end_server_work(state)).await };
     let _ = crate::runtime::shared().block_on(cleanup);
-    drop_driver_resource((clients, sessions));
 }
 
-async fn end_server_work(
-    sessions: &mut Registry<SessionId, ClientSession>,
-    clients: &mut HashMap<ClientId, connection::ClientEntry>,
-) {
+async fn end_server_work(state: State) {
+    let State { mut clients, mut sessions, closing, .. } = state;
     // The driver answers locally for a session without an open transaction.
     join_all(sessions.available_mut().map(|session| session.abort_transaction().into_future())).await;
     for client in clients.values_mut() {
-        cursors::close_all(client.cursors.available_mut(), sessions).await;
+        cursors::close_all(client.cursors.available_mut(), &mut sessions).await;
     }
+    // Cursors dropped earlier may still have to tell the server. A client waits
+    // for that when it shuts down, and for every handle that is still held.
+    drop(sessions);
+    let clients = clients.into_values().map(|entry| {
+        drop(entry.cursors);
+        entry.client.shutdown().into_future()
+    });
+    join_all(clients.collect::<Vec<_>>()).await;
+    join_all(closing).await;
 }
 
 fn drop_driver_resource(resource: impl Sized) {
