@@ -1,5 +1,5 @@
 # Published crate: mongodb 3.9.1 af84443ae9878f59a6818686f339064479f42cdf293c4c637d8fc9c0a8c5eed6
-# Patch file followed by the crate files it owns. Paths are relative to the crate root.
+# Patch file followed by the files it owns. Paths are relative to the crate root.
 0001-handshake-metadata-limit.patch src/cmap/establish/handshake.rs
 0002-raw-command-retries-and-cursor-close.patch src/action/run_command.rs src/cmap/conn/wire/message.rs src/coll.rs src/cursor/common.rs src/cursor/raw_batch.rs src/operation/run_command.rs
 0003-application-transport-options.patch src/client/options.rs src/client/options/parse.rs src/cmap/conn.rs src/cmap/conn/socket_timeout.rs src/cmap/establish.rs src/runtime/tls_rustls.rs

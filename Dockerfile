@@ -8,6 +8,15 @@
 # `make image` and `make image-push` wrap the build. The build stage runs on the
 # build machine's own architecture and cross-compiles with cargo-zigbuild, so
 # building the static image for another architecture needs no emulation.
+
+# The patched libraries, always from the patches and never from local edits.
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS vendor
+RUN apk add --no-cache ca-certificates git python3
+WORKDIR /src
+COPY scripts/vendor.py ./scripts/
+COPY vendor ./vendor
+RUN python3 scripts/vendor.py && rm -r vendor/.downloads
+
 FROM --platform=$BUILDPLATFORM ghcr.io/rust-cross/cargo-zigbuild:latest AS build
 ARG TARGETARCH
 # The base image can lag behind the Rust version that the dependencies need.
@@ -22,7 +31,7 @@ RUN case "$TARGETARCH" in \
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
-COPY vendor ./vendor
+COPY --from=vendor /src/vendor ./vendor
 COPY src ./src
 # The registry cache is shared by both architectures' builds: lock it so they
 # do not unpack the same crate at once.
@@ -39,7 +48,7 @@ ARG TARGETARCH
 RUN apk add --no-cache build-base clang-dev cmake krb5-dev pkgconf
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
-COPY vendor ./vendor
+COPY --from=vendor /src/vendor ./vendor
 COPY src ./src
 ENV RUSTFLAGS="-C target-feature=-crt-static"
 ENV CMAKE_BUILD_PARALLEL_LEVEL=5
@@ -58,7 +67,7 @@ RUN apk upgrade --no-cache \
 COPY --from=kerberos-build /mongo-sh /usr/local/bin/mongo-sh
 RUN ln -s mongo-sh /usr/local/bin/mongosh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
-COPY vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
+COPY --from=vendor /src/vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
 USER 65532:65532
 WORKDIR /home/nonroot
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]
@@ -69,5 +78,5 @@ ENTRYPOINT ["/usr/local/bin/mongo-sh"]
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /mongo-sh /usr/local/bin/mongo-sh
 COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
-COPY vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
+COPY --from=vendor /src/vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]

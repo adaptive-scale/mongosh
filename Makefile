@@ -26,7 +26,7 @@ PARITY_IMAGE     ?= mongo:8.0.32
 # replica, failpoint, standalone, secondary or sharded
 PARITY_DEPLOYMENT ?= replica
 
-.PHONY: help build install verify test lint vendor-check parity parity-record parity-server parity-server-stop \
+.PHONY: help build install vendor verify test lint vendor-check parity parity-record parity-server parity-server-stop \
         build-image release release-dry gh-release image image-push image-alpine image-alpine-push clean
 
 ## help: Show this help message
@@ -39,7 +39,8 @@ help:
 	@echo "  verify              Build the shell and run every check below (Docker)"
 	@echo "  test                Run the unit tests"
 	@echo "  lint                Check formatting and run Clippy"
-	@echo "  vendor-check        Check that the patch series reproduce the vendored libraries"
+	@echo "  vendor              Download and patch the libraries in vendor/ (build, test and release do this too)"
+	@echo "  vendor-check        Check that vendor/ matches the patches"
 	@echo "  parity              Compare $(BINARY) with the recorded output of the real mongosh"
 	@echo "  parity-record       Re-record that output from the real mongosh (Docker)"
 	@echo "  parity-server       Start the MongoDB + mongosh container the parity suite uses"
@@ -56,28 +57,32 @@ help:
 	@echo "                      (log in to each registry first)"
 	@echo "  clean               Remove build artifacts"
 
-build:
+# Does nothing when the libraries are up to date.
+vendor:
+	python3 scripts/vendor.py
+
+build: vendor
 	cargo build --release
 
-install:
+install: vendor
 	cargo install --path . --locked
 
-verify:
+verify: vendor
 	python3 tests/verify.py $(SUITES)
 
-test:
+test: vendor
 	cargo test
 	python3 tests/parity/test_results.py
 
-lint:
+lint: vendor
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 
 vendor-check:
-	python3 scripts/vendor-patches.py
+	python3 scripts/vendor.py --check
 
 # Output parity with the real mongosh (see tests/parity/parity.sh)
-parity:
+parity: vendor
 	cargo build
 	bash tests/parity/parity.sh
 
@@ -94,7 +99,7 @@ parity-server-stop:
 build-image:
 	docker build -f Dockerfile.build -t $(BUILD_IMAGE) .
 
-release: build-image
+release: build-image vendor
 	docker run --rm -v "$(CURDIR)":/src -v mongo-sh-cargo-registry:/usr/local/cargo/registry \
 		-v mongo-sh-build-target:/build/target $(BUILD_IMAGE) $(PLATFORMS)
 

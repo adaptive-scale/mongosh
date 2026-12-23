@@ -1,5 +1,2 @@
-# Collapse recorded output and vendored sources in GitHub diffs.
+# Collapse recorded output in GitHub diffs.
 tests/parity/expected/** linguist-generated
-vendor/node/lib/** linguist-generated
-vendor/mongodb/** linguist-generated
-vendor/rustyline/** linguist-generated

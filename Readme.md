@@ -199,7 +199,7 @@ To pass temporary credentials explicitly, put the access key and secret in the U
 
 ### Kerberos
 
-Kerberos needs a build with the `kerberos` feature; the Alpine image includes it. To build it locally, install Clang and your platform's GSSAPI development package, then run `cargo build --release --locked --features kerberos`.
+Kerberos needs a build with the `kerberos` feature; the Alpine image includes it. To build it locally, install Clang and your platform's GSSAPI development package, then run `make vendor` and `cargo build --release --locked --features kerberos`.
 
 On Unix, get a ticket with `kinit` or point `KRB5CCNAME` at a credential cache. Put the principal in the URI userinfo, set `authMechanism=GSSAPI&authSource=%24external`, and connect using the host name in the server's service principal. If the service name is not `mongodb`, set `SERVICE_NAME` in `authMechanismProperties` or pass `--gssapiServiceName`.
 
@@ -222,7 +222,7 @@ mongosh's TLS options work on the command line and, where mongosh allows it, in 
 
 The deprecated `--ssl*` spellings of these options are accepted with mongosh's deprecation warning.
 
-**FIPS builds.** `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
+**FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
 
 TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
 
@@ -278,7 +278,8 @@ make build                          # release build for this machine
 make verify                         # every check below, on servers of its own in Docker
 make test                           # unit tests
 make lint                           # formatting and Clippy
-make vendor-check                   # vendored libraries match their patch series
+make vendor                         # download and patch the libraries in vendor/
+make vendor-check                   # vendor/ matches the patches
 make parity                         # compare with recorded mongosh output (see below)
 bash tests/tls/run.sh               # every TLS option against TLS servers in Docker
 bash tests/srv/run.sh               # mongodb+srv connections, with a local DNS server
@@ -286,6 +287,8 @@ bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 ```
 
 `make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
+
+mongo-sh is built with a patched MongoDB driver and rustyline, and with files from the Node.js library. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
@@ -365,11 +368,11 @@ src/
     binding/            the native functions behind internalBinding()
     js/                 the scripts of this layer, one for each binding
 build.rs                compiles the scripts of src/node to bytecode
-vendor/                 patched MongoDB driver, rustyline and Node.js library files
+vendor/                 patches for the MongoDB driver, rustyline and the Node.js library
 tests/                  parity, TLS and compatibility tests
 ```
 
-The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline/MONGO_SH_PATCHES.md) and [the Node.js library](vendor/node/MONGO_SH_PATCHES.md).
+The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md) and [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md).
 
 ## Coming from go-mongosh 1.x
 
@@ -383,4 +386,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](vendor/node/LICENSE).
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE), which the release archives include.

@@ -4,7 +4,7 @@
 //! file and turning certificate checks off. mongo-sh builds the whole rustls
 //! configuration here instead, from mongosh's TLS options, and hands it to the
 //! driver through `TlsOptions::rustls_client_config` (a patch carried in
-//! vendor/mongodb).
+//! vendor/mongodb-patches).
 //!
 //! Options come from two places:
 //! - the connection string: tls, tlsCAFile, tlsCertificateKeyFile,

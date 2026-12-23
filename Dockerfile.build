@@ -4,11 +4,12 @@
 # cargo-zigbuild uses zig as the C compiler and linker for each target, and
 # the base image bundles the macOS SDK needed for the Apple targets.
 #
+#   python3 scripts/vendor.py                                # patched libraries
 #   docker build -f Dockerfile.build -t mongo-sh-build .
 #   docker run --rm -v "$PWD":/src mongo-sh-build            # all targets
 #   docker run --rm -v "$PWD":/src mongo-sh-build linux/amd64 darwin/arm64
 #
-# `make release` wraps both steps. Archives are written to dist/.
+# `make release` wraps these steps. Archives are written to dist/.
 FROM ghcr.io/rust-cross/cargo-zigbuild:latest
 
 # The base image can lag behind the Rust version that the dependencies need.

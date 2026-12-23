@@ -2,6 +2,10 @@
 /target/
 /dist/
 
+# Libraries that scripts/vendor.py downloads and patches
+/vendor/*
+!/vendor/*-patches/
+
 # Python bytecode
 __pycache__/
 *.pyc
