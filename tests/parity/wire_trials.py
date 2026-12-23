@@ -23,7 +23,7 @@ import threading
 import time
 import traceback
 
-from results import write_results
+from results import judge, write_results
 from terminal_checks import DIRECTORY, environment
 
 
@@ -528,17 +528,8 @@ def main():
         actual[variant] = result = run(binary, variant)
         if args.show:
             continue
-        reference, *known = expected[variant]
-        if result == reference:
-            outcome = "matched"
-            print(f"PASS {variant}")
-        elif not args.strict and known and result == known[0]:
-            outcome = "known"
-            print(f"KNOWN {variant}: {result!r}")
-        else:
-            print(f"FAIL {variant}: expected {reference!r}, got {result!r}")
-            outcome = "unexpected"
-            failures += 1
+        outcome = judge(variant, result, *expected[variant], strict=args.strict)
+        failures += outcome == "unexpected"
         results.append({"id": variant, "outcome": outcome, "topology": "wire-fixture"})
     if args.show:
         print(json.dumps(actual, indent=2))

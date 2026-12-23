@@ -11,6 +11,18 @@ import tempfile
 STATUSES = ("matched", "known", "unexpected", "infrastructure")
 
 
+def judge(label, actual, expected, known=None, strict=False):
+    """Print how a check ended, and return its status. `known` is a documented difference."""
+    if actual == expected:
+        print(f"PASS {label}" + (" (known difference resolved)" if known and not strict else ""))
+        return "matched"
+    if known and actual == known and not strict:
+        print(f"KNOWN {label}: {actual!r}")
+        return "known"
+    print(f"FAIL {label}: expected {expected!r}, got {actual!r}")
+    return "unexpected"
+
+
 def write_results(destination, suite, cases):
     if not destination:
         return

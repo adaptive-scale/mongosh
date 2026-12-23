@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from network_fixtures import running, SnippetServer, SocksProxy, UpdateServer
 from pty_fixture import spawn_terminal
-from results import write_results
+from results import judge, write_results
 from terminal_checks import DIRECTORY, environment, PROMPT, ready_line, started
 
 
@@ -395,38 +395,34 @@ def success(stdout):
     return 0, stdout, ()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
-    parser.add_argument("--strict", action="store_true", help="fail on known differences too")
-    parser.add_argument("--uri", help="replica set URI for the cases that need a server")
-    parser.add_argument("--only", action="append", help="run the checks whose label contains this text")
-    parser.add_argument("--jobs", type=int, default=4, help="checks to run at once (default: 4)")
-    args = parser.parse_args()
-    binary = args.shell.resolve()
-    # The candidate can abort in a depth probe. Avoid creating a core file.
-    _, hard_limit = resource.getrlimit(resource.RLIMIT_CORE)
-    resource.setrlimit(resource.RLIMIT_CORE, (0, hard_limit))
-    recursion = """
+RECURSION = """
 function descend(n) { return n ? 1 + descend(n - 1) : 0; }
 let result = -1;
 try { result = descend(50000); } catch (error) { print(error.name); }
 print('DONE', result);
 """
-    ejson = """
+
+EJSON = """
 let value = 1;
 for (let depth = 0; depth < 5000; depth++) value = {a: value};
 try { print(EJSON.stringify(value).length); } catch (error) { print(error.name); }
 print('DONE');
 """
-    stopped = b"READY\nStopping execution..."
-    interrupted = (1, stopped, ("interrupted",))
-    sleeping_script = """
+
+STOPPED = b"READY\nStopping execution..."
+INTERRUPTED = (1, STOPPED, ("interrupted",))
+
+SLEEPING_SCRIPT = """
 void setTimeout(() => { CALLBACK }, 1);
 void setTimeout(() => print('later timer'), 5);
 try { sleep(50); } catch { print('caught in sleep'); }
 print('after sleep');
 """
+
+
+# Each case has a label, a function of the home directory, the result of mongosh
+# and the documented difference of mongo-sh, if any.
+def offline_cases(binary):
     cases = [
         ("invalid eval bytes", lambda home: eval_code(binary, home, b"print('caf\xe9')"),
          success(b"caf\xef\xbf\xbd\n"), None),
@@ -458,9 +454,9 @@ print('after sleep');
          stdin=b"print(1)\r\nprint(2)\rprint('caf\xff')"),
          success(b"> 1\n\n> 2\n\n> caf\xef\xbf\xbd\n\n"), None),
         ("SIGINT in eval", lambda home: interrupt(binary, home, signal.SIGINT),
-         success(stopped), None),
+         success(STOPPED), None),
         ("SIGINT in a script file", lambda home: interrupt(binary, home, signal.SIGINT, script_file=True),
-         interrupted, None),
+         INTERRUPTED, None),
         ("SIGTERM in eval", lambda home: interrupt(binary, home, signal.SIGTERM),
          (-signal.SIGTERM, b"READY\n", ()), None),
         ("closed stdout pipe", lambda home: broken_pipe(binary, home),
@@ -481,23 +477,23 @@ print('after sleep');
          ["--nodb", "--quiet", "--json=canonical", "--eval", "throw new Error('marker')"]),
          (1, b"", ()), None),
         ("unhandled timer rejection during sleep", lambda home: eval_code(binary, home,
-         sleeping_script.replace("CALLBACK", "void Promise.reject(new Error('timer rejection in sleep'));")),
+         SLEEPING_SCRIPT.replace("CALLBACK", "void Promise.reject(new Error('timer rejection in sleep'));")),
          (1, b"", ("timer rejection in sleep",)), None),
         ("uncaught timer callback during sleep", lambda home: eval_code(binary, home,
-         sleeping_script.replace("CALLBACK", "throw new Error('timer exception in sleep');")),
+         SLEEPING_SCRIPT.replace("CALLBACK", "throw new Error('timer exception in sleep');")),
          (1, b"", ("timer exception in sleep",)), None),
         ("timer rejection handled in a microtask during sleep", lambda home: eval_code(binary, home,
-         sleeping_script.replace("CALLBACK", "let p = Promise.reject(42); queueMicrotask(() => p.catch(() => print('handled')));")),
+         SLEEPING_SCRIPT.replace("CALLBACK", "let p = Promise.reject(42); queueMicrotask(() => p.catch(() => print('handled')));")),
          success(b"handled\nlater timer\nafter sleep\n"), None),
-        ("ordinary JavaScript recursion", lambda home: eval_code(binary, home, recursion.replace("50000", "100")),
+        ("ordinary JavaScript recursion", lambda home: eval_code(binary, home, RECURSION.replace("50000", "100")),
          success(b"DONE 100\n"), None),
         ("uncaught JavaScript recursion depth", lambda home: eval_code(binary, home,
          "function descend(n) { if (n) descend(n - 1); } descend(50000);"),
          (1, b"", ("range error",)), None),
         # mongosh's async rewrite leaks a rejection past the synchronous try/catch.
-        ("caught JavaScript recursion depth", lambda home: eval_code(binary, home, recursion),
+        ("caught JavaScript recursion depth", lambda home: eval_code(binary, home, RECURSION),
          (1, b"DONE NaN\n", ("range error",)), success(b"RangeError\nDONE -1\n")),
-        ("EJSON depth", lambda home: eval_code(binary, home, ejson),
+        ("EJSON depth", lambda home: eval_code(binary, home, EJSON),
          success(b"RangeError\nDONE\n"), None),
         ("JSON.parse depth", lambda home: eval_code(binary, home,
          "const value = JSON.parse('['.repeat(100000) + ']'.repeat(100000)); print(value.length, Array.isArray(value[0]));"),
@@ -518,40 +514,58 @@ print('after sleep');
         cases.append(("snippets", lambda home: snippets(binary, home), success(SNIPPET_OUTPUT), None))
     else:
         print("SKIP snippets: npm is not installed")
-    offline = {case[0] for case in cases}
-    if args.uri:
-        cases.extend([
-            ("SIGINT during a query", lambda home: interrupt_database_wait(binary, home, args.uri,
-             "print('READY'); c.findOne({$where: 'sleep(5000); return true'}); print('DONE');"),
-             interrupted, None),
-            ("SIGINT during change-stream next", lambda home: interrupt_database_wait(binary, home, args.uri,
-             "const stream = c.watch().disableBlockWarnings(); stream.tryNext(); print('READY'); stream.next();"
-             "print('DONE');", script_file=True), interrupted, None),
-            ("quit during a transaction", lambda home: quit_with_open_work(binary, home, args.uri),
-             success(b"cursors 0\nmodified 1\n"), None),
-            ("quit from a timer during a read", lambda home: quit_during_read(binary, home, args.uri),
-             (1, b"READY\nprompt True\n", ("internal error",)), (7, b"READY\nprompt True\n", ())),
-            ("forEach on an idle change stream", lambda home: idle_stream(binary, home, args.uri),
-             success(b"READY\nlate\nclosed true\n"), None),
-            ("connection made by a script in a shell without one", lambda home: connect_later(binary, home, args.uri),
-             success(b"rs0 [direct: primary] test> switched to db parity_empty\n"
-                     b"rs0 [direct: primary] parity_empty> \nrs0 [direct: primary] parity_empty> parity_empty\n"
-                     b"rs0 [direct: primary] parity_empty> "), None),
-            ("banner of an interactive shell", lambda home: banner(binary, home, args.uri),
-             success(b"Connecting to: Using MongoDB:"), None),
-            ("shell methods in the session log", lambda home: call_log(binary, home, args.uri),
-             success(b'Database.getSiblingDB null\nCollection.insertOne null\nCollection.find {"email": "<email>"}\n'
-                     b'Database.getSiblingDB null\nDatabase.dropUser null\nCollection.countDocuments {"a": 1}\n'
-                     b"Collection.drop null\n"), None),
-            ("SOCKS5 proxy in the connection string", lambda home: through_proxy(binary, home, args.uri,
-             use_environment=False), success(b"1\nused proxy: 1\n"), None),
-            ("SOCKS5 proxy in ALL_PROXY", lambda home: through_proxy(binary, home, args.uri,
-             use_environment=True), success(b"1\nused proxy: 1\n"), None),
-            ("host in NO_PROXY", lambda home: through_proxy(binary, home, args.uri,
-             use_environment=True, exceptions=urlsplit(args.uri).hostname), success(b"1\nused proxy: 1\n"),
-             success(b"1\nused proxy: 0\n")),
-        ])
+    return cases
 
+
+def server_cases(binary, uri):
+    return [
+        ("SIGINT during a query", lambda home: interrupt_database_wait(binary, home, uri,
+         "print('READY'); c.findOne({$where: 'sleep(5000); return true'}); print('DONE');"),
+         INTERRUPTED, None),
+        ("SIGINT during change-stream next", lambda home: interrupt_database_wait(binary, home, uri,
+         "const stream = c.watch().disableBlockWarnings(); stream.tryNext(); print('READY'); stream.next();"
+         "print('DONE');", script_file=True), INTERRUPTED, None),
+        ("quit during a transaction", lambda home: quit_with_open_work(binary, home, uri),
+         success(b"cursors 0\nmodified 1\n"), None),
+        ("quit from a timer during a read", lambda home: quit_during_read(binary, home, uri),
+         (1, b"READY\nprompt True\n", ("internal error",)), (7, b"READY\nprompt True\n", ())),
+        ("forEach on an idle change stream", lambda home: idle_stream(binary, home, uri),
+         success(b"READY\nlate\nclosed true\n"), None),
+        ("connection made by a script in a shell without one", lambda home: connect_later(binary, home, uri),
+         success(b"rs0 [direct: primary] test> switched to db parity_empty\n"
+                 b"rs0 [direct: primary] parity_empty> \nrs0 [direct: primary] parity_empty> parity_empty\n"
+                 b"rs0 [direct: primary] parity_empty> "), None),
+        ("banner of an interactive shell", lambda home: banner(binary, home, uri),
+         success(b"Connecting to: Using MongoDB:"), None),
+        ("shell methods in the session log", lambda home: call_log(binary, home, uri),
+         success(b'Database.getSiblingDB null\nCollection.insertOne null\nCollection.find {"email": "<email>"}\n'
+                 b'Database.getSiblingDB null\nDatabase.dropUser null\nCollection.countDocuments {"a": 1}\n'
+                 b"Collection.drop null\n"), None),
+        ("SOCKS5 proxy in the connection string", lambda home: through_proxy(binary, home, uri,
+         use_environment=False), success(b"1\nused proxy: 1\n"), None),
+        ("SOCKS5 proxy in ALL_PROXY", lambda home: through_proxy(binary, home, uri,
+         use_environment=True), success(b"1\nused proxy: 1\n"), None),
+        ("host in NO_PROXY", lambda home: through_proxy(binary, home, uri,
+         use_environment=True, exceptions=urlsplit(uri).hostname), success(b"1\nused proxy: 1\n"),
+         success(b"1\nused proxy: 0\n")),
+    ]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("shell", nargs="?", type=Path, default=DIRECTORY / "../../target/debug/mongo-sh")
+    parser.add_argument("--strict", action="store_true", help="fail on known differences too")
+    parser.add_argument("--uri", help="replica set URI for the cases that need a server")
+    parser.add_argument("--only", action="append", help="run the checks whose label contains this text")
+    parser.add_argument("--jobs", type=int, default=4, help="checks to run at once (default: 4)")
+    args = parser.parse_args()
+    binary = args.shell.resolve()
+    # The candidate can abort in a depth probe. Avoid creating a core file.
+    _, hard_limit = resource.getrlimit(resource.RLIMIT_CORE)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, hard_limit))
+    offline = offline_cases(binary)
+    cases = [*offline, *(server_cases(binary, args.uri) if args.uri else [])]
+    labels = {case[0] for case in offline}
     if args.only:
         cases = [case for case in cases if any(text in case[0] for text in args.only)]
 
@@ -567,23 +581,14 @@ print('after sleep');
     with ThreadPoolExecutor(args.jobs) as executor:
         attempts = list(zip(cases, executor.map(attempt, cases)))
     for (label, _, expected, known), (actual, error) in attempts:
-        topology = "offline" if label in offline else "replica"
+        topology = "offline" if label in labels else "replica"
         if error:
             print(f"FAIL {label}: {error}")
             failures += 1
             results.append({"id": label, "outcome": "unexpected", "topology": topology})
             continue
-        if actual == expected:
-            status = "matched"
-            suffix = " (known difference resolved)" if known and not args.strict else ""
-            print(f"PASS {label}{suffix}")
-        elif actual == known and not args.strict:
-            status = "known"
-            print(f"KNOWN {label}: {actual!r}")
-        else:
-            failures += 1
-            status = "unexpected"
-            print(f"FAIL {label}: expected {expected!r}, got {actual!r}")
+        status = judge(label, actual, expected, known, args.strict)
+        failures += status == "unexpected"
         results.append({"id": label, "outcome": status, "topology": topology})
     write_results(os.environ.get("PARITY_RESULTS"), "process", results)
     return int(bool(failures))

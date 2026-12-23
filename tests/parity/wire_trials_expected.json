@@ -22,7 +22,7 @@
   "old-wire-version": [[1, "", "MongoServerSelectionError: Server at 127.0.0.1:<port> reports maximum wire version 0, but this version of the Node.js Driver requires at least 8 (MongoDB 4.2)\n"], [1, "", "MongoServerSelectionError: Server at 127.0.0.1:<port> reports wire version 0, but this version of the MongoDB Rust driver requires at least 6 (MongoDB 3.6).\n"]],
   "invalid-bson": [[0, "ping RangeError undefined null Attempt to access memory outside buffer bounds: buffer length: 9, offset: 9, length: 4\n", ""], [1, "", "MongoInvalidArgumentError: number too small to fit in target type\n"]],
   "string-cursor-id": [[0, "find MongoUnexpectedServerResponseError null BSON element \"id\" is missing\nping 1\n", ""], [0, "find MongoRuntimeError null The server returned an invalid reply to a database operation: error at key: \"id\":  unexpected element type: String, expected: Int64\nping 1\n", ""]],
-  "connection-closed": [[0, "find MongoNetworkError null connection <id> to 127.0.0.1:<port> closed\nping 1\n", ""], [0, "find MongoNetworkError null unexpected end of file\nping 1\n", ""]],
+  "connection-closed": [[0, "find MongoNetworkError null connection <id> to 127.0.0.1:<port> closed\nping 1\n", ""]],
   "string-nmodified": [[0, "modified string 1\n", ""], [0, "modified number 1\n", ""]],
   "standalone": [[0, "hello true null null\nrs status rs0\n", ""]],
   "mongos": [[0, "hello true null isdbgrid\nrs status rs0\n", ""]],

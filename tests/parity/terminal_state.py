@@ -21,13 +21,17 @@ CLI_ARGUMENTS = [
 ]
 
 
+def run_offline(binary, home, *args, input=None):
+    """Run a shell without a connection, which reads `input` from a pipe."""
+    return subprocess.run([binary, "--nodb", "--quiet", *args], env=environment(home), input=input,
+                          capture_output=True, timeout=25)
+
+
 def repl_state(binary, home, _uri):
     def shell(*args, stdin=None):
-        completed = subprocess.run(
-            [binary, "--nodb", "--quiet", *args],
-            env=environment(home), input=stdin or "", capture_output=True, text=True, check=True, timeout=10,
-        )
-        return completed.stdout
+        completed = run_offline(binary, home, *args, input=(stdin or "").encode())
+        completed.check_returncode()
+        return completed.stdout.decode()
 
     shell("--eval", 'config.set("inspectDepth", 2)')
     if shell("--eval", 'config.get("inspectDepth")').strip() != "2":
@@ -99,10 +103,7 @@ def error_headline(binary, home, _uri):
     original = b"Odd\x1b: \x00\x07\t\n\r\x1b\x1f\x7f\xc2\x80\xc2\x85\xc2\x9b\xc2\xa0\n"
 
     def run(*args, input=b""):
-        result = subprocess.run(
-            [binary, "--nodb", "--quiet", *args], input=input, env=environment(home),
-            capture_output=True, timeout=10,
-        )
+        result = run_offline(binary, home, *args, input=input)
         return result.returncode, result.stdout, result.stderr
 
     returned = run("--eval", code + 'print(error.message === message); error')
@@ -142,17 +143,12 @@ def custom_prompt(binary, home, _uri):
 
 def rc_directory(binary, home, _uri):
     (Path(home) / ".mongoshrc.js").mkdir()
-    result = subprocess.run(
-        [binary, "--nodb", "--quiet"], env=environment(home), input=b"print(42)\nexit\n",
-        capture_output=True, timeout=25,
-    )
+    result = run_offline(binary, home, input=b"print(42)\nexit\n")
     return result.returncode == 0 and b"EISDIR" in result.stdout + result.stderr and b"42" in result.stdout
 
 
 def eval_config(binary, home, code):
-    return subprocess.run(
-        [binary, "--nodb", "--quiet", "--eval", code], env=environment(home), capture_output=True, timeout=25,
-    )
+    return run_offline(binary, home, "--eval", code)
 
 
 def blocked_config(binary, home, saved_depth):
@@ -199,10 +195,7 @@ def readonly_config(binary, home, _uri):
 def history_directory(binary, home, _uri):
     for path in HISTORY_PATHS:
         (Path(home) / path).mkdir(parents=True)
-    result = subprocess.run(
-        [binary, "--nodb", "--quiet"], env=environment(home), input=b"print(42)\n",
-        capture_output=True, timeout=25,
-    )
+    result = run_offline(binary, home, input=b"print(42)\n")
     if (result.returncode or b"Error: Could not open history file." not in result.stdout + result.stderr
             or b"history will not be persisted" not in result.stdout + result.stderr or b"42" not in result.stdout):
         return False
@@ -344,10 +337,7 @@ def config_unknown_key(binary, home, _uri):
 
 def rc_process_exit(binary, home, _uri):
     (Path(home) / ".mongoshrc.js").write_text('print("rc started"); process.exit(3);\n', encoding="utf-8")
-    result = subprocess.run(
-        [binary, "--nodb", "--quiet"], env=environment(home), input=b"print(42)\nexit\n",
-        capture_output=True, timeout=25,
-    )
+    result = run_offline(binary, home, input=b"print(42)\nexit\n")
     return result.returncode == 3 and b"rc started" in result.stdout and b"42" not in result.stdout
 
 
