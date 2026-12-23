@@ -33,7 +33,7 @@ impl Location<'_> {
                 let key = atom.to_js_string()?;
                 match key.to_string() {
                     Ok(text) => Ok(text),
-                    Err(rquickjs::Error::Utf8(_)) => crate::shell_core::with_code_units(&key, String::from_utf16_lossy),
+                    Err(rquickjs::Error::Utf8(_)) => crate::js::text::with_code_units(&key, String::from_utf16_lossy),
                     Err(error) => Err(error),
                 }
             }

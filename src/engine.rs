@@ -6,7 +6,6 @@ use rquickjs::{qjs, CatchResultExt, Context, Ctx, Runtime};
 
 use crate::{
     bson_bindings, cursor, database, ejson, errors, help, mongo, replica_set, scheduler, session, sharding, shell,
-    shell_core, timers,
 };
 
 // Leave space for the interpreter to unwind and for Rust bindings that
@@ -37,7 +36,7 @@ impl Engine {
             // after their dependencies.
             type Register = for<'js> fn(&Ctx<'js>) -> rquickjs::Result<()>;
             let bindings: &[(&str, Register)] = &[
-                ("shell", shell_core::register),
+                ("builtins", crate::builtins::register),
                 ("warnings", crate::warnings::register),
                 ("classes", crate::classes::register),
                 ("connection state", crate::active::register),
@@ -60,7 +59,7 @@ impl Engine {
                 ("sharding helpers", sharding::register),
                 ("shell commands", shell::register),
                 ("job queue", scheduler::register),
-                ("timers", timers::register),
+                ("timers", scheduler::timers::register),
                 ("runtime globals", crate::runtime_globals::register),
             ];
             for (name, register) in bindings {

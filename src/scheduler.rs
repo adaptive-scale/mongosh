@@ -14,10 +14,11 @@ use rquickjs::{
 use crate::{
     errors,
     js::{install, js_state, thrown_value, try_state},
-    process, runtime, timers,
+    process, runtime,
 };
 
 mod ticks;
+pub(crate) mod timers;
 pub(crate) use ticks::next_tick;
 
 pub(crate) fn drain_jobs(ctx: &Ctx<'_>) {

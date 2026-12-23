@@ -259,7 +259,7 @@ fn collection_names_with_types<'js>(This(db): This<Object<'js>>) -> Result<Array
             Ok((item.get::<_, Coerced<String>>("name")?.0, item))
         })
         .collect::<Result<Vec<_>>>()?;
-    collections.sort_by(|(left, _), (right, _)| crate::shell_core::locale_compare(left, right));
+    collections.sort_by(|(left, _), (right, _)| crate::locale::order::locale_compare(left, right));
     let names = Array::new(ctx.clone())?;
     for (index, (_, item)) in collections.into_iter().enumerate() {
         let badge = match item.get::<_, Option<String>>("type")?.as_deref() {

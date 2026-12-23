@@ -223,4 +223,15 @@ mod tests {
             assert_eq!(ctx.eval::<String, _>("directories.join(',')").unwrap(), "nested,parent");
         });
     }
+
+    #[test]
+    fn completion_assimilates_thenables() {
+        let engine = Engine::new().unwrap();
+        engine.context().with(|ctx| {
+            let result = eval_user(&ctx, "({ then(resolve) { setImmediate(resolve, 42); } })", "<test>").unwrap();
+            assert_eq!(result.as_int(), Some(42));
+            let result = eval_user(&ctx, "({ get then() { throw 42; }, ordinary: true })", "<test>").unwrap();
+            assert!(result.as_object().unwrap().get::<_, bool>("ordinary").unwrap());
+        });
+    }
 }

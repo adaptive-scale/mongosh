@@ -58,7 +58,7 @@ pub(crate) fn exit_code(ctx: &Ctx<'_>) -> i32 {
 
 fn queue_microtask<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<()> {
     let queue = state::<ProcessState>(&ctx).queue_microtask.clone();
-    let callback = crate::timers::callback(&ctx, value)?;
+    let callback = crate::scheduler::timers::callback(&ctx, value)?;
     // QuickJS drops an exception thrown by a job.
     let job = move |ctx: Ctx<'js>| {
         if let Err(error) = callback.call::<_, Value>(()) {

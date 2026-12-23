@@ -8,11 +8,11 @@ use rquickjs::{
 use super::{array_index, captured, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
+    js::text::with_code_units,
     js::{
         properties::{own_property, OwnProperty},
         Builtin,
     },
-    shell_core::with_code_units,
 };
 
 impl<'js> Inspector<'js> {

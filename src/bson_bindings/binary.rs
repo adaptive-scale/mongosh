@@ -13,7 +13,10 @@ use super::{
     argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
     tagged, typeof_name,
 };
-use crate::{js::Builtin, shell_core};
+use crate::js::{
+    text::{code_units, from_base64, from_hex},
+    Builtin,
+};
 
 mod vector;
 
@@ -153,7 +156,7 @@ fn put<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
     let ctx = binary.ctx();
     let mut value = argument(ctx, &args, 0);
     if let Some(text) = value.as_string() {
-        let units = shell_core::code_units(text.clone())?;
+        let units = code_units(text.clone())?;
         if units.len() != 1 {
             return Err(bson_error(ctx, "only accepts single character String"));
         }
@@ -280,7 +283,7 @@ fn binary_ejson<'js>(This(binary): This<Object<'js>>, Rest(args): Rest<Value<'js
 
 fn decode<'js>(ctx: &Ctx<'js>, input: Value<'js>, base64: bool) -> Result<TypedArray<'js, u8>> {
     if let Some(text) = input.as_string() {
-        let bytes = if base64 { shell_core::from_base64(text.clone())? } else { shell_core::from_hex(text.clone())? };
+        let bytes = if base64 { from_base64(text.clone())? } else { from_hex(text.clone())? };
         return TypedArray::new(ctx.clone(), bytes);
     }
     let buffer = constructor(ctx, "Buffer")?;
@@ -512,7 +515,7 @@ pub fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Result<()
     static_method(&ctor, "createFromHexString", 1, |ctx: Ctx<'js>, Rest(args)| {
         let text = js_string(&ctx, argument(&ctx, &args, 0))?.replace('-', "");
         let text = rquickjs::String::from_str(ctx.clone(), &text)?;
-        constructor(&ctx, "UUID")?.construct::<_, Object>((TypedArray::new(ctx.clone(), shell_core::from_hex(text)?)?,))
+        constructor(&ctx, "UUID")?.construct::<_, Object>((TypedArray::new(ctx.clone(), from_hex(text)?)?,))
     })?;
     static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Rest(args)| {
         constructor(&ctx, "UUID")?.construct::<_, Object>((decode(&ctx, argument(&ctx, &args, 0), true)?,))

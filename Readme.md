@@ -288,25 +288,32 @@ src/
   cli.rs                command-line options
   connection_string.rs  connection strings and their redacted form
   engine.rs             QuickJS setup and the shell's bindings
+  builtins.rs           QuickJS builtins adjusted to behave as in Node
+  runtime_globals.rs    process, queueMicrotask and AbortSignal
   js.rs                 helpers for QuickJS values and per-context state
   classes.rs            the shell's JavaScript classes
   lexer.rs              source preparation, multi-line input
   repl.rs               read-eval-print loop, input and history
   shell.rs              shell commands, script evaluation, tab completion
+  active.rs             the current database, cursor and caches
   settings.rs           startup options and the saved configuration
+  state_file.rs         atomic writes of the shell's own files
   scheduler.rs          jobs, timers and promise rejections
   runtime.rs            the async runtime and Ctrl-C
   process.rs            terminal output, files and exit
+  terminal_color.rs     colour support and input styling
   native.rs             driver commands, cursors, sessions, timeouts and errors
   command.rs            command routing and operation options
   mongo.rs              connections
   database.rs           database methods
   collection.rs         collection methods, indexes and bulk writes
+  write_batch.rs        limits and checks shared by the write helpers
   cursor.rs             query, aggregation and change stream cursors
   session.rs            sessions and transactions
   replica_set.rs        the rs helpers
   sharding.rs           the sh helpers
   bson_bindings.rs      BSON types exposed to scripts
+  bson_kind.rs          names of the BSON types
   convert.rs            JavaScript and BSON conversion
   ejson.rs              Extended JSON
   inspect.rs            value formatting
@@ -314,6 +321,9 @@ src/
   help.rs               help texts
   errors.rs             error classes and argument checks
   diagnostics.rs        error messages and stack traces
+  source.rs             evaluated sources that error locations refer to
+  warnings.rs           warnings printed once per session
+  pattern.rs            regular expressions compiled on first use
   tls/                  TLS configuration, certificate stores
 vendor/                 patched MongoDB driver and rustyline
 tests/                  end-to-end, parity, TLS and compatibility tests

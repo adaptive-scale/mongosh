@@ -18,7 +18,7 @@ pub(super) fn register(ctx: &Ctx<'_>) -> Result<()> {
 }
 
 pub(crate) fn next_tick<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let callback = crate::timers::callback(&ctx, crate::js::argument(&ctx, &args, 0))?;
+    let callback = super::timers::callback(&ctx, crate::js::argument(&ctx, &args, 0))?;
     let args = args.into_iter().skip(1).collect();
     state::<NextTicks>(&ctx).0.borrow_mut().push_back((callback, args));
     Ok(())

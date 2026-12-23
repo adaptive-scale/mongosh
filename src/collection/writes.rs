@@ -81,7 +81,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
         // Object spread indexes strings by UTF-16 code unit. BSON encodes
         // isolated surrogate halves as the UTF-8 replacement character.
         let copy = Object::new(ctx.clone())?;
-        for (index, unit) in crate::shell_core::code_units(text.clone())?.into_iter().enumerate() {
+        for (index, unit) in crate::js::text::code_units(text.clone())?.into_iter().enumerate() {
             let value = char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
             copy.prop(index as u32, Property::from(value.to_string()).writable().enumerable().configurable())?;
         }

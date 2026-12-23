@@ -11,6 +11,7 @@ use rquickjs::{
 pub(crate) mod properties;
 pub(crate) mod stack;
 mod state;
+pub(crate) mod text;
 
 pub(crate) use state::{install, js_state, state, try_state};
 

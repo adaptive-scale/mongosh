@@ -62,7 +62,7 @@ impl Highlighter for ShellHelper {
 impl Validator for ShellHelper {}
 impl Helper for ShellHelper {
     fn idle_timeout(&self) -> Option<std::time::Duration> {
-        self.context.with(|ctx| crate::timers::idle_delay(&ctx).catch(&ctx).ok().flatten())
+        self.context.with(|ctx| crate::scheduler::timers::idle_delay(&ctx).catch(&ctx).ok().flatten())
     }
 
     fn on_idle(&self) {

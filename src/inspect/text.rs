@@ -3,7 +3,7 @@ use std::{char::decode_utf16, sync::LazyLock};
 use regex::Regex;
 use rquickjs::{Result, String as JsString};
 
-use crate::shell_core::with_code_units;
+use crate::js::text::with_code_units;
 
 pub(super) fn paint(text: &str, style: &str) -> String {
     let (begin, end) = match style {

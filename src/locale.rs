@@ -14,6 +14,7 @@ use crate::js::{install, js_state, method, state, Builtin};
 mod date;
 mod extra;
 mod number;
+pub(crate) mod order;
 mod parts;
 mod text;
 

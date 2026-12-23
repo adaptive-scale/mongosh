@@ -10,8 +10,8 @@ use super::{argument, binary, call, constructor, js_string, nullish, tagged};
 use crate::{
     bson_kind::Kind,
     errors::{validate_argument, ArgumentType as Arg},
+    js::text::from_hex,
     js::{state, Builtin},
-    shell_core,
 };
 
 fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
@@ -101,7 +101,7 @@ fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>>
     validate_argument(&hex, &[Arg::String], 0, "UUID")?;
     let text = js_string(&ctx, hex)?.replace('-', "");
     let text = rquickjs::String::from_str(ctx.clone(), &text)?;
-    ctor.construct((TypedArray::new(ctx.clone(), shell_core::from_hex(text)?)?, 4))
+    ctor.construct((TypedArray::new(ctx.clone(), from_hex(text)?)?, 4))
 }
 
 fn md5<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {

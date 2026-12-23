@@ -12,10 +12,10 @@ use crate::{
     errors::ErrorClass,
     help,
     inspect::display::{inspect, options, unlimited_options},
+    js::text::display_text,
     js::Builtin,
     process,
     settings::startup,
-    shell_core::display_text,
 };
 
 pub(super) mod console;

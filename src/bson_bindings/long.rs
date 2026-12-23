@@ -156,7 +156,7 @@ fn from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
         };
         return Err(Exception::throw_type(&ctx, &message));
     };
-    let units = crate::shell_core::code_units(text.clone())?;
+    let units = crate::js::text::code_units(text.clone())?;
     let first_digit = units.iter().take_while(|&&unit| unit == u16::from(b'-')).count();
     let digits = &units[first_digit..];
     if digits.is_empty() {

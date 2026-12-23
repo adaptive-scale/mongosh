@@ -182,7 +182,7 @@ pub(super) fn check_key(ctx: &Ctx<'_>, key: &str) -> Result<()> {
 
 pub(super) fn bson_string(text: &JsString<'_>) -> Result<String> {
     match text.to_string() {
-        Err(Error::Utf8(_)) => Ok(String::from_utf16_lossy(&crate::shell_core::code_units(text.clone())?)),
+        Err(Error::Utf8(_)) => Ok(String::from_utf16_lossy(&crate::js::text::code_units(text.clone())?)),
         result => result,
     }
 }

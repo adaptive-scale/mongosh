@@ -13,8 +13,8 @@ use super::super::{
 use crate::{
     bson_bindings::BsonState,
     errors::{validate_argument, ArgumentType as Arg},
+    js::text::{code_units, from_base64, from_hex, to_js_string},
     js::{js_state, state, Builtin},
-    shell_core,
 };
 
 const OBJECT_ID_BYTES: usize = 12;
@@ -32,7 +32,7 @@ fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
             }
             if obj.get::<_, Value>("toHexString")?.is_function() {
                 let hex: Value = call(obj, "toHexString", ())?;
-                let bytes = shell_core::from_hex(shell_core::js_string(&ctx, Some(hex))?)?;
+                let bytes = from_hex(to_js_string(&ctx, Some(hex))?)?;
                 id = TypedArray::new(ctx.clone(), bytes)?.into_value();
             }
         }
@@ -153,7 +153,7 @@ fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'j
             Exception::throw_type(ctx, "e.charCodeAt is not a function")
         });
     };
-    let units = crate::shell_core::code_units(text.clone())?;
+    let units = code_units(text.clone())?;
     let mut bytes = [0u8; OBJECT_ID_BYTES];
     for (index, unit) in units.into_iter().take(2 * OBJECT_ID_BYTES).enumerate() {
         let nibble = char::from_u32(u32::from(unit)).and_then(|ch| ch.to_digit(16)).unwrap_or_default() as u8;
@@ -292,7 +292,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         if !input.as_string().is_some_and(|text| text.to_string().is_ok_and(|text| text.encode_utf16().count() == 16)) {
             return Err(bson_error(&ctx, "base64 string must be 16 characters"));
         }
-        let bytes = shell_core::from_base64(shell_core::js_string(&ctx, Some(input))?)?;
+        let bytes = from_base64(to_js_string(&ctx, Some(input))?)?;
         let data = TypedArray::new(ctx.clone(), bytes)?;
         constructor(&ctx, "ObjectId")?.construct::<_, Object>((data,))
     })?;

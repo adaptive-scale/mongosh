@@ -9,8 +9,8 @@ use rquickjs::{
 };
 
 use crate::{
+    js::text::with_code_units,
     js::{call, install, js_state, Builtin, ShellSymbol},
-    shell_core::with_code_units,
 };
 
 pub(crate) mod display;

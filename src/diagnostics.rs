@@ -9,8 +9,9 @@ use rquickjs::{
 };
 
 use crate::{
+    js::text::display_text,
     js::{install, js_state, stack::StackBudget, state, Builtin},
-    shell_core::{display_text, regex},
+    pattern::regex,
     source::{self, SourceFrame},
 };
 
