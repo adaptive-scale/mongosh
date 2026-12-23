@@ -73,18 +73,15 @@ builtins:8  the Readme documents that QuickJS words engine errors differently
 cli:4  [exit 0] mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
 cli:5  the "stack" of an error reported with --json is the engine's own stack trace
 cli:33  the usage text printed after a bad option lists mongo-sh's own options
-cli_globals:1  edit reports a different name and the sp namespace is absent
+cli_globals:1  mongosh's edit function has a minified name
 cli_globals:2  rs and sh accessors throw without a database
 cli_json_output:6  the "stack" of an error reported with --json is the engine's own stack trace
 cli_json_output:7  the "stack" of an error reported with --json is the engine's own stack trace
 cli_modes:20  [exit 0] mongosh fails to parse the empty address of --nodb; mongo-sh ignores the option
-cli_modes:24  [exit 1] --kmsURL is unimplemented
 cli_modes:25  [exit 0] --nodb does not check the options for field level encryption
 cli_modes:26  [exit 0] --nodb does not check the options for field level encryption
 cli_modes:27  [exit 0] --nodb does not check the options for field level encryption
 cli_modes:28  [exit 0] --nodb does not check the options for field level encryption
-cli_modes:29  --sspiHostnameCanonicalization is unimplemented
-cli_modes:30  --sspiRealmOverride is unimplemented
 cli_option_values:6  [exit 1] mongo-sh has no async rewriter to expose
 cli_uri_options:2  [exit 1] eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 cli_uri_options:4  accessing rs without a database throws during an equality comparison
@@ -101,7 +98,6 @@ cli_uris:17  the MongoDB Rust driver words or classifies the same connection fai
 cli_uris:18  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
 cli_uris:22  mongo-sh names the unescaped character in the password as the cause
 command_replies:4  handshake sends stock Rust-driver OS metadata instead of mongosh's OS name, version and type
-config_limits:8  snippets and updates are not included in mongo-sh, so their settings do not exist
 connections:7  unauthorized write errors expose a different command field order
 connections:8  a failed login resets the read concern in mongosh; mongo-sh keeps it
 crud:5  printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
@@ -122,7 +118,6 @@ engine_messages:19  QuickJS words built-in errors differently from V8
 error_display:9  QuickJS exposes the native error stack through a prototype accessor instead of a deletable own property
 help_metadata:2  several globals and connect.prototype are absent in eval mode
 help_metadata:4  help is a named function with apply and a different top-level attribute list
-help_metadata:5  snippet() is unavailable
 inspect:64  [exit 0] mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 inspect:65  [exit 0] mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 inspect_prototypes:1  [exit 0] mongosh throws while formatting an object that inherits from Date.prototype
@@ -193,7 +188,6 @@ operation_results:20  Map insertion errors omit ERR_INVALID_ARG_TYPE
 operation_results:21  setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 operation_validation:5  stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
 repl_anonymous_function:1  mongosh's rewriter names an anonymous function _cr
-repl_edit_snippet:1  snippets are not included in mongo-sh
 repl_object_literal:1  mongosh waits for more input after a labelled statement that cannot continue
 repl_rest_declaration:1  mongosh's rewriter leaks its helper function as the result of the declaration
 repl_strict:1  the REPL preserves JavaScript strict runtime semantics, including undeclared assignment errors
