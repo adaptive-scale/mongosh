@@ -20,7 +20,7 @@ use security_framework::{
     key::{Algorithm, SecKey},
 };
 
-use super::Selector;
+use super::selector::Selector;
 
 pub(super) fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
     let not_found = || "Could not find a matching certificate".to_string();
