@@ -27,13 +27,19 @@
         if (length !== undefined && length !== finishHash(hasher).length) throw new Error("Unsupported output length");
         return hasher;
     }
-    class Hash {
+    // What hashes with and without a key have in common.
+    class Hasher {
         #hasher;
-        constructor(source, length) {
-            this.#hasher = source instanceof Hash ? copyHash(source.#hasher) : openKnownHash(source, length);
-        }
+        start(hasher) { this.#hasher = hasher; }
+        copy() { return copyHash(this.#hasher); }
         update(data, encoding) { updateHash(this.#hasher, data, encoding); return true; }
         digest(encoding) { return encode(finishHash(this.#hasher), encoding); }
+    }
+    class Hash extends Hasher {
+        constructor(source, length) {
+            super();
+            this.start(source instanceof Hash ? source.copy() : openKnownHash(source, length));
+        }
     }
     class KeyObjectHandle {
         init(type, data) { this.data = Buffer.from(viewOf(data)); }
@@ -47,14 +53,12 @@
         equals(other) { return this.data.equals(other.data); }
     }
     const keyData = key => key instanceof KeyObjectHandle ? key.data : key;
-    class Hmac {
-        #hasher;
+    class Hmac extends Hasher {
         init(algorithm, key) {
-            this.#hasher = openHmac(algorithm, keyData(key));
-            if (this.#hasher === null || this.#hasher === undefined) throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
+            const hasher = openHmac(algorithm, keyData(key));
+            if (hasher === null || hasher === undefined) throw new codes.ERR_CRYPTO_INVALID_DIGEST(algorithm);
+            this.start(hasher);
         }
-        update(data, encoding) { updateHash(this.#hasher, data, encoding); return true; }
-        digest(encoding) { return encode(finishHash(this.#hasher), encoding); }
     }
 
     const failures = {

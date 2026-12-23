@@ -1,7 +1,7 @@
 //! BSON values exposed by QuickJS, backed by the MongoDB Rust driver's BSON types.
 
 use rquickjs::{
-    function::IntoJsFunc,
+    function::{IntoJsFunc, This},
     object::{Accessor, Property},
     Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
@@ -74,6 +74,14 @@ fn option(opts: &Value<'_>, key: &str) -> Result<bool> {
 
 fn js_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Builtin::String.get::<Function>(ctx)?.call((value,))
+}
+
+/// Make a property available under a second name.
+fn alias_property<'js>(prototype: &Object<'js>, alias: &str, name: &'static str) -> Result<()> {
+    let accessor = Accessor::from(move |This(object): This<Object<'js>>| object.get::<_, Value>(name))
+        .set(move |This(object): This<Object<'js>>, value: Value<'js>| object.set(name, value))
+        .configurable();
+    prototype.prop(alias, accessor)
 }
 
 fn static_method<'js, P, F>(constructor: &Object<'js>, name: &str, length: usize, func: F) -> Result<Function<'js>>

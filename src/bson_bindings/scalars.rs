@@ -1,13 +1,10 @@
 //! BSON scalar registrations and document-oriented wrappers.
 
-use rquickjs::{
-    function::This,
-    object::{Accessor, Filter},
-    Atom, Coerced, Ctx, Error, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, object::Filter, Atom, Coerced, Ctx, Error, Function, Object, Result, Value};
 
 use super::{
-    bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method, tagged,
+    alias_property, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show,
+    static_method, tagged,
 };
 use crate::{
     errors::{validate_argument, ArgumentType as Arg},
@@ -193,12 +190,7 @@ fn dbref_json<'js>(This(object): This<Object<'js>>, extended: bool) -> Result<Ob
 fn register_dbref<'js>(bson: &Object<'js>) -> Result<()> {
     let proto = Object::new(bson.ctx().clone())?;
     class(bson, "DBRef", 4, proto.clone(), dbref)?;
-    proto.prop(
-        "namespace",
-        Accessor::from(|This(value): This<Object<'js>>| value.get::<_, Value>("collection"))
-            .set(|This(value): This<Object<'js>>, field: Value<'js>| value.set("collection", field))
-            .configurable(),
-    )?;
+    alias_property(&proto, "namespace", "collection")?;
     describe(&proto, "DBRef", |This(reference): This<Object<'js>>, _: Param<'js>, Param(opts): Param<'js>| {
         let ctx = reference.ctx();
         let collection = show(ctx, js_string(ctx, reference.get("collection")?)?, &opts)?;

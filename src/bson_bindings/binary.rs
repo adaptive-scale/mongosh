@@ -2,11 +2,11 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mongodb::bson::{spec::BinarySubtype, Binary, Uuid};
-use rquickjs::{function::This, object::Accessor, Coerced, Ctx, Function, Object, Result, TypedArray, Value};
+use rquickjs::{function::This, Coerced, Ctx, Function, Object, Result, TypedArray, Value};
 
 use super::{
-    bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method, tagged,
-    typeof_name,
+    alias_property, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show,
+    static_method, tagged, typeof_name,
 };
 use crate::errors;
 use crate::js::{
@@ -461,12 +461,7 @@ fn uuid_is_valid(Param(input): Param<'_>) -> Result<bool> {
 pub(crate) fn register_uuid<'js>(bson: &Object<'js>, binary: &Object<'js>) -> Result<()> {
     let proto = Object::new_proto(bson.ctx().clone(), Some(&binary.get("prototype")?))?;
     let ctor = class(bson, "UUID", 1, proto.clone(), uuid)?;
-    proto.prop(
-        "id",
-        Accessor::from(|This(uuid): This<Object<'js>>| uuid.get::<_, Value>("buffer"))
-            .set(|This(uuid): This<Object<'js>>, value: Value<'js>| uuid.set("buffer", value))
-            .configurable(),
-    )?;
+    alias_property(&proto, "id", "buffer")?;
     method(&proto, "toHexString", 0, uuid_hex)?;
     method(&proto, "toString", 1, uuid_string)?;
     method(&proto, "toJSON", 0, |This(uuid): This<Object<'js>>| call::<Value>(&uuid, "toHexString", ()))?;
