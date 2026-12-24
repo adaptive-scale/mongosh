@@ -191,9 +191,18 @@ fn format_nested(This(cursor): This<Object<'_>>) -> Result<String> {
 }
 
 fn batch_size<'js>(This(cursor): This<Object<'js>>, Param(size): Param<'js>) -> Result<Object<'js>> {
+    call::<()>(&cursor, "_assertNotStarted", ())?;
+    if call::<bool>(&cursor, "_tailable", ())? {
+        return Err(unsupported_when_tailable(cursor.ctx(), "batchSize"));
+    }
     assert_number(&size, "batchSize")?;
-    call::<Value>(&cursor, "_setBatchSize", (size,))?;
+    cursor.get::<_, Object>("_options")?.set("batchSize", size)?;
     Ok(cursor)
+}
+
+fn unsupported_when_tailable(ctx: &Ctx<'_>, operation: &str) -> Error {
+    let message = format!("Tailable cursor does not support {operation}");
+    errors::thrown(ctx, ErrorClass::MongoTailableCursorError, message)
 }
 
 fn close(This(cursor): This<Object<'_>>) -> Result<()> {

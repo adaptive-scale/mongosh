@@ -2,13 +2,15 @@
 
 use rquickjs::{function::This, Coerced, Ctx, Function, Object, Result, Value};
 
-use super::{assert_number, call, new_abstract, open_batch, set_defined, sort_document, truthy};
+use super::{
+    assert_number, call, new_abstract, open_batch, set_defined, sort_document, truthy, unsupported_when_tailable,
+};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Accept, Fields, OperationOptions},
-    errors::{self, ErrorClass},
+    errors,
     handles::Collection,
-    js::{assign, clone_object, define, instance_of, nullish, object, Param},
+    js::{assign, clone_object, define, hidden, instance_of, nullish, object, Param},
 };
 
 const FIELDS: &Fields = &[
@@ -60,6 +62,7 @@ fn new_find<'js>(
     }
     options.set("readConcern", resolved.read_concern)?;
     super::initial_max_time(&cursor, &options)?;
+    hidden(&cursor, "_createdTailable", truthy(&options.get("tailable")?)?)?;
     cursor.set("_collection", collection)?;
     cursor.set("_filter", filter)?;
     cursor.set("_maxAwaitTimeMS", options.get::<_, Value>("maxAwaitTimeMS")?)?;
@@ -164,11 +167,6 @@ fn set<'js>(This(cursor): This<Object<'js>>, key: String, Param(value): Param<'j
     Ok(cursor)
 }
 
-pub(super) fn set_batch<'js>(This(cursor): This<Object<'js>>, value: Value<'js>) -> Result<()> {
-    call::<()>(&cursor, "_assertNotStarted", ())?;
-    cursor.get::<_, Object>("_options")?.set("batchSize", value)
-}
-
 pub(super) fn set_max_time<'js>(This(cursor): This<Object<'js>>, value: Value<'js>) -> Result<()> {
     if cursor.get::<_, Option<bool>>("_hasInitialMaxTime")? != Some(true) {
         cursor.get::<_, Object>("_options")?.set("maxTimeMS", value)?;
@@ -261,11 +259,12 @@ fn max_scan(ctx: Ctx<'_>) -> Result<()> {
     Err(errors::deprecated(&ctx, "`maxScan()` was removed because it was deprecated in MongoDB 4.0"))
 }
 
+/// Refuse an operation when the options of `find()` made the cursor tailable.
+/// Like the Node.js driver, this ignores a later call of `tailable()`.
 fn reject_tailable(cursor: &Object<'_>, operation: &str) -> Result<()> {
     call::<()>(cursor, "_assertNotStarted", ())?;
-    if is_tailable(This(cursor.clone()))? {
-        let message = format!("Tailable cursor does not support {operation}");
-        return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoTailableCursorError, message));
+    if cursor.get("_createdTailable")? {
+        return Err(unsupported_when_tailable(cursor.ctx(), operation));
     }
     Ok(())
 }
@@ -341,7 +340,6 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         "_command"(0) => command;
         "_open"(0) => open;
         "_set"(2) => set;
-        "_setBatchSize"(1) => set_batch;
         "_setMaxTimeMS"(1) => set_max_time;
         "_tailable"(0) => is_tailable;
         "addOption"(1) => add_option, "Sets a legacy query flag by number, such as tailable (2) or noCursorTimeout (16).";

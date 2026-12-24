@@ -1,0 +1,26 @@
+method batchSize MongoTailableCursorError Tailable cursor does not support batchSize
+method batchSize MongoTailableCursorError Tailable cursor does not support batchSize
+method limit Cursor
+method skip Cursor
+method skip MongoInvalidArgumentError Operation "skip" requires an integer
+method sort Cursor
+flag batchSize MongoTailableCursorError Tailable cursor does not support batchSize
+flag batchSize MongoTailableCursorError Tailable cursor does not support batchSize
+flag limit Cursor
+flag skip Cursor
+flag skip MongoInvalidArgumentError Operation "skip" requires an integer
+flag sort Cursor
+option batchSize MongoTailableCursorError Tailable cursor does not support batchSize
+option batchSize MongoTailableCursorError Tailable cursor does not support batchSize
+option limit MongoTailableCursorError Tailable cursor does not support limit
+option skip MongoTailableCursorError Tailable cursor does not support skip
+option skip MongoTailableCursorError Tailable cursor does not support skip
+option sort MongoTailableCursorError Tailable cursor does not support sorting
+normal batchSize Cursor
+normal batchSize MongoInvalidArgumentError Operation "batchSize" requires an integer
+normal limit Cursor
+normal skip Cursor
+normal skip MongoInvalidArgumentError Operation "skip" requires an integer
+normal sort Cursor
+{ _id: 2 } { _id: 1 }
+[exit 0]

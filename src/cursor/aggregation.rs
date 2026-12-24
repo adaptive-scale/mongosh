@@ -165,7 +165,6 @@ fn register_aggregation(ctx: &Ctx<'_>) -> Result<()> {
         "_hasWriteStage"(0) => has_write_stage;
         "_command"(0) => command;
         "_open"(0) => open_aggregation;
-        "_setBatchSize"(1) => find::set_batch;
         "_setMaxTimeMS"(1) => find::set_max_time;
         "_addStage"(1) => add_stage;
         "explain"(1) => explain, "Returns the execution plan of the aggregation pipeline.";
@@ -183,7 +182,6 @@ fn register_command(ctx: &Ctx<'_>) -> Result<()> {
     let mut class = cursor_class(ctx, ShellClass::RunCommandCursor, "Command Cursor")?;
     crate::js::methods! { in class;
         "_open"(0) => open_command;
-        "_setBatchSize"(1) => find::set_batch;
         "_setMaxTimeMS"(1) => find::set_max_time;
     }
     class.describe_all(super::documentation::READING);

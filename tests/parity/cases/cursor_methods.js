@@ -71,3 +71,20 @@ db = db.getSiblingDB('__DB__'); db.c.insertOne({ _id: 1 }); db.c.find().tailable
 db = db.getSiblingDB('__DB__'); db.c.watch([], { resumeAfter: { _data: 'zz' } }).tryNext()
 ###
 db = db.getSiblingDB('__DB__'); db.c.watch([{ $nope: 1 }])
+###
+// batchSize() looks at the current flags of the cursor, the other three only at the options of find().
+db = db.getSiblingDB('__DB__');
+db.createCollection('capped', { capped: true, size: 4096 });
+db.capped.insertMany([{ _id: 1 }, { _id: 2 }]);
+const cursors = {
+    method: () => db.capped.find().tailable(),
+    flag: () => db.capped.find().addOption(2),
+    option: () => db.capped.find({}, {}, { tailable: true }),
+    normal: () => db.capped.find(),
+};
+for (const [kind, open] of Object.entries(cursors)) {
+    for (const [name, value] of [['batchSize', 1], ['batchSize', 'x'], ['limit', 1], ['skip', 1], ['skip', 'x'], ['sort', { $natural: 1 }]]) {
+        try { print(kind, name, open()[name](value).constructor.name) } catch (e) { print(kind, name, e.name, e.message) }
+    }
+}
+print(db.capped.find().tailable().skip(1).tryNext(), db.capped.find().tailable().limit(1).tryNext());
