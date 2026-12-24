@@ -238,7 +238,12 @@ class Handler(socketserver.StreamRequestHandler):
         if command == "insert":
             return {"ok": 1, "n": 1}
         if command in ("find", "getmore", "aggregate"):
-            if command == "find" and variant == "connection-closed":
+            if command == "find" and variant in ("connection-closed", "connection-reset"):
+                if variant == "connection-reset":
+                    # Closing without lingering sends a reset.
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    self.rfile.close()
+                    self.connection.close()
                 return None
             if command == "getmore" and variant == "client-close-during-getmore":
                 time.sleep(0.7)
@@ -416,6 +421,7 @@ SCENARIOS = {
     **dict.fromkeys(["codeless", "string-code", "string-ok", "duplicate-ok", "old-wire-version", "invalid-bson"], "ping"),
     "string-cursor-id": "cursor",
     "connection-closed": "cursor",
+    "connection-reset": "cursor",
     "dead-seed": "ping",
     "string-nmodified": "update",
     **dict.fromkeys(["standalone", "mongos", "secondary", "no-primary", "hello-without-primary"], "topology"),

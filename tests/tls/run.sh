@@ -138,6 +138,17 @@ fails() {
     fi
 }
 
+# The server closes the connection or resets it, depending on the timing.
+missing_client_certificate() {
+    local description="server requires a client certificate" output status errors
+    ping "${REQUIRED}" "${CA[@]}"
+    if [ "${status}" -ne 0 ] && [[ "${output}${errors}" =~ "closed the connection during the TLS handshake"|"read ECONNRESET" ]]; then
+        pass "${description}"
+    else
+        fail "${description}" "exit ${status}, expected a closed or reset connection" "${output}${errors}"
+    fi
+}
+
 # Accept the reference success or the currently known URI decoding difference.
 form_encoded_key_password() {
     local description="form-encoded key password in the URI" output status errors
@@ -204,7 +215,7 @@ fails "tlsInsecure with tlsAllowInvalidHostnames" \
 
 echo ""
 echo "Client certificates"
-fails "server requires a client certificate" "closed the connection during the TLS handshake" "${REQUIRED}" "${CA[@]}"
+missing_client_certificate
 ok "PKCS#8 key" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client.pem"
 ok "PKCS#1 key" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-pkcs1.pem"
 ok "EC P-256 key" "${REQUIRED}" "${CA[@]}" --tlsCertificateKeyFile "${PKI}/client-ec.pem"

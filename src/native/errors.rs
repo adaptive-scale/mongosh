@@ -55,7 +55,7 @@ fn translate_kind<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> 
         ErrorKind::Io(error) if error.kind() == io::ErrorKind::TimedOut => {
             named(ErrorClass::MongoNetworkTimeoutError, &error.to_string())
         }
-        ErrorKind::Io(error) => named(ErrorClass::MongoNetworkError, &error.to_string()),
+        ErrorKind::Io(error) => named(ErrorClass::MongoNetworkError, &io_message(error)),
         ErrorKind::ConnectionPoolCleared { message, .. } => named(ErrorClass::MongoNetworkError, message),
         ErrorKind::DnsResolve { .. } => named(ErrorClass::MongoNetworkError, &kind.to_string()),
         ErrorKind::InvalidArgument { message, .. } => named(ErrorClass::MongoInvalidArgumentError, message),
@@ -148,9 +148,25 @@ fn selection_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) ->
     match ConnectFailure::from_kind(&cause.kind) {
         Some(reason) => reason.to_js(ctx, &failure.address),
         None => {
-            let message = format!("connection to {} failed: {}", failure.address, cause.kind);
+            let message = match cause.kind.as_ref() {
+                ErrorKind::Io(error) if is_reset(error) => io_message(error),
+                kind => format!("connection to {} failed: {kind}", failure.address),
+            };
             construct(ctx, ErrorClass::MongoServerSelectionError, (message,))
         }
+    }
+}
+
+fn is_reset(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::ConnectionReset
+}
+
+/// Describe a failure of an open connection as Node does.
+fn io_message(error: &io::Error) -> String {
+    if is_reset(error) {
+        "read ECONNRESET".to_owned()
+    } else {
+        error.to_string()
     }
 }
 
