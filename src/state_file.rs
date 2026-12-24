@@ -50,6 +50,20 @@ fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     options
 }
 
+/// Let nobody else read a file that exists already.
+#[cfg(unix)]
+fn make_private(file: &File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+}
+
+/// Windows keeps the access rules of the folder, which is the user's own.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
+fn make_private(_: &File) -> io::Result<()> {
+    Ok(())
+}
+
 /// Create a file that only the user can read.
 pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     private(OpenOptions::new().write(true).create_new(true)).open(path)
@@ -96,10 +110,8 @@ fn write_through_link(path: &Path, contents: &[u8], policy: Permissions) -> io::
     // Validate the open handle before truncating a regular destination.
     let mut file = open_state_file(path, OpenOptions::new().write(true).create(true).truncate(false), true)?;
     if file.metadata()?.is_file() {
-        #[cfg(unix)]
         if policy == Permissions::Private {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            make_private(&file)?;
         }
         file.set_len(0)?;
     }
