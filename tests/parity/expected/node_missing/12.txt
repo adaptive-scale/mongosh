@@ -1,0 +1,12 @@
+[
+  'fetch function',
+  'Headers function',
+  'Request function',
+  'Response function',
+  'FormData function',
+  'WebSocket function',
+  'EventSource undefined',
+  'CloseEvent function'
+]
+200 [ [ 'a', '1' ] ]
+[exit 0]

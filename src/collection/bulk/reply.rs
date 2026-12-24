@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 
-use super::{array, construct, get, hide, object, plan::Batch, throw, to_number, truthy, Kind};
 use rquickjs::{Array, Ctx, Object, Result, Value};
+
+use super::{get, hide, object, plan::Batch, throw, truthy, Kind};
+use crate::{classes::ShellClass, collection::to_number, errors::ErrorClass, js::array, js::number::to_index};
 
 struct Counts<'js> {
     inserted: f64,
@@ -92,7 +94,8 @@ impl<'js> Outcome<'js> {
                 self.failed.insert(op.index);
                 let details = object!(ctx; "index" => op.index, "code" => error.get::<_, Value>("code")?,
                     "errmsg" => error.get::<_, Value>("errmsg")?, "errInfo" => error.get::<_, Value>("errInfo")?, "op" => op.payload.clone());
-                self.write_errors.set(self.write_errors.len(), construct::<Object>(ctx, "WriteError", (details,))?)?;
+                self.write_errors
+                    .set(self.write_errors.len(), ShellClass::WriteError.construct::<Object>(ctx, (details,))?)?;
             }
         }
         let error: Value = reply.get("writeConcernError")?;
@@ -109,12 +112,12 @@ impl<'js> Outcome<'js> {
         let details: Value = error.get("errorResponse")?;
         let message: Value = error.get("message")?;
         let result = self.driver_result(self.counts.to_object()?, Array::new(ctx.clone())?)?;
-        Err(throw(ctx, "MongoBulkWriteError", (message, details, result)))
+        Err(throw(ctx, ErrorClass::MongoBulkWriteError, (message, details, result)))
     }
 
     fn driver_result(&self, counts: Object<'js>, concerns: Array<'js>) -> Result<Object<'js>> {
         let ctx = counts.ctx();
-        let result: Object = construct(ctx, "DriverBulkWriteResult", (counts.clone(),))?;
+        let result: Object = ShellClass::DriverBulkWriteResult.construct(ctx, (counts.clone(),))?;
         let raw = object!(ctx; "ok" => 1, "writeErrors" => self.write_errors.clone(), "writeConcernErrors" => concerns);
         for (field, count) in [
             ("nInserted", "insertedCount"),
@@ -153,7 +156,7 @@ impl<'js> Outcome<'js> {
                 None => true,
             };
             if include {
-                self.counts.inserted_ids.set(key as u32, id)?;
+                self.counts.inserted_ids.set(to_index(key), id)?;
             }
         }
         Ok(())
@@ -168,7 +171,7 @@ impl<'js> Outcome<'js> {
         self.record_inserted_ids(inserts)?;
         let counts = self.counts.to_object()?;
         if self.concern_error.is_none() && self.write_errors.is_empty() {
-            return construct(ctx, "BulkWriteResult", (acknowledged, counts));
+            return ShellClass::BulkWriteResult.construct(ctx, (acknowledged, counts));
         }
         let error = match &self.concern_error {
             Some(error) => error.clone(),
@@ -184,6 +187,6 @@ impl<'js> Outcome<'js> {
             Array::new(ctx.clone())?
         };
         let result = self.driver_result(counts, concerns)?;
-        Err(throw(ctx, "MongoBulkWriteError", (message, details, result)))
+        Err(throw(ctx, ErrorClass::MongoBulkWriteError, (message, details, result)))
     }
 }

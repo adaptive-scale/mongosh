@@ -1,0 +1,2 @@
+[ true, 'function', 'object', true, false, true, 5, 0, true ]
+[exit 0]

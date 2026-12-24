@@ -1,0 +1,12 @@
+true [ 'x' ]
+[ 'x' ] [ 'x', 'y' ]
+[ 'x', 'y' ] [ 'y' ]
+[ 'y' ] 
+null
+1
+{
+  acknowledged: true,
+  deletedCount: 1
+}
+null
+[exit 0]

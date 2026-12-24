@@ -1,12 +1,15 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use rquickjs::{function::Rest, Constructor, Ctx, Object, Result, Value};
+use rquickjs::{Constructor, Ctx, Object, Result, Value};
 
-use super::super::{argument, call};
-use crate::errors::invalid as invalid_input;
+use super::super::call;
+use crate::{
+    errors::invalid as invalid_input,
+    js::{Builtin, Param},
+};
 
-pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
     static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^(?<Y>[0-9]{4})-?(?<M>[0-9]{2})-?(?<D>[0-9]{2})",
@@ -16,8 +19,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
         .unwrap()
     });
     static OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([+-])([0-9]{2}):?([0-9]{2})$").unwrap());
-    let input = argument(&ctx, &args, 0);
-    let date: Constructor = crate::js::Intrinsics::get(&ctx)?.date()?;
+    let date: Constructor = Builtin::Date.get(&ctx)?;
     if input.is_undefined() {
         return date.construct(());
     }
@@ -26,7 +28,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
     if let Some(parts) = ISO_DATE.captures(&text) {
         let n = |name| parts.name(name).and_then(|text| text.as_str().parse::<i32>().ok()).unwrap_or_default();
         let (year, month, day, hour, minute, seconds) = (n("Y"), n("M"), n("D"), n("h"), n("m"), n("s"));
-        let fraction = parts.name("ms").map(|part| part.as_str()).unwrap_or_default();
+        let fraction = parts.name("ms").map_or_default(|part| part.as_str());
         let ms = fraction
             .bytes()
             .chain(std::iter::repeat(b'0'))
@@ -58,7 +60,7 @@ pub(super) fn iso_date<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Resu
             }
         }
     }
-    let json: Object = ctx.globals().get("JSON")?;
+    let json: Object = Builtin::JSON.get(&ctx)?;
     let text: String = call(&json, "stringify", (input,))?;
     Err(invalid_input(&ctx, format!("{text} is not a valid ISODate")))
 }

@@ -1,0 +1,4 @@
+A
+dir/index.js
+true
+[exit 0]

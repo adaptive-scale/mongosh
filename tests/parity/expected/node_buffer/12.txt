@@ -1,0 +1,17 @@
+TypeError ERR_INVALID_ARG_TYPE The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received null
+TypeError ERR_INVALID_ARG_TYPE The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object. Received undefined
+TypeError ERR_INVALID_ARG_TYPE The "size" argument must be of type number. Received type string ('5')
+RangeError ERR_OUT_OF_RANGE The value of "size" is out of range. It must be >= 0 && <= 9007199254740991. Received -1
+TypeError ERR_UNKNOWN_ENCODING Unknown encoding: nope
+TypeError ERR_INVALID_ARG_TYPE The "list" argument must be an instance of Array. Received type string ('x')
+RangeError ERR_BUFFER_OUT_OF_BOUNDS Attempt to access memory outside buffer bounds
+RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be >= 0 and <= 3. Received 9
+RangeError ERR_OUT_OF_RANGE The value of "value" is out of range. It must be >= 0 and <= 255. Received 300
+TypeError ERR_INVALID_ARG_TYPE The "otherBuffer" argument must be an instance of Buffer or Uint8Array. Received type string ('a')
+TypeError ERR_UNKNOWN_ENCODING Unknown encoding: bad
+TypeError ERR_INVALID_ARG_TYPE The "string" argument must be of type string or an instance of Buffer or ArrayBuffer. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "buf1" argument must be an instance of Buffer or Uint8Array. Received type string ('a')
+RangeError ERR_OUT_OF_RANGE The value of "offset" is out of range. It must be an integer. Received 1.5
+<Buffer 00>
+[exit 0]

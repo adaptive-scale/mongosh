@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use rquickjs::{CatchResultExt, Context, Object};
+use rquickjs::{CatchResultExt, Context};
 use rustyline::{
     completion::Completer,
     error::ReadlineError,
@@ -14,11 +14,6 @@ use rustyline::{
     KeyEvent, Movement, RepeatCount, Word,
 };
 
-use crate::{
-    engine::{self, Engine},
-    native, shell,
-};
-
 use super::{
     eval_and_print,
     history::{configured_history_length, snapshot_history, TerminalHistory},
@@ -27,6 +22,7 @@ use super::{
     redaction::Redaction,
     CONTINUATION_PROMPT,
 };
+use crate::{engine::Engine, process, runtime, shell};
 
 struct ShellHelper {
     context: Context,
@@ -43,7 +39,7 @@ impl Completer for ShellHelper {
         _ctx: &rustyline::Context<'_>,
     ) -> rustyline::Result<(usize, Vec<String>)> {
         let prefix = &line[..pos];
-        Ok(self.context.with(|ctx| shell::interactive::complete(&ctx, prefix).catch(&ctx).unwrap_or((pos, Vec::new()))))
+        Ok(self.context.with(|ctx| shell::completion::complete(&ctx, prefix).catch(&ctx).unwrap_or((pos, Vec::new()))))
     }
 }
 
@@ -66,11 +62,11 @@ impl Highlighter for ShellHelper {
 impl Validator for ShellHelper {}
 impl Helper for ShellHelper {
     fn idle_timeout(&self) -> Option<std::time::Duration> {
-        self.context.with(|ctx| crate::timers::idle_delay(&ctx).catch(&ctx).ok().flatten())
+        self.context.with(|ctx| crate::scheduler::idle_delay(&ctx).catch(&ctx).ok().flatten())
     }
 
     fn on_idle(&self) {
-        let _evaluation = native::Evaluating::start();
+        let _evaluation = runtime::Evaluating::start();
         self.context.with(|ctx| {
             let _ = crate::scheduler::run_idle_tasks(&ctx).catch(&ctx);
         });
@@ -93,15 +89,10 @@ impl ConditionalEventHandler for CancelInput {
     }
 }
 
-pub(super) fn run(engine: &Engine) -> i32 {
-    // Install the handler before the editor saves and replaces it.
-    native::install_interrupt_handler();
-    #[cfg(unix)]
-    native::restore_terminal_on_termination();
+type LineEditor = Editor<ShellHelper, DefaultHistory>;
 
-    let colors = engine.context().with(|ctx| {
-        engine::msh(&ctx).get::<_, Object>("config").and_then(|config| config.get::<_, bool>("colors")).unwrap_or(false)
-    });
+fn line_editor(engine: &Engine) -> rustyline::Result<LineEditor> {
+    let colors = engine.context().with(|ctx| crate::settings::startup(&ctx).colors);
     let config = match Config::builder()
         .color_mode(if colors { ColorMode::Forced } else { ColorMode::Disabled })
         .keyseq_timeout(Some(500))
@@ -112,90 +103,136 @@ pub(super) fn run(engine: &Engine) -> i32 {
         Ok(builder) => builder.auto_add_history(false).build(),
         Err(_) => Config::default(),
     };
-    let mut editor: Editor<ShellHelper, DefaultHistory> = match Editor::with_config(config) {
+    let mut editor = Editor::with_config(config)?;
+    editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
+    editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
+    editor.bind_sequence(KeyEvent::ctrl('C'), EventHandler::Conditional(Box::new(CancelInput)));
+    Ok(editor)
+}
+
+/// Why there is no input.
+enum Stop {
+    /// Ctrl+C drops the input.
+    Cancelled,
+    /// Ctrl+D ends the shell, as does a terminal that can no longer be read.
+    Closed,
+}
+
+type Input<T> = Result<T, Stop>;
+
+impl From<ReadlineError> for Stop {
+    fn from(err: ReadlineError) -> Self {
+        match err {
+            ReadlineError::Interrupted => Self::Cancelled,
+            ReadlineError::Eof => Self::Closed,
+            err => {
+                eprintln!("mongo-sh: {err}");
+                Self::Closed
+            }
+        }
+    }
+}
+
+/// Read lines until Ctrl+D ends the `.editor` mode.
+fn read_editor_mode(editor: &mut LineEditor) -> Input<String> {
+    process::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
+    let mut source = String::new();
+    loop {
+        match editor.readline("") {
+            Ok(line) => source.extend([&line, "\n"]),
+            Err(ReadlineError::Eof) => return Ok(source),
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+/// Keep reading while brackets, templates or comments are open.
+fn read_pending(editor: &mut LineEditor, line: String) -> Input<PendingInput> {
+    let mut input = PendingInput::from_line(line);
+    while input.incomplete() {
+        let eof = KeyEvent::ctrl('D');
+        editor.bind_sequence(eof, EventHandler::Conditional(Box::new(ContinuationEof)));
+        let continuation = editor.readline(CONTINUATION_PROMPT);
+        editor.unbind_sequence(eof);
+        input.push_line(&continuation?);
+    }
+    Ok(input)
+}
+
+/// The terminal of an interactive shell.
+struct Terminal<'a> {
+    engine: &'a Engine,
+    editor: LineEditor,
+    history: TerminalHistory,
+    /// Whether the last input was a Ctrl+C on the prompt.
+    interrupted: bool,
+}
+
+impl Terminal<'_> {
+    /// Read one line at the prompt. The second Ctrl+C in a row ends the shell.
+    fn read_line(&mut self) -> Input<String> {
+        let edited = self.engine.context().with(|ctx| shell::editor::take_input(&ctx)).unwrap_or_default();
+        let line = self.editor.readline_with_initial(&prompt(self.engine), (&edited, "")).map_err(Stop::from);
+        let interrupted = matches!(line, Err(Stop::Cancelled));
+        if interrupted && self.interrupted {
+            return Err(Stop::Closed);
+        }
+        if interrupted {
+            process::print_line!("(To exit, press Ctrl+C again or Ctrl+D or type .exit)");
+        }
+        self.interrupted = interrupted;
+        line
+    }
+
+    /// Read an input and evaluate it.
+    fn step(&mut self) -> Input<()> {
+        let line = self.read_line()?;
+        let source = match line.trim() {
+            ".editor" => read_editor_mode(&mut self.editor)?,
+            "" => line,
+            _ => {
+                let input = read_pending(&mut self.editor, line)?;
+                return self.evaluate(input);
+            }
+        };
+        eval_and_print(self.engine, &source, None);
+        Ok(())
+    }
+
+    fn evaluate(&mut self, mut input: PendingInput) -> Input<()> {
+        let redaction = Redaction::configured(self.engine);
+        let length = configured_history_length(self.engine);
+        self.history.record(self.editor.history_mut(), input.source(), length, redaction);
+        if input.is_exit_command() {
+            return Err(Stop::Closed);
+        }
+        snapshot_history(self.engine, self.editor.history());
+        input.evaluate(self.engine);
+        Ok(())
+    }
+}
+
+pub(super) fn run(engine: &Engine) -> i32 {
+    // Install the handler before the editor saves and replaces it.
+    runtime::install_interrupt_handler();
+    #[cfg(unix)]
+    runtime::restore_terminal_on_termination();
+
+    let mut editor = match line_editor(engine) {
         Ok(editor) => editor,
         Err(err) => {
             eprintln!("mongo-sh: cannot start the line editor: {err}");
             return 1;
         }
     };
-    editor.set_helper(Some(ShellHelper { context: engine.context().clone(), colors }));
-    editor.bind_sequence(KeyEvent::ctrl('W'), Cmd::Kill(Movement::BackwardWord(1, Word::Vi)));
-    editor.bind_sequence(KeyEvent::ctrl('C'), EventHandler::Conditional(Box::new(CancelInput)));
-    let mut history = TerminalHistory::load(editor.history_mut());
-
-    let mut interrupted_once = false;
-    'repl: loop {
+    let history = TerminalHistory::load(editor.history_mut());
+    let mut terminal = Terminal { engine, editor, history, interrupted: false };
+    loop {
         engine.context().with(|ctx| {
             let _ = crate::scheduler::report_repl_rejections(&ctx).catch(&ctx);
         });
-        let line = match editor.readline(&prompt(engine)) {
-            Ok(line) => line,
-            Err(ReadlineError::Interrupted) => {
-                if interrupted_once {
-                    break;
-                }
-                interrupted_once = true;
-                native::print_line!("(To exit, press Ctrl+C again or Ctrl+D or type .exit)");
-                continue;
-            }
-            Err(ReadlineError::Eof) => break,
-            Err(err) => {
-                eprintln!("mongo-sh: {err}");
-                break;
-            }
-        };
-        interrupted_once = false;
-        if line.trim() == ".editor" {
-            native::print_line!("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)");
-            let mut source = String::new();
-            loop {
-                match editor.readline("") {
-                    Ok(line) => {
-                        source.push_str(&line);
-                        source.push('\n');
-                    }
-                    Err(ReadlineError::Interrupted) => continue 'repl,
-                    Err(ReadlineError::Eof) => break,
-                    Err(err) => {
-                        eprintln!("mongo-sh: {err}");
-                        break 'repl;
-                    }
-                }
-            }
-            eval_and_print(engine, &source, None);
-            continue;
+        if matches!(terminal.step(), Err(Stop::Closed)) {
+            return 0;
         }
-        if line.trim().is_empty() {
-            eval_and_print(engine, &line, None);
-            continue;
-        }
-
-        let mut input = PendingInput::from_line(line);
-        // Keep reading while brackets, templates or comments are open.
-        while input.incomplete() {
-            let eof = KeyEvent::ctrl('D');
-            editor.bind_sequence(eof, EventHandler::Conditional(Box::new(ContinuationEof)));
-            let continuation = editor.readline(CONTINUATION_PROMPT);
-            editor.unbind_sequence(eof);
-            match continuation {
-                Ok(more) => input.push_line(&more),
-                Err(ReadlineError::Interrupted) => continue 'repl,
-                Err(ReadlineError::Eof) => break 'repl,
-                Err(err) => {
-                    eprintln!("mongo-sh: {err}");
-                    break 'repl;
-                }
-            }
-        }
-
-        let redaction = Redaction::configured(engine);
-        history.record(editor.history_mut(), input.source(), configured_history_length(engine), redaction);
-        if input.is_exit_command() {
-            break;
-        }
-        snapshot_history(engine, editor.history());
-        input.evaluate(engine);
     }
-    0
 }

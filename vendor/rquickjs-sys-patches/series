@@ -1,0 +1,3 @@
+# Published crate: rquickjs-sys 0.15.0 a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940
+# Patch file followed by the files it owns. Paths are relative to the crate root.
+0001-continuation-data.patch quickjs/quickjs.c quickjs/quickjs.h

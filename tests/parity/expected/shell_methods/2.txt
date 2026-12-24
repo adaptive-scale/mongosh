@@ -1,0 +1,144 @@
+estimatedDocumentCount [
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2', '2', '2',
+  '2', '2'
+]
+exists [
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Object{"name":"c","type":"collection","options":{},"idIndex":{"v":2,"key":{"_id":1},"name":"_id_"}}'
+]
+find [
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor',
+  'Cursor', 'Cursor'
+]
+findOne [
+  'Object{"_id":1,"a":1}',
+  'MongoServerError Expected field filterto be of type object',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'MongoServerError Expected field projectionto be of type object',
+  "MongoServerError Consider using $getField or $setField for a field path with '.' or '$'. :: caused by :: FieldPath field names may not start with '$', given '$set'.",
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId',
+  'MongoInvalidArgumentError Query filter must be a plain object or ObjectId'
+]
+findOneAndDelete [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.findOneAndDelete)',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'",
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'"
+]
+findOneAndReplace [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.findOneAndReplace)',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'Object{"_id":1,"a":1}',
+  'Object{"_id":1,"a":1}',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'",
+  'MongoInvalidArgumentError Argument "replacement" must be an object',
+  'MongoInvalidArgumentError Replacement document must not contain atomic operators',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  "MongoServerError BSON field 'findAndModify.query' is the wrong type 'array', expected type 'object'"
+]
+findOneAndUpdate [
+  'MongoshInvalidInputError [COMMON-10001] Missing required argument at position 0 (Collection.findOneAndUpdate)',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Update document requires atomic operators',
+  'MongoInvalidArgumentError Update document requires atomic operators',
+  'MongoInvalidArgumentError Update document requires atomic operators',
+  'MongoInvalidArgumentError Argument "update" must be an object',
+  'Object{"_id":1,"a":1}',
+  'MongoInvalidArgumentError Argument "filter" must be an object',
+  'MongoInvalidArgumentError Update document requires atomic operators'
+]
+getFullName [
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c',
+  'parity_shell_methods_2.c'
+]
+getIndexKeys [
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}',
+  'Array{"0":{"_id":1}}'
+]
+getIndexSpecs [
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}',
+  'Array{"0":{"v":2,"key":{"_id":1},"name":"_id_"}}'
+]
+[exit 0]

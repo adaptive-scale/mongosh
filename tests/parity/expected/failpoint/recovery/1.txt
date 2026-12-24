@@ -1,0 +1,4 @@
+network1 network2
+cursor1 cursor2
+other1 MongoServerError 96
+[exit 0]

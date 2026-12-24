@@ -1,15 +1,15 @@
 //! Change stream cursor behavior.
 
-use rquickjs::{
-    function::{Rest, This},
-    object::Property,
-    Array, Coerced, Constructor, Ctx, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Coerced, Ctx, IntoJs, Object, Result, Value};
 
-use super::{argument, block_warning, call, describe_cursor, new_abstract, open_batch, set_defined, subclass, thrown};
-use crate::command::{wire_fields, Accept, Fields};
-use crate::engine::msh;
-use crate::js::{assign, object};
+use super::{batch_cursor, block_warning, call, new_abstract, open_batch, opened_batch, set_defined};
+use crate::{
+    classes::ShellClass,
+    command::{wire_fields, Accept, Fields},
+    errors::{self, ErrorClass},
+    handles::Database,
+    js::{assign, clone_object, define, object, Param},
+};
 
 const AGGREGATE_OPTIONS: &Fields = &[
     ("allowDiskUse", Accept::Defined),
@@ -49,10 +49,10 @@ pub(crate) struct WatchArguments<'js> {
     options: Object<'js>,
 }
 
-pub(crate) enum WatchTarget<'js> {
-    Collection(Value<'js>),
-    Database(Value<'js>),
-    Deployment(Value<'js>),
+pub(crate) enum WatchTarget {
+    Collection(String),
+    Database(String),
+    Deployment(String),
 }
 
 impl<'js> WatchArguments<'js> {
@@ -64,56 +64,66 @@ impl<'js> WatchArguments<'js> {
             (Array::new(ctx.clone())?, if pipeline.is_undefined() { options } else { pipeline })
         };
         if options.is_null() {
-            return Err(crate::errors::nullish_property(&options, "resumeAfter"));
+            return Err(errors::nullish_property(&options, "resumeAfter"));
         }
-        let options = assign(&ctx, (Object::new(ctx.clone())?, options))?;
+        let options = clone_object(&ctx, options)?;
         Ok(Self { pipeline, options })
     }
 
-    pub(crate) fn open(
-        self,
-        mongo: Object<'js>,
-        database: Value<'js>,
-        target: WatchTarget<'js>,
-    ) -> Result<Object<'js>> {
-        let ctx = mongo.ctx().clone();
-        let null = Value::new_null(ctx.clone());
+    pub(crate) fn open(self, database: &Database<'js>, target: WatchTarget) -> Result<Object<'js>> {
+        let ctx = database.ctx();
         let (collection, description, options, current) = match target {
-            WatchTarget::Collection(name) => (name.clone(), name, self.options, true),
-            WatchTarget::Database(name) => (null, name, self.options, true),
+            WatchTarget::Collection(name) => (Some(name.clone()), name, self.options, true),
+            WatchTarget::Database(name) => (None, name, self.options, true),
             WatchTarget::Deployment(uri) => {
-                let options = assign(&ctx, (object!(ctx; "allChangesForCluster" => true), self.options))?;
-                (null, uri, options, false)
+                let options = assign(ctx, (object!(ctx; "allChangesForCluster" => true), self.options))?;
+                (None, uri, options, false)
             }
         };
-        let internals = msh(&ctx);
-        let constructor: Constructor = internals.get("ChangeStreamCursor")?;
-        let cursor: Object =
-            constructor.construct((mongo, database, collection, self.pipeline, options, description))?;
-        let batch: Object = call(&cursor, "_cursor", ())?;
-        call::<()>(&batch, "start", ())?;
+        let collection = match collection {
+            Some(name) => name.into_js(ctx)?,
+            None => Value::new_null(ctx.clone()),
+        };
+        let constructor = ShellClass::ChangeStreamCursor.constructor(ctx);
+        let cursor: Object = constructor.construct((
+            database.mongo(),
+            database.clone(),
+            collection,
+            self.pipeline,
+            options,
+            description,
+        ))?;
+        batch_cursor(This(cursor.clone()))?.borrow().start()?;
         if current {
-            internals.set("currentCursor", cursor.clone())?;
+            crate::active::set_cursor(&cursor);
         }
         Ok(cursor)
     }
 }
 
-fn new_change_stream<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let cursor = new_abstract(ctx.clone(), argument(&ctx, &args, 0))?;
-    let options = match argument(&ctx, &args, 4).into_object() {
+fn new_change_stream<'js>(
+    ctx: Ctx<'js>,
+    Param(mongo): Param<'js>,
+    Param(database): Param<'js>,
+    Param(collection): Param<'js>,
+    Param(pipeline): Param<'js>,
+    Param(options): Param<'js>,
+    Param(description): Param<'js>,
+) -> Result<Object<'js>> {
+    let cursor = new_abstract(ctx.clone(), mongo)?;
+    let options = match options.into_object() {
         Some(options) => options,
         None => Object::new(ctx.clone())?,
     };
-    cursor.set("_database", argument(&ctx, &args, 1))?;
-    cursor.set("_collectionName", argument(&ctx, &args, 2))?;
-    cursor.set("_pipeline", argument(&ctx, &args, 3))?;
+    cursor.set("_database", database)?;
+    cursor.set("_collectionName", collection)?;
+    cursor.set("_pipeline", pipeline)?;
     cursor.set("_options", options)?;
-    cursor.set("_description", argument(&ctx, &args, 5))?;
+    cursor.set("_description", description)?;
     Ok(cursor)
 }
 
-fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
+fn open(This(cursor): This<Object<'_>>) -> Result<super::Batch<'_>> {
     let ctx = cursor.ctx();
     let opts: Object = cursor.get("_options")?;
     let stage = Object::new(ctx.clone())?;
@@ -121,7 +131,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
         let key = key?;
         if !AGGREGATE_OPTIONS.iter().any(|(name, _)| *name == key) && !DRIVER_OPTIONS.contains(&key.as_str()) {
             let value: Value = opts.get(key.as_str())?;
-            stage.prop(key, Property::from(value).writable().enumerable().configurable())?;
+            define(&stage, key, value)?;
         }
     }
     let pipeline = Array::new(ctx.clone())?;
@@ -138,7 +148,7 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     }
     let command = object!(ctx; "aggregate" => name, "pipeline" => pipeline, "cursor" => batch);
     let command = assign(ctx, (command, wire_fields(ctx, opts.as_value(), AGGREGATE_OPTIONS)?))?;
-    let database: Object = cursor.get("_database")?;
+    let database: Database = cursor.get("_database")?;
     let options = Object::new(ctx.clone())?;
     set_defined(&options, "batchSize", size)?;
     set_defined(&options, "maxTimeMS", opts.get("maxAwaitTimeMS")?)?;
@@ -149,11 +159,10 @@ fn open(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
 }
 
 fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
-    let internals = msh(cursor.ctx());
     let result = super::new_page(&cursor)?;
     let docs: Array = result.get("documents")?;
     super::append_page(&cursor, &docs, |index| {
-        let configured: Coerced<f64> = internals.get::<_, Function>("displayBatchSize")?.call(())?;
+        let configured: Coerced<f64> = crate::settings::display_batch_size(cursor.ctx().clone())?.get()?;
         Ok((index as f64) < configured.0)
     })?;
     result.set("cursorHasMore", true)?;
@@ -167,15 +176,14 @@ fn printable(This(cursor): This<Object<'_>>) -> Result<String> {
 
 fn maybe_warn(cursor: &Object<'_>, what: &str) -> Result<()> {
     if !cursor.get::<_, Coerced<bool>>("_blockWarningsDisabled")?.0 {
-        block_warning(cursor.ctx(), &format!("If there are no documents in the batch, {what} will block."))?;
+        block_warning(cursor.ctx(), &format!("If there are no documents in the batch, {what} will block."));
     }
     Ok(())
 }
 
 fn has_next(This(cursor): This<Object<'_>>) -> Result<bool> {
     maybe_warn(&cursor, "hasNext")?;
-    let batch: Object = call(&cursor, "_cursor", ())?;
-    call(&batch, "hasNext", ())
+    batch_cursor(This(cursor))?.borrow().has_next()
 }
 
 fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
@@ -184,94 +192,89 @@ fn next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
 }
 
 fn wait_for_event(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    let batch: Object = call(&cursor, "_cursor", ())?;
-    if super::Lifecycle::get(&batch)?.killed() {
-        return Err(thrown(cursor.ctx(), "MongoAPIError", "ChangeStream is closed"));
+    let batch = batch_cursor(This(cursor.clone()))?;
+    if batch.borrow().state().killed() {
+        return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoAPIError, "ChangeStream is closed"));
     }
-    let doc: Value = call(&batch, "next", ())?;
+    let doc = batch.borrow().next()?;
     if doc.is_null() {
-        return Err(thrown(cursor.ctx(), "MongoRuntimeError", "ChangeStream is closed"));
+        return Err(errors::thrown(cursor.ctx(), ErrorClass::MongoRuntimeError, "ChangeStream is closed"));
     }
     call(&cursor, "_apply", (doc,))
 }
 
 fn try_next(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
     if is_closed(This(cursor.clone()))? {
-        return Err(thrown(cursor.ctx(), "MongoshRuntimeError", "Cannot call tryNext on closed cursor"));
+        return Err(errors::thrown(
+            cursor.ctx(),
+            ErrorClass::MongoshRuntimeError,
+            "Cannot call tryNext on closed cursor",
+        ));
     }
     super::try_next(This(cursor))
 }
 
 fn is_closed(This(cursor): This<Object<'_>>) -> Result<bool> {
-    let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? else { return Ok(false) };
+    let Some(batch) = opened_batch(&cursor)? else { return Ok(false) };
+    let batch = batch.borrow();
     // The server can close its cursor in the batch that carries invalidate.
     // Keep that batch readable until the caller consumes its final event.
-    let state = super::Lifecycle::get(&batch)?;
-    Ok(state.killed() || state.closed() && call::<usize>(&batch, "buffered", ())? == 0)
+    Ok(batch.state().killed() || batch.finished())
 }
 
 fn close(This(cursor): This<Object<'_>>) -> Result<()> {
-    let batch: Object = call(&cursor, "_cursor", ())?;
     // Explicitly closed change streams cannot be read, even with no live
     // server cursor.
-    super::batch::close_cursor(&batch, true)
+    batch_cursor(This(cursor))?.borrow().kill()
 }
 
 fn resume_token(This(cursor): This<Object<'_>>) -> Result<Value<'_>> {
-    if let Some(batch) = cursor.get::<_, Option<Object>>("_batch")? {
-        batch.get("resumeToken")
-    } else {
-        Ok(Value::new_undefined(cursor.ctx().clone()))
-    }
+    Ok(match opened_batch(&cursor)? {
+        Some(batch) => batch.borrow().resume_token(),
+        None => Value::new_undefined(cursor.ctx().clone()),
+    })
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let (parent, proto) = subclass(ctx)?;
+fn not_on_change_streams(ctx: &Ctx<'_>, method: &str) -> Result<()> {
+    let message = format!("Cannot call {method} on a change stream cursor");
+    Err(errors::thrown(ctx, ErrorClass::MongoshUnimplementedError, message))
+}
 
-    proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
-        Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
-    )?;
+pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let mut class = super::cursor_class(ctx, ShellClass::ChangeStreamCursor, "Change Stream Cursor")?;
+    class.printable(printable)?;
 
-    crate::js::methods! { &proto;
+    crate::js::methods! { in class;
         "_open"(0) => open;
         "_tailable"(0) => || true;
         "_it"(0) => page;
         "_iterate"(1) => wait_for_event;
-        "batchSize"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call batchSize on a change stream cursor"))
-        };
-        "maxTimeMS"(1) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call maxTimeMS on a change stream cursor"))
-        };
-        "objsLeftInBatch"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call objsLeftInBatch on a change stream cursor"))
-        };
+        "batchSize"(1) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "batchSize");
+        "maxTimeMS"(1) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "maxTimeMS");
+        "objsLeftInBatch"(0) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "objsLeftInBatch");
         "hasNext"(0) => has_next;
         "close"(0) => close;
         "next"(0) => next;
         "tryNext"(0) => try_next;
         "isClosed"(0) => is_closed;
         "isExhausted"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(crate::errors::raise(&ctx, "MongoshInvalidInputError", ("isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext.",)))
+            Err(errors::thrown(&ctx, ErrorClass::MongoshInvalidInputError, "isExhausted is not implemented for ChangeStreams because after closing a cursor, the remaining documents in the batch are no longer accessible. If you want to see if the cursor is closed use isClosed. If you want to see if there are documents left in the batch, use tryNext."))
         };
-        "toArray"(0) => |ctx: Ctx<'js>| -> Result<()> {
-            Err(thrown(&ctx, "MongoshUnimplementedError", "Cannot call toArray on a change stream cursor"))
-        };
+        "toArray"(0) => |ctx: Ctx<'js>| not_on_change_streams(&ctx, "toArray");
         "getResumeToken"(0) => resume_token;
     }
     for name in ["batchSize", "maxTimeMS"] {
-        crate::help::attach_help(&proto.get(name)?, "", None, Some("Not available on change streams"))?;
+        crate::help::attach_help(&class.proto.get(name)?, "", None, Some("Not available on change streams"))?;
     }
-    crate::help::attach_help(&proto.get("objsLeftInBatch")?, "", None, None)?;
-    let methods = object!(ctx;
-        "close" => "Closes the change stream.",
-        "getResumeToken" => "Returns the token to resume the stream after the last event received.",
-        "hasNext" => "Waits until another event is available. Blocks while the stream is idle.",
-        "isClosed" => "Returns true once the change stream is closed.",
-        "itcount" => "Returns the number of events currently available.",
-        "next" => "Returns the next event, waiting for one if necessary.",
-        "tryNext" => "Returns the next event if one is available, otherwise null.",
-    );
-    describe_cursor(parent, proto, "ChangeStreamCursor", "Change Stream Cursor", 6, new_change_stream, methods)
+    crate::help::attach_help(&class.proto.get("objsLeftInBatch")?, "", None, None)?;
+    class.describe_all(&[
+        ("close", "Closes the change stream."),
+        ("getResumeToken", "Returns the token to resume the stream after the last event received."),
+        ("hasNext", "Waits until another event is available. Blocks while the stream is idle."),
+        ("isClosed", "Returns true once the change stream is closed."),
+        ("itcount", "Returns the number of events currently available."),
+        ("next", "Returns the next event, waiting for one if necessary."),
+        ("tryNext", "Returns the next event if one is available, otherwise null."),
+    ]);
+    class.finish(6, new_change_stream).map(drop)
 }

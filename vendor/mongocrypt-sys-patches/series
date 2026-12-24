@@ -1,0 +1,3 @@
+# Published crate: mongocrypt-sys 0.1.6+1.18.2 851fac73f7fe22f6a3ab87f720ce509cae7c9fd08e7dd27866cc232dee07ccf4
+# Patch file followed by the files it owns. Paths are relative to the crate root.
+0001-build-from-source.patch Cargo.toml build.rs

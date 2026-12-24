@@ -1,0 +1,20 @@
+assert function false
+buffer object false
+child_process object false
+crypto object true
+events function false
+fs object false
+os object false
+path object false
+querystring object false
+string_decoder object false
+timers object false
+url object false
+util object false
+zlib object false
+module function false
+constants object false
+punycode object false
+sys object false
+object true function function number function undefined
+[exit 0]

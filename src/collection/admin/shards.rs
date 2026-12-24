@@ -1,22 +1,22 @@
 //! Collection location and distribution from sharded-cluster metadata.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Ctx, IntoJs, Object, Result, Value,
+use rquickjs::{function::This, Array, Ctx, IntoJs, Object, Result, Value};
+
+use super::{active_namespace, full_name_method, get, stats::storage_stats, text};
+use crate::{
+    classes::ShellClass,
+    collection::to_number,
+    errors::{self, ErrorClass, ErrorCode},
+    handles::Collection,
+    js::{array, assign, call, nullish, object, truthy, Param},
 };
-
-use crate::js::{assign, call, object, truthy};
-
-use super::{active_namespace, array, construct, database, full_name_method, get, mongo, name, text, throw, to_number};
-
-use super::stats::storage_stats;
 
 fn config_collection<'js>(config: &Object<'js>, name: &str) -> Result<Object<'js>> {
     call(config, "getCollection", (name,))
 }
 
-pub(super) fn admin_run<'js>(collection: &Object<'js>, command: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&mongo(collection)?, "admin", command, Default::default())
+pub(super) fn admin_run<'js>(collection: &Collection<'js>, command: Object<'js>) -> Result<Value<'js>> {
+    crate::command::run_named(&collection.mongo(), "admin", command, Default::default())
 }
 
 fn configured_sharded_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<Option<Object<'js>>> {
@@ -27,7 +27,7 @@ fn configured_sharded_namespace<'js>(config: &Object<'js>, ns: &str) -> Result<O
     call(&coll, "findOne", (query,))
 }
 
-pub(super) fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result<Object<'js>> {
+pub(super) fn shard_location<'js>(This(collection): This<Collection<'js>>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let ns = full_name_method(&collection)?;
     let pipeline = array(
@@ -38,17 +38,17 @@ pub(super) fn shard_location<'js>(This(collection): This<Object<'js>>) -> Result
             object!(ctx; "$project" => object!(ctx; "_id" => 0, "shards" => 1, "sharded" => 1)),
         ],
     )?;
-    let cursor: Object = call(&database(&collection)?, "aggregate", (pipeline,))?;
+    let cursor: Object = call(&collection.database(), "aggregate", (pipeline,))?;
     let locations: Array = call(&cursor, "toArray", ())?;
     if let Some(location) = locations.get::<Option<Object>>(0)? {
         return Ok(object!(ctx; "shards" => location.get::<_, Value>("shards")?,
             "sharded" => location.get::<_, Value>("sharded")?));
     }
-    Err(throw(ctx, "MongoshRuntimeError", (format!("Error finding location information for {ns}"), "COMMON-10004")))
+    Err(errors::failed(ctx, format!("Error finding location information for {ns}")))
 }
 
 fn sharded_collection_info<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     config: &Object<'js>,
     stats: &Array<'js>,
 ) -> Result<Object<'js>> {
@@ -63,19 +63,15 @@ fn sharded_collection_info<'js>(
         let buckets: Value = get(&timeseries, "bucketsNs")?;
         if let Some(buckets) = buckets.as_string() {
             let buckets = buckets.to_string()?;
-            return configured_sharded_namespace(config, &buckets)?.ok_or_else(|| {
-                throw(
-                    ctx,
-                    "MongoshRuntimeError",
-                    (format!("Error finding collection information for {buckets}"), "COMMON-10004"),
-                )
-            });
+            return configured_sharded_namespace(config, &buckets)?
+                .ok_or_else(|| errors::failed(ctx, format!("Error finding collection information for {buckets}")));
         }
     }
-    Err(throw(
+    Err(errors::coded(
         ctx,
-        "MongoshInvalidInputError",
-        (format!("Collection {} is not sharded", text(name(collection)?)?), "SHAPI-10001"),
+        ErrorClass::MongoshInvalidInputError,
+        ErrorCode::NotSharded,
+        format!("Collection {} is not sharded", collection.name()),
     ))
 }
 
@@ -88,7 +84,7 @@ struct ShardRow {
 
 fn shard_storage(storage: &Value<'_>) -> Result<(f64, f64, f64)> {
     let count: Value = get(storage, "count")?;
-    let count = if crate::js::nullish(&count) { f64::NAN } else { to_number(count)? };
+    let count = if nullish(&count) { f64::NAN } else { to_number(count)? };
     let average = to_number(get(storage, "avgObjSize")?)?;
     let orphans = to_number(get(storage, "numOrphanDocs")?)?;
     // Storage statistics still include documents awaiting range deletion.
@@ -97,7 +93,7 @@ fn shard_storage(storage: &Value<'_>) -> Result<(f64, f64, f64)> {
 }
 
 fn data_format<'js>(ctx: &Ctx<'js>, size: f64) -> Result<String> {
-    crate::sharding::data_format(ctx.clone(), Rest(vec![size.into_js(ctx)?]))
+    crate::sharding::data_format(ctx.clone(), Param(size.into_js(ctx)?))
 }
 
 fn percentage(value: f64, total: f64) -> f64 {
@@ -108,9 +104,9 @@ fn percentage(value: f64, total: f64) -> f64 {
     }
 }
 
-pub(super) fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Result<Object<'js>> {
+pub(super) fn shard_distribution<'js>(This(collection): This<Collection<'js>>) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    let config: Object = call(&mongo(&collection)?, "getDB", ("config",))?;
+    let config = collection.mongo().database("config")?;
     let stats = storage_stats(&collection, Object::new(ctx.clone())?)?;
     let entry = sharded_collection_info(&collection, &config, &stats)?;
     let chunk_namespace = crate::sharding::chunk_filter(&entry, || entry.get("_id"))?;
@@ -159,5 +155,5 @@ pub(super) fn shard_distribution<'js>(This(collection): This<Object<'js>>) -> Re
         )?;
     }
     result.set("Totals", totals)?;
-    construct(ctx, "CommandResult", ("StatsResult", result))
+    ShellClass::CommandResult.construct(ctx, ("StatsResult", result))
 }

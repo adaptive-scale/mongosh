@@ -1,0 +1,2 @@
+a 5 5 1.5 {"a":1} [ 1, [length]: 1 ] { b: { c: {} } } % . 5n extra { x: 1 } 1 2 3 custom %x 1
+[exit 0]

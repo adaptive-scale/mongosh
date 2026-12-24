@@ -1,0 +1,4 @@
+open number
+ne o
+close
+[exit 0]

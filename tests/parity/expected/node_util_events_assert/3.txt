@@ -1,0 +1,2 @@
+Foo<2 true> { foo: Foo<1 true> } Symbol(nodejs.util.inspect.custom) { a: 2, b: 1 } 'aa'... 3 more characters [ 1, ... 2 more items ] 2
+[exit 0]

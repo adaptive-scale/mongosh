@@ -19,12 +19,33 @@
     }
 
     function selected(locales) {
-        return canonicalLocales(locales)[0] ?? native.defaultLocale();
+        return canonicalLocales(locales)[0] ?? native.defaultLocale;
     }
 
     function optionsObject(options) {
         if (options === null) throw new TypeError('Cannot convert undefined or null to object');
         return options;
+    }
+
+    // Replace methods of an object, or add them, as the engine defines its own.
+    function define(object, methods) {
+        for (const [name, value] of Object.entries(methods)) {
+            Object.defineProperty(object, name, { value, writable: true, configurable: true });
+        }
+    }
+
+    // Add classes to Intl. Those in `callable` also work without `new`.
+    function expose(classes, callable) {
+        for (const [name, constructor] of Object.entries(classes)) {
+            const value = callable.includes(name) ? new Proxy(constructor, {
+                apply(target, _receiver, args) { return Reflect.construct(target, args); }
+            }) : constructor;
+            define(Intl, { [name]: value });
+            Object.defineProperty(constructor.prototype, Symbol.toStringTag, { value: `Intl.${name}`, configurable: true });
+            if (constructor !== Locale) {
+                define(constructor, { supportedLocalesOf(locales) { return canonicalLocales(locales); } });
+            }
+        }
     }
 
     class Locale {
@@ -51,7 +72,6 @@
         }
         get compare() { return this.#formatter.compare; }
         resolvedOptions() { return { ...this.#formatter.resolved }; }
-        static supportedLocalesOf(locales) { return canonicalLocales(locales); }
     }
 
     class ListFormat {
@@ -69,7 +89,6 @@
             return this.#formatter.format(list);
         }
         resolvedOptions() { return { ...this.#formatter.resolved }; }
-        static supportedLocalesOf(locales) { return canonicalLocales(locales); }
     }
 
     class PluralRules {
@@ -82,7 +101,6 @@
             const resolved = this.#formatter.resolved;
             return { ...resolved, pluralCategories: [...resolved.pluralCategories] };
         }
-        static supportedLocalesOf(locales) { return canonicalLocales(locales); }
     }
 
     class Segments {
@@ -130,36 +148,25 @@
             const requested = optionsObject(options)?.granularity;
             const granularity = requested === undefined ? 'grapheme' : String(requested);
             if (!['grapheme', 'word', 'sentence'].includes(granularity)) {
-                throw new RangeError(`Value ${granularity} out of range for option granularity`);
+                throw new RangeError(`Value ${granularity} out of range for Intl.Segmenter options property granularity`);
             }
             this.#options = { locale, granularity };
         }
         segment(text) { return new Segments(`${text}`, this.#options.granularity); }
         resolvedOptions() { return { ...this.#options }; }
-        static supportedLocalesOf(locales) { return canonicalLocales(locales); }
     }
 
-    for (const [name, constructor] of Object.entries({ Locale, Collator, ListFormat, PluralRules, Segmenter })) {
-        const value = name === 'Collator' ? new Proxy(constructor, {
-            apply(target, _receiver, args) { return Reflect.construct(target, args); }
-        }) : constructor;
-        Object.defineProperty(Intl, name, { value, writable: true, configurable: true });
-        Object.defineProperty(constructor.prototype, Symbol.toStringTag, { value: `Intl.${name}`, configurable: true });
-    }
-    Object.defineProperty(Intl, 'getCanonicalLocales', {
-        value: { getCanonicalLocales(locales) { return canonicalLocales(locales); } }.getCanonicalLocales,
-        writable: true, configurable: true
-    });
-    Object.defineProperty(String.prototype, 'localeCompare', {
-        value: { localeCompare(other, ...[locales, options]) {
+    expose({ Locale, Collator, ListFormat, PluralRules, Segmenter }, ['Collator']);
+    define(Intl, { getCanonicalLocales(locales) { return canonicalLocales(locales); } });
+    define(String.prototype, {
+        localeCompare(other, ...[locales, options]) {
             if (this == null) throw new TypeError('String.prototype.localeCompare called on null or undefined');
             return native.collator(selected(locales), optionsObject(options)).compare(this, other);
-        } }.localeCompare,
-        writable: true, configurable: true
+        }
     });
     for (const [name, upper] of [['toLocaleLowerCase', false], ['toLocaleUpperCase', true]]) {
-        Object.defineProperty(String.prototype, name, {
-            value: { [name](...args) {
+        define(String.prototype, {
+            [name](...args) {
                 if (this == null) throw new TypeError(`String.prototype.${name} called on null or undefined`);
                 const text = `${this}`;
                 const locale = selected(args[0]);
@@ -177,8 +184,8 @@
                     start = i + 1;
                 }
                 return result + native.caseMap(text.slice(start), locale, upper);
-            } }[name],
-            writable: true, configurable: true
+            }
         });
     }
+    return { selected, optionsObject, define, expose };
 })

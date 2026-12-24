@@ -2,7 +2,10 @@
 
 use rquickjs::{function::IntoArgs, Ctx, Function, Object, Result, Value};
 
-use crate::{bson_bindings, engine::msh};
+use crate::{
+    bson_bindings,
+    js::{assign, install, js_state, object, state, Builtin},
+};
 
 mod decode;
 mod encode;
@@ -32,13 +35,11 @@ enum OptionMode {
 }
 
 fn options<'js>(ctx: &Ctx<'js>, input: Value<'js>, mode: OptionMode) -> Result<Object<'js>> {
-    let opts = Object::new(ctx.clone())?;
-    opts.set("relaxed", true)?;
-    opts.set("legacy", false)?;
+    let opts = object!(ctx; "relaxed" => true, "legacy" => false);
     if matches!(mode, OptionMode::Parse) {
         opts.set("useBigInt64", false)?;
     }
-    crate::js::assign(ctx, (opts.clone(), input))?;
+    assign(ctx, (opts.clone(), input))?;
     if !matches!(mode, OptionMode::Serialize) {
         if let Some(strict) = opts.get::<_, Value>("strict")?.as_bool() {
             opts.set("relaxed", !strict)?;
@@ -47,25 +48,37 @@ fn options<'js>(ctx: &Ctx<'js>, input: Value<'js>, mode: OptionMode) -> Result<O
     Ok(opts)
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
+struct EjsonState<'js> {
+    api: Object<'js>,
+    /// The engine's `JSON.parse`.
+    parse_json: Function<'js>,
+}
+
+js_state!(EjsonState);
+
+/// The value behind the `EJSON` global.
+pub(crate) fn api<'js>(ctx: &Ctx<'js>) -> Object<'js> {
+    state::<EjsonState>(ctx).api.clone()
+}
+
+pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     let global = ctx.globals();
-    let object: Object = global.get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     let api = Object::new_proto(ctx.clone(), None)?;
-    let json: Object = global.get("JSON")?;
-    msh(ctx).prop("ejsonParse", rquickjs::object::Property::from(json.get::<_, Function>("parse")?))?;
+    let json: Object = Builtin::JSON.get(ctx)?;
     api.set("parse", Function::new(ctx.clone(), decode::parse)?.with_name("parse")?.with_length(2)?)?;
     api.set("stringify", Function::new(ctx.clone(), encode::stringify)?.with_name("stringify")?.with_length(4)?)?;
     api.set("serialize", Function::new(ctx.clone(), encode::serialize)?.with_name("serialize")?.with_length(2)?)?;
     api.set("deserialize", Function::new(ctx.clone(), decode::deserialize)?.with_name("deserialize")?.with_length(2)?)?;
     api.set("help", crate::help::help_with_metadata(Object::new(ctx.clone())?)?)?;
     object.get::<_, Function>("freeze")?.call::<_, ()>((api.clone(),))?;
-    msh(ctx).set("EJSON", api.clone())?;
+    install(ctx, EjsonState { api: api.clone(), parse_json: json.get("parse")? })?;
     global.set("EJSON", api)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use crate::{engine::Engine, shell::evaluate::eval_user};
 
     #[test]
     fn canonical_ejson_preserves_numeric_types_and_signed_bigints() {
@@ -73,7 +86,7 @@ mod tests {
         engine.context().with(|ctx| {
             let result = eval_user(
                 &ctx,
-                r#"EJSON.stringify({ small: 4, negativeZero: -0, big: 18446744073709551615n }, { strict: true })"#,
+                r"EJSON.stringify({ small: 4, negativeZero: -0, big: 18446744073709551615n }, { strict: true })",
                 "<test>",
             )
             .unwrap();

@@ -1,0 +1,3 @@
+5 /
+mine function
+[exit 0]

@@ -1,6 +1,13 @@
 //! Client bulk command reply decoding and partial results.
 
-use super::*;
+use rquickjs::{Array, Ctx, Error, Object, Result, Value};
+
+use super::{new_map, COUNTS};
+use crate::{
+    classes::ShellClass,
+    errors::{self, ErrorClass},
+    js::{call, object},
+};
 
 pub(super) struct BulkResult<'js> {
     pub(super) result: Object<'js>,
@@ -11,7 +18,7 @@ pub(super) struct BulkResult<'js> {
 
 impl<'js> BulkResult<'js> {
     pub(super) fn new(ctx: &Ctx<'js>, acknowledged: bool, verbose: bool) -> Result<Self> {
-        let result: Object = crate::engine::msh(ctx).get::<_, Constructor>("ClientBulkWriteResult")?.construct(())?;
+        let result: Object = ShellClass::ClientBulkWriteResult.construct(ctx, ())?;
         result.set("acknowledged", acknowledged)?;
         for (field, _) in COUNTS {
             result.set(field, 0)?;
@@ -72,7 +79,8 @@ impl<'js> BulkResult<'js> {
 
     pub(super) fn error(&self, message: &str, cause: Option<Value<'js>>) -> Result<Error> {
         let ctx = self.result.ctx();
-        let error = errors::construct(ctx, "MongoClientBulkWriteError", (message, Object::new(ctx.clone())?))?;
+        let error =
+            errors::construct(ctx, ErrorClass::MongoClientBulkWriteError, (message, Object::new(ctx.clone())?))?;
         error.set("writeConcernErrors", self.write_concern_errors.clone())?;
         error.set("writeErrors", self.write_errors.clone())?;
         if let Some(cause) = cause {
@@ -102,7 +110,15 @@ impl<'js> BulkResult<'js> {
         Ok(ctx.throw(error.into_value()))
     }
 
-    pub(super) fn has_errors(&self) -> Result<bool> {
+    /// The result, or an error that holds it when an operation failed.
+    pub(super) fn finish(self) -> Result<Object<'js>> {
+        if self.has_errors()? {
+            return Err(self.error("Mongo client bulk write encountered errors during execution.", None)?);
+        }
+        Ok(self.result)
+    }
+
+    fn has_errors(&self) -> Result<bool> {
         Ok(self.has_write_errors()? || !self.write_concern_errors.is_empty())
     }
 

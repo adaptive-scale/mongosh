@@ -1,0 +1,7 @@
+Error Z_BUF_ERROR -5 unexpected end of file
+Error ERR__ERROR_FORMAT_PADDING_2 -15 Decompression failed
+hello hello
+Error Z_BUF_ERROR -5 unexpected end of file
+RangeError ERR_BROTLI_INVALID_PARAM  99 is not a valid Brotli parameter
+100000
+[exit 0]

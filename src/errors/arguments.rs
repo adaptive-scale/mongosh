@@ -4,15 +4,11 @@ use rquickjs::{Ctx, Result, Value};
 
 use super::invalid;
 use crate::{
-    bson_bindings::Kind,
+    bson_kind::Kind,
     js::{argument, typeof_name},
 };
 
-pub(crate) fn missing_argument(ctx: &Ctx<'_>, class: &str, method: &str, index: usize) -> rquickjs::Error {
-    missing_at(ctx, index, &format!("{class}.{method}"))
-}
-
-fn missing_at(ctx: &Ctx<'_>, index: usize, api: &str) -> rquickjs::Error {
+pub(crate) fn missing_argument(ctx: &Ctx<'_>, index: usize, api: &str) -> rquickjs::Error {
     argument_error(ctx, api, format!("Missing required argument at position {index}"))
 }
 
@@ -76,7 +72,7 @@ pub(crate) fn validate_argument(value: &Value<'_>, expected: &[ArgumentType], in
     }
     let ctx = value.ctx();
     if value.is_undefined() {
-        return Err(missing_at(ctx, index, api));
+        return Err(missing_argument(ctx, index, api));
     }
     if expected.iter().any(|kind| matches!(kind, ArgumentType::Any)) {
         return Ok(());
@@ -110,27 +106,20 @@ pub(crate) fn nullish_property(value: &Value<'_>, property: &str) -> rquickjs::E
     )
 }
 
-pub(crate) fn require_arguments(
-    ctx: &Ctx<'_>,
-    args: &[Value<'_>],
-    class: &str,
-    method: &str,
-    count: usize,
-) -> Result<()> {
-    for index in 0..count {
-        if args.get(index).is_none_or(Value::is_undefined) {
-            return Err(missing_argument(ctx, class, method, index));
-        }
+/// Reject a value that lacks a property: a null value, or one without the
+/// method that `otherwise` names.
+pub(crate) fn unreadable(value: &Value<'_>, property: &str, otherwise: &str) -> rquickjs::Error {
+    if crate::js::nullish(value) {
+        nullish_property(value, property)
+    } else {
+        rquickjs::Exception::throw_type(value.ctx(), otherwise)
     }
-    Ok(())
 }
 
-pub(crate) fn required_first<'js>(
-    ctx: &Ctx<'js>,
-    args: &[Value<'js>],
-    class: &str,
-    method: &str,
-) -> Result<Value<'js>> {
-    require_arguments(ctx, args, class, method, 1)?;
-    Ok(argument(ctx, args, 0))
+/// Reject a call that leaves out one of the leading arguments of a method.
+pub(crate) fn required(method: &str, arguments: &[&Value<'_>]) -> Result<()> {
+    match arguments.iter().position(|argument| argument.is_undefined()) {
+        Some(index) => Err(missing_argument(arguments[index].ctx(), index, method)),
+        None => Ok(()),
+    }
 }

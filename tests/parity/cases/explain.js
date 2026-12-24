@@ -1,0 +1,12 @@
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany([{_id: 1, score: 10, dept: "eng"}, {_id: 2, score: 20, dept: "eng"}, {_id: 3, score: 30, dept: "sales"}]);
+const sections = plan => ["queryPlanner", "executionStats", "stages"].filter(key => key in plan).join("+");
+const {executionStats} = c.explain("allPlansExecution").find({score: {$gt: 10}}).finish();
+print("find", sections(c.explain().find({dept: "eng"}).finish()), sections(c.find().explain("executionStats")));
+print("all plans", executionStats.nReturned, executionStats.allPlansExecution);
+print("aggregate", sections(c.explain().aggregate([{$match: {dept: "eng"}}])));
+print("count", sections(c.explain().count({dept: "eng"})), sections(c.explain("executionStats").distinct("dept")));
+const one = c.updateOne({_id: 1}, {$inc: {score: 100}}, {explain: "queryPlanner", comment: "explain-one"});
+const many = c.updateMany({dept: "eng"}, {$inc: {score: 100}}, {explain: "executionStats"});
+print("updates", sections(one), one.command.comment, sections(many));
+print("unchanged", c.find().sort({_id: 1}).toArray().map(doc => doc.score));

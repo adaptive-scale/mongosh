@@ -1,0 +1,16 @@
+Url {
+  protocol: 'http:',
+  slashes: true,
+  auth: 'user:pass',
+  host: 'host.com:80',
+  port: '80',
+  hostname: 'host.com',
+  hash: '#hash',
+  search: '?query=string',
+  query: 'query=string',
+  pathname: '/p/a',
+  path: '/p/a?query=string',
+  href: 'http://user:pass@host.com:80/p/a?query=string#hash'
+}
+c /one/three http://x.y/z?a=1 http://測試.com/
+[exit 0]

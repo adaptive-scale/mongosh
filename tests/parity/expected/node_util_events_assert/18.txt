@@ -1,0 +1,7 @@
+true AssertionError Expected values to be strictly equal:
+
+1 !== 2
+
+rejects ok
+Missing expected rejection.
+[exit 0]

@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> switched to db parity_repl_show_extra_spaces
+rs0 [direct: primary] parity_repl_show_extra_spaces> 
+rs0 [direct: primary] parity_repl_show_extra_spaces> [exit 0]

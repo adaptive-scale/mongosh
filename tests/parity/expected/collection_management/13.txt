@@ -1,0 +1,2 @@
+parity_collection_management_13.getCollectionStats
+[exit 0]

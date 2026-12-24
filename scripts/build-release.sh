@@ -70,12 +70,16 @@ for platform in "${platforms[@]}"; do
     stage="$(mktemp -d)"
     cp "${CARGO_TARGET_DIR:-target}/${target}/release/${exe}" "$stage/"
     cp LICENSE Readme.md "$stage/"
+    cp vendor/node/LICENSE "$stage/LICENSE.node"
+    cp vendor/libmongocrypt/LICENSE "$stage/LICENSE.libmongocrypt"
+    cp vendor/mongo-c-driver/THIRD_PARTY_NOTICES "$stage/THIRD_PARTY_NOTICES.libbson"
+    cp vendor/IntelRDFPMathLib/eula.txt "$stage/LICENSE.inteldfp"
     rm -f "${DIST_DIR}/${name}.tar.gz" "${DIST_DIR}/${name}.zip"
     if [ "$os" = windows ]; then
-        (cd "$stage" && zip -q "${DIST_DIR}/${name}.zip" "$exe" LICENSE Readme.md)
+        (cd "$stage" && zip -q "${DIST_DIR}/${name}.zip" -- *)
         built+=("${name}.zip")
     else
-        tar -czf "${DIST_DIR}/${name}.tar.gz" -C "$stage" "$exe" LICENSE Readme.md
+        (cd "$stage" && tar -czf "${DIST_DIR}/${name}.tar.gz" -- *)
         built+=("${name}.tar.gz")
     fi
     rm -rf "$stage"

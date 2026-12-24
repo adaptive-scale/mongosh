@@ -1,0 +1,7 @@
+decode f1
+encode f1
+toASCII f1
+toUnicode f1
+ucs2 object
+version string
+[exit 0]

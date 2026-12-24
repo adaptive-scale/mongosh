@@ -1,82 +1,24 @@
 //! Routing and execution policy shared by shell commands and cursors.
 
+mod database;
+mod explain;
 mod options;
-pub(crate) use options::{wire_fields, Accept, Execution, Fields, OperationOptions, ReadPreference};
+mod read_preference;
+pub(crate) use crate::native::{Execution, Operation, Request, Selection};
+pub(crate) use database::{
+    apply_default_write_concern, hello, run_on, session_of, warn_if_not_mongos, write_concern, Target,
+};
+pub(crate) use explain::{command_explain_verbosity, explain_verbosity};
+pub(crate) use options::{wire_fields, Accept, Fields, OperationOptions, ReadPreference};
+pub(crate) use read_preference::normalize_read_preference;
 
-use mongodb::bson::{RawBsonRef, RawDocument};
-use rquickjs::{Coerced, Exception, Object, Result, Value};
+use rquickjs::{Object, Result, Value};
 
 use crate::{
-    js::{assign, call, nullish, object, truthy},
-    native::{self, ClientId, SessionId},
+    handles::Mongo,
+    js::{assign, nullish, object, truthy, without},
+    native::{self, SessionId},
 };
-
-#[derive(Clone, Copy, Default)]
-pub(crate) enum Operation {
-    #[default]
-    Raw,
-    Read,
-    ListDatabases,
-    CollectionWrite,
-    CursorRead,
-    WriteAggregation,
-    ChangeStream,
-    CommandCursor,
-    ClientBulkWrite,
-}
-
-impl Operation {
-    fn uses_read_preference(self) -> bool {
-        matches!(self, Self::Read | Self::ListDatabases | Self::CursorRead | Self::ChangeStream)
-    }
-
-    fn uses_read_concern(self) -> bool {
-        matches!(self, Self::Read | Self::CursorRead | Self::WriteAggregation)
-    }
-
-    pub(crate) fn retries_read(self, command: &RawDocument) -> bool {
-        match self {
-            Self::Read | Self::ListDatabases | Self::CursorRead | Self::ChangeStream => true,
-            Self::CommandCursor => matches!(command_name(command), Some("listCollections" | "listIndexes")),
-            Self::Raw | Self::CollectionWrite | Self::WriteAggregation | Self::ClientBulkWrite => false,
-        }
-    }
-
-    pub(crate) fn retries_write(self, command: &RawDocument) -> bool {
-        if !matches!(self, Self::CollectionWrite)
-            || matches!(
-                command.get_document("writeConcern").ok().and_then(|concern| concern.get("w").ok().flatten()),
-                Some(RawBsonRef::Int32(0) | RawBsonRef::Int64(0) | RawBsonRef::Double(0.0))
-            )
-        {
-            return false;
-        }
-        match command_name(command) {
-            Some("insert" | "findAndModify") => true,
-            Some("update") => command.get_array("updates").is_ok_and(|updates| {
-                updates.into_iter().all(|update| {
-                    update
-                        .ok()
-                        .and_then(|value| value.as_document())
-                        .is_some_and(|doc| doc.get_bool("multi").ok() != Some(true))
-                })
-            }),
-            Some("delete") => command.get_array("deletes").is_ok_and(|deletes| {
-                deletes.into_iter().all(|delete| {
-                    delete
-                        .ok()
-                        .and_then(|value| value.as_document())
-                        .is_some_and(|doc| doc.get_i32("limit").ok() == Some(1))
-                })
-            }),
-            _ => false,
-        }
-    }
-}
-
-fn command_name(command: &RawDocument) -> Option<&str> {
-    command.iter().next().and_then(|entry| entry.ok()).map(|(name, _)| name)
-}
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Session {
@@ -92,139 +34,130 @@ pub(crate) struct Options<'js> {
     pub execution: Execution,
 }
 
-impl<'js> Options<'js> {
-    // Adapter for the shell's underscored JavaScript command methods.
-    pub(crate) fn from_js(options: &Object<'js>) -> Result<Self> {
-        let collection_write = options.get::<_, Value>("collectionWrite")?.as_bool() == Some(true);
-        let id: Option<SessionId> = options.get("session")?;
-        let read = options.get::<_, Coerced<bool>>("read")?.0;
-        let preference = options.get("readPreference")?;
-        let in_transaction = options.get::<_, Option<bool>>("inTransaction")?.unwrap_or(id.is_some());
-        Ok(Self {
-            operation: if collection_write {
-                Operation::CollectionWrite
-            } else if read {
-                Operation::Read
-            } else {
-                Operation::Raw
-            },
-            session: Session { id, in_transaction },
-            read_preference: Some(preference),
-            execution: Execution::default(),
-        })
-    }
-}
-
-pub(crate) enum Selection<'js> {
-    DriverDefault,
-    Primary,
-    Explicit(Value<'js>),
-}
-
-/// A single driver invocation. Keep the JavaScript document until encoding so
-/// command key order and BSON conversion hooks survive the shell boundary.
-pub(crate) struct Request<'js> {
-    pub client: ClientId,
-    pub database: String,
-    pub document: Value<'js>,
-    pub operation: Operation,
-    pub session: Option<SessionId>,
-    pub selection: Selection<'js>,
-    pub execution: Execution,
-}
-
-pub(crate) fn connection_read_preference<'js>(mongo: &Object<'js>) -> Result<Value<'js>> {
-    let pref: Value = mongo.get("_readPref")?;
-    if let Some(object) = pref.as_object() {
-        if object.get::<_, Option<String>>("mode")?.as_deref() != Some("primary") {
-            return Ok(pref);
+/// The read preference of the connection, unless it is the default.
+fn connection_read_preference<'js>(mongo: &Mongo<'js>) -> Result<Value<'js>> {
+    if let Some(preference) = mongo.read_preference() {
+        if preference.get::<_, Option<String>>("mode")?.as_deref() != Some("primary") {
+            return Ok(preference.into_value());
         }
     }
     Ok(Value::new_undefined(mongo.ctx().clone()))
 }
 
+/// The servers that a command may run on.
+fn selection<'js>(
+    mongo: &Mongo<'js>,
+    operation: Operation,
+    session: Session,
+    read_preference: Option<Value<'js>>,
+) -> Result<Selection<'js>> {
+    if let Some(preference) = read_preference {
+        if truthy(&preference)? {
+            return Ok(Selection::Explicit(preference));
+        }
+    }
+    let needs_primary = match operation {
+        Operation::CollectionWrite => session.in_transaction,
+        Operation::ClientBulkWrite => session.id.is_some(),
+        _ => false,
+    };
+    if needs_primary {
+        Ok(Selection::Primary)
+    } else if operation.uses_read_preference() && !session.in_transaction {
+        connection_read_preference(mongo).map(Selection::Explicit)
+    } else {
+        // The driver applies the read preference of the transaction.
+        Ok(Selection::DriverDefault)
+    }
+}
+
+/// Add the read concern of the connection. In a transaction, only the first
+/// command has one, and the driver adds it.
+fn with_read_concern<'js>(
+    mongo: &Mongo<'js>,
+    command: Object<'js>,
+    operation: Operation,
+    in_transaction: bool,
+) -> Result<Object<'js>> {
+    let is_explicit = !command.get::<_, Value>("readConcern")?.is_undefined();
+    if in_transaction {
+        return if is_explicit { without(&command, &["readConcern"]) } else { Ok(command) };
+    }
+    let Some(concern) = mongo.read_concern().filter(|_| !is_explicit) else { return Ok(command) };
+    if matches!(operation, Operation::Read) {
+        return with_field(command, object!(mongo.ctx(); "readConcern" => concern));
+    }
+    command.set("readConcern", concern)?;
+    Ok(command)
+}
+
+/// Add the `maxTimeMS` of the shell's settings.
+fn with_time_limit(command: Object<'_>) -> Result<Object<'_>> {
+    let ctx = command.ctx();
+    if !command.get::<_, Value>("maxTimeMS")?.is_undefined() {
+        return Ok(command);
+    }
+    match crate::settings::max_time(ctx)? {
+        Some(limit) => with_field(command.clone(), object!(ctx; "maxTimeMS" => limit)),
+        None => Ok(command),
+    }
+}
+
+/// Copy a command that belongs to the script and add a field.
+fn with_field<'js>(command: Object<'js>, field: Object<'js>) -> Result<Object<'js>> {
+    let ctx = command.ctx().clone();
+    assign(&ctx, (Object::new(ctx.clone())?, command, field))
+}
+
 pub(crate) fn prepare<'js>(
-    mongo: &Object<'js>,
-    database: Value<'js>,
+    mongo: &Mongo<'js>,
+    database: &str,
     mut document: Value<'js>,
     options: Options<'js>,
 ) -> Result<Request<'js>> {
-    let ctx = mongo.ctx();
     let Options { operation, session, read_preference, execution } = options;
-    let selection = match read_preference {
-        Some(pref) if truthy(&pref)? => Selection::Explicit(pref),
-        _ if matches!(operation, Operation::CollectionWrite) && session.in_transaction
-            || matches!(operation, Operation::ClientBulkWrite) && session.id.is_some() =>
-        {
-            Selection::Primary
+    let selection = selection(mongo, operation, session, read_preference)?;
+    if let Some(mut command) = document.as_object().cloned() {
+        if operation.uses_read_concern() {
+            command = with_read_concern(mongo, command, operation, session.in_transaction)?;
         }
-        // The driver applies the read preference of the transaction.
-        _ if operation.uses_read_preference() && !session.in_transaction => {
-            let pref: Value = call(mongo, "_readPreferenceForReads", ())?;
-            Selection::Explicit(pref)
+        if matches!(
+            operation,
+            Operation::Read | Operation::ListDatabases | Operation::CollectionWrite | Operation::ClientBulkWrite
+        ) {
+            command = with_time_limit(command)?;
         }
-        _ => Selection::DriverDefault,
-    };
-    if operation.uses_read_concern() {
-        if let Some(command) = document.as_object() {
-            let explicit: Value = command.get("readConcern")?;
-            if session.in_transaction {
-                if !explicit.is_undefined() {
-                    document = crate::js::without(command, &["readConcern"])?.into_value();
-                }
-            } else if explicit.is_undefined() {
-                let concern: Value = mongo.get("_readConcern")?;
-                if truthy(&concern)? {
-                    if matches!(operation, Operation::Read) {
-                        let extra = object!(ctx; "readConcern" => concern);
-                        document = assign(ctx, (Object::new(ctx.clone())?, document, extra))?.into_value();
-                    } else {
-                        command.set("readConcern", concern)?;
-                    }
-                }
-            }
-        }
+        document = command.into_value();
     }
-    if matches!(
+    Ok(Request {
+        client: mongo.client(),
+        database: database.to_owned(),
+        document,
         operation,
-        Operation::Read | Operation::ListDatabases | Operation::CollectionWrite | Operation::ClientBulkWrite
-    ) {
-        if let Some(command) = document.as_object() {
-            if command.get::<_, Value>("maxTimeMS")?.is_undefined() {
-                if let Some(max_time) = crate::shell::config::max_time(ctx)? {
-                    let extra = object!(ctx; "maxTimeMS" => max_time);
-                    document = assign(ctx, (Object::new(ctx.clone())?, document, extra))?.into_value();
-                }
-            }
-        }
-    }
-    let database = database
-        .as_string()
-        .ok_or_else(|| Exception::throw_type(ctx, "database name must be a string"))?
-        .to_string()?;
-    let client = mongo.get("_clientId")?;
-    Ok(Request { client, database, document, operation, session: session.id, selection, execution })
+        session: session.id,
+        selection,
+        execution,
+    })
 }
 
 pub(crate) fn run<'js>(
-    mongo: &Object<'js>,
-    database: Value<'js>,
+    mongo: &Mongo<'js>,
+    database: &str,
     document: Value<'js>,
     options: Options<'js>,
 ) -> Result<Value<'js>> {
-    call::<()>(mongo, "_assertOpen", ())?;
+    mongo.assert_open()?;
     let request = prepare(mongo, database, document, options)?;
     execute(request)
 }
 
 pub(crate) fn run_named<'js, T: rquickjs::FromJs<'js>>(
-    mongo: &Object<'js>,
+    mongo: &Mongo<'js>,
     database: &str,
     document: Object<'js>,
     options: Options<'js>,
 ) -> Result<T> {
-    let name = rquickjs::String::from_str(mongo.ctx().clone(), database)?;
-    run(mongo, name.into_value(), document.into_value(), options)?.get()
+    run(mongo, database, document.into_value(), options)?.get()
 }
 
 pub(crate) fn execute(request: Request<'_>) -> Result<Value<'_>> {

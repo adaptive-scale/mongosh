@@ -1,0 +1,2 @@
+C:\b { root: 'C:\\', dir: 'C:\\x', base: 'y.z', ext: '.z', name: 'y' } ..\c C:\a\b true true true
+[exit 0]

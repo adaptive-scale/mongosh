@@ -19,9 +19,9 @@ use rustls_cng::{
     store::{CertStore, CertStoreType},
 };
 
-use super::Selector;
+use super::selector::Selector;
 
-pub fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
+pub(super) fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
     // Reported when nothing usable is found: a matching certificate whose key
     // cannot be used beats "not found", which beats a store that would not open.
     let mut key_error: Option<String> = None;

@@ -2,10 +2,10 @@
 name = "mongo-sh"
 version = "2.1.0"
 edition = "2021"
-rust-version = "1.94.1"
+rust-version = "1.99"
 description = "A MongoDB shell (mongosh) implementation written in Rust"
 license = "MIT"
-repository = "https://github.com/adaptive-scale/mongo-sh"
+repository = "https://github.com/adaptive-scale/mongosh"
 readme = "Readme.md"
 keywords = ["mongodb", "mongosh", "shell", "repl"]
 categories = ["command-line-utilities", "database"]
@@ -27,6 +27,7 @@ icu_list = "2.4"
 icu_locale = "2.4"
 icu_locale_core = "2.4"
 icu_plurals = "2.4"
+# Not used directly: without "logging", ICU prints data errors to stderr in debug builds.
 icu_provider = { version = "2.4", features = ["logging"] }
 icu_segmenter = "2.4"
 jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
@@ -35,26 +36,64 @@ unicode-width = "0.2"
 regex = "1"
 oxc_allocator = "0.90"
 oxc_ast = "0.90"
+oxc_diagnostics = "0.90"
 oxc_parser = { version = "0.90", default-features = false }
 oxc_semantic = "0.90"
 oxc_span = "0.90"
-mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "zstd-compression", "cert-key-password"] }
-rquickjs = { version = "0.15", features = ["properties"] }
+mongodb = { version = "3.9", features = ["zlib-compression", "snappy-compression", "zstd-compression", "cert-key-password", "in-use-encryption", "azure-kms", "gcp-kms", "socks5-proxy", "azure-oidc", "gcp-oidc"] }
+rquickjs = { version = "0.15", features = ["loader", "properties"] }
 # Preserve unread terminal input between readline calls on Unix.
 rustyline = { version = "18", features = ["buffer-redux"] }
-tokio = { version = "1", features = ["rt-multi-thread", "signal", "time", "macros", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "net", "process", "signal", "time", "macros", "sync"] }
 futures-util = { version = "0.3", default-features = false }
 rpassword = "7"
 # TLS: mongo-sh builds the rustls configuration itself (see src/tls) and hands
 # it to the driver. The versions follow the ones the driver uses.
 rustls = { version = "0.23.20", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
 webpki-roots = "1"
 ring = "0.17"
 pkcs8 = { version = "0.11", features = ["encryption", "pem", "3des", "des-insecure", "sha1-insecure"] }
 md-5 = "0.11"
+memchr = "2"
+# Signing in with OpenID Connect (see src/oidc), with what the driver also uses.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+semver = { version = "1", features = ["serde"] }
+# The system-wide configuration file (see src/settings).
+yaml-rust2 = { version = "0.13", default-features = false }
+# Node.js modules (see src/node).
+hdrhistogram = { version = "7", default-features = false }
+url = "2.5"
+idna = "1"
+encoding_rs = "0.8"
+# zlib-rs supports the window sizes, gzip headers and dictionaries of zlib.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+crc32fast = "1"
+brotli = "9"
+zstd-safe = "7"
+digest = "0.11"
+hkdf = "0.13"
+hmac = "0.13"
+pbkdf2 = "0.13"
+ripemd = "0.2"
+scrypt = { version = "0.12", default-features = false }
+sha1 = "0.11"
+sha2 = "0.11"
+sha3 = "0.12"
+sysinfo = { version = "0.40", default-features = false, features = ["system", "network"] }
+oxc_resolver = "11.25"
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 des = "0.9"
+
+# Compiles the scripts of src/node. This must be the same version as above.
+[build-dependencies]
+rquickjs = "0.15"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -63,7 +102,34 @@ libc = "0.2"
 security-framework = "3"
 
 [target.'cfg(windows)'.dependencies]
+# The input of a terminal, which has no other asynchronous reads on Windows.
+tokio = { version = "1", features = ["io-std"] }
 rustls-cng = { version = "0.8", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[lints.rust]
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+cast_lossless = "warn"
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+if_not_else = "warn"
+map_unwrap_or = "warn"
+match_same_arms = "warn"
+needless_raw_string_hashes = "warn"
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+redundant_else = "warn"
+semicolon_if_nothing_returned = "warn"
+too_many_lines = "warn"
+undocumented_unsafe_blocks = "warn"
+uninlined_format_args = "warn"
+unnecessary_wraps = "warn"
+wildcard_imports = "warn"
 
 [features]
 default = ["aws-auth"]
@@ -71,13 +137,26 @@ aws-auth = ["mongodb/aws-auth"]
 kerberos = ["mongodb/gssapi-auth"]
 # FIPS-validated cryptography (aws-lc FIPS) for --tlsFIPSMode. Building it needs
 # CMake, Go and a C compiler; builds without it reject --tlsFIPSMode.
-fips = ["rustls/fips"]
+fips = ["rustls/fips", "mongodb/fips"]
 
-# The driver and line editor carry shell compatibility patches.
-# See the MONGO_SH_PATCHES.md inventory in each vendor directory.
+# These libraries carry changes for the shell.
+# `make vendor` downloads and patches them. Each directory with patches has a
+# MONGO_SH_PATCHES.md that explains them.
 [patch.crates-io]
 mongodb = { path = "vendor/mongodb" }
+mongocrypt-sys = { path = "vendor/mongocrypt-sys" }
+rquickjs-sys = { path = "vendor/rquickjs-sys" }
 rustyline = { path = "vendor/rustyline" }
+
+# The tests start the shell thousands of times. Unoptimized, each start spends
+# most of its time in the password hashing of the login and in QuickJS.
+[profile.dev.package]
+rquickjs-sys.opt-level = 2
+sha2.opt-level = 3
+hmac.opt-level = 3
+digest.opt-level = 3
+mongocrypt-sys.opt-level = 2
+block-buffer.opt-level = 3
 
 [profile.release]
 opt-level = 3

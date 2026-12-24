@@ -1,2 +1,0 @@
-MongoshRuntimeError collection parity_hunt_server_arguments_8.c not found
-[exit 0]

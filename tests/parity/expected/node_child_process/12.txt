@@ -1,0 +1,5 @@
+inherited
+$HOME shell
+b
+
+[exit 0]

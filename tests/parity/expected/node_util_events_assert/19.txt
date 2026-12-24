@@ -1,0 +1,6 @@
+[stderr]
+AssertionError: Expected values to be strictly equal:
+
+1 !== 2
+
+[exit 1]

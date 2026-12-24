@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: database parity_cursor_methods_10 does not exist
+[exit 1]

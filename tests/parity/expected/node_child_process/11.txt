@@ -1,0 +1,7 @@
+TypeError ERR_INVALID_ARG_TYPE The "file" argument must be of type string. Received undefined
+TypeError ERR_INVALID_ARG_TYPE The "command" argument must be of type string. Received type number (5)
+TypeError ERR_INVALID_ARG_VALUE The argument 'file' cannot be empty. Received ''
+TypeError ERR_INVALID_ARG_TYPE The "args" argument must be of type object. Received type number (5)
+RangeError ERR_OUT_OF_RANGE The value of "timeout" is out of range. It must be an unsigned integer. Received -1
+TypeError ERR_INVALID_ARG_TYPE The "options.cwd" property must be of type string or an instance of Buffer or URL. Received type number (5)
+[exit 0]

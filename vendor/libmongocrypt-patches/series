@@ -1,0 +1,3 @@
+# MongoDB release: libmongocrypt 1.18.2 ad2457b1c50cbefacd6493496d9e9e5b82a03384ec373aa4f976922b8a72ac27
+# Patch file followed by the files it owns. Paths are relative to the root of the release.
+0001-ctr-hook-context.patch src/mongocrypt-crypto-private.h src/mongocrypt-crypto.c src/mongocrypt.c

@@ -1,0 +1,2 @@
+MongoshRuntimeError collection parity_server_arguments_8.c not found
+[exit 0]

@@ -1,0 +1,14 @@
+<ref *1> {
+  d: ISODate('1970-01-01T00:00:00.005Z'),
+  m: Map(1) { 1 => { a: 1 } },
+  s: Set(1) { 1 },
+  r: /a/gi,
+  n: null,
+  u: undefined,
+  b: 5n,
+  a: [ 1, <1 empty item>, 3 ],
+  t: Uint8Array(2) [ 1, 2 ],
+  o: [Number: 1],
+  self: [Circular *1]
+} true true RangeError
+[exit 0]

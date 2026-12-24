@@ -1,0 +1,24 @@
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (KeyVault.createKey) COMMON-10001
+UUID('<uuid>')
+MongoshInvalidInputError: [COMMON-10003] KeyVault.createKey does not support providing masterKey as string anymore. For AWS please use createKey("aws", { region: ..., key: ... }) COMMON-10003
+MongoshInvalidInputError: [COMMON-10003] KeyVault.createKey does not support providing masterKey as string anymore. For AWS please use createKey("aws", { region: ..., key: ... }) COMMON-10003
+MongoshInvalidInputError: [COMMON-10001] KeyVault.createKey requires masterKey to be given as second argument if KMS is not local COMMON-10001
+MongoshInvalidInputError: [COMMON-10001] KeyVault.createKey was supplied with an array for the masterKey and keyAltNames - either specify keyAltNames as second argument or set undefined for masterKey COMMON-10001
+UUID('<uuid>')
+MongoCryptInvalidArgumentError: Option "keyAltNames" must be an array of strings, but was of type string. undefined
+MongoCryptInvalidArgumentError: Option "keyAltNames" must be an array of strings, but item at index 0 was of type number undefined
+MongoCryptError: requested kms provider required by datakey is not configured: `aws` undefined
+MongoCryptError: unrecognized KMS provider `nope`: unrecognized type. Expected `<type>` or `<type>:<name>`. Example: `local` or `local:name`. undefined
+MongoCryptError: keyMaterial should have length 96, but has length 3 undefined
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (KeyVault.getKey) COMMON-10001
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (KeyVault.getKeyByAltName) COMMON-10001
+MongoshInvalidInputError: [COMMON-10001] Argument at position 0 must be of type string, got number instead (KeyVault.getKeyByAltName) COMMON-10001
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (KeyVault.deleteKey) COMMON-10001
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 1 (KeyVault.addKeyAlternateName) COMMON-10001
+MongoshInvalidInputError: [COMMON-10001] Missing required argument at position 0 (KeyVault.removeKeyAlternateName) COMMON-10001
+{
+  acknowledged: true,
+  deletedCount: 0
+}
+MongoCryptError: expected UTF-8 key undefined
+[exit 0]

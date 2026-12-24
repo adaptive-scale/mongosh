@@ -1,0 +1,10 @@
+utf8 "héllo wörld" 13
+hex "68c3a96c6c6f2077c3b6726c64" 13
+base64 "aMOpbGxvIHfDtnJsZA==" 13
+base64url "aMOpbGxvIHfDtnJsZA" 13
+latin1 "hÃ©llo wÃ¶rld" 13
+ascii "hC)llo wC6rld" 13
+utf16le "써沩潬眠뛃汲" 12
+binary "hÃ©llo wÃ¶rld" 13
+ucs2 "써沩潬眠뛃汲" 12
+[exit 0]

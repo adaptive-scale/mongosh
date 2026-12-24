@@ -1,0 +1,3 @@
+{ stdout: 'p\n', stderr: '' }
+1 true
+[exit 0]

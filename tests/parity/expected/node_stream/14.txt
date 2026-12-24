@@ -1,0 +1,2 @@
+AbortError ABORT_ERR
+[exit 0]

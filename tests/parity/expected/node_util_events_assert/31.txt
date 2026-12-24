@@ -1,0 +1,7 @@
+utf8 [ '', '', '😀A', '' ] "�"
+utf16le [ '', 'A', '\ud83d', '\ude00' ] ""
+base64 [ '', 'AQID', '' ] "BAU="
+hex [ '01', 'ff' ] ""
+latin1 [ 'é' ] ""
+TypeError ERR_UNKNOWN_ENCODING Unknown encoding: nope
+[exit 0]

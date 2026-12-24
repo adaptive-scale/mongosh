@@ -1,11 +1,2 @@
-[
-  'object',   'object',   'object',
-  'object',   'function', 'function',
-  'function', 'function', 'function',
-  'function', 'function', 'function',
-  'function', 'function', 'function',
-  'function', 'function', 'function',
-  'function', 'function', 'function',
-  'function', 'object'
-]
+false
 [exit 0]

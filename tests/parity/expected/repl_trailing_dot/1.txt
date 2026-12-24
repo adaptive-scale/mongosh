@@ -1,0 +1,3 @@
+rs0 [direct: primary] test> switched to db parity_repl_trailing_dot
+rs0 [direct: primary] parity_repl_trailing_dot> | 
+rs0 [direct: primary] parity_repl_trailing_dot> [exit 0]

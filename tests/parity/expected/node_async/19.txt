@@ -1,0 +1,4 @@
+first
+microtask
+second
+[exit 0]

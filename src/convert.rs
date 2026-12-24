@@ -12,16 +12,14 @@ use mongodb::bson::{
     oid::ObjectId,
     raw::{RawBson, RawDocumentBuf},
     spec::ElementType,
-    Bson, Document,
+    Bson, Document, Regex,
 };
-use rquickjs::{
-    object::Property, Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol, TypedArray,
-    Value,
-};
+use rquickjs::{Array, Constructor, Ctx, Exception, Function, Object, Result as JsResult, Symbol, TypedArray, Value};
 
 use crate::{
-    bson_bindings::{binary, buffer, constructor, long, object_id_from_bytes, timestamp},
-    js::{nullish, property, stack::StackBudget, truthy, Intrinsics},
+    bson_bindings::{alias, binary, buffer, constructor, long, object_id_from_bytes, timestamp},
+    errors::{validate_argument, ArgumentType},
+    js::{define, nullish, property, stack::StackBudget, throw_error, truthy, Builtin, Intrinsics, Param},
 };
 
 mod encode;
@@ -74,7 +72,7 @@ impl Decoding {
 
 /// Handles to the intrinsics captured at startup, so user code that
 /// reassigns `Date` or `RegExp` cannot change how values are converted.
-pub struct Conv<'js> {
+pub(crate) struct Conv<'js> {
     ctx: Ctx<'js>,
     date_ctor: Constructor<'js>,
     regexp_ctor: Constructor<'js>,
@@ -87,18 +85,17 @@ pub struct Conv<'js> {
 }
 
 impl<'js> Conv<'js> {
-    pub fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
-        let intrinsics = Intrinsics::get(ctx)?;
-        let internals = crate::engine::msh(ctx);
+    pub(crate) fn new(ctx: &Ctx<'js>) -> JsResult<Self> {
+        let intrinsics = Intrinsics::get(ctx);
         Ok(Conv {
             ctx: ctx.clone(),
-            date_ctor: intrinsics.date()?,
-            regexp_ctor: intrinsics.regexp()?,
-            server_regexp_ctor: intrinsics.server_regexp()?,
-            map_ctor: intrinsics.map()?,
-            map_entries: intrinsics.map_entries()?,
-            bson_classes: internals.get("bsonClasses")?,
-            bson_version: internals.get("bsonVersionSymbol")?,
+            date_ctor: Builtin::Date.get(ctx)?,
+            regexp_ctor: Builtin::RegExp.get(ctx)?,
+            server_regexp_ctor: intrinsics.server_regexp.clone(),
+            map_ctor: Builtin::Map.get(ctx)?,
+            map_entries: intrinsics.map_entries.clone(),
+            bson_classes: crate::bson_bindings::value_classes(ctx),
+            bson_version: crate::bson_bindings::version_symbol(ctx),
             decoding: Decoding::default(),
         })
     }
@@ -108,16 +105,14 @@ impl<'js> Conv<'js> {
     }
 
     /// Keep field order and repeated keys after UTF-16 names normalize to UTF-8.
-    pub fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
+    pub(crate) fn to_raw_document(&self, value: &Value<'js>) -> JsResult<RawDocumentBuf> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         encode::Encoder::<output::Wire>::new(self).document(value)
     }
 
-    pub fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
-        self.to_raw_document(value)?
-            .to_document()
-            .map_err(|error| Exception::throw_message(&self.ctx, &error.to_string()))
+    pub(crate) fn to_document(&self, value: &Value<'js>) -> JsResult<Document> {
+        self.to_raw_document(value)?.to_document().map_err(|error| throw_error(&self.ctx, error))
     }
 
     pub(crate) fn measure_bulk_document(&self, value: &Value<'js>) -> JsResult<usize> {
@@ -126,21 +121,21 @@ impl<'js> Conv<'js> {
         Ok(encode::Encoder::<output::Measure>::new(self).document(value)?.0)
     }
 
-    pub fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
+    pub(crate) fn to_raw_value(&self, value: &Value<'js>) -> JsResult<RawBson> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
-        encode::Encoder::<output::Wire>::new(self)
-            .value(value)?
-            .unwrap_or(RawBson::Null)
-            .try_into()
-            .map_err(|error: mongodb::bson::raw::Error| Exception::throw_message(&self.ctx, &error.to_string()))
+        Ok(encode::Encoder::<output::Wire>::new(self).value(value)?.unwrap_or(RawBson::Null))
+    }
+
+    pub(crate) fn to_bson_value(&self, value: &Value<'js>) -> JsResult<Bson> {
+        self.to_raw_value(value)?.try_into().map_err(|error: mongodb::bson::raw::Error| throw_error(&self.ctx, error))
     }
 
     // ----------------------------------------------------------------
     // BSON -> JS
     // ----------------------------------------------------------------
 
-    pub fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
+    pub(crate) fn document_to_js(&self, doc: &Document) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         self.decode_document(doc)
@@ -156,7 +151,7 @@ impl<'js> Conv<'js> {
             }
             let value = self.decode_value(value)?;
             // Define an own field without invoking a setter on the prototype.
-            obj.prop(key.as_str(), Property::from(value).writable().enumerable().configurable())?;
+            define(&obj, key.as_str(), value)?;
         }
         if reference.complete() {
             self.decode_db_ref(obj)
@@ -175,7 +170,7 @@ impl<'js> Conv<'js> {
         constructor(&self.ctx, "DBRef")?.construct((collection, id, database, obj))
     }
 
-    pub fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
+    pub(crate) fn to_js(&self, value: &Bson) -> JsResult<Value<'js>> {
         let marker = 0;
         let _budget = StackBudget::enter(&marker);
         self.decode_value(value)
@@ -185,16 +180,29 @@ impl<'js> Conv<'js> {
         self.decoding.promote_values && self.decoding.promote_longs && is_exact(value)
     }
 
+    fn decode_regexp(&self, regexp: &Regex) -> JsResult<Value<'js>> {
+        // BSON's legacy 's' maps to JavaScript's global flag when decoding.
+        let flags = regexp.options.chars().filter_map(|flag| match flag {
+            's' => Some('g'),
+            'i' | 'm' => Some(flag),
+            _ => None,
+        });
+        let flags: String = flags.collect();
+        if flags.char_indices().any(|(index, flag)| flags[..index].contains(flag)) {
+            let message = format!("Invalid flags supplied to RegExp constructor '{flags}'");
+            return Err(Exception::throw_syntax(&self.ctx, &message));
+        }
+        self.server_regexp_ctor.construct((regexp.pattern.as_str(), flags))
+    }
+
     fn decode_value(&self, value: &Bson) -> JsResult<Value<'js>> {
         let ctx = &self.ctx;
         Ok(match value {
             // new_float keeps negative zero, which new_number would fold to 0.
             Bson::Double(v) if !self.decoding.promote_values => constructor(ctx, "Double")?.construct((*v,))?,
             Bson::Double(v) => Value::new_float(ctx.clone(), *v),
-            Bson::String(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
             Bson::Document(doc) if self.decoding.raw => {
-                let bytes =
-                    RawDocumentBuf::try_from(doc).map_err(|error| Exception::throw_message(ctx, &error.to_string()))?;
+                let bytes = RawDocumentBuf::try_from(doc).map_err(|error| throw_error(ctx, error))?;
                 buffer::from_bytes(ctx, bytes.as_bytes())?.into_value()
             }
             Bson::Document(doc) => self.decode_document(doc)?,
@@ -223,29 +231,7 @@ impl<'js> Conv<'js> {
             Bson::Binary(bin) => binary::from_bson(ctx, bin)?,
             Bson::MinKey => constructor(ctx, "MinKey")?.construct(())?,
             Bson::MaxKey => constructor(ctx, "MaxKey")?.construct(())?,
-            Bson::RegularExpression(re) => {
-                // BSON's legacy 's' maps to JavaScript's global flag when decoding.
-                let options: String = re
-                    .options
-                    .chars()
-                    .filter_map(|flag| match flag {
-                        's' => Some('g'),
-                        'i' | 'm' => Some(flag),
-                        _ => None,
-                    })
-                    .collect();
-                let mut seen = Vec::new();
-                for flag in options.chars() {
-                    if seen.contains(&flag) {
-                        return Err(Exception::throw_syntax(
-                            ctx,
-                            &format!("Invalid flags supplied to RegExp constructor '{options}'"),
-                        ));
-                    }
-                    seen.push(flag);
-                }
-                self.server_regexp_ctor.construct((re.pattern.as_str(), options))?
-            }
+            Bson::RegularExpression(re) => self.decode_regexp(re)?,
             Bson::JavaScriptCode(code) => constructor(ctx, "Code")?.construct((code.as_str(),))?,
             Bson::JavaScriptCodeWithScope(cws) => {
                 let scope = self.decode_document(&cws.scope)?;
@@ -254,14 +240,14 @@ impl<'js> Conv<'js> {
             Bson::Symbol(s) if !self.decoding.promote_values => {
                 constructor(ctx, "BSONSymbol")?.construct((s.as_str(),))?
             }
-            Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
+            Bson::String(s) | Bson::Symbol(s) => rquickjs::String::from_str(ctx.clone(), s)?.into_value(),
             Bson::DbPointer(_) => {
                 // The driver type keeps its fields private; go through its
                 // extended JSON form to read them.
                 let ext = value.clone().into_canonical_extjson();
                 let ns = ext["$dbPointer"]["$ref"].as_str().unwrap_or_default().to_string();
                 let id = ext["$dbPointer"]["$id"]["$oid"].as_str().unwrap_or_default();
-                let id = ObjectId::parse_str(id).map(|oid| oid.bytes()).unwrap_or([0; 12]);
+                let id = ObjectId::parse_str(id).map_or([0; 12], |oid| oid.bytes());
                 constructor(ctx, "DBRef")?.construct((ns, object_id_from_bytes(ctx, &id)?))?
             }
         })
@@ -273,7 +259,7 @@ fn is_exact(long: i64) -> bool {
 }
 
 /// Measure the document or array produced by BSON serialization.
-pub(crate) fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usize> {
+fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usize> {
     use output::MeasuredValue;
     let ctx = value.ctx();
     let marker = 0;
@@ -288,6 +274,15 @@ pub(crate) fn encoded_size(value: &Value<'_>, size_helper: bool) -> JsResult<usi
         Some(MeasuredValue::Document(size) | MeasuredValue::Array(size)) => Ok(size.0),
         _ => Err(Exception::throw_type(ctx, "expected a document (plain object)")),
     }
+}
+
+fn bsonsize<'js>(Param(document): Param<'js>) -> JsResult<f64> {
+    validate_argument(&document, &[ArgumentType::Object], 0, "bsonsize")?;
+    encoded_size(&document, true).map(|size| size as f64)
+}
+
+pub(crate) fn register(ctx: &Ctx<'_>) -> JsResult<()> {
+    ctx.globals().set("bsonsize", alias(ctx, "bsonsize", 1, None, bsonsize)?)
 }
 
 /// The field rules shared by owned command documents and borrowed batches.
@@ -359,7 +354,7 @@ mod tests {
         engine.context().with(|ctx| {
             let value: Value = ctx
                 .eval(
-                    r#"
+                    r"
                 globalThis.visits = [];
                 ({
                     get array() {
@@ -376,7 +371,7 @@ mod tests {
                     map: new Map([['data', Decimal128('42')]]),
                     object: {toBSON() { visits.push('hook'); return {a: [1, 2, 3]}; }}
                 })
-            "#,
+            ",
                 )
                 .unwrap();
             let conv = Conv::new(&ctx).unwrap();

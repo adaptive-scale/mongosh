@@ -1,22 +1,24 @@
 //! Source preparation for QuickJS evaluation.
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::Statement;
-use oxc_parser::{ParseOptions, Parser};
+use oxc_ast::{ast::Statement, AstKind};
+use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, SourceType};
+use scan::{is_ident_part, rewrite};
 
+mod diagnostics;
+mod frame;
 mod scan;
 
 #[cfg(test)]
 use scan::is_incomplete;
-use scan::{is_ident_part, rewrite};
 pub(crate) use scan::{scan, Scan};
 pub(crate) use scan::{PreparedSource, SourceMap};
 
 pub(crate) fn prepare(src: &str, repl: bool, scan: Option<Scan>) -> Result<PreparedSource<'_>, String> {
     let mut scanned = scan.unwrap_or_else(|| scan::scan(src));
-    if let Some(message) = syntax_diagnostic(src, repl, &mut scanned) {
+    if let Some(message) = diagnostics::check(src, repl, &mut scanned) {
         return Err(message);
     }
     completion_edits(src, &mut scanned);
@@ -88,6 +90,24 @@ fn completion_edits(source: &str, scan: &mut Scan) {
     }
 }
 
+/// The assertion call at an offset, or the only call there. The engine reports
+/// the last position before the call, which can be inside an argument.
+pub(crate) fn assertion_at(source: &str, offset: usize) -> Option<std::ops::Range<usize>> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::unambiguous()).parse();
+    let analysis = SemanticBuilder::new().build(&parsed.program);
+    let mut calls = Vec::new();
+    for node in analysis.semantic.nodes() {
+        let AstKind::CallExpression(call) = node.kind() else { continue };
+        let span = call.span.start as usize..call.span.end as usize;
+        if span.contains(&offset) {
+            calls.push((matches!(call.callee_name(), Some("assert" | "ok" | "strict")), span));
+        }
+    }
+    let assertion = calls.iter().filter(|(asserts, _)| *asserts).min_by_key(|(_, span)| span.len());
+    assertion.or(if let [only] = calls.as_slice() { Some(only) } else { None }).map(|(_, span)| span.clone())
+}
+
 pub(crate) fn waits_for_statement(source: &str) -> bool {
     if !source
         .split(|ch| !is_ident_part(ch))
@@ -107,182 +127,23 @@ pub(crate) fn waits_for_statement(source: &str) -> bool {
         })
 }
 
-fn syntax_diagnostic(src: &str, repl: bool, scan: &mut Scan) -> Option<String> {
-    let has_class = src.contains("class");
-    let check_bindings = src.contains("let") || src.contains("const") || has_class;
-    let strict = src.contains("use strict");
-    let check_commands = src.contains("use") || src.contains("show");
-    if !check_bindings && !strict && !check_commands {
-        return None;
-    }
-
-    let allocator = Allocator::default();
-    let options = ParseOptions { allow_return_outside_function: true, ..ParseOptions::default() };
-    let parsed = Parser::new(&allocator, src, SourceType::cjs()).with_options(options).parse();
-    if has_class && parsed.errors.is_empty() {
-        for statement in &parsed.program.body {
-            if let Statement::ClassDeclaration(class) = statement {
-                if let Some(name) = &class.id {
-                    scan.insert(class.span.start as usize, format!("var {} = ", name.name));
-                    scan.insert(class.span.end as usize, format!(";{};", name.name));
-                }
-            }
-        }
-    }
-    let analysis = (!parsed.panicked && (check_bindings || strict))
-        .then(|| SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program));
-
-    if check_bindings {
-        if let Some(position) = parsed
-            .errors
-            .iter()
-            .find(|error| error.message == "Missing initializer in const declaration")
-            .and_then(|error| error.labels.as_ref()?.first())
-            .map(|label| label.offset() + label.len())
-        {
-            let source = if repl { format!("{src}\n") } else { src.to_owned() };
-            return Some(crate::errors::format::syntax_frame(
-                &source,
-                "Missing initializer in const declaration.",
-                position,
-            ));
-        }
-        if let Some(position) = analysis.as_ref().and_then(|analysis| {
-            analysis
-                .errors
-                .iter()
-                .find(|error| error.message.starts_with("`let` cannot be declared as a variable name"))
-                .and_then(|error| error.labels.as_ref()?.first())
-                .map(|label| label.offset())
-        }) {
-            let source = if repl { format!("{src}\n") } else { src.to_owned() };
-            return Some(crate::errors::format::syntax_frame(
-                &source,
-                "'let' is disallowed as a lexically bound name.",
-                position,
-            ));
-        }
-        if let Some((name, offset)) =
-            analysis.as_ref().and_then(|analysis| duplicate_top_level_binding(&analysis.semantic))
-        {
-            return Some(crate::errors::format::duplicate_binding_message(src, &name, offset));
-        }
-    }
-    if strict {
-        let errors = parsed.errors.iter().chain(analysis.iter().flat_map(|analysis| &analysis.errors));
-        if let Some(message) = strict_syntax_diagnostic(
-            src,
-            repl,
-            errors.filter_map(|error| {
-                let label = error.labels.as_ref()?.first()?;
-                Some((label.offset(), label.len(), error.message.as_ref()))
-            }),
-        ) {
-            return Some(message);
-        }
-    }
-    if check_commands {
-        let semicolons = parsed.errors.iter().filter_map(|error| {
-            if !error.message.starts_with("Expected a semicolon") {
-                return None;
-            }
-            Some(error.labels.as_ref()?.first()?.offset())
-        });
-        return bare_command_diagnostic(src, semicolons);
-    }
-    None
-}
-
-fn duplicate_top_level_binding(semantic: &oxc_semantic::Semantic<'_>) -> Option<(String, usize)> {
-    let scopes = semantic.scoping();
-    scopes
-        .get_bindings(scopes.root_scope_id())
-        .values()
-        .filter_map(|&symbol| {
-            let declarations = scopes.symbol_redeclarations(symbol);
-            let mut seen_lexical = false;
-            for (index, declaration) in declarations.iter().enumerate() {
-                let flags = declaration.flags;
-                let lexical = flags.is_class() || flags.is_variable() && !flags.is_function_scoped_declaration();
-                if index > 0 && (lexical || seen_lexical) {
-                    return Some((scopes.symbol_name(symbol), declaration.span.start as usize));
-                }
-                seen_lexical |= lexical;
-            }
-            None
-        })
-        .min_by_key(|&(_, offset)| offset)
-        .map(|(name, offset)| (name.to_owned(), offset))
-}
-
-/// Script files parse bare use/show statements as JavaScript. Match the
-/// semicolon diagnostic that mongosh emits for these invalid statements.
-fn bare_command_diagnostic(src: &str, mut missing_semicolons: impl Iterator<Item = usize>) -> Option<String> {
-    missing_semicolons.find_map(|offset| {
-        let before = src.get(..offset)?.trim_end();
-        let previous = before.rsplit(|c| !is_ident_part(c)).next()?;
-        matches!(previous, "use" | "show")
-            .then(|| crate::errors::format::syntax_frame(src, "Missing semicolon.", before.len()))
-    })
-}
-
-fn strict_syntax_diagnostic<'a>(
-    src: &str,
-    repl: bool,
-    errors: impl Iterator<Item = (usize, usize, &'a str)>,
-) -> Option<String> {
-    errors
-        .filter_map(|(mut offset, len, message)| {
-            let labeled = src.get(offset..offset + len)?;
-            let text = match message {
-                "'0'-prefixed octal literals and octal escape sequences are deprecated" | "Invalid escape sequence"
-                    if labeled.starts_with(['"', '\'']) =>
-                {
-                    let mut chars = labeled.bytes().enumerate();
-                    let escape = loop {
-                        let (_, byte) = chars.next()?;
-                        if byte == b'\\' {
-                            let (index, next) = chars.next()?;
-                            if next.is_ascii_digit() {
-                                break index;
-                            }
-                        }
-                    };
-                    offset += escape;
-                    r"The only valid numeric escape in strict mode is '\0'.".to_owned()
-                }
-                "'0'-prefixed octal literals and octal escape sequences are deprecated"
-                | "Decimals with leading zeros are not allowed in strict mode" => {
-                    "Legacy octal literals are not allowed in strict mode.".into()
-                }
-                "'with' statements are not allowed" => "'with' in strict mode.".into(),
-                "Delete of an unqualified identifier in strict mode." => {
-                    offset = src[..offset].rfind("delete")?;
-                    "Deleting local variable in strict mode.".into()
-                }
-                message if message.ends_with("' is reserved") && message.starts_with("The keyword '") => {
-                    format!("Unexpected reserved word '{labeled}'.")
-                }
-                _ => return None,
-            };
-            Some((offset, text))
-        })
-        .min_by_key(|(offset, _)| *offset)
-        .map(|(offset, text)| {
-            if repl {
-                crate::errors::format::syntax_frame(&format!("{src}\n"), &text, offset)
-            } else {
-                crate::errors::format::syntax_frame(src, &text, offset)
-            }
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn rewrite_toplevel(source: &str) -> std::borrow::Cow<'_, str> {
         prepare(source, false, None).unwrap().code
+    }
+
+    #[test]
+    fn finds_the_assertion_around_a_position() {
+        let find = |source: &str, offset| assertion_at(source, offset).map(|range| source[range].to_owned());
+        let nested = "check(assert.ok(Math.max(0, 0)))";
+        assert_eq!(find(nested, nested.find("max").unwrap()).as_deref(), Some("assert.ok(Math.max(0, 0))"));
+        assert_eq!(find("let is = f; is(0)", 12).as_deref(), Some("is(0)"));
+        // It is not clear which of these calls failed.
+        assert_eq!(find("a(b(c(0)))", 4), None);
+        assert_eq!(find("assert(0)", 20), None);
     }
 
     #[test]
@@ -366,7 +227,7 @@ mod tests {
     #[test]
     fn slash_after_a_control_header_starts_a_regex() {
         assert!(!is_incomplete(r#"if (true) /[(]/.test("x")"#));
-        assert!(!is_incomplete(r#"obj.if(true) / 2"#));
+        assert!(!is_incomplete(r"obj.if(true) / 2"));
         let literal = "if (1) /`/.test('x');\nconst s = `\nlet a = 1\nfunction f() {}\n`;";
         assert_eq!(rewrite_toplevel(literal), literal.replacen("const", "var", 1));
         let interpolation = "`${/[`]/.test(x)}`; let n = 1";

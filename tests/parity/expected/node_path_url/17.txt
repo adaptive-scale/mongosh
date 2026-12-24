@@ -1,0 +1,2 @@
+../../d  . true /a/ . .b b a // . { root: '', dir: '.', base: '.x', ext: '', name: '.x' } C:\b \\srv\share\x C:\ { root: '//s/h/', dir: '//s/h/', base: 'f.t', ext: '.t', name: 'f' } D:\b \\?\C:\a
+[exit 0]

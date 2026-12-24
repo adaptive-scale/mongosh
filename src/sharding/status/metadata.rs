@@ -5,8 +5,12 @@ use std::collections::HashMap;
 use mongodb::bson::{doc, Binary, Bson, Document, Regex};
 use rquickjs::{Array, Coerced, Object, Result, Value};
 
-use super::{aggregate, call, collection, document, find, sort};
-use crate::{convert::Conv, js::object};
+use super::{aggregate, call, document, find, sort};
+use crate::{
+    convert::Conv,
+    handles::{Collection, Database},
+    js::object,
+};
 
 const QUERY_BATCH_SIZE: usize = 128;
 
@@ -14,15 +18,15 @@ fn database_prefix(name: &str) -> Regex {
     Regex { pattern: format!("^{}\\.", regex::escape(name)), options: String::new() }
 }
 
-fn rows<'js>(source: &Object<'js>, query: Document, projection: Document, order: Document) -> Result<Array<'js>> {
+fn rows<'js>(source: &Collection<'js>, query: Document, projection: Document, order: Document) -> Result<Array<'js>> {
     let ctx = source.ctx();
     let cursor = sort(find(source, (document(ctx, query)?, document(ctx, projection)?))?, order)?;
-    super::call(&cursor, "toArray", ())
+    call(&cursor, "toArray", ())
 }
 
-fn collections<'js>(config: &Object<'js>, database_names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
+fn collections<'js>(config: &Database<'js>, database_names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
     let mut by_database = HashMap::<_, Vec<_>>::new();
-    let source = collection(config, "collections")?;
+    let source = config.collection("collections")?;
     for names in database_names.chunks(QUERY_BATCH_SIZE) {
         let prefixes: Vec<_> = names.iter().map(|name| database_prefix(name)).collect();
         let found = rows(
@@ -45,10 +49,10 @@ fn collections<'js>(config: &Object<'js>, database_names: &[&str]) -> Result<Has
     Ok(by_database)
 }
 
-fn collections_for_database<'js>(config: &Object<'js>, name: &str) -> Result<Array<'js>> {
+fn collections_for_database<'js>(config: &Database<'js>, name: &str) -> Result<Array<'js>> {
     let query = doc! { "_id": database_prefix(name), "$or": [{ "unsplittable": { "$exists": false } }, { "unsplittable": false }] };
-    let cursor = find(&collection(config, "collections")?, (document(config.ctx(), query)?,))?;
-    super::call(&sort(cursor, doc! { "_id": 1 })?, "toArray", ())
+    let cursor = find(&config.collection("collections")?, (document(config.ctx(), query)?,))?;
+    call(&sort(cursor, doc! { "_id": 1 })?, "toArray", ())
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
@@ -91,74 +95,94 @@ pub(super) struct Chunks<'js> {
     pub details: Vec<Object<'js>>,
 }
 
-fn chunks<'js>(source: &Object<'js>, keys: &[ChunkKey], verbose: bool) -> Result<HashMap<ChunkKey, Chunks<'js>>> {
-    let conv = Conv::new(source.ctx())?;
-    let mut result = HashMap::<_, Chunks<'js>>::new();
-    for field in ["uuid", "ns"] {
-        let ids: Vec<_> = keys
-            .iter()
-            .filter_map(|key| {
-                let (key_field, value) = key.field_and_value();
-                (key_field == field).then_some(value)
-            })
-            .collect();
-        let field_ref = format!("${field}");
-        for ids in ids.chunks(QUERY_BATCH_SIZE) {
-            let grouped = aggregate(
-                source,
-                vec![
-                    doc! { "$match": { field: { "$in": ids.to_vec() } } },
-                    doc! { "$group": { "_id": { "key": &field_ref, "shard": "$shard" }, "nChunks": { "$sum": 1 } } },
-                    doc! { "$project": { "_id": 0, "key": "$_id.key", "shard": "$_id.shard", "nChunks": 1 } },
-                    doc! { "$sort": { "shard": 1 } },
-                ],
-            )?;
-            for row in grouped.iter::<Object>() {
-                let row = row?;
-                let key: Value = row.get("key")?;
-                if let Some(key) = ChunkKey::decode(field, conv.to_bson_value(&key)?) {
-                    let entry = result.entry(key).or_default();
-                    entry.total += row.get::<_, Coerced<f64>>("nChunks")?.0;
-                    entry.counts.push(row);
-                }
-            }
+type ChunksByKey<'js> = HashMap<ChunkKey, Chunks<'js>>;
 
+/// Reads the chunks of collections that one field of the chunk identifies.
+struct ChunkQuery<'a, 'js> {
+    source: &'a Collection<'js>,
+    conv: Conv<'js>,
+    field: &'static str,
+}
+
+impl<'js> ChunkQuery<'_, 'js> {
+    fn add_counts(&self, ids: &[Bson], result: &mut ChunksByKey<'js>) -> Result<()> {
+        let field = self.field;
+        let grouped = aggregate(
+            self.source,
+            vec![
+                doc! { "$match": { field: { "$in": ids.to_vec() } } },
+                doc! { "$group": { "_id": { "key": format!("${field}"), "shard": "$shard" }, "nChunks": { "$sum": 1 } } },
+                doc! { "$project": { "_id": 0, "key": "$_id.key", "shard": "$_id.shard", "nChunks": 1 } },
+                doc! { "$sort": { "shard": 1 } },
+            ],
+        )?;
+        self.for_each(&grouped, "key", result, |chunks, row| {
+            chunks.total += row.get::<_, Coerced<f64>>("nChunks")?.0;
+            chunks.counts.push(row);
+            Ok(())
+        })
+    }
+
+    fn add_ranges(&self, ids: Vec<Bson>, result: &mut ChunksByKey<'js>) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let found = rows(
+            self.source,
+            doc! { self.field: { "$in": ids } },
+            doc! { "_id": 0, self.field: 1, "min": 1, "max": 1, "shard": 1, "lastmod": 1, "jumbo": 1 },
+            doc! { "min": 1 },
+        )?;
+        self.for_each(&found, self.field, result, |chunks, row| {
+            chunks.details.push(row);
+            Ok(())
+        })
+    }
+
+    /// Add rows to the chunks of the collections that they belong to.
+    fn for_each(
+        &self,
+        rows: &Array<'js>,
+        key_field: &str,
+        result: &mut ChunksByKey<'js>,
+        add: impl Fn(&mut Chunks<'js>, Object<'js>) -> Result<()>,
+    ) -> Result<()> {
+        for row in rows.iter::<Object>() {
+            let row = row?;
+            let key: Value = row.get(key_field)?;
+            if let Some(key) = ChunkKey::decode(self.field, self.conv.to_bson_value(&key)?) {
+                add(result.entry(key).or_default(), row)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn chunks<'js>(source: &Collection<'js>, keys: &[ChunkKey], verbose: bool) -> Result<ChunksByKey<'js>> {
+    let mut result = ChunksByKey::new();
+    for field in ["uuid", "ns"] {
+        let query = ChunkQuery { source, conv: Conv::new(source.ctx())?, field };
+        let ids = keys.iter().map(ChunkKey::field_and_value).filter(|(key_field, _)| *key_field == field);
+        let ids: Vec<_> = ids.map(|(_, value)| value).collect();
+        for ids in ids.chunks(QUERY_BATCH_SIZE) {
+            query.add_counts(ids, &mut result)?;
             // Large collections are counted on the server. Query their chunk
             // documents only if the report will actually print the ranges.
-            let printable: Vec<_> = ids
-                .iter()
-                .filter(|value| {
-                    verbose
-                        || ChunkKey::decode(field, (*value).clone())
-                            .and_then(|key| result.get(&key))
-                            .is_none_or(|entry| super::show_chunk_details(entry.total, verbose))
-                })
-                .cloned()
-                .collect();
-            if printable.is_empty() {
-                continue;
-            }
-            let found = rows(
-                source,
-                doc! { field: { "$in": printable } },
-                doc! { "_id": 0, field: 1, "min": 1, "max": 1, "shard": 1, "lastmod": 1, "jumbo": 1 },
-                doc! { "min": 1 },
-            )?;
-            for row in found.iter::<Object>() {
-                let row = row?;
-                let key: Value = row.get(field)?;
-                if let Some(key) = ChunkKey::decode(field, conv.to_bson_value(&key)?) {
-                    result.entry(key).or_default().details.push(row);
-                }
-            }
+            let is_printable = |id: &&Bson| {
+                ChunkKey::decode(field, (*id).clone())
+                    .and_then(|key| result.get(&key))
+                    .is_none_or(|chunks| super::show_chunk_details(chunks.total, verbose))
+            };
+            let printable = ids.iter().filter(is_printable).cloned().collect();
+            query.add_ranges(printable, &mut result)?;
         }
     }
     Ok(result)
 }
 
-fn tags<'js>(config: &Object<'js>, names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
+fn tags<'js>(config: &Database<'js>, names: &[&str]) -> Result<HashMap<String, Vec<Object<'js>>>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    let source = collection(config, "tags")?;
+    let source = config.collection("tags")?;
     for names in names.chunks(QUERY_BATCH_SIZE) {
         let found = rows(
             &source,
@@ -182,7 +206,7 @@ struct Snapshot<'js> {
 }
 
 impl<'js> Snapshot<'js> {
-    fn load(config: &Object<'js>, chunk_source: &Object<'js>, databases: &[&str], verbose: bool) -> Result<Self> {
+    fn load(config: &Database<'js>, chunk_source: &Collection<'js>, databases: &[&str], verbose: bool) -> Result<Self> {
         let collections = collections(config, databases)?;
         let mut keys = HashMap::new();
         for entry in collections.values().flatten() {
@@ -202,16 +226,16 @@ impl<'js> Snapshot<'js> {
 /// A real config database can use a batched snapshot. Caller-provided
 /// databases keep their per-collection reads and JavaScript query arguments.
 pub(super) struct Reader<'a, 'js> {
-    config: &'a Object<'js>,
-    chunks: &'a Object<'js>,
+    config: &'a Database<'js>,
+    chunks: &'a Collection<'js>,
     verbose: bool,
     snapshot: Option<Snapshot<'js>>,
 }
 
 impl<'a, 'js> Reader<'a, 'js> {
     pub(super) fn new(
-        config: &'a Object<'js>,
-        chunks: &'a Object<'js>,
+        config: &'a Database<'js>,
+        chunks: &'a Collection<'js>,
         names: &[&str],
         verbose: bool,
         batched: bool,
@@ -247,7 +271,7 @@ impl<'a, 'js> Reader<'a, 'js> {
             if let Some(key) = snapshot.keys.get(&namespace) {
                 let empty = Chunks::default();
                 let chunks = snapshot.chunks.get(key).unwrap_or(&empty);
-                let tags = snapshot.tags.get(&namespace).map(Vec::as_slice).unwrap_or_default();
+                let tags = snapshot.tags.get(&namespace).map_or_default(Vec::as_slice);
                 return render(chunks, tags);
             }
         }
@@ -257,8 +281,8 @@ impl<'a, 'js> Reader<'a, 'js> {
 }
 
 fn read_collection<'js>(
-    config: &Object<'js>,
-    chunks: &Object<'js>,
+    config: &Database<'js>,
+    chunks: &Collection<'js>,
     entry: &Object<'js>,
     verbose: bool,
 ) -> Result<(Chunks<'js>, Vec<Object<'js>>)> {
@@ -288,7 +312,7 @@ fn read_collection<'js>(
     };
     let tag_filter =
         if filter.get::<_, Value>("uuid")?.is_undefined() { filter } else { object!(ctx; "ns" => namespace) };
-    let tags = collection(config, "tags")?;
+    let tags = config.collection("tags")?;
     let cursor = sort(find(&tags, (tag_filter,))?, doc! { "min": 1 })?;
     let tags = call::<Array>(&cursor, "toArray", ())?.iter::<Object>().collect::<Result<Vec<_>>>()?;
     Ok((Chunks { counts, total, details }, tags))
@@ -296,8 +320,10 @@ fn read_collection<'js>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use mongodb::bson::spec::BinarySubtype;
+
+    use super::*;
+    use crate::handles::Mongo;
 
     #[test]
     fn groups_namespace_and_uuid_chunks_without_reading_hidden_ranges() {
@@ -305,14 +331,14 @@ mod tests {
         engine
             .context()
             .with(|ctx| -> Result<()> {
-                let source: Object = ctx.eval(
+                let source = Mongo::sample(&ctx)?.database("config")?.collection("chunks")?;
+                let entries: Object = ctx.eval(
                     r#"
                 (() => {
                     const uuid = UUID("00000000-0000-0000-0000-000000000001");
                     const modern = {_id: "test.modern", timestamp: Timestamp({t: 1, i: 1}), uuid};
                     const legacy = {_id: "test.legacy"};
-                    return {
-                        modern, legacy,
+                    const replies = {
                         aggregate(pipeline) {
                             if (pipeline[0].$match.uuid) {
                                 return {toArray() { return [{key: uuid, shard: "s0", nChunks: 21}]; }};
@@ -327,11 +353,13 @@ mod tests {
                             }};
                         }
                     };
+                    return {modern, legacy, replies};
                 })()
             "#,
                 )?;
-                let modern = ChunkKey::for_entry(&source.get("modern")?, "test.modern")?.unwrap();
-                let legacy = ChunkKey::for_entry(&source.get("legacy")?, "test.legacy")?.unwrap();
+                crate::js::assign(&ctx, (source.clone(), entries.get::<_, Object>("replies")?))?;
+                let modern = ChunkKey::for_entry(&entries.get("modern")?, "test.modern")?.unwrap();
+                let legacy = ChunkKey::for_entry(&entries.get("legacy")?, "test.legacy")?.unwrap();
                 let expected = Binary { subtype: BinarySubtype::Uuid, bytes: [0; 15].into_iter().chain([1]).collect() };
                 assert!(matches!(&modern, ChunkKey::Uuid(binary) if *binary == expected));
                 assert!(matches!(&legacy, ChunkKey::Namespace(name) if name == "test.legacy"));

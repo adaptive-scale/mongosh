@@ -1,0 +1,2 @@
+[ 'rejected', 'fulfilled', 'fulfilled' ] ENOENT
+[exit 0]

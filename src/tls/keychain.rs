@@ -20,9 +20,9 @@ use security_framework::{
     key::{Algorithm, SecKey},
 };
 
-use super::Selector;
+use super::selector::Selector;
 
-pub fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
+pub(super) fn find(selector: &Selector) -> Result<Arc<CertifiedKey>, String> {
     let not_found = || "Could not find a matching certificate".to_string();
     // The search fails with errSecItemNotFound when there is no identity.
     let results = ItemSearchOptions::new()
@@ -95,7 +95,7 @@ fn der_element(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
 }
 
 impl KeyKind {
-    pub(crate) fn from_certificate(der: &[u8]) -> Option<KeyKind> {
+    fn from_certificate(der: &[u8]) -> Option<KeyKind> {
         const SEQUENCE: u8 = 0x30;
         let (tag, cert, _) = der_element(der)?;
         if tag != SEQUENCE {

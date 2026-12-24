@@ -1,0 +1,7 @@
+no newline then
+bytes
+true
+written
+[stderr]
+to stderr
+[exit 0]

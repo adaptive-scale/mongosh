@@ -1,0 +1,2 @@
+{ kind: 'cjs' } false
+[exit 0]

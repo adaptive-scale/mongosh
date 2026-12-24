@@ -33,7 +33,7 @@ pub(super) struct OptionSpec {
 }
 
 impl OptionSpec {
-    pub fn diagnostic_name<'a>(&self, spelling: &'a str) -> &'a str {
+    pub(super) fn diagnostic_name<'a>(&self, spelling: &'a str) -> &'a str {
         if self.alias == Some(spelling) {
             spelling
         } else {
@@ -69,7 +69,9 @@ impl<'a> OptionToken<'a> {
         let (mut spelling, mut inline) = body.split_once('=').map_or((body, None), |(name, value)| (name, Some(value)));
         if !single_dash && inline.is_none() {
             if let Some(name) = spelling.strip_prefix("no-") {
-                if lookup(name, false).is_some_and(|spec| matches!(spec.kind, Kind::Flag | Kind::OptionalValue)) {
+                if lookup(name, false).is_some_and(|spec| {
+                    matches!(spec.kind, Kind::Flag | Kind::OptionalValue) || matches!(spec.id, OptionId::Browser)
+                }) {
                     spelling = name;
                     inline = Some("false");
                 }
@@ -106,6 +108,20 @@ options! {
     AuthenticationMechanism: "authenticationMechanism", Value, None, None, None;
     AwsIamSessionToken: "awsIamSessionToken", Value, None, None, None;
     GssapiServiceName: "gssapiServiceName", Value, None, None, None;
+    SspiHostnameCanonicalization: "sspiHostnameCanonicalization", Value, None, None, None;
+    SspiRealmOverride: "sspiRealmOverride", Value, None, None, None;
+    AwsAccessKeyId: "awsAccessKeyId", Value, None, None, None;
+    AwsSecretAccessKey: "awsSecretAccessKey", Value, None, None, None;
+    AwsSessionToken: "awsSessionToken", Value, None, None, None;
+    KmsURL: "kmsURL", Value, None, None, None;
+    KeyVaultNamespace: "keyVaultNamespace", Value, None, None, None;
+    CryptSharedLibPath: "cryptSharedLibPath", Value, Some("csfleLibraryPath"), None, None;
+    OidcFlows: "oidcFlows", Value, None, None, None;
+    OidcRedirectUri: "oidcRedirectUri", Value, Some("oidcRedirectUrl"), None, None;
+    OidcTrustedEndpoint: "oidcTrustedEndpoint", Flag, None, None, None;
+    OidcIdTokenAsAccessToken: "oidcIdTokenAsAccessToken", Flag, Some("oidcIDTokenAsAccessToken"), None, None;
+    OidcDumpTokens: "oidcDumpTokens", OptionalValue, None, None, None;
+    OidcNoNonce: "oidcNoNonce", Flag, None, None, None;
     Tls: "tls", Flag, None, None, Some("ssl");
     TlsCertificateKeyFile: "tlsCertificateKeyFile", Value, None, None, Some("sslPEMKeyFile");
     TlsCertificateKeyFilePassword: "tlsCertificateKeyFilePassword", Value, None, None, Some("sslPEMKeyPassword");
@@ -153,11 +169,7 @@ mod tests {
             let help = published.remove(option.name);
             if matches!(
                 option.id,
-                OptionId::Verbose
-                    | OptionId::Browser
-                    | OptionId::Locale
-                    | OptionId::JsContext
-                    | OptionId::GssapiHostName
+                OptionId::Verbose | OptionId::Locale | OptionId::JsContext | OptionId::GssapiHostName
             ) {
                 assert!(help.is_none(), "hidden option --{}", option.name);
                 continue;

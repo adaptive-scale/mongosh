@@ -1,6 +1,6 @@
 //! Driver cursor ownership and batched reads.
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, rc::Rc, time::Duration};
 
 use futures_util::{future::join_all, StreamExt};
 use mongodb::{
@@ -14,14 +14,13 @@ use rquickjs::{Ctx, Result as JsResult, Value};
 
 use super::{
     change_stream::{self, ResumePoint},
-    drive, drop_driver_resource,
-    handles::{Completion, Pending, Registry},
-    prepare_driver_command, run_until, runtime, selection_criteria, with_session, ClientId, CursorId, Deadline,
-    SessionId, STATE,
+    drive, drop_driver_resource, prepare_driver_command,
+    registry::{Completion, Pending, Registry},
+    run_until, selection_criteria, with_session, ClientId, CursorId, Deadline, Operation, Request, SessionId, STATE,
 };
 use crate::{
-    command::{Operation, Request},
     convert::{Conv, CursorReply, Decoding},
+    errors::{self, ErrorClass},
 };
 
 enum DriverCursor {
@@ -66,7 +65,10 @@ impl CursorSource {
         command: &RawDocument,
         session: Option<&mut ClientSession>,
     ) -> Result<(DriverCursor, Option<RawBatch>), MongoError> {
-        let mut action = self.db.run_raw_cursor_command(command.to_owned()).shell_retryable_read(self.retryable);
+        let mut action = self.db.run_raw_cursor_command(command.to_owned());
+        if self.retryable {
+            action = action.shell_retryable_read();
+        }
         if let Some(criteria) = self.criteria.clone() {
             action = action.selection_criteria(criteria);
         }
@@ -164,32 +166,26 @@ fn with_optional_session<T>(
     }
 }
 
-struct CursorOperation(ClientId);
+/// A cursor operation in progress. It counts as a holder of the client's `in_use`.
+struct CursorOperation {
+    client: ClientId,
+    _in_use: Rc<()>,
+}
 
 impl CursorOperation {
     fn begin(client: ClientId) -> Option<Self> {
         STATE.with(|state| {
-            state.borrow_mut().clients.get_mut(&client)?.cursor_operations += 1;
-            Some(Self(client))
+            let in_use = state.borrow().clients.get(&client)?.in_use.clone();
+            Some(Self { client, _in_use: in_use })
         })
     }
 
     fn check_connection(&self, ctx: &Ctx<'_>) -> JsResult<()> {
-        if client_is_open(self.0) {
+        if client_is_open(self.client) {
             Ok(())
         } else {
             Err(closed_connection(ctx))
         }
-    }
-}
-
-impl Drop for CursorOperation {
-    fn drop(&mut self) {
-        STATE.with(|state| {
-            if let Some(client) = state.borrow_mut().clients.get_mut(&self.0) {
-                client.cursor_operations -= 1;
-            }
-        });
     }
 }
 
@@ -198,7 +194,7 @@ fn client_is_open(client: ClientId) -> bool {
 }
 
 fn closed_connection(ctx: &Ctx<'_>) -> rquickjs::Error {
-    crate::errors::raise(ctx, "MongoClientClosedError", ("Operation interrupted because client was closed",))
+    errors::thrown(ctx, ErrorClass::MongoClientClosedError, "Operation interrupted because client was closed")
 }
 
 pub(crate) fn cursor_client_is_open(handle: CursorId) -> bool {
@@ -214,7 +210,7 @@ fn drive_with_signal<'js, T>(
 ) -> JsResult<T> {
     let Some(signal) = signal.as_object() else { return drive(ctx, conv, future) };
     // A cancelled cursor-producing future needs the driver runtime during drop.
-    let _runtime = runtime().enter();
+    let _runtime = crate::runtime::shared().enter();
     crate::scheduler::wait_with_signal(ctx, signal, || operation.check_connection(ctx), future)?
         .map_err(|error| super::throw_driver_error(ctx, conv, error))
 }
@@ -226,6 +222,14 @@ pub(crate) struct CursorOptions<'js> {
     pub max_time: Option<Duration>,
     pub comment: Option<Value<'js>>,
     pub signal: Option<Value<'js>>,
+}
+
+fn check_write_concern<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &RawDocument) -> JsResult<()> {
+    if !matches!(reply.get("writeConcernError"), Ok(Some(_))) {
+        return Ok(());
+    }
+    let reply = reply.try_into().map_err(|error| super::throw_driver_error(ctx, conv, MongoError::from(error)))?;
+    super::errors::check_write_concern(ctx, &reply)
 }
 
 /// Open a cursor-producing command and read its first batch. Follow-up
@@ -272,29 +276,26 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     });
     let timeout = deadline.map(if cursor_type.is_some() { CursorTimeout::Fetch } else { CursorTimeout::Lifetime });
     let entry = CursorEntry { driver, session, reply_kind, stream, decoding: execution.decoding, timeout };
-    // Keep driver resources in the Tokio context if the first batch reports a
-    // failure or cannot be decoded and the cursor must be dropped here.
-    let decoded = first.as_ref().map(|batch| {
-        let reply = batch.as_raw_document();
+    let decode = |batch: &RawBatch| {
         // Client bulk writes collect these errors in their partial result.
-        if !matches!(operation, Operation::ClientBulkWrite) && matches!(reply.get("writeConcernError"), Ok(Some(_))) {
-            let reply =
-                reply.try_into().map_err(|error| super::throw_driver_error(ctx, &conv, MongoError::from(error)))?;
-            crate::errors::driver::check_write_concern(ctx, &reply)?;
+        if !matches!(operation, Operation::ClientBulkWrite) {
+            check_write_concern(ctx, &conv, batch.as_raw_document())?;
         }
-        conv.decode_cursor_reply(reply, reply_kind)
-    });
-    let first_batch = match decoded.transpose() {
-        Ok(first_batch) => first_batch,
-        Err(error) => {
-            drop_driver_resource(entry);
-            return Err(error);
-        }
+        conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)
     };
-    if let Err(error) = active.check_connection(ctx) {
-        drop_driver_resource(entry);
-        return Err(error);
+    let decoded = first.as_ref().map(decode).transpose();
+    match decoded.and_then(|first_batch| active.check_connection(ctx).map(|()| first_batch)) {
+        Ok(first_batch) => Ok(OpenedCursor { handle: register(client, entry), first_batch }),
+        Err(error) => {
+            // Driver resources must be dropped in the Tokio context.
+            drop_driver_resource(entry);
+            Err(error)
+        }
     }
+}
+
+/// Keep a cursor with its connection, until it is closed.
+fn register(client: ClientId, entry: CursorEntry) -> Pending<CursorId> {
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId { client, id: state.new_id() };
@@ -302,7 +303,16 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         client.cursors.insert(id, entry);
         id
     });
-    Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
+    Pending::new(handle, cursor_close)
+}
+
+/// Whether the cursor belongs to an explicit session that has ended.
+pub(crate) fn cursor_session_ended(handle: CursorId) -> bool {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let session = state.clients.get(&handle.client).and_then(|client| client.cursors.get(handle)?.session);
+        session.is_some_and(|id| state.sessions.get(id).is_none() && !state.sessions.is_active(id))
+    })
 }
 
 /// Fetch a server batch. None means exhaustion; an empty tailable batch

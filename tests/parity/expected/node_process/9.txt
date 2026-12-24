@@ -1,0 +1,4 @@
+alive
+TypeError ERR_UNKNOWN_SIGNAL Unknown signal: SIGNOPE
+Error ESRCH kill ESRCH kill
+[exit 0]

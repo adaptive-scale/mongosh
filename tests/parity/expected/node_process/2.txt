@@ -1,0 +1,3 @@
+5 string true true  string  true
+TypeError Cannot convert a Symbol value to a string
+[exit 0]

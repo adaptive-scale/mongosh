@@ -1,2 +1,0 @@
-parity_hunt_hostile_globals_13.c
-[exit 0]

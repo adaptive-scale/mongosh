@@ -29,7 +29,7 @@
         #onabort = null;
         #abortsItself = false;
 
-        constructor(token) {
+        constructor(token = undefined) {
             if (token !== makeSignal) throw new TypeError("Illegal constructor");
         }
 

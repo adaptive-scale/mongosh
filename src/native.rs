@@ -1,4 +1,4 @@
-//! Blocking MongoDB driver operations and process helpers used by the shell.
+//! Blocking MongoDB driver operations used by the shell.
 //!
 //! The shell runs on one thread. Driver operations block it until the Tokio
 //! runtime returns a result or the user interrupts the operation.
@@ -7,51 +7,59 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     future::{Future, IntoFuture},
+    rc::Rc,
     time::Duration,
 };
 
+use deadline::{run_until, Deadline, TimeoutError};
 use futures_util::future::join_all;
 use mongodb::{bson, error::Error as MongoError, Client, ClientSession, Database};
-use rquickjs::{Constructor, Ctx, Exception, Object, Result as JsResult, Value};
+use read_preference::{parse_read_preference, selection_criteria};
+use registry::{Completion, Registry};
+use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
+use tokio::task::JoinHandle;
 
 use crate::{
-    command::Request,
     convert::Conv,
-    mongo::preferences::driver::{parse_read_preference, selection_criteria},
+    errors::{thrown, ErrorClass},
+    js::throw_error,
 };
 
 mod change_stream;
 mod connection;
 mod cursors;
 mod deadline;
-mod handles;
-mod process;
-mod runtime;
+mod encryption;
+mod errors;
+mod proxy;
+mod read_preference;
+mod registry;
+mod request;
 mod sessions;
+mod topology;
 
-pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials};
-pub(crate) use cursors::{cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, CursorOptions};
-pub(crate) use deadline::TimeoutError;
-use deadline::{run_until, Deadline};
-pub(crate) use handles::{ClientId, CursorId, SessionId};
-use handles::{Completion, Registry};
-pub(crate) use process::*;
-#[cfg(unix)]
-pub(crate) use runtime::restore_terminal_on_termination;
-pub(crate) use runtime::{block_on, WasInterrupted};
-pub(crate) use runtime::{
-    clear_interrupt, evaluation_in_progress, install_interrupt_handler, interrupt_requested, runtime, Evaluating,
+pub(crate) use connection::{client_close, connect, normalize_uri, with_credentials, ConnectionInfo};
+pub(crate) use cursors::{
+    cursor_client_is_open, cursor_close, cursor_kill, cursor_more, cursor_open, cursor_session_ended, CursorOptions,
 };
+pub(crate) use encryption::{encryption_run, prepare_encryption, EncryptionOptions};
+pub(crate) use errors::tls_setup_error;
+pub(crate) use read_preference::{validate_connection_hedge, ReadPreferenceMode};
+pub(crate) use registry::{ClientId, CursorId, SessionId};
+pub(crate) use request::{Execution, Operation, Request, Selection};
 pub(crate) use sessions::{
     advance_cluster_time, advance_operation_time, finish_transaction, session_end, session_start, session_state,
-    start_transaction, OperationTimeUpdate, SessionTime, TransactionEnd,
+    start_transaction, EndedTransaction, OperationTimeUpdate, SessionTime, TransactionEnd,
 };
+pub(crate) use topology::{direct_display, is_mongos, Topology};
 
 #[derive(Default)]
 struct State {
     next_id: u32,
     clients: HashMap<ClientId, connection::ClientEntry>,
     sessions: Registry<SessionId, ClientSession>,
+    /// Clients that finish closing in the background, with their `in_use`.
+    closing: Vec<(Rc<()>, JoinHandle<()>)>,
 }
 
 impl State {
@@ -66,7 +74,14 @@ thread_local! {
 }
 
 /// Release driver handles when the shell leaves its execution scope.
-pub(crate) struct DriverScope;
+pub(crate) struct DriverScope(());
+
+impl DriverScope {
+    pub(crate) fn enter() -> Self {
+        crate::process::before_exit(shutdown);
+        Self(())
+    }
+}
 
 impl Drop for DriverScope {
     fn drop(&mut self) {
@@ -78,34 +93,40 @@ impl Drop for DriverScope {
 fn shutdown() {
     // An unreachable server must not hold up the exit.
     const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
-    let (mut sessions, mut clients) = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        (std::mem::take(&mut s.sessions), std::mem::take(&mut s.clients))
-    });
-    if sessions.is_empty() && clients.is_empty() {
+    let state = STATE.take();
+    if state.sessions.is_empty() && state.clients.is_empty() && state.closing.is_empty() {
         return;
     }
     // Dropping a handle only schedules its cleanup, and the process would
     // exit before that runs.
-    let cleanup = async { tokio::time::timeout(CLEANUP_LIMIT, end_server_work(&mut sessions, &mut clients)).await };
-    let _ = runtime().block_on(cleanup);
-    drop_driver_resource((clients, sessions));
+    let cleanup = async { tokio::time::timeout(CLEANUP_LIMIT, end_server_work(state)).await };
+    let _ = crate::runtime::shared().block_on(cleanup);
 }
 
-async fn end_server_work(
-    sessions: &mut Registry<SessionId, ClientSession>,
-    clients: &mut HashMap<ClientId, connection::ClientEntry>,
-) {
+async fn end_server_work(state: State) {
+    let State { mut clients, mut sessions, closing, .. } = state;
     // The driver answers locally for a session without an open transaction.
     join_all(sessions.available_mut().map(|session| session.abort_transaction().into_future())).await;
     for client in clients.values_mut() {
-        cursors::close_all(client.cursors.available_mut(), sessions).await;
+        cursors::close_all(client.cursors.available_mut(), &mut sessions).await;
     }
+    // Cursors dropped earlier may still have to tell the server, and a client
+    // waits for that when it shuts down. It also waits for operations in
+    // progress. One that called back into the script to exit never finishes, so
+    // its client is left alone.
+    drop(sessions);
+    let idle = |in_use: &Rc<()>| Rc::strong_count(in_use) == 1;
+    let clients = clients.into_values().filter(|entry| idle(&entry.in_use)).map(|entry| {
+        drop((entry.cursors, entry.encryption));
+        entry.client.shutdown().into_future()
+    });
+    join_all(clients.collect::<Vec<_>>()).await;
+    join_all(closing.into_iter().filter(|(in_use, _)| idle(in_use)).map(|(_, closing)| closing)).await;
 }
 
 fn drop_driver_resource(resource: impl Sized) {
     // Driver Drop implementations can schedule their asynchronous cleanup.
-    let _runtime = runtime().enter();
+    let _runtime = crate::runtime::shared().enter();
     drop(resource);
 }
 
@@ -128,7 +149,7 @@ fn client_for<'js>(ctx: &Ctx<'js>, id: ClientId) -> JsResult<Client> {
         .ok_or_else(|| Exception::throw_message(ctx, "This connection has been closed"))
 }
 
-pub(crate) fn prompt_topology(id: ClientId) -> Option<crate::mongo::topology::Topology> {
+pub(crate) fn prompt_topology(id: ClientId) -> Option<Topology> {
     STATE.with(|state| {
         let state = state.borrow();
         let topology = state.clients.get(&id)?.prompt_topology.lock().ok()?.clone();
@@ -145,11 +166,7 @@ fn with_session<T>(
         if STATE.with(|state| state.borrow().sessions.is_active(id)) {
             return Err(Exception::throw_message(ctx, "Cannot use a session while another operation is in progress"));
         }
-        return Err(crate::errors::raise(
-            ctx,
-            "MongoExpiredSessionError",
-            ("Use of expired sessions is not permitted",),
-        ));
+        return Err(thrown(ctx, ErrorClass::MongoExpiredSessionError, "Use of expired sessions is not permitted"));
     };
     let result = operation(&mut session);
     let release = STATE.with(|state| state.borrow_mut().sessions.complete(id, session, Completion::Restore));
@@ -165,21 +182,9 @@ fn with_session<T>(
 
 /// Turn a driver error into the shell error mongosh users expect.
 fn throw_driver_error<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, err: MongoError) -> rquickjs::Error {
-    match crate::errors::driver::translate(ctx, conv, &err) {
+    match errors::translate(ctx, conv, &err) {
         Ok(error) => ctx.throw(error.into_value()),
         Err(error) => error,
-    }
-}
-
-pub(crate) fn throw_interrupted(ctx: &Ctx<'_>) -> rquickjs::Error {
-    match crate::errors::interrupted(ctx.clone()) {
-        Ok(value) => {
-            // QuickJS owns the active context and recognizes this Error as an
-            // interruption while unwinding JavaScript catch/finally blocks.
-            unsafe { rquickjs::qjs::JS_SetUncatchableError(ctx.as_raw().as_ptr(), value.as_raw()) };
-            ctx.throw(value.into_value())
-        }
-        Err(e) => e,
     }
 }
 
@@ -188,10 +193,10 @@ fn drive<'js, T, F>(ctx: &Ctx<'js>, conv: &Conv<'js>, fut: F) -> JsResult<T>
 where
     F: Future<Output = Result<T, MongoError>>,
 {
-    match block_on(fut) {
+    match crate::runtime::block_on(fut) {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(err)) => Err(throw_driver_error(ctx, conv, err)),
-        Err(WasInterrupted) => Err(throw_interrupted(ctx)),
+        Err(crate::runtime::WasInterrupted) => Err(crate::runtime::throw_interrupted(ctx)),
     }
 }
 
@@ -207,7 +212,7 @@ fn command_document<'js>(conv: &Conv<'js>, document: &Value<'js>) -> JsResult<bs
     }
     let mut without_db = bson::RawDocumentBuf::new();
     for field in &command {
-        let (key, value) = field.map_err(|error| Exception::throw_message(document.ctx(), &error.to_string()))?;
+        let (key, value) = field.map_err(|error| throw_error(document.ctx(), error))?;
         if key != "$db" {
             without_db.append_ref(key, value);
         }
@@ -232,8 +237,8 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         command = deadline.limit_command(&command).map_err(|error| throw_driver_error(ctx, &conv, error))?;
     }
     let insert = matches!(command.iter().next(), Some(Ok(("insert", _))));
-    let retryable = operation.retries_write(&command);
-    let retryable_read = operation.retries_read(&command);
+    let retries_write = operation.retries_write(&command);
+    let retries_read = operation.retries_read(&command);
     // Node's BSON serializer uses a 17 MiB command buffer.
     const INSERT_BUFFER_SIZE: usize = 17 * 1024 * 1024;
     if insert && command.as_bytes().len() > INSERT_BUFFER_SIZE {
@@ -241,12 +246,14 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         let message = format!(
             "The value of \"offset\" is out of range. It must be >= 0 && <= {INSERT_BUFFER_SIZE}. Received {overflow_offset}"
         );
-        let constructor: Constructor = ctx.globals().get("RangeError")?;
-        let error: Object = constructor.construct((message,))?;
-        error.set("code", "ERR_OUT_OF_RANGE")?;
-        return Err(ctx.throw(error.into_value()));
+        return Err(crate::errors::node_error(ctx, crate::js::Builtin::RangeError, "ERR_OUT_OF_RANGE", &message));
     }
-    let mut action = db.run_raw_command(command).shell_retryable_write(retryable).shell_retryable_read(retryable_read);
+    let mut action = db.run_raw_command(command);
+    if retries_write {
+        action = action.shell_retryable_write();
+    } else if retries_read {
+        action = action.shell_retryable_read();
+    }
     if let Some(criteria) = selection_criteria(ctx, &conv, selection)? {
         action = action.selection_criteria(criteria);
     }
@@ -256,7 +263,7 @@ pub(crate) fn run_command(request: Request<'_>) -> JsResult<Value<'_>> {
         })?,
         None => drive(ctx, &conv, run_until(deadline, async { action.await }))?,
     };
-    crate::errors::driver::check_write_concern(ctx, &reply)?;
+    errors::check_write_concern(ctx, &reply)?;
     conv.document_to_js(&reply)
 }
 
@@ -276,10 +283,5 @@ fn insert_overflow_offset(command: &bson::RawDocument, capacity: usize) -> usize
             }
         }
     }
-    capacity + std::mem::size_of::<i32>()
-}
-
-/// Size in bytes of a document's BSON encoding.
-pub(crate) fn bson_size<'js>(_ctx: &Ctx<'js>, document: &Value<'js>) -> JsResult<f64> {
-    crate::convert::encoded_size(document, true).map(|size| size as f64)
+    capacity + size_of::<i32>()
 }

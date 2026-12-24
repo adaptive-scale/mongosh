@@ -1,14 +1,15 @@
 //! Database-level replication and sharding reports.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Coerced, Constructor, Ctx, Error, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Coerced, Constructor, Ctx, Error, Object, Result, Value};
 
-use super::{argument, assign, call, command_result, mongo, thrown, truthy};
-use super::{run_raw, CommandTarget};
-use crate::js::object;
-use crate::{engine::msh, sharding};
+use super::{assign, call, command_result, run_raw, truthy, Database, Target};
+use crate::{
+    class_builder::ClassBuilder,
+    command::warn_if_not_mongos,
+    errors::{self, ErrorClass, ErrorCode},
+    js::{nullish, object, Builtin, Param},
+    sharding,
+};
 
 fn endpoint<'js>(oplog: &Object<'js>, direction: i32) -> Result<Option<Object<'js>>> {
     let cursor: Object = call(oplog, "find", ())?;
@@ -22,7 +23,7 @@ fn seconds(entry: &Object<'_>) -> Result<f64> {
     if let Some(timestamp) = timestamp.as_object() {
         if timestamp.get::<_, Value>("getHighBits")?.is_function() {
             let seconds: Coerced<i32> = call(timestamp, "getHighBits", ())?;
-            return Ok(f64::from(seconds.0 as u32));
+            return Ok(f64::from(seconds.0.cast_unsigned()));
         }
     }
     Ok(f64::NAN)
@@ -33,36 +34,34 @@ fn round(value: f64) -> f64 {
 }
 
 fn date_string(ctx: &Ctx<'_>, seconds: f64) -> Result<String> {
-    let ctor: Constructor = ctx.globals().get("Date")?;
+    let ctor: Constructor = Builtin::Date.get(ctx)?;
     let date: Object = ctor.construct((seconds * 1000.0,))?;
     call(&date, "toString", ())
 }
 
-fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
+fn get_replication_info(This(db): This<Database<'_>>) -> Result<Object<'_>> {
     let ctx = db.ctx();
-    let local: Object = call(&db, "getSiblingDB", ("local",))?;
+    let local = db.sibling("local")?;
     let names: Array = call(&local, "getCollectionNames", ())?;
     if !call::<bool>(names.as_object(), "includes", ("oplog.rs",))? {
-        return Err(thrown(
+        return Err(errors::coded(
             ctx,
-            "MongoshInvalidInputError",
+            ErrorClass::MongoshInvalidInputError,
+            ErrorCode::NoReplicaSet,
             "Replication not detected. Are you connected to a replset?",
-            "SHAPI-10002",
         ));
     }
-    let oplog: Object = call(&local, "getCollection", ("oplog.rs",))?;
+    let oplog = local.collection("oplog.rs")?;
     let stats: Value = call(&oplog, "stats", ())?;
     let max = stats.as_object().map(|stats| stats.get::<_, Value>("maxSize")).transpose()?;
     let max_size = match max {
         Some(max) if truthy(&max)? => max.get::<Coerced<f64>>()?.0,
         _ => {
-            let json: Object = ctx.globals().get("JSON")?;
+            let json: Object = Builtin::JSON.get(ctx)?;
             let stats: Coerced<String> = call(&json, "stringify", (stats,))?;
-            return Err(thrown(
+            return Err(errors::unavailable(
                 ctx,
-                "MongoshRuntimeError",
                 format!("Could not get stats for local.oplog.rs collection. collstats returned {}", stats.0),
-                "SHAPI-10004",
             ));
         }
     };
@@ -72,11 +71,9 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     let log_mb = if size.0.is_nan() { f64::NAN } else { max_size.max(size.0) / MB };
     let result = object!(ctx; "configuredLogSizeMB" => config_mb, "logSizeMB" => log_mb, "usedMB" => (size.0 / MB * 100.0).ceil() / 100.0);
     let (Some(first), Some(last)) = (endpoint(&oplog, 1)?, endpoint(&oplog, -1)?) else {
-        return Err(thrown(
+        return Err(errors::unavailable(
             ctx,
-            "MongoshRuntimeError",
             "objects not found in local.oplog.$main -- is this a new and empty db instance?",
-            "SHAPI-10004",
         ));
     };
     let first = seconds(&first)?;
@@ -87,7 +84,7 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
         result.set("timeDiffHours", round(diff / 36.0) / 100.0)?;
         result.set("tFirst", date_string(ctx, first)?)?;
         result.set("tLast", date_string(ctx, last)?)?;
-        let now: Object = ctx.globals().get::<_, Constructor>("Date")?.construct(())?;
+        let now: Object = Builtin::Date.construct(ctx, ())?;
         result.set("now", call::<String>(&now, "toString", ())?)?;
     } else {
         result.set("errmsg", "ts element not found in oplog objects")?;
@@ -95,13 +92,13 @@ fn get_replication_info(This(db): This<Object<'_>>) -> Result<Object<'_>> {
     Ok(result)
 }
 
-fn print_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
+fn print_replication(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
     let info: Object = match call(&db, "getReplicationInfo", ()) {
         Ok(info) => info,
         Err(Error::Exception) => {
             let error = ctx.catch();
-            let hello: Object = run_raw(&db, object!(ctx; "isMaster" => 1), CommandTarget::Database)?;
+            let hello: Object = run_raw(&db, object!(ctx; "isMaster" => 1), Target::Database)?;
             if hello.get::<_, Coerced<bool>>("arbiterOnly")?.0 {
                 return command_result(
                     ctx,
@@ -131,19 +128,40 @@ fn print_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
     command_result(ctx, "StatsResult", value)
 }
 
-fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> {
+/// How far a member lags behind the reference date.
+fn secondary_report<'js>(ctx: &Ctx<'js>, member: &Object<'js>, reference: &Value<'js>) -> Result<Object<'js>> {
+    if !member.get::<_, Coerced<bool>>("optime")?.0 || member.get::<_, Value>("health")?.as_number() == Some(0.0) {
+        return Ok(object!(ctx; "no replication info, yet.  State" => member.get::<_, Value>("stateStr")?));
+    }
+    if nullish(reference) {
+        return Err(errors::unavailable(ctx, "getReplLag startOptimeDate is null"));
+    }
+    let row = Object::new(ctx.clone())?;
+    let optime: Object = member.get("optimeDate")?;
+    let has_primary = truthy(reference)?;
+    if has_primary {
+        row.set("syncedTo", call::<String>(&optime, "toString", ())?)?;
+    }
+    let lag = (reference.get::<Coerced<f64>>()?.0 - optime.as_value().get::<Coerced<f64>>()?.0) / 1000.0;
+    let hours = round(lag / 36.0) / 100.0;
+    let suffix = if has_primary { "primary " } else { "freshest member (no primary available at the moment)" };
+    row.set("replLag", format!("{} secs ({hours} hrs) behind the {suffix}", round(lag)))?;
+    Ok(row)
+}
+
+fn print_secondary_replication(This(db): This<Database<'_>>) -> Result<Value<'_>> {
     let ctx = db.ctx();
-    let local: Object = call(&db, "getSiblingDB", ("local",))?;
-    let config: Object = call(&local, "getCollection", ("system.replset",))?;
+    let local = db.sibling("local")?;
+    let config = local.collection("system.replset")?;
     if !call::<Coerced<bool>>(&config, "findOne", ())?.0 {
-        return Err(thrown(
+        return Err(errors::coded(
             ctx,
-            "MongoshInvalidInputError",
+            ErrorClass::MongoshInvalidInputError,
+            ErrorCode::NoReplicaSet,
             "local.system.replset is empty. Are you connected to a replica set?",
-            "SHAPI-10002",
         ));
     }
-    let status: Object = run_raw(&db, object!(ctx; "replSetGetStatus" => 1), CommandTarget::Admin)?;
+    let status: Object = run_raw(&db, object!(ctx; "replSetGetStatus" => 1), Target::Admin)?;
     let members: Array = status.get("members")?;
     let mut reference = Value::new_null(ctx.clone());
     for member in members.iter::<Object>() {
@@ -156,60 +174,36 @@ fn print_secondary_replication(This(db): This<Object<'_>>) -> Result<Value<'_>> 
     let report = Object::new(ctx.clone())?;
     for member in members.iter::<Option<Object>>() {
         let Some(member) = member? else {
-            return Err(thrown(
-                ctx,
-                "MongoshRuntimeError",
-                "Member returned from command replSetGetStatus is null",
-                "SHAPI-10004",
-            ));
+            return Err(errors::unavailable(ctx, "Member returned from command replSetGetStatus is null"));
         };
         if matches!(member.get::<_, Value>("state")?.as_number(), Some(1.0 | 7.0)) {
             continue;
         }
-        let row = Object::new(ctx.clone())?;
-        if member.get::<_, Coerced<bool>>("optime")?.0 && member.get::<_, Value>("health")?.as_number() != Some(0.0) {
-            if reference.is_null() || reference.is_undefined() {
-                return Err(thrown(ctx, "MongoshRuntimeError", "getReplLag startOptimeDate is null", "SHAPI-10004"));
-            }
-            let optime: Object = member.get("optimeDate")?;
-            let has_primary = truthy(&reference)?;
-            if has_primary {
-                row.set("syncedTo", call::<String>(&optime, "toString", ())?)?;
-            }
-            let reference = reference.get::<Coerced<f64>>()?.0;
-            let actual = optime.as_value().get::<Coerced<f64>>()?.0;
-            let lag = (reference - actual) / 1000.0;
-            let hours = round(lag / 36.0) / 100.0;
-            let suffix = if has_primary { "primary " } else { "freshest member (no primary available at the moment)" };
-            row.set("replLag", format!("{} secs ({hours} hrs) behind the {suffix}", round(lag)))?;
-        } else {
-            row.set("no replication info, yet.  State", member.get::<_, Value>("stateStr")?)?;
-        }
         let name: Coerced<String> = member.get("name")?;
-        report.set(format!("source: {}", name.0), row)?;
+        report.set(format!("source: {}", name.0), secondary_report(ctx, &member, &reference)?)?;
     }
     command_result(ctx, "StatsResult", report)
 }
 
-fn print_sharding<'js>(This(db): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn print_sharding<'js>(This(db): This<Database<'js>>, Param(verbose): Param<'js>) -> Result<Value<'js>> {
     let ctx = db.ctx();
-    sharding::warn_if_not_mongos(mongo(&db)?)?;
-    let config: Object = call(&db, "getSiblingDB", ("config",))?;
-    let output: Function = msh(ctx).get("getPrintableShardStatus")?;
-    let report: Value = output.call((config, argument(ctx, &args, 0)))?;
+    warn_if_not_mongos(&db.mongo());
+    let config = db.sibling("config")?;
+    let verbose = verbose.get::<Coerced<bool>>()?.0;
+    let report = sharding::status::printable_status(&config, verbose, false)?;
     command_result(ctx, "StatsResult", report)
 }
 
-pub fn register<'js>(proto: &Object<'js>, methods: &Object<'js>) -> Result<()> {
-    crate::js::methods! { &proto, methods;
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
         "printShardingStatus"(1) => print_sharding, "Prints the sharding configuration and chunk distribution.";
         "printSecondaryReplicationInfo"(0) => print_secondary_replication, "Prints how far each secondary lags behind the primary.";
         "getReplicationInfo"(0) => get_replication_info, "Returns the size and time range of the oplog.";
         "printReplicationInfo"(0) => print_replication, "Prints the size and time range of the oplog.";
-        "printSlaveReplicationInfo"(0) => |This(db): This<Object<'js>>| -> Result<()> {
-            Err(thrown(db.ctx(), "MongoshDeprecatedError", "Method deprecated, use db.printSecondaryReplicationInfo instead", "COMMON-10003"))
+        "printSlaveReplicationInfo"(0) => |This(db): This<Database<'js>>| -> Result<()> {
+            Err(errors::deprecated(db.ctx(), "Method deprecated, use db.printSecondaryReplicationInfo instead"))
         }, "Removed. Use printSecondaryReplicationInfo().";
-        "setSecondaryOk"(0) => |This(db): This<Object<'js>>| call::<()>(&mongo(&db)?, "setSecondaryOk", ()), "Deprecated. Allows reads from secondaries on this connection.";
+        "setSecondaryOk"(0) => |This(db): This<Database<'js>>| call::<()>(&db.mongo(), "setSecondaryOk", ()), "Deprecated. Allows reads from secondaries on this connection.";
     }
     Ok(())
 }

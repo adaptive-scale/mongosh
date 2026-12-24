@@ -1,7 +1,0 @@
-Warning: If this is a tailable cursor with awaitData, and there are no documents in the batch, this method will will block. Use tryNext if you want to check if there are any documents without waiting, or cursor.disableBlockWarnings() if you want to disable this warning.
-[stderr]
-MongoServerError: error processing query: ns=parity_match_cursors_35.cTree: $and
-Sort: {}
-Proj: {}
- tailable cursor requested on non capped collection
-[exit 1]

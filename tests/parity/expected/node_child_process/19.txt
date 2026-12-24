@@ -1,0 +1,6 @@
+custom
+/
+set
+
+ignored 0
+[exit 0]

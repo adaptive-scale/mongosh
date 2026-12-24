@@ -1,0 +1,24 @@
+Duplex f1 { _write _writev constructor cork destroy destroyed end setDefaultEncoding uncork writable writableBuffer writableCorked writableEnded writableFinished writableHighWaterMark writableLength writableNeedDrain writableObjectMode write }
+PassThrough f1 { _transform constructor }
+Readable f1 { _destroy _read _undestroy addListener closed compose constructor destroy destroyed drop errored every filter find flatMap forEach isPaused iterator map off on pause pipe push read readable readableAborted readableBuffer readableDidRead readableEncoding readableEnded readableFlowing readableHighWaterMark readableLength readableObjectMode reduce removeAllListeners removeListener resume setEncoding some take toArray unpipe unshift wrap }
+Stream f1 { constructor eventNames pipe }
+Transform f1 { _final _read _transform _write constructor }
+Writable f1 { _destroy _undestroy _write _writev closed constructor cork destroy destroyed end errored pipe setDefaultEncoding uncork writable writableAborted writableBuffer writableCorked writableEnded writableFinished writableHighWaterMark writableLength writableNeedDrain writableObjectMode write }
+_isArrayBufferView f1
+_isUint8Array f1
+_uint8ArrayToBuffer f1
+addAbortSignal f2
+compose f0
+destroy f2
+duplexPair f1
+finished f3
+getDefaultHighWaterMark f1
+isDestroyed f1
+isDisturbed f1
+isErrored f1
+isReadable f1
+isWritable f1
+pipeline f0
+promises object
+setDefaultHighWaterMark f2
+[exit 0]

@@ -1,0 +1,17 @@
+he-IL literal: U+200f U+200e | minusSign: - | integer: 5 | decimal: . | fraction: 0 0 | literal: U+a0 U+200f | currency: $
+he-IL literal: U+200f | integer: 5 | decimal: . | fraction: 0 0 | literal: U+a0 U+200f | currency: $
+ar-EG literal: U+61c | minusSign: - | literal: U+200f | integer: U+665 | decimal: U+66b | fraction: U+660 U+660 | literal: U+a0 | currency: U S $
+ar-EG literal: U+200f | integer: U+665 | decimal: U+66b | fraction: U+660 U+660 | literal: U+a0 | currency: U S $
+ar literal: U+200f U+200e | minusSign: - | integer: 5 | decimal: . | fraction: 0 0 | literal: U+a0 | currency: U S $
+ar literal: U+200f | integer: 5 | decimal: . | fraction: 0 0 | literal: U+a0 | currency: U S $
+nl currency: U S $ | literal: U+a0 | minusSign: - | integer: 5 | decimal: , | fraction: 0 0
+nl currency: U S $ | literal: U+a0 | integer: 5 | decimal: , | fraction: 0 0
+de-CH currency: $ | minusSign: - | integer: 5 | decimal: . | fraction: 0 0
+de-CH currency: $ | literal: U+a0 | integer: 5 | decimal: . | fraction: 0 0
+en minusSign: - | currency: $ | integer: 5 | decimal: . | fraction: 0 0
+en currency: $ | integer: 5 | decimal: . | fraction: 0 0
+de minusSign: - | integer: 5 | decimal: , | fraction: 0 0 | literal:   | currency: U S - D o l l a r
+de integer: 5 | decimal: , | fraction: 0 0 | literal:   | currency: U S - D o l l a r
+he literal: U+200e | minusSign: - | integer: 5
+he integer: 5
+[exit 0]

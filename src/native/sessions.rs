@@ -4,24 +4,33 @@ use std::time::Duration;
 
 use mongodb::{
     bson::{self, doc, Bson, Timestamp},
-    options::{ReadConcern, SessionOptions, TransactionOptions, WriteConcern},
+    options::{ReadConcern, SessionOptions, TransactionOptions},
 };
 use rquickjs::{Coerced, Ctx, Exception, Object, Result as JsResult, Value};
+use serde::de::DeserializeOwned;
 
 use super::{
-    client_for, drive, drop_driver_resource, handles::Pending, opt_number, opt_object, parse_read_preference,
+    client_for, drive, drop_driver_resource, opt_number, opt_object, parse_read_preference, registry::Pending,
     with_session, ClientId, SessionId, STATE,
 };
 use crate::{
     bson_bindings,
     convert::Conv,
     errors,
-    js::{instance_of, object},
+    js::{instance_of, number::to_u64, object},
 };
 
 pub(crate) struct StartedSession<'js> {
     pub handle: Pending<SessionId>,
     pub id: Value<'js>,
+}
+
+/// The last transaction of a session that has ended. The driver no longer tracks one by then.
+#[derive(Clone, Copy)]
+pub(crate) enum EndedTransaction {
+    Started,
+    Committed,
+    Aborted,
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +45,11 @@ pub(crate) enum SessionTime {
     Operation,
 }
 
+fn concern<'js, T: DeserializeOwned>(conv: &Conv<'js>, value: &Value<'js>, name: &str) -> JsResult<T> {
+    bson::from_document(conv.to_document(value)?)
+        .map_err(|error| Exception::throw_type(value.ctx(), &format!("Invalid {name}: {error}")))
+}
+
 fn parse_transaction_options<'js>(
     ctx: &Ctx<'js>,
     conv: &Conv<'js>,
@@ -45,11 +59,7 @@ fn parse_transaction_options<'js>(
     let mut options = TransactionOptions::default();
     let read_concern: Value = obj.get("readConcern")?;
     if read_concern.is_object() {
-        let doc = conv.to_document(&read_concern)?;
-        options.read_concern = Some(
-            bson::from_document::<ReadConcern>(doc)
-                .map_err(|e| Exception::throw_type(ctx, &format!("Invalid readConcern: {e}")))?,
-        );
+        options.read_concern = Some(concern(conv, &read_concern, "readConcern")?);
     } else if let Some(level) = read_concern.as_string() {
         let level = level.to_string()?;
         if !level.is_empty() {
@@ -61,16 +71,12 @@ fn parse_transaction_options<'js>(
     }
     let write_concern: Value = obj.get("writeConcern")?;
     if write_concern.is_object() {
-        let doc = conv.to_document(&write_concern)?;
-        options.write_concern = Some(
-            bson::from_document::<WriteConcern>(doc)
-                .map_err(|e| Exception::throw_type(ctx, &format!("Invalid writeConcern: {e}")))?,
-        );
+        options.write_concern = Some(concern(conv, &write_concern, "writeConcern")?);
     }
     let read_pref: Value = obj.get("readPreference")?;
     let read_pref = if read_pref.is_string() { object!(ctx; "mode" => read_pref).into_value() } else { read_pref };
     options.selection_criteria = parse_read_preference(ctx, conv, &read_pref)?;
-    options.max_commit_time = opt_number(&obj, "maxCommitTimeMS")?.map(|n| Duration::from_millis(n as u64));
+    options.max_commit_time = opt_number(&obj, "maxCommitTimeMS")?.map(|n| Duration::from_millis(to_u64(n)));
     Ok(Some(options))
 }
 
@@ -102,13 +108,18 @@ pub(crate) fn session_start<'js>(
     })
 }
 
-pub(crate) fn session_end(handle: SessionId) -> Option<&'static str> {
+/// End the driver's session, and tell what became of its last transaction.
+pub(crate) fn session_end(handle: SessionId) -> Option<EndedTransaction> {
     let session = STATE.with(|state| state.borrow_mut().sessions.close(handle));
     let transaction = session.as_ref().and_then(mongodb::ClientSession::mongosh_finished_transaction);
     if let Some(session) = session {
         drop_driver_resource(session);
     }
-    transaction
+    match transaction? {
+        "committed" => Some(EndedTransaction::Committed),
+        "aborted" => Some(EndedTransaction::Aborted),
+        _ => None,
+    }
 }
 
 pub(crate) fn start_transaction<'js>(ctx: &Ctx<'js>, handle: SessionId, options: &Value<'js>) -> JsResult<()> {
@@ -180,7 +191,7 @@ pub(crate) fn advance_operation_time<'js>(
 
 pub(crate) fn advance_cluster_time<'js>(ctx: &Ctx<'js>, handle: SessionId, time: &Value<'js>) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let invalid = |message| errors::raise(ctx, "MongoInvalidArgumentError", (message,));
+    let invalid = |message| errors::argument(ctx, message);
     let time = time
         .as_object()
         .filter(|_| !time.is_function())

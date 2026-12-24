@@ -10,7 +10,10 @@ use rquickjs::{Coerced, Ctx, Exception, Object, Result, Value};
 use writeable::Writeable;
 
 use super::{digits, option, parts::Formatted, text::enum_option};
-use crate::js::object;
+use crate::js::{
+    number::{to_i32, to_i64},
+    object, throw_range_error,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Defaults {
@@ -40,119 +43,127 @@ pub(super) struct Settings {
     hour12: Option<bool>,
 }
 
-impl Settings {
-    pub(super) fn new(ctx: &Ctx<'_>, locale: Locale, options: Value<'_>, defaults: Defaults) -> Result<Self> {
-        let zone_option = option(&options, "timeZone")?;
-        let (zone, zone_name) = if zone_option.is_undefined() {
-            let zone = TimeZone::system();
-            let name = zone.iana_name().unwrap_or("UTC").to_owned();
-            (zone, name)
-        } else {
-            let name = zone_option.get::<Coerced<String>>()?.0;
-            let zone = TimeZone::get(&name)
-                .map_err(|_| Exception::throw_range(ctx, &format!("Invalid time zone specified: {name}")))?;
-            let name = zone.iana_name().unwrap_or(&name).to_owned();
-            (zone, name)
-        };
-        let zone_name =
-            if matches!(zone_name.as_str(), "Etc/UTC" | "Etc/GMT" | "GMT") { "UTC".into() } else { zone_name };
+/// The values of an option, with the pattern letters each stands for.
+type Patterns = &'static [(&'static str, &'static str)];
 
-        let mut skeleton = String::new();
-        let mut resolved = Vec::new();
-        let date_fields: &[(&str, &[(&str, &str)])] = &[
-            ("weekday", &[("narrow", "EEEEE"), ("short", "EEE"), ("long", "EEEE")]),
-            ("era", &[("narrow", "GGGGG"), ("short", "G"), ("long", "GGGG")]),
-            ("year", &[("numeric", "y"), ("2-digit", "yy")]),
-            ("month", &[("numeric", "M"), ("2-digit", "MM"), ("narrow", "MMMMM"), ("short", "MMM"), ("long", "MMMM")]),
-            ("day", &[("numeric", "d"), ("2-digit", "dd")]),
-        ];
-        let time_fields: &[(&str, &[(&str, &str)])] = &[
-            ("dayPeriod", &[("narrow", "BBBBB"), ("short", "B"), ("long", "BBBB")]),
-            ("hour", &[("numeric", "j"), ("2-digit", "jj")]),
-            ("minute", &[("numeric", "m"), ("2-digit", "mm")]),
-            ("second", &[("numeric", "s"), ("2-digit", "ss")]),
-        ];
-        let zone_fields: &[(&str, &str)] = &[
-            ("short", "z"),
-            ("long", "zzzz"),
-            ("shortOffset", "O"),
-            ("longOffset", "OOOO"),
-            ("shortGeneric", "v"),
-            ("longGeneric", "vvvv"),
-        ];
-        let styles = ["full", "long", "medium", "short"];
-        let date_style = enum_option(&options, "dateStyle", &styles, "")?;
-        let time_style = enum_option(&options, "timeStyle", &styles, "")?;
-        let zone_style =
-            enum_option(&options, "timeZoneName", &zone_fields.iter().map(|(key, _)| *key).collect::<Vec<_>>(), "")?;
-        let fractional_seconds = digits(&options, "fractionalSecondDigits", 0, 3)?;
-        for (key, values) in date_fields.iter().chain(time_fields) {
-            let selected =
-                enum_option(&options, key, &values.iter().map(|(option, _)| *option).collect::<Vec<_>>(), "")?;
-            if !selected.is_empty() {
-                let pattern = values.iter().find(|(option, _)| *option == selected).expect("validated date field").1;
-                skeleton.push_str(pattern);
-                resolved.push((*key, selected));
-            }
+const COMPONENTS: &[(&str, Patterns)] = &[
+    ("weekday", &[("narrow", "EEEEE"), ("short", "EEE"), ("long", "EEEE")]),
+    ("era", &[("narrow", "GGGGG"), ("short", "G"), ("long", "GGGG")]),
+    ("year", &[("numeric", "y"), ("2-digit", "yy")]),
+    ("month", &[("numeric", "M"), ("2-digit", "MM"), ("narrow", "MMMMM"), ("short", "MMM"), ("long", "MMMM")]),
+    ("day", &[("numeric", "d"), ("2-digit", "dd")]),
+    ("dayPeriod", &[("narrow", "BBBBB"), ("short", "B"), ("long", "BBBB")]),
+    ("hour", &[("numeric", "j"), ("2-digit", "jj")]),
+    ("minute", &[("numeric", "m"), ("2-digit", "mm")]),
+    ("second", &[("numeric", "s"), ("2-digit", "ss")]),
+];
+const ZONE_NAMES: Patterns = &[
+    ("short", "z"),
+    ("long", "zzzz"),
+    ("shortOffset", "O"),
+    ("longOffset", "OOOO"),
+    ("shortGeneric", "v"),
+    ("longGeneric", "vvvv"),
+];
+const DATE_STYLES: Patterns = &[("full", "EEEEyMMMMd"), ("long", "yMMMMd"), ("medium", "yMMMd"), ("short", "yMd")];
+const TIME_STYLES: Patterns = &[("full", "jmmsszzzz"), ("long", "jmmssz"), ("medium", "jmmss"), ("short", "jmm")];
+
+/// The fields to show, as an ICU skeleton and as `resolvedOptions()` lists them.
+#[derive(Default)]
+struct Fields {
+    skeleton: String,
+    resolved: Vec<(&'static str, String)>,
+}
+
+impl Fields {
+    fn read(options: &Value<'_>, defaults: Defaults) -> Result<Self> {
+        let ctx = options.ctx();
+        let date_style = selected(options, "dateStyle", DATE_STYLES)?;
+        let time_style = selected(options, "timeStyle", TIME_STYLES)?;
+        let zone_name = selected(options, "timeZoneName", ZONE_NAMES)?;
+        let fractional_seconds = digits(options, "fractionalSecondDigits", 0, 3)?;
+        let mut fields = Self::default();
+        for (name, patterns) in COMPONENTS {
+            fields.add(name, selected(options, name, patterns)?);
         }
-        let has_styles = !date_style.is_empty() || !time_style.is_empty();
-        if has_styles && (!skeleton.is_empty() || !zone_style.is_empty() || fractional_seconds > 0) {
-            return Err(Exception::throw_type(ctx, "Can't set component options when dateStyle or timeStyle is used"));
+        if date_style.is_some() || time_style.is_some() {
+            if !fields.skeleton.is_empty() || zone_name.is_some() || fractional_seconds > 0 {
+                return Err(Exception::throw_type(
+                    ctx,
+                    "Can't set component options when dateStyle or timeStyle is used",
+                ));
+            }
+            fields.add("dateStyle", date_style);
+            fields.add("timeStyle", time_style);
+            return Ok(fields);
         }
-        if has_styles {
-            if !date_style.is_empty() {
-                skeleton.push_str(match date_style.as_str() {
-                    "full" => "EEEEyMMMMd",
-                    "long" => "yMMMMd",
-                    "medium" => "yMMMd",
-                    _ => "yMd",
-                });
-                resolved.push(("dateStyle", date_style));
-            }
-            if !time_style.is_empty() {
-                skeleton.push_str(match time_style.as_str() {
-                    "full" => "jmmsszzzz",
-                    "long" => "jmmssz",
-                    "medium" => "jmmss",
-                    _ => "jmm",
-                });
-                resolved.push(("timeStyle", time_style));
-            }
-        } else {
-            if skeleton.is_empty() && fractional_seconds == 0 {
-                if matches!(defaults, Defaults::Date | Defaults::DateTime) {
-                    skeleton.push_str("yMd");
-                    resolved.extend([
-                        ("year", "numeric".into()),
-                        ("month", "numeric".into()),
-                        ("day", "numeric".into()),
-                    ]);
-                }
-                if matches!(defaults, Defaults::Time | Defaults::DateTime) {
-                    skeleton.push_str("jmmss");
-                    resolved.extend([
-                        ("hour", "numeric".into()),
-                        ("minute", "2-digit".into()),
-                        ("second", "2-digit".into()),
-                    ]);
-                }
-            }
-            if fractional_seconds > 0 {
-                skeleton.extend(std::iter::repeat_n('S', fractional_seconds as usize));
-            }
-            if let Some((_, zone_pattern)) = zone_fields.iter().find(|(key, _)| *key == zone_style) {
-                skeleton.push_str(zone_pattern);
-                resolved.push(("timeZoneName", zone_style));
-            }
+        if fields.skeleton.is_empty() && fractional_seconds == 0 {
+            fields.add_defaults(defaults);
         }
-        let hour12 = option(&options, "hour12")?;
-        let hour12 = if hour12.is_undefined() { None } else { Some(hour12.get::<Coerced<bool>>()?.0) };
-        let fields = DateTimeFieldBag::try_from_skeleton(&skeleton)
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?
+        fields.skeleton.extend((0..fractional_seconds).map(|_| 'S'));
+        fields.add("timeZoneName", zone_name);
+        Ok(fields)
+    }
+
+    fn add(&mut self, name: &'static str, selected: Option<(&'static str, &'static str)>) {
+        if let Some((value, pattern)) = selected {
+            self.skeleton.push_str(pattern);
+            self.resolved.push((name, value.to_owned()));
+        }
+    }
+
+    fn add_defaults(&mut self, defaults: Defaults) {
+        if matches!(defaults, Defaults::Date | Defaults::DateTime) {
+            self.skeleton.push_str("yMd");
+            self.resolved.extend(["year", "month", "day"].map(|name| (name, "numeric".to_owned())));
+        }
+        if matches!(defaults, Defaults::Time | Defaults::DateTime) {
+            self.skeleton.push_str("jmmss");
+            let resolved = [("hour", "numeric"), ("minute", "2-digit"), ("second", "2-digit")];
+            self.resolved.extend(resolved.map(|(name, value)| (name, value.to_owned())));
+        }
+    }
+
+    fn field_set(&self, ctx: &Ctx<'_>) -> Result<CompositeFieldSet> {
+        DateTimeFieldBag::try_from_skeleton(&self.skeleton)
+            .map_err(|error| throw_range_error(ctx, error))?
             .to_field_set_builder()
             .build_composite()
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
-        Ok(Self { locale, zone, zone_name, fields, resolved, hour12 })
+            .map_err(|error| throw_range_error(ctx, error))
+    }
+}
+
+/// Read an option, and find its value among the ones it can have.
+fn selected(options: &Value<'_>, name: &str, patterns: Patterns) -> Result<Option<(&'static str, &'static str)>> {
+    let allowed = patterns.iter().map(|(value, _)| *value).collect::<Vec<_>>();
+    let selected = enum_option(options, "DateTimeFormat", name, &allowed, "")?;
+    Ok(patterns.iter().copied().find(|(value, _)| *value == selected))
+}
+
+fn time_zone(options: &Value<'_>) -> Result<(TimeZone, String)> {
+    let zone = option(options, "timeZone")?;
+    let (zone, requested) = if zone.is_undefined() {
+        (TimeZone::system(), "UTC".to_owned())
+    } else {
+        let name = zone.get::<Coerced<String>>()?.0;
+        let zone = TimeZone::get(&name)
+            .map_err(|_| Exception::throw_range(options.ctx(), &format!("Invalid time zone specified: {name}")))?;
+        (zone, name)
+    };
+    let name = match zone.iana_name().unwrap_or(&requested) {
+        "Etc/UTC" | "Etc/GMT" | "GMT" => "UTC".to_owned(),
+        name => name.to_owned(),
+    };
+    Ok((zone, name))
+}
+
+impl Settings {
+    pub(super) fn new(ctx: &Ctx<'_>, locale: Locale, options: Value<'_>, defaults: Defaults) -> Result<Self> {
+        let (zone, zone_name) = time_zone(&options)?;
+        let fields = Fields::read(&options, defaults)?;
+        let hour12 = option(&options, "hour12")?;
+        let hour12 = if hour12.is_undefined() { None } else { Some(hour12.get::<Coerced<bool>>()?.0) };
+        Ok(Self { locale, zone, zone_name, fields: fields.field_set(ctx)?, resolved: fields.resolved, hour12 })
     }
 
     fn preferences(&self) -> DateTimeFormatterPreferences {
@@ -173,8 +184,8 @@ impl Settings {
                 return Err(Exception::throw_range(value.ctx(), "Invalid time value"));
             }
             let cycles = ((ms.abs() - SUPPORTED_MS) / CYCLE_MS).ceil().max(0.0);
-            skipped_years = cycles as i32 * CYCLE_YEARS;
-            Timestamp::from_millisecond((ms - cycles.copysign(ms) * CYCLE_MS) as i64)
+            skipped_years = to_i32(cycles) * CYCLE_YEARS;
+            Timestamp::from_millisecond(to_i64(ms - cycles.copysign(ms) * CYCLE_MS))
                 .map_err(|_| Exception::throw_range(value.ctx(), "Invalid time value"))?
         };
         Ok(Moment { zoned: timestamp.to_zoned(self.zone.clone()), skipped_years })
@@ -191,7 +202,7 @@ impl Settings {
             let mut options = icu_decimal::options::DecimalFormatterOptions::default();
             options.grouping_strategy = Some(icu_decimal::options::GroupingStrategy::Never);
             let decimal = icu_decimal::DecimalFormatter::try_new(self.locale.clone().into(), options)
-                .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+                .map_err(|error| throw_range_error(ctx, error))?;
             let text = |year: i32| decimal.format(&year.into()).write_to_string().into_owned();
             // A two-digit year is the same in every cycle.
             output.replace("year", &text(year_of_era), &text(year_of_era + skipped_years));
@@ -209,7 +220,7 @@ impl Settings {
             let mut fields = numeric_date_fields.peekable();
             if fields.peek().is_some() {
                 let decimal = icu_decimal::DecimalFormatter::try_new(self.locale.clone().into(), Default::default())
-                    .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+                    .map_err(|error| throw_range_error(ctx, error))?;
                 let zero = decimal.format(&0.into()).write_to_string().into_owned();
                 for (field, _) in fields {
                     output.unpad(field, &zero);
@@ -220,8 +231,7 @@ impl Settings {
     }
 
     fn formatter(&self, ctx: &Ctx<'_>) -> Result<DateTimeFormatter<CompositeFieldSet>> {
-        DateTimeFormatter::try_new(self.preferences(), self.fields)
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))
+        DateTimeFormatter::try_new(self.preferences(), self.fields).map_err(|error| throw_range_error(ctx, error))
     }
 
     pub(super) fn format_range(&self, start: Value<'_>, end: Value<'_>) -> Result<String> {
@@ -238,7 +248,7 @@ impl Settings {
             return Err(Exception::throw_range(ctx, "Invalid time value"));
         }
         let formatter = DateRangeFormatter::try_new(self.preferences(), self.fields)
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+            .map_err(|error| throw_range_error(ctx, error))?;
         let range = Formatted::write(formatter.format(&start, &end), date_part).string();
         if !self.resolved.iter().all(|(field, _)| matches!(*field, "month" | "day"))
             || (start.year(), start.month()) != (end.year(), end.month())

@@ -1,0 +1,4 @@
+retried { acknowledged: true, insertedId: 1 }
+MongoBulkWriteError 1 { '0': 2 }
+[ { _id: 1 }, { _id: 2 } ]
+[exit 0]

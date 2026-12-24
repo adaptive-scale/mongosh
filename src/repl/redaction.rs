@@ -5,7 +5,7 @@ use std::{borrow::Cow, sync::LazyLock};
 use regex::Regex;
 use rquickjs::CatchResultExt;
 
-use crate::{engine::Engine, shell::config::redact_history};
+use crate::{engine::Engine, settings::redact_history};
 
 /// The `redactHistory` setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl Redaction {
 }
 
 /// Like mongosh, recognize commands that carry credentials.
-pub(super) fn is_sensitive(input: &str) -> bool {
+pub(crate) fn is_sensitive(input: &str) -> bool {
     static CREDENTIALS: LazyLock<Regex> = LazyLock::new(|| {
         // An unescaped password can hold any delimiter, so look for the @ up to the end of the string.
         Regex::new(concat!(
@@ -49,7 +49,7 @@ pub(super) fn is_sensitive(input: &str) -> bool {
 }
 
 /// Replace private values with the placeholders mongosh uses, in its order.
-fn redact(input: &str) -> Cow<'_, str> {
+pub(crate) fn redact(input: &str) -> Cow<'_, str> {
     const USER_DIRECTORIES: &str = "Users|user|users|usr|u01|home|Documents and Settings|Profiles";
     static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         [

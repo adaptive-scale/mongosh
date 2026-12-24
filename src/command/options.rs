@@ -6,13 +6,14 @@
 
 use std::time::Duration;
 
-use rquickjs::{function::Rest, Atom, Coerced, Ctx, Error, Exception, Object, Result, Value};
+use rquickjs::{Atom, Coerced, Ctx, Exception, Object, Result, Value};
 
 use crate::{
+    command::normalize_read_preference,
     convert::Decoding,
-    errors,
-    js::{nullish, object, property, truthy},
-    mongo::preferences::normalize_read_preference,
+    errors::{self, ErrorClass},
+    js::{nullish, object, property, truthy, Param},
+    native::Execution,
 };
 
 /// The test an option value must pass to reach the server.
@@ -94,7 +95,8 @@ impl<'js> ReadPreference<'js> {
         let input = object!(ctx; "mode" => mode, "tags" => tags,
             "maxStalenessSeconds" => property::<Value>(staleness, "maxStalenessSeconds")?,
             "hedge" => property::<Value>(options, "hedge")?);
-        normalize_read_preference(ctx.clone(), Rest(vec![input.into_value()])).map(Self::Explicit)
+        normalize_read_preference(ctx.clone(), Param(input.into_value()), Param::missing(ctx), Param::missing(ctx))
+            .map(Self::Explicit)
     }
 
     /// The explicit preference for a command. None leaves the connection's in place.
@@ -103,7 +105,7 @@ impl<'js> ReadPreference<'js> {
             Self::Inherited => Ok(None),
             Self::Explicit(preference) => Ok(Some(preference.into_value())),
             Self::Unrecognized => {
-                Err(argument_error(ctx, "Option \"readPreference\" must be a ReadPreference instance"))
+                Err(errors::argument(ctx, "Option \"readPreference\" must be a ReadPreference instance"))
             }
         }
     }
@@ -115,13 +117,6 @@ impl<'js> ReadPreference<'js> {
             Self::Unrecognized => object!(ctx; "mode" => "primary").into_value(),
         })
     }
-}
-
-/// How an operation runs and how its reply is decoded.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Execution {
-    pub decoding: Decoding,
-    pub timeout: Option<Duration>,
 }
 
 impl Execution {
@@ -142,7 +137,7 @@ impl Execution {
     pub(crate) fn for_cursor(options: &Value<'_>) -> Result<Self> {
         let timeout: Value = property(options, "timeoutMS")?;
         if !nullish(&timeout) && !timeout.is_number() {
-            return Err(errors::raise(options.ctx(), "MongoRuntimeError", ("Unrecognized options",)));
+            return Err(errors::thrown(options.ctx(), ErrorClass::MongoRuntimeError, "Unrecognized options"));
         }
         Self::for_command(options)
     }
@@ -175,14 +170,10 @@ impl<'js> OperationOptions<'js> {
     pub(crate) fn resolve_without_explain(options: &Value<'js>) -> Result<Self> {
         let resolved = Self::resolve(options)?;
         if !nullish(&property(options, "explain")?) {
-            return Err(argument_error(options.ctx(), "Option \"explain\" is not supported on this command"));
+            return Err(errors::argument(options.ctx(), "Option \"explain\" is not supported on this command"));
         }
         Ok(resolved)
     }
-}
-
-fn argument_error(ctx: &Ctx<'_>, message: &str) -> Error {
-    errors::raise(ctx, "MongoInvalidArgumentError", (message,))
 }
 
 fn reject_session(options: &Value<'_>) -> Result<()> {

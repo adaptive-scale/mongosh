@@ -1,0 +1,7 @@
+TypeError ERR_INVALID_URL Invalid URL nope 
+TypeError ERR_MISSING_ARGS The "url" argument must be specified  
+TypeError ERR_INVALID_URL Invalid URL /a b
+TypeError ERR_INVALID_URL_SCHEME The URL must be of scheme file  
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of URL. Received type number (5)  
+TypeError ERR_INVALID_TUPLE Each query pair must be an iterable [name, value] tuple  
+[exit 0]

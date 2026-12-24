@@ -1,0 +1,7 @@
+sync
+micro
+queued
+tick [ 1, 2 ]
+tick 2
+nested
+[exit 0]

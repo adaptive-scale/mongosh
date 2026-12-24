@@ -1,0 +1,13 @@
+isDate 10000000000
+isRegExp 01000000000
+isPromise 00100000000
+isMap 00010000000
+isTypedArray 00001000000
+isUint8Array 00001000000
+isProxy 00000100000
+isGeneratorFunction 00000010000
+isAsyncFunction 00000001000
+isNativeError 00000000100
+isBoxedPrimitive 00000000010
+isAnyArrayBuffer 00000000001
+[exit 0]

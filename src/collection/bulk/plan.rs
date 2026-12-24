@@ -1,11 +1,14 @@
 //! Batch layout and BSON size accounting for collection bulk operations.
 
-use super::{argument_error, Kind, Operation};
+use rquickjs::{Ctx, Exception, Result};
+
+use super::{Kind, Operation};
 use crate::{
     convert::{array_entry_size, Conv},
+    errors,
+    js::number::to_index,
     write_batch,
 };
-use rquickjs::{Ctx, Exception, Result};
 
 // Leave room for the command envelope in the server's BSON document limit.
 const MAX_BATCH_BYTES: usize = write_batch::MAX_BSON_BYTES - 16 * 1024;
@@ -42,7 +45,7 @@ impl<'a, 'js> Batch<'a, 'js> {
         self.operation(index, ctx)?;
         // mongosh offsets the batch-local index by the first operation's
         // original position, even when unordered writes group by command.
-        Ok((self.ops[0].index + index) as u32)
+        Ok(to_index(self.ops[0].index + index))
     }
 }
 
@@ -56,9 +59,9 @@ pub(super) fn build_batches<'a, 'js>(ops: &'a [Operation<'js>], ordered: bool) -
         // is separate from execution, as in the Node driver.
         let size = sizing.measure_bulk_document(&op.payload)?;
         if size >= write_batch::MAX_BSON_BYTES {
-            return Err(argument_error(
+            return Err(errors::argument(
                 op.payload.ctx(),
-                &format!("Document is larger than the maximum size {}", write_batch::MAX_BSON_BYTES),
+                format!("Document is larger than the maximum size {}", write_batch::MAX_BSON_BYTES),
             ));
         }
         let batch = if ordered {

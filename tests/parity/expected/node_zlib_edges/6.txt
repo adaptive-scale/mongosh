@@ -1,0 +1,4 @@
+error Z_DATA_ERROR incorrect header check
+close
+pipeline  50006
+[exit 0]

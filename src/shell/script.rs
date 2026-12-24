@@ -5,37 +5,37 @@ use std::io::Write;
 use rquickjs::{CatchResultExt, Ctx, Value};
 
 use crate::{
-    engine::{self, thrown_value},
-    errors::{self, format},
-    native,
+    diagnostics, errors,
+    js::thrown_value,
+    runtime,
     scheduler::{self, ScriptTaskError, ScriptTasks},
 };
 
 pub(crate) fn fail<'js>(ctx: &Ctx<'js>, thrown: Value<'js>, json: bool) -> i32 {
+    crate::session_log::error(ctx, &thrown, false);
     if json {
         // The script failed already, so a failed write does not change the exit code.
-        let _ = writeln!(std::io::stdout().lock(), "{}", format::describe_json(ctx, thrown));
+        let _ = writeln!(std::io::stdout().lock(), "{}", diagnostics::describe_json(ctx, thrown));
     } else {
-        native::write_text(&format!("{}\n", format::describe(ctx, thrown)), true);
+        crate::process::write_text(&format!("{}\n", diagnostics::describe(ctx, thrown)), true);
     }
     1
 }
 
 pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool, connected: bool) -> i32 {
-    native::install_interrupt_handler();
-    let evaluating = native::Evaluating::start();
+    runtime::install_interrupt_handler();
+    let evaluating = runtime::Evaluating::start();
     let mut running_file = false;
     let result = run_sources(ctx, evals, files, &mut running_file);
     drop(evaluating);
-    if native::interrupt_requested() {
-        native::clear_interrupt();
+    if runtime::interrupt_requested() {
+        runtime::clear_interrupt();
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(b"Stopping execution...");
         let _ = out.flush();
         if running_file || connected {
             let thrown = errors::interrupted(ctx.clone())
-                .map(|error| error.into_value())
-                .unwrap_or_else(|error| thrown_value(ctx, error));
+                .map_or_else(|error| thrown_value(ctx, error), rquickjs::Object::into_value);
             return fail(ctx, thrown, json);
         }
         return 0;
@@ -51,9 +51,10 @@ pub(crate) fn run(ctx: &Ctx<'_>, evals: &[String], files: &[String], json: bool,
             if json {
                 return fail(ctx, thrown, true);
             }
-            let diagnostic = format::script_task_error(ctx, thrown.clone(), rejection)
+            crate::session_log::error(ctx, &thrown, false);
+            let diagnostic = diagnostics::script_task_error(ctx, thrown.clone(), rejection)
                 .catch(ctx)
-                .unwrap_or_else(|_| format::describe(ctx, thrown));
+                .unwrap_or_else(|_| diagnostics::describe(ctx, thrown));
             eprintln!("{diagnostic}");
             1
         }
@@ -77,7 +78,7 @@ fn run_sources<'js>(
         evaluate(ctx, evals, &tasks)?;
         for file in files {
             *running_file = true;
-            super::load_file(ctx, file).map_err(input_error)?;
+            super::commands::load_file(ctx, file).map_err(input_error)?;
         }
         Ok(())
     })();
@@ -91,7 +92,11 @@ fn run_sources<'js>(
 fn evaluate<'js>(ctx: &Ctx<'js>, evals: &[String], tasks: &ScriptTasks<'js>) -> Result<(), Failure<'js>> {
     let mut last = None;
     for script in evals {
-        last = Some(engine::evaluate(ctx, engine::Input::Eval(script)).map_err(Failure::Input)?);
+        crate::session_log::input(script);
+        last = Some(
+            crate::shell::evaluate::evaluate(ctx, crate::shell::evaluate::Input::Eval(script))
+                .map_err(Failure::Input)?,
+        );
         scheduler::drain_jobs(ctx);
         if let Some(failure) = tasks.uncaught().map_err(|error| Failure::Input(thrown_value(ctx, error)))? {
             return Err(Failure::Task(failure));

@@ -1,0 +1,10 @@
+[
+  'Performance function true false',
+  'PerformanceEntry function true false',
+  'PerformanceMark function true false',
+  'PerformanceMeasure function true false',
+  'PerformanceObserver function true false',
+  'PerformanceObserverEntryList function true false',
+  'PerformanceResourceTiming function true false'
+]
+[exit 0]

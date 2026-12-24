@@ -1,0 +1,13 @@
+false [
+  'constructor',
+  'isTTY',
+  'getColorDepth',
+  'hasColors',
+  '_refreshSize',
+  'cursorTo',
+  'moveCursor',
+  'clearLine',
+  'clearScreenDown',
+  'getWindowSize'
+] [ 'constructor', 'setRawMode' ] true
+[exit 0]

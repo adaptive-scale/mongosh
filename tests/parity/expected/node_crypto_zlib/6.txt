@@ -1,0 +1,3 @@
+rb null 4
+ri  0
+[exit 0]

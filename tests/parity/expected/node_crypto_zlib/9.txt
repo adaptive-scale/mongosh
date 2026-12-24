@@ -1,0 +1,7 @@
+Error Z_DATA_ERROR -3 incorrect header check
+Error Z_DATA_ERROR -3 incorrect header check
+Error Z_BUF_ERROR -5 unexpected end of file
+TypeError ERR_INVALID_ARG_TYPE  The "buffer" argument must be of type string or an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received type number (5)
+Error Z_BUF_ERROR -5 unexpected end of file
+RangeError ERR_BUFFER_TOO_LARGE  Cannot create a Buffer larger than 5 bytes
+[exit 0]

@@ -1,0 +1,5 @@
+7 123 4567 3
+5 20500 ABC34
+Error EBADF EBADF: bad file descriptor, close
+Error EBADF EBADF: bad file descriptor, read
+[exit 0]

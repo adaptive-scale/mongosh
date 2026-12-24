@@ -1,0 +1,15 @@
+Error ENOTEMPTY ENOTEMPTY: directory not empty, rmdir 'D/x'
+SystemError ERR_FS_EISDIR Path is a directory: rm returned EISDIR (is a directory) D/x
+Error EISDIR EISDIR: illegal operation on a directory, unlink 'D/x'
+Error ENOTDIR ENOTDIR: not a directory, mkdir 'D/f/z'
+Error EEXIST EEXIST: file already exists, mkdir 'D/f'
+Error EEXIST EEXIST: file already exists, symlink 'a' -> 'D/f'
+Error ENOENT ENOENT: no such file or directory, link 'D/no' -> 'D/z'
+Error EEXIST EEXIST: file already exists, copyfile 'D/f' -> 'D/f'
+Error EISDIR EISDIR: illegal operation on a directory, copyfile 'D/x' -> 'D/z'
+Error ENOENT ENOENT: no such file or directory, open 'D/no'
+Error EINVAL EINVAL: invalid argument, readlink 'D/f'
+Error EEXIST EEXIST: file already exists, open 'D/f'
+Error ENOENT ENOENT: no such file or directory, lstat 'D/no'
+
+[exit 0]

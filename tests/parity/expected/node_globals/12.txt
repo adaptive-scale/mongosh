@@ -1,0 +1,12 @@
+[
+  'utf-8',
+  'utf-16le',
+  'iso-8859-2',
+  'windows-1251',
+  'shift_jis',
+  'gbk',
+  'euc-kr',
+  'x-user-defined'
+]
+Пр あ 2 �A
+[exit 0]

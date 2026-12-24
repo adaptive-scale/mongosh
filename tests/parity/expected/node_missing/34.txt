@@ -1,0 +1,13 @@
+[
+  'allowedNodeEnvironmentFlags object',
+  'debugPort number',
+  'dlopen function',
+  'execve function',
+  'finalization object',
+  'report object',
+  'setuid function',
+  'sourceMapsEnabled boolean',
+  'threadCpuUsage function',
+  'openStdin function'
+]
+[exit 0]

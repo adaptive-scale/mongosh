@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: Invalid target namespace: parity_collection_management_24
+[exit 1]

@@ -1,0 +1,7 @@
+number 11 2
+5 HEllo 11 0
+HE
+EBADF: bad file descriptor, close -9 EBADF close
+600 10000 5000 1
+2
+[exit 0]

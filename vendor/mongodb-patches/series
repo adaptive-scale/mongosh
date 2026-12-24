@@ -1,10 +1,12 @@
-# Patch file followed by the driver files it owns. Paths are relative to the crate root.
+# Published crate: mongodb 3.9.1 af84443ae9878f59a6818686f339064479f42cdf293c4c637d8fc9c0a8c5eed6
+# Patch file followed by the files it owns. Paths are relative to the crate root.
 0001-handshake-metadata-limit.patch src/cmap/establish/handshake.rs
 0002-raw-command-retries-and-cursor-close.patch src/action/run_command.rs src/cmap/conn/wire/message.rs src/coll.rs src/cursor/common.rs src/cursor/raw_batch.rs src/operation/run_command.rs
 0003-application-transport-options.patch src/client/options.rs src/client/options/parse.rs src/cmap/conn.rs src/cmap/conn/socket_timeout.rs src/cmap/establish.rs src/runtime/tls_rustls.rs
-0004-topology-recovery.patch src/client.rs src/client/executor.rs src/sdam/description/topology.rs src/sdam/description/topology/server_selection.rs src/sdam/description/topology/server_selection/test/in_window.rs src/sdam/monitor.rs src/sdam/topology.rs
+0004-topology-recovery.patch src/client.rs src/client/executor.rs src/error.rs src/sdam/description/topology/server_selection.rs src/sdam/monitor.rs src/sdam/topology.rs
 0005-ended-session-transaction-state.patch src/client/session.rs
 0006-x509-explicit-subject.patch src/client/auth/x509.rs
 0007-shell-server-compatibility.patch src/sdam/description/server.rs src/client/auth/scram.rs
 0008-srv-polling-shutdown.patch src/sdam/srv_polling.rs
 0009-raw-command-read-concern.patch src/cmap/conn/command.rs
+0010-client-side-encryption.patch Cargo.toml src/client/csfle.rs src/client/csfle/client_encryption.rs src/client/csfle/crypto.rs src/client/csfle/state_machine.rs

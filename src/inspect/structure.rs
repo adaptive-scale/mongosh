@@ -1,13 +1,14 @@
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 
-use super::*;
 use regex::Regex;
+use rquickjs::{function::This, Array, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Symbol, Value};
 
+use super::{js_text, layout, text, Compact, Inspector};
 use crate::js::{
-    instance_of,
+    array, call, install, instance_of, js_state,
     properties::{own_named_property, own_property},
     stack::StackBudget,
-    Intrinsics,
+    state, unless_thrown, Builtin, Intrinsics,
 };
 
 mod entries;
@@ -46,7 +47,7 @@ enum Display<'js> {
 }
 
 fn prototype<'js>(ctx: &Ctx<'js>, object: &Object<'js>) -> Result<Option<Object<'js>>> {
-    Intrinsics::get(ctx)?.prototype_of(object.clone())
+    Intrinsics::get(ctx).prototype_of(object.clone())
 }
 
 fn global_prototype<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
@@ -62,23 +63,23 @@ fn object_tag(obj: &Object<'_>) -> Result<String> {
 }
 
 fn captured<'js>(obj: &Object<'js>, key: &str) -> Result<Function<'js>> {
-    msh(obj.ctx()).get::<_, Object>("inspectIntrinsics")?.get(key)
+    state::<Methods>(obj.ctx()).0.get(key)
 }
 
 fn brand<'js>(obj: &Object<'js>, name: &str) -> Result<Option<Value<'js>>> {
-    quiet(obj.ctx(), captured(obj, name)?.call((This(obj.clone()),)))
+    unless_thrown(obj.ctx(), captured(obj, name)?.call((This(obj.clone()),)))
 }
 
 fn weak_collection(obj: &Object<'_>, class: &str) -> Result<bool> {
     let candidate = Object::new(obj.ctx().clone())?;
     let result = method_on(obj, class, "has")?.call::<_, Value>((This(obj.clone()), candidate));
-    Ok(quiet(obj.ctx(), result)?.is_some())
+    Ok(unless_thrown(obj.ctx(), result)?.is_some())
 }
 
 fn boxed<'js>(obj: &Object<'js>) -> Result<Option<(&'static str, Value<'js>)>> {
     for class in ["Number", "String", "Boolean", "BigInt", "Symbol"] {
         let value = method_on(obj, class, "valueOf")?.call((This(obj.clone()),));
-        if let Some(value) = quiet(obj.ctx(), value)? {
+        if let Some(value) = unless_thrown(obj.ctx(), value)? {
             return Ok(Some((class, value)));
         }
     }
@@ -89,7 +90,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
     let ctx = obj.ctx();
     let mut next = Some(obj.clone());
     let mut first = None;
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = HashSet::new();
     while let Some(current) = next {
         if !visited.insert(current.clone()) {
             break;
@@ -103,7 +104,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
                     .map(|name| name.to_string().map(|name| !name.is_empty()))
                     .transpose()?
                     .unwrap_or(true)
-                    && quiet(ctx, instance_of(obj, constructor))?.unwrap_or(false)
+                    && unless_thrown(ctx, instance_of(obj, constructor))?.unwrap_or(false)
                 {
                     return Ok(Some(js_text(name)?));
                 }
@@ -135,7 +136,7 @@ fn prefix(constructor: Option<&str>, tag: &str, fallback: &str, size: &str) -> S
 }
 
 fn keys<'js>(value: &Object<'js>, hidden: bool) -> Result<Vec<Value<'js>>> {
-    let object: Object = value.ctx().globals().get("Object")?;
+    let object: Object = Builtin::Object.get(value.ctx())?;
     let symbols: Array = call(&object, "getOwnPropertySymbols", (value.clone(),))?;
     let names = if hidden {
         call::<Array>(&object, "getOwnPropertyNames", (value.clone(),))?
@@ -218,7 +219,7 @@ fn function_base(value: &Object<'_>, constructor: Option<&str>, tag: &str) -> Re
     if constructor.is_none() {
         base.push_str(" (null prototype)");
     }
-    match name.as_string().map(|name| name.to_string()).transpose()?.filter(|name| !name.is_empty()) {
+    match name.as_string().map(rquickjs::String::to_string).transpose()?.filter(|name| !name.is_empty()) {
         Some(name) => base.push_str(&format!(": {name}")),
         None => base.push_str(" (anonymous)"),
     }
@@ -261,6 +262,26 @@ fn error_base<'js>(
     };
     let stack = if stack.contains("\n    at") { stack } else { format!("[{stack}]") };
     Ok(text::line_indent(&stack, indentation))
+}
+
+fn opening(constructor: Option<&str>, tag: &str, fallback: &str) -> String {
+    format!("{}{{", prefix(constructor, tag, fallback, ""))
+}
+
+/// A value that is shown by its text, followed by any properties.
+fn with_base(base: String, keys: Vec<Value<'_>>) -> Display<'_> {
+    if keys.is_empty() {
+        return Display::Complete(base);
+    }
+    Display::Expand(Shape { keys, open: "{".into(), close: '}', base, contents: Contents::Properties })
+}
+
+/// A value that is shown by its properties alone.
+fn plain(open: String, keys: Vec<Value<'_>>) -> Display<'_> {
+    if keys.is_empty() {
+        return Display::Complete(format!("{open}}}"));
+    }
+    Display::Expand(Shape { keys, open, close: '}', base: String::new(), contents: Contents::Properties })
 }
 
 impl<'js> Inspector<'js> {
@@ -310,113 +331,139 @@ impl<'js> Inspector<'js> {
     }
 
     fn shape(&self, value: &Object<'js>, constructor: Option<&str>, tag: &str, depth: usize) -> Result<Display<'js>> {
-        let symbols: Object = self.ctx.globals().get("Symbol")?;
+        let symbols: Object = Builtin::Symbol.get(&self.ctx)?;
         if constructor.is_none() || value.contains_key(symbols.get::<_, Symbol>("iterator")?)? {
             if let Some(shape) = self.iterable_shape(value, constructor, tag)? {
                 return Ok(shape);
             }
         }
-        let mut keys = keys(value, self.settings.show_hidden)?;
-        let mut base = String::new();
-        let mut open = "{".to_owned();
-        let mut contents = Contents::Properties;
-        let function = value.is_function();
-        if function {
-            base = function_base(value, constructor, tag)?;
-            if keys.is_empty() {
-                return Ok(Display::Complete(self.stylize(&base, "special")?));
-            }
-        } else if constructor == Some("Object") {
-            if object_tag(value)? == "[object Arguments]" {
-                open = "[Arguments] {".into();
-            } else if !tag.is_empty() {
-                open = format!("{}{{", prefix(constructor, tag, "Object", ""));
-            }
-            if keys.is_empty() {
-                return Ok(Display::Complete(format!("{open}}}")));
-            }
-        } else if value != &global_prototype(&self.ctx, "RegExp")? && brand(value, "regexpSource")?.is_some() {
-            base = captured(value, "regexpToString")?.call((This(value.clone()),))?;
-            let prefix = prefix(constructor, tag, "RegExp", "");
-            if prefix != "RegExp " {
-                base = prefix + &base;
-            }
-            if keys.is_empty() || self.over_depth(depth) {
-                return Ok(Display::Complete(self.stylize(&base, "regexp")?));
-            }
-        } else if let Some(time) = brand(value, "dateGetTime")? {
-            if time.as_number().is_some_and(f64::is_nan) {
-                return Ok(Display::Complete(self.stylize("Invalid Date", "date")?));
-            }
-            let date = crate::js::Intrinsics::get(&self.ctx)?.date()?;
-            let date: String =
-                date.get::<_, Object>("prototype")?.get::<_, Function>("toISOString")?.call((This(value.clone()),))?;
-            if constructor.is_none() {
-                return Ok(Display::Complete(format!("[Date: null prototype] {date}")));
-            }
-            base = if self.settings.node_dates {
-                self.stylize(&date, "date")?
+        let keys = keys(value, self.settings.show_hidden)?;
+        if value.is_function() {
+            let base = function_base(value, constructor, tag)?;
+            return if keys.is_empty() {
+                Ok(Display::Complete(self.stylize(&base, "special")?))
             } else {
-                return Ok(Display::Complete(format!("ISODate('{date}')")));
+                Ok(with_base(base, keys))
             };
-            if keys.is_empty() {
-                return Ok(Display::Complete(base));
-            }
-        } else if value.as_value().is_error() {
-            let Some(error) = quiet(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? else {
-                return Ok(Display::Complete("[object Error]".into()));
-            };
-            base = error;
-            if keys.is_empty() {
-                return Ok(Display::Complete(base));
-            }
-        } else if brand(value, "bufferByteLength")?.is_some() {
-            contents = Contents::ArrayBuffer;
-            open = format!("{}{{", prefix(constructor, tag, "ArrayBuffer", ""));
-        } else if brand(value, "sharedBufferByteLength")?.is_some() {
-            contents = Contents::SharedArrayBuffer;
-            open = format!("{}{{", prefix(constructor, tag, "SharedArrayBuffer", ""));
-        } else if brand(value, "dataViewBuffer")?.is_some() {
-            contents = Contents::DataView;
-            open = format!("{}{{", prefix(constructor, tag, "DataView", ""));
-        } else if instance_of(value, &self.ctx.globals().get("Promise")?)? {
-            contents = Contents::Promise;
-            open = format!("{}{{", prefix(constructor, tag, "Promise", ""));
-        } else if weak_collection(value, "WeakSet")? {
-            open = format!("{}{{", prefix(constructor, tag, "WeakSet", ""));
-            contents = Contents::Unknown;
-        } else if weak_collection(value, "WeakMap")? {
-            open = format!("{}{{", prefix(constructor, tag, "WeakMap", ""));
-            contents = Contents::Unknown;
-        } else if let Some((kind, primitive)) = boxed(value)? {
-            base = format!("[{kind}");
-            if Some(kind) != constructor {
-                base.push_str(&format!(" ({})", constructor.unwrap_or("null prototype")));
-            }
-            base.push_str(&format!(": {}]", self.primitive(primitive, false)?));
-            if !tag.is_empty() && Some(tag) != constructor {
-                base.push_str(&format!(" [{tag}]"));
-            }
-            base = self.stylize(&base, &kind.to_lowercase())?;
-            if kind == "String" {
-                keys.retain(|key| array_index(key).is_none());
-            }
-            if keys.is_empty() {
-                return Ok(Display::Complete(base));
-            }
-        } else {
-            open = format!("{}{{", prefix(constructor, tag, "Object", ""));
-            if keys.is_empty() {
-                return Ok(Display::Complete(format!("{open}}}")));
-            }
         }
-        Ok(Display::Expand(Shape { keys, open, close: '}', base, contents }))
+        if constructor == Some("Object") {
+            let open = if object_tag(value)? == "[object Arguments]" {
+                "[Arguments] {".to_owned()
+            } else if tag.is_empty() {
+                "{".to_owned()
+            } else {
+                opening(constructor, tag, "Object")
+            };
+            return Ok(plain(open, keys));
+        }
+        if value != &global_prototype(&self.ctx, "RegExp")? && brand(value, "regexpSource")?.is_some() {
+            return self.regexp_shape(value, constructor, tag, depth, keys);
+        }
+        if let Some(time) = brand(value, "dateGetTime")? {
+            return self.date_shape(value, constructor, &time, keys);
+        }
+        if value.as_value().is_error() {
+            let mut keys = keys;
+            return Ok(match unless_thrown(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? {
+                Some(base) => with_base(base, keys),
+                None => Display::Complete("[object Error]".into()),
+            });
+        }
+        if let Some((contents, name)) = self.opaque_contents(value)? {
+            let open = opening(constructor, tag, name);
+            return Ok(Display::Expand(Shape { keys, open, close: '}', base: String::new(), contents }));
+        }
+        if let Some((kind, primitive)) = boxed(value)? {
+            return self.boxed_shape(kind, primitive, constructor, tag, keys);
+        }
+        Ok(plain(opening(constructor, tag, "Object"), keys))
     }
 
-    pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
-        let constructor = constructor_name(value, self, depth)?;
-        let ctor = constructor.as_deref();
-        let symbols: Object = self.ctx.globals().get("Symbol")?;
+    fn regexp_shape(
+        &self,
+        value: &Object<'js>,
+        constructor: Option<&str>,
+        tag: &str,
+        depth: usize,
+        keys: Vec<Value<'js>>,
+    ) -> Result<Display<'js>> {
+        let mut base: String = captured(value, "regexpToString")?.call((This(value.clone()),))?;
+        let prefix = prefix(constructor, tag, "RegExp", "");
+        if prefix != "RegExp " {
+            base = prefix + &base;
+        }
+        if keys.is_empty() || self.over_depth(depth) {
+            return Ok(Display::Complete(self.stylize(&base, "regexp")?));
+        }
+        Ok(with_base(base, keys))
+    }
+
+    fn date_shape(
+        &self,
+        value: &Object<'js>,
+        constructor: Option<&str>,
+        time: &Value<'js>,
+        keys: Vec<Value<'js>>,
+    ) -> Result<Display<'js>> {
+        if time.as_number().is_some_and(f64::is_nan) {
+            return Ok(Display::Complete(self.stylize("Invalid Date", "date")?));
+        }
+        let date: Object = Builtin::Date.get(&self.ctx)?;
+        let date: String =
+            date.get::<_, Object>("prototype")?.get::<_, Function>("toISOString")?.call((This(value.clone()),))?;
+        if constructor.is_none() {
+            return Ok(Display::Complete(format!("[Date: null prototype] {date}")));
+        }
+        if !self.settings.node_dates {
+            return Ok(Display::Complete(format!("ISODate('{date}')")));
+        }
+        Ok(with_base(self.stylize(&date, "date")?, keys))
+    }
+
+    /// The objects whose contents are not properties, with the name of their class.
+    fn opaque_contents(&self, value: &Object<'js>) -> Result<Option<(Contents, &'static str)>> {
+        Ok(if brand(value, "bufferByteLength")?.is_some() {
+            Some((Contents::ArrayBuffer, "ArrayBuffer"))
+        } else if brand(value, "sharedBufferByteLength")?.is_some() {
+            Some((Contents::SharedArrayBuffer, "SharedArrayBuffer"))
+        } else if brand(value, "dataViewBuffer")?.is_some() {
+            Some((Contents::DataView, "DataView"))
+        } else if instance_of(value, &Builtin::Promise.get(&self.ctx)?)? {
+            Some((Contents::Promise, "Promise"))
+        } else if weak_collection(value, "WeakSet")? {
+            Some((Contents::Unknown, "WeakSet"))
+        } else if weak_collection(value, "WeakMap")? {
+            Some((Contents::Unknown, "WeakMap"))
+        } else {
+            None
+        })
+    }
+
+    fn boxed_shape(
+        &self,
+        kind: &str,
+        primitive: Value<'js>,
+        constructor: Option<&str>,
+        tag: &str,
+        mut keys: Vec<Value<'js>>,
+    ) -> Result<Display<'js>> {
+        let mut base = format!("[{kind}");
+        if Some(kind) != constructor {
+            base.push_str(&format!(" ({})", constructor.unwrap_or("null prototype")));
+        }
+        base.push_str(&format!(": {}]", self.primitive(primitive, false)?));
+        if !tag.is_empty() && Some(tag) != constructor {
+            base.push_str(&format!(" [{tag}]"));
+        }
+        if kind == "String" {
+            keys.retain(|key| array_index(key).is_none());
+        }
+        Ok(with_base(self.stylize(&base, &kind.to_lowercase())?, keys))
+    }
+
+    /// The `Symbol.toStringTag` of a value, unless it shows as a property anyway.
+    fn own_tag(&self, value: &Object<'js>) -> Result<String> {
+        let symbols: Object = Builtin::Symbol.get(&self.ctx)?;
         let tag_symbol: Symbol = symbols.get("toStringTag")?;
         let tag: Value = value.get(tag_symbol.clone())?;
         let mut tag = tag.into_string().map(|tag| tag.to_string()).transpose()?.unwrap_or_default();
@@ -425,13 +472,26 @@ impl<'js> Inspector<'js> {
         {
             tag.clear();
         }
+        Ok(tag)
+    }
+
+    fn is_stack_overflow(&self, error: &Value<'js>) -> Result<bool> {
+        let Some(error) = error.as_object() else { return Ok(false) };
+        Ok(instance_of(error, &Builtin::RangeError.get(&self.ctx)?)?
+            || js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack"))
+    }
+
+    pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
+        let constructor = constructor_name(value, self, depth)?;
+        let ctor = constructor.as_deref();
+        let tag = self.own_tag(value)?;
         let mut shape = match self.shape(value, ctor, &tag, depth)? {
             Display::Complete(text) => return Ok(text),
             Display::Expand(shape) => shape,
         };
+        let name = prefix(ctor, &tag, "Object", "");
+        let name = name.trim_end();
         if self.over_depth(depth) {
-            let name = prefix(ctor, &tag, "Object", "");
-            let name = name.trim_end();
             return if ctor.is_some() {
                 self.stylize(&format!("[{name}]"), "special")
             } else {
@@ -447,37 +507,15 @@ impl<'js> Inspector<'js> {
             Ok(output) => output,
             Err(Error::Exception) => {
                 let error = self.ctx.catch();
-                let range: Object = self.ctx.globals().get("RangeError")?;
-                let is_range = error.as_object().map(|obj| instance_of(obj, &range)).transpose()?.unwrap_or(false);
-                let stack_error = if let Some(error) = error.as_object() {
-                    js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack")
-                } else {
-                    false
-                };
-                if is_range || stack_error {
-                    let name = prefix(ctor, &tag, "Object", "");
-                    return self.stylize(
-                        &format!(
-                            "[{}: Inspection interrupted prematurely. Maximum call stack size exceeded.]",
-                            name.trim_end()
-                        ),
-                        "special",
-                    );
+                if !self.is_stack_overflow(&error)? {
+                    return Err(self.ctx.throw(error));
                 }
-                return Err(self.ctx.throw(error));
+                let problem = "Inspection interrupted prematurely. Maximum call stack size exceeded.";
+                return self.stylize(&format!("[{name}: {problem}]"), "special");
             }
             Err(error) => return Err(error),
         };
-        if let Some(index) = self.circular.iter().position(|candidate| candidate == value) {
-            let reference = self.stylize(&format!("<ref *{}>", index + 1), "special")?;
-            if self.settings.compact == Compact::True {
-                shape.open = format!("{reference} {}", shape.open);
-            } else if shape.base.is_empty() {
-                shape.base = reference;
-            } else {
-                shape.base = format!("{reference} {}", shape.base);
-            }
-        }
+        self.mark_circular(value, &mut shape)?;
         if self.settings.sorted.get::<Coerced<bool>>()?.0 {
             self.sort(&mut output, shape.contents.is_array(), shape.keys.len())?;
         }
@@ -492,8 +530,22 @@ impl<'js> Inspector<'js> {
         )
     }
 
-    fn sort(&self, output: &mut [String], array: bool, key_count: usize) -> Result<()> {
-        let start = if array {
+    /// Number an object that one of its own properties refers to.
+    fn mark_circular(&self, value: &Object<'js>, shape: &mut Shape<'js>) -> Result<()> {
+        let Some(index) = self.circular.iter().position(|candidate| candidate == value) else { return Ok(()) };
+        let reference = self.stylize(&format!("<ref *{}>", index + 1), "special")?;
+        if self.settings.compact == Compact::True {
+            shape.open = format!("{reference} {}", shape.open);
+        } else if shape.base.is_empty() {
+            shape.base = reference;
+        } else {
+            shape.base = format!("{reference} {}", shape.base);
+        }
+        Ok(())
+    }
+
+    fn sort(&self, output: &mut [String], is_array: bool, key_count: usize) -> Result<()> {
+        let start = if is_array {
             if key_count <= 1 {
                 return Ok(());
             }
@@ -502,10 +554,7 @@ impl<'js> Inspector<'js> {
             0
         };
         let output = &mut output[start..];
-        let entries = Array::new(self.ctx.clone())?;
-        for (index, entry) in output.iter().enumerate() {
-            entries.set(index, entry.as_str())?;
-        }
+        let entries = array(&self.ctx, output.iter().map(String::as_str))?;
         let comparator = if self.settings.sorted.as_bool() == Some(true) {
             Value::new_undefined(self.ctx.clone())
         } else {
@@ -519,9 +568,14 @@ impl<'js> Inspector<'js> {
     }
 }
 
-pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -> Result<()> {
+/// Built-in methods and getters that reveal the internal slots of a value.
+struct Methods<'js>(Object<'js>);
+
+js_state!(Methods);
+
+pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let intrinsics = Object::new(ctx.clone())?;
-    let object: Object = ctx.globals().get("Object")?;
+    let object: Object = Builtin::Object.get(ctx)?;
     intrinsics.set("objectKeys", object.get::<_, Function>("keys")?)?;
     intrinsics.set("dateGetTime", global_prototype(ctx, "Date")?.get::<_, Function>("getTime")?)?;
     for (name, class) in [("functionToString", "Function"), ("regexpToString", "RegExp")] {
@@ -547,10 +601,10 @@ pub(super) fn capture_intrinsics<'js>(ctx: &Ctx<'js>, internals: &Object<'js>) -
         intrinsics.set(name, getter)?;
     }
     let typed = prototype(ctx, &global_prototype(ctx, "Uint8Array")?)?.expect("typed arrays share a prototype");
-    let tag: Symbol = ctx.globals().get::<_, Object>("Symbol")?.get("toStringTag")?;
+    let tag: Symbol = Builtin::Symbol.get::<Object>(ctx)?.get("toStringTag")?;
     let getter = own_property(&typed, tag.as_value())?
         .and_then(|property| property.getter)
         .expect("typed arrays expose a toStringTag accessor");
     intrinsics.set("typedArrayTag", getter)?;
-    internals.prop("inspectIntrinsics", Property::from(intrinsics))
+    install(ctx, Methods(intrinsics))
 }

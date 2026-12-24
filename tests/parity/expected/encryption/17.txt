@@ -1,0 +1,3 @@
+[stderr]
+MongoshInvalidInputError: Invalid keyVaultNamespace 'nodot'
+[exit 1]

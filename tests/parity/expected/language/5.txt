@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: User nope@parity_language_5 not found
+[exit 1]

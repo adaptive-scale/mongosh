@@ -1,0 +1,6 @@
+majority majority true true
+available available true true
+linearizable linearizable true true
+snapshot snapshot true true
+local local true true
+[exit 0]

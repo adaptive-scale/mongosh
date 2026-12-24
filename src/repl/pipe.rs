@@ -2,12 +2,8 @@
 
 use std::io::{self, BufRead};
 
-use crate::{
-    engine::{self, Engine},
-    native, scheduler, shell,
-};
-
 use super::{input::PendingInput, prompt, CONTINUATION_PROMPT};
+use crate::{engine::Engine, js::thrown_value, process, scheduler, shell};
 
 pub(super) fn run(engine: &Engine) -> i32 {
     let mut pipe = Lines::new(io::stdin().lock());
@@ -20,28 +16,31 @@ pub(super) fn run(engine: &Engine) -> i32 {
             continue;
         }
         let continuation = CONTINUATION_PROMPT.repeat(pending.continuations());
-        native::write_stdout(format_args!("{}{continuation}", prompt(engine)));
+        process::write_stdout(format_args!("{}{continuation}", prompt(engine)));
         if pending.is_exit_command() {
             return 0;
         }
         if !pending.evaluate(engine) {
-            native::write_stdout(format_args!("\n"));
+            process::write_stdout(format_args!("\n"));
         }
         pending.clear();
+        if let Some(edited) = engine.context().with(|ctx| shell::editor::take_input(&ctx)) {
+            pipe.prepend(edited);
+        }
     }
     drop(pipe);
     if last_ending != Some(Ending::Eof) || pending.incomplete() {
         let continuation =
             if pending.incomplete() { CONTINUATION_PROMPT.repeat(pending.continuations() + 1) } else { String::new() };
-        native::write_stdout(format_args!("{}{continuation}", prompt(engine)));
+        process::write_stdout(format_args!("{}{continuation}", prompt(engine)));
     }
     if last_ending.is_some() {
         let (code, reported) = engine.context().with(|ctx| match scheduler::finish_pipe(&ctx) {
             Ok(()) => (0, scheduler::report_repl_rejections(&ctx).unwrap_or(false)),
-            Err(error) => (shell::script::fail(&ctx, engine::thrown_value(&ctx, error), false), false),
+            Err(error) => (shell::script::fail(&ctx, thrown_value(&ctx, error), false), false),
         });
         if reported {
-            native::write_stdout(format_args!("{}", prompt(engine)));
+            process::write_stdout(format_args!("{}", prompt(engine)));
         }
         return code;
     }
@@ -56,18 +55,30 @@ enum Ending {
 
 struct Lines<R> {
     input: R,
+    /// Input to read first.
+    ahead: Vec<u8>,
     line: Vec<u8>,
     skip_lf: bool,
 }
 
 impl<R: BufRead> Lines<R> {
     fn new(input: R) -> Self {
-        Self { input, line: Vec::new(), skip_lf: false }
+        Self { input, ahead: Vec::new(), line: Vec::new(), skip_lf: false }
+    }
+
+    fn prepend(&mut self, text: String) {
+        self.ahead.splice(..0, text.into_bytes());
     }
 
     /// Read one LF, CRLF or CR-delimited line and report whether it had a delimiter.
     fn read_line(&mut self) -> io::Result<Option<Ending>> {
         self.line.clear();
+        if let Some(end) = self.ahead.iter().position(|byte| *byte == b'\n') {
+            self.line.extend(self.ahead.drain(..=end));
+            self.line.pop();
+            return Ok(Some(Ending::Delimiter));
+        }
+        self.line.append(&mut self.ahead);
         loop {
             let buffer = self.input.fill_buf()?;
             if buffer.is_empty() {

@@ -1,0 +1,4 @@
+1 10 0
+RangeError ERR_OUT_OF_RANGE The value of "defaultMaxListeners" is out of range. It must be >= 0. Received -1
+MaxListenersExceededWarning Possible EventEmitter memory leak detected. 2 a listeners added to [EventEmitter]. MaxListeners is 1. Use emitter.setMaxListeners() to increase limit 2 a
+[exit 0]

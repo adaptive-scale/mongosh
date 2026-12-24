@@ -1,0 +1,3 @@
+[stderr]
+MongoServerError: cannot find index nope for ns parity_indexes_20.c
+[exit 1]

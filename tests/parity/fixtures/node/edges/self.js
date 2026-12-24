@@ -1,0 +1,1 @@
+exports.early = 1; exports.self = require("./self"); exports.parent = module.parent?.filename.split("/").pop(); exports.children = module.children.length; exports.same = exports.self === module.exports;

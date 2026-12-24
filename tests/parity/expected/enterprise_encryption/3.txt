@@ -1,0 +1,10 @@
+[ 'c', 'enxcol_.c.ecoc', 'enxcol_.c.esc', 'keys' ]
+[
+  {
+    _id: 2,
+    n: 500
+  }
+]
+true
+[ 'keys' ]
+[exit 0]

@@ -1,0 +1,2 @@
+mocked function
+[exit 0]

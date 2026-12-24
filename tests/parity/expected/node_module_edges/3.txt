@@ -1,0 +1,3 @@
+[stderr]
+TypeError: Cannot convert object to primitive value
+[exit 1]

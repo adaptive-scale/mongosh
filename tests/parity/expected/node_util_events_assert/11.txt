@@ -1,0 +1,8 @@
+first
+on [ 1, 2 ]
+once 1
+first
+on [ 3 ]
+true true false 2 [ 'x' ]
+true 10 10 true
+[exit 0]

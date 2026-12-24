@@ -6,14 +6,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rquickjs::{Array, CatchResultExt};
+use rquickjs::CatchResultExt;
 use rustyline::history::{DefaultHistory, History};
 
 use super::redaction::{is_sensitive, Redaction};
 use crate::{
-    engine::{self, Engine},
-    native,
-    shell::config::{history_length, HISTORY_DEFAULT},
+    engine::Engine,
+    js::{number::to_usize, state},
+    settings::{history_length, HISTORY_DEFAULT},
     state_file::{self, Permissions},
 };
 
@@ -22,7 +22,7 @@ fn history_path() -> Option<PathBuf> {
 }
 
 fn warn_history() {
-    native::print_line!("\nError: Could not open history file.\nREPL session history will not be persisted.");
+    crate::process::print_line!("\nError: Could not open history file.\nREPL session history will not be persisted.");
 }
 
 fn usable_history_path() -> Option<PathBuf> {
@@ -34,18 +34,21 @@ fn usable_history_path() -> Option<PathBuf> {
     Some(path)
 }
 
+/// The contents of a file, or `None` when it does not exist.
+fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut contents = Vec::new();
+    match state_file::open_read(path).and_then(|mut file| file.read_to_end(&mut contents)) {
+        Ok(_) => Ok(Some(contents)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn import_mongosh_history(history: &mut DefaultHistory) -> rustyline::Result<()> {
     let Some(dir) = state_file::legacy_directory() else { return Ok(()) };
-    let source = dir.join("mongosh_repl_history");
-    let mut contents = Vec::new();
-    match state_file::open_read(&source) {
-        Ok(mut file) => file.read_to_end(&mut contents)?,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::InvalidInput | io::ErrorKind::IsADirectory
-            ) =>
-        {
+    let contents = match read(&dir.join("mongosh_repl_history")) {
+        Ok(contents) => contents.unwrap_or_default(),
+        Err(error) if matches!(error.kind(), io::ErrorKind::InvalidInput | io::ErrorKind::IsADirectory) => {
             return Ok(())
         }
         Err(error) => return Err(error.into()),
@@ -94,10 +97,8 @@ impl TerminalHistory {
 }
 
 fn load_terminal_history(path: &Path, history: &mut DefaultHistory) -> rustyline::Result<()> {
-    match state_file::open_read(path) {
-        Ok(file) => return read_snapshot(history, file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    if let Some(contents) = read(path)? {
+        return read_snapshot(history, &contents);
     }
     import_mongosh_history(history)?;
     if history.is_empty() {
@@ -105,14 +106,9 @@ fn load_terminal_history(path: &Path, history: &mut DefaultHistory) -> rustyline
     }
     let _lock = lock_history(path)?;
     // Another shell may have imported or recorded commands while we loaded the source.
-    match state_file::open_read(path) {
-        Ok(file) => {
-            history.clear()?;
-            read_snapshot(history, file)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => write_history(path, history),
-        Err(error) => Err(error.into()),
-    }
+    let Some(contents) = read(path)? else { return write_history(path, history) };
+    history.clear()?;
+    read_snapshot(history, &contents)
 }
 
 fn lock_history(path: &Path) -> io::Result<File> {
@@ -122,24 +118,18 @@ fn lock_history(path: &Path) -> io::Result<File> {
 
 fn persist_entry(path: &Path, history: &DefaultHistory, input: &str, limit: usize) -> rustyline::Result<()> {
     let _lock = lock_history(path)?;
-    let file = match state_file::open_read(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return write_history(path, history),
-        Err(error) => return Err(error.into()),
-    };
+    let Some(contents) = read(path)? else { return write_history(path, history) };
     let mut persisted = DefaultHistory::new();
     persisted.set_max_len(limit)?;
-    read_snapshot(&mut persisted, file)?;
+    read_snapshot(&mut persisted, &contents)?;
     if persisted.add(input)? {
         write_history(path, &persisted)?;
     }
     Ok(())
 }
 
-fn read_snapshot(history: &mut DefaultHistory, mut file: File) -> rustyline::Result<()> {
-    let mut contents = Vec::new();
-    file.read_to_end(&mut contents)?;
-    history.read_snapshot(String::from_utf8_lossy(&contents).as_bytes())
+fn read_snapshot(history: &mut DefaultHistory, contents: &[u8]) -> rustyline::Result<()> {
+    history.read_snapshot(String::from_utf8_lossy(contents).as_bytes())
 }
 
 fn write_history(path: &Path, history: &DefaultHistory) -> rustyline::Result<()> {
@@ -182,23 +172,14 @@ fn normalize_piped_history(
     redaction: Redaction,
     history: &mut DefaultHistory,
 ) -> rustyline::Result<Option<Vec<u8>>> {
-    let contents = match state_file::open_read(path) {
-        Ok(mut file) => {
-            let mut contents = Vec::new();
-            file.read_to_end(&mut contents)?;
-            Some(contents)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-
+    let contents = read(path)?;
     history.ignore_dups(false)?;
     history.set_max_len(limit)?;
     if let Some(contents) = &contents {
         let mut loaded = DefaultHistory::new();
         loaded.ignore_dups(false)?;
         loaded.set_max_len(usize::MAX)?;
-        loaded.read_snapshot(String::from_utf8_lossy(contents).as_bytes())?;
+        read_snapshot(&mut loaded, contents)?;
         for entry in loaded.iter().filter(|entry| redaction.allows(entry)) {
             history.add(entry)?;
         }
@@ -219,7 +200,7 @@ pub(super) fn configured_history_length(engine: &Engine) -> usize {
         if length.is_nan() {
             usize::MAX
         } else {
-            length as usize
+            to_usize(length)
         }
     })
 }
@@ -227,15 +208,12 @@ pub(super) fn configured_history_length(engine: &Engine) -> usize {
 pub(super) fn snapshot_history(engine: &Engine, history: &DefaultHistory) {
     let redaction = Redaction::configured(engine);
     engine.context().with(|ctx| {
-        let result = (|| {
-            let entries = Array::new(ctx.clone())?;
-            // The reference excludes the current input, which is the newest entry.
-            for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| redaction.allows(entry)) {
-                let line = entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
-                entries.set(entries.len(), line)?;
-            }
-            engine::msh(&ctx).set("replHistory", entries)
-        })();
-        let _ = result.catch(&ctx);
+        let mut entries = Vec::new();
+        // The reference excludes the current input, which is the newest entry.
+        for entry in history.iter().take(history.len().saturating_sub(1)).filter(|entry| redaction.allows(entry)) {
+            let line = entry.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+            entries.push(line);
+        }
+        state::<super::ReplState>(&ctx).history.replace(entries);
     });
 }

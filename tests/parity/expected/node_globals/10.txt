@@ -1,0 +1,21 @@
+[
+  [ [BigInt: 5n], 'BigInt' ],
+  [ [String: 's'], 'String' ],
+  [
+    DataView {
+      [byteLength]: 2,
+      [byteOffset]: 0,
+      [buffer]: ArrayBuffer { [Uint8Contents]: <00 00>, [byteLength]: 2 }
+    },
+    'DataView'
+  ],
+  [ [ <1 empty item>, 1 ], 'Array' ],
+  [ Invalid Date, 'Date' ],
+  [ {}, 'Object' ],
+  [ { a: 1 }, 'Object' ],
+  [ BigInt64Array(1) [ 0n ], 'BigInt64Array' ],
+  [ Map(1) { {} => Set(1) { 1 } }, 'Map' ]
+]
+RangeError r 5 string
+ 
+[exit 0]

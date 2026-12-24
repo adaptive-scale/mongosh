@@ -1,0 +1,2 @@
+object function true
+[exit 0]

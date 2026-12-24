@@ -1,0 +1,3 @@
+[stderr]
+TypeError: no kms provider set
+[exit 1]

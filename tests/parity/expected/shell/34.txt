@@ -1,2 +1,2 @@
-function
+true
 [exit 0]

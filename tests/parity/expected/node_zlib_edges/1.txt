@@ -1,0 +1,7 @@
+Error Z_BUF_ERROR -5 unexpected end of file
+Error ZSTD_error_prefix_unknown 10 Unknown frame descriptor
+Error Z_BUF_ERROR -5 unexpected end of file
+hello hello hellohello hello hello
+hello hello hello
+100000
+[exit 0]

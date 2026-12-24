@@ -2,6 +2,14 @@
 /target/
 /dist/
 
+# Libraries that scripts/vendor.py downloads and patches
+/vendor/*
+!/vendor/*-patches/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
 # Windows binaries
 *.exe
 *.exe~
@@ -16,5 +24,5 @@
 .DS_Store
 Thumbs.db
 
-# Test credentials
+# Test credentials that older checkouts can still have
 tests/.env

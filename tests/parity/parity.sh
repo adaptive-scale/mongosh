@@ -20,8 +20,13 @@
 #   parity.sh --show case:N         print both outputs for one snippet
 #   python3 tests/parity/terminal.py [shell-binary]   run interactive PTY checks
 #
-# Select mongos_*, secondary_*, and standalone_* cases explicitly against a
-# disposable sharded cluster, multi-member replica set, or standalone server.
+# A first line "// parity: nodb" runs the snippets of a .js or .repl case
+# without a server; "// parity: nodb cwd=DIR" also starts the shell in
+# fixtures/DIR, with NODE_PATH set to its sibling directory "node-path".
+#
+# Select mongos_*, secondary_*, standalone_* and enterprise_* cases explicitly
+# against a disposable sharded cluster, multi-member replica set, standalone
+# server, or replica set of MongoDB Enterprise.
 # Point PARITY_URI (and PARITY_CONTAINER when recording) at that deployment.
 #
 # Environment:
@@ -29,16 +34,18 @@
 #   PARITY_URI         server to test against       (default: mongodb://127.0.0.1:27717)
 #   PARITY_USER/PASS   credentials                  (default: admin / password)
 #   PARITY_CONTAINER   container with real mongosh  (default: mongo-sh-parity; --record only)
+#   PARITY_REFERENCE   mongosh to record, copied into that container (default: its own)
 #   PARITY_JOBS        snippets run in parallel     (default: 8)
 #   PARITY_SHOW_KNOWN  print full diffs for known differences when set to 1
 #   PARITY_LANE        case group (default: replica and offline)
+#   PARITY_SHARD       part of the selected cases to run, such as 2/3
 #   PARITY_RESULTS     optional path for versioned JSON results
 #   PARITY_FRESH_SERVER  compare against a disposable server, skipping database cleanup
 #   PARITY_PROGRESS   show case start times and durations
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN="${MONGO_SH_BIN:-${DIR}/../../target/debug/mongo-sh}"
+BIN="$(realpath -m "${MONGO_SH_BIN:-${DIR}/../../target/debug/mongo-sh}")"
 URI="${PARITY_URI:-mongodb://127.0.0.1:27717}"
 USER_NAME="${PARITY_USER:-admin}"
 PASSWORD="${PARITY_PASS:-password}"
@@ -51,11 +58,12 @@ LANE="${PARITY_LANE:-default}"
 
 case_topology() {
     case "$1" in
-        strict_syntax|trial_declarations|wave4_files|wave4_locale) echo offline ;;
+        strict_syntax|declarations|script_files|locale|node_*) echo offline ;;
         failpoint/*) echo failpoint ;;
         mongos_*) echo sharded ;;
         secondary_*) echo secondary ;;
         standalone_*) echo standalone ;;
+        enterprise_*) echo enterprise ;;
         *) echo replica ;;
     esac
 }
@@ -79,8 +87,7 @@ done
 if [ "$mode" = show ]; then cases=("${show%%:*}"); fi
 if [ ${#cases[@]} -eq 0 ]; then
     case "$LANE" in
-        offline) cases=(strict_syntax trial_declarations wave4_files wave4_locale) ;;
-        default|replica|failpoint|sharded|secondary|standalone)
+        default|offline|replica|failpoint|sharded|secondary|standalone|enterprise)
             for f in "${DIR}"/cases/*.{js,repl,cli} "${DIR}"/cases/failpoint/*.js; do
                 [ -f "$f" ] || continue
                 case_name="${f#"${DIR}/cases/"}"
@@ -92,6 +99,11 @@ if [ ${#cases[@]} -eq 0 ]; then
             done ;;
         *) echo "Unknown parity lane: $LANE" >&2; exit 2 ;;
     esac
+fi
+if [ -n "${PARITY_SHARD:-}" ]; then
+    shard=()
+    for ((i = ${PARITY_SHARD%/*} - 1; i < ${#cases[@]}; i += ${PARITY_SHARD#*/})); do shard+=("${cases[i]}"); done
+    cases=("${shard[@]}")
 fi
 if [ ${#cases[@]} -eq 0 ]; then echo "No cases selected" >&2; exit 2; fi
 needs_server=0
@@ -105,20 +117,30 @@ for name in "${cases[@]}"; do
 done
 
 tmp="$(mktemp -d)" || exit 2
-mkdir -p "$tmp/home"
 trap 'rm -rf "$tmp"' EXIT
+# The settings of the shells that clean up. Every case has its own directory.
+home="$tmp/home"
+mkdir "$home"
 
 REFERENCE_FIXTURES=/tmp/parity-fixtures
+REFERENCE_SHELL=mongosh
 PORT="$(printf '%s' "$URI" | sed -E 's/.*:([0-9]+).*/\1/')"
 
 reference() {
-    docker exec -i "$CONTAINER" mongosh --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
+    docker exec -i "$CONTAINER" "$REFERENCE_SHELL" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
+}
+reference_nodb() {
+    docker exec -i -w "$REFERENCE_FIXTURES/$NODB_CWD" -e NODE_PATH="$REFERENCE_FIXTURES/node/node-path" \
+        "$CONTAINER" "$REFERENCE_SHELL" --nodb --quiet "$@"
+}
+candidate_nodb() {
+    (cd "${DIR}/fixtures/$NODB_CWD" && HOME="$home" NODE_PATH="${DIR}/fixtures/node/node-path" "$BIN" --nodb --quiet "$@")
 }
 reference_cli() {
-    docker exec -i "$CONTAINER" mongosh "$@"
+    docker exec -i "$CONTAINER" "$REFERENCE_SHELL" "$@"
 }
 candidate_cli() {
-    HOME="$tmp/home" "$BIN" "$@"
+    HOME="$home" "$BIN" "$@"
 }
 
 # Expand the placeholders of a .cli snippet for one of the two shells.
@@ -135,10 +157,10 @@ cli_words() {
     fi
     printf '%s' "${text//__AUTH__/$auth}"
 }
-# The candidate gets a private home so its saved settings and history never
-# touch (or depend on) the developer's own.
+# The candidate gets a private home for each case, so its saved settings and
+# history never touch (or depend on) another case or the developer's own.
 candidate() {
-    HOME="$tmp/home" "$BIN" "$URI" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
+    HOME="$home" "$BIN" "$URI" --quiet -u "$USER_NAME" -p "$PASSWORD" --authenticationDatabase admin "$@"
 }
 
 # Values that legitimately differ between two runs are replaced by markers.
@@ -183,8 +205,22 @@ split_case() {
     echo "$n"
 }
 
+# The options in a case file's "// parity:" line.
+case_directive() {
+    local file
+    for file in "${DIR}/cases/$1.js" "${DIR}/cases/$1.repl"; do
+        if [ -f "$file" ]; then sed -nE '1s#^// parity: ##p' "$file"; return; fi
+    done
+}
+
 run_one() {
-    local runner="$1" name="$2" i="$3" out="$4" status
+    local runner="$1" name="$2" i="$3" out="$4" status directive NODB_CWD=. home="$tmp/$2/home"
+    mkdir -p "$home"
+    directive="$(case_directive "$name")"
+    if [[ "$directive" = nodb* ]]; then
+        runner="${runner}_nodb"
+        if [[ "$directive" = *cwd=* ]]; then NODB_CWD="${directive##*cwd=}"; fi
+    fi
     if [ -f "${DIR}/cases/$name.repl" ]; then
         "$runner" > "$out.stdout" 2> "$out.stderr" < "$tmp/$name/$i.js"
         status=$?
@@ -245,7 +281,16 @@ drop_scratch_databases() {
 }
 
 if [ "$mode" = record ]; then
-    docker exec "$CONTAINER" rm -rf "$REFERENCE_FIXTURES"
+    # `docker cp` also changes a stopped container, so check this first.
+    if [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2> /dev/null)" != true ]; then
+        echo "The container $CONTAINER with the reference mongosh is not running" >&2
+        exit 2
+    fi
+    if [ -n "${PARITY_REFERENCE:-}" ]; then
+        REFERENCE_SHELL=/tmp/parity-mongosh
+        docker cp "$PARITY_REFERENCE" "$CONTAINER:$REFERENCE_SHELL" > /dev/null || exit 2
+    fi
+    docker exec --user root "$CONTAINER" rm -rf "$REFERENCE_FIXTURES"
     docker cp "${DIR}/fixtures" "$CONTAINER:$REFERENCE_FIXTURES" > /dev/null
     if [ "$needs_server" = 1 ]; then drop_scratch_databases reference; fi
     for name in "${cases[@]}"; do
@@ -287,11 +332,11 @@ if [ -f "${DIR}/known-differences.txt" ]; then
     done < "${DIR}/known-differences.txt"
 fi
 
-file_hash() {
-    if [ ! -f "$1" ]; then return; fi
-    if command -v sha256sum >/dev/null; then sha256sum < "$1" | cut -d ' ' -f1
-    else shasum -a 256 < "$1" | cut -d ' ' -f1
-    fi
+# How a transcript ends. The reason of a known difference can state another
+# exit status than mongosh has, as in "[exit 0] mongo-sh accepts this".
+exit_status() {
+    local pattern='^\[exit [0-9]+\]'
+    if [[ "${2:-}" =~ $pattern ]]; then echo "${BASH_REMATCH[0]}"; else tail -n 1 "$1" | grep -oE "$pattern\$"; fi
 }
 
 result_row() {
@@ -330,11 +375,7 @@ for name in "${cases[@]}"; do
             if [ -n "$reason" ]; then stale+=("$id"); fi
             result_row matched
         else
-            if [[ "$reason" =~ ^sha256=([[:xdigit:]]{64})([[:space:]]|$) ]] &&
-                [ "${BASH_REMATCH[1],,}" != "$(file_hash "$actual")" ]; then
-                reason=""
-            fi
-            if [ -n "$reason" ]; then
+            if [ -n "$reason" ] && [ "$(exit_status "$expected" "$reason")" = "$(exit_status "$actual")" ]; then
                 result_row known
                 known=$((known + 1)); case_known=$((case_known + 1))
                 if [ "${PARITY_SHOW_KNOWN:-}" = 1 ]; then

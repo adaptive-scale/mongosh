@@ -23,8 +23,8 @@ import threading
 import time
 import traceback
 
-from results import write_results
-from terminal import DIRECTORY, environment
+from results import judge, write_results
+from terminal_checks import DIRECTORY, environment
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,8 @@ def document(fields):
             kind, payload = 3, document(value.items())
         elif isinstance(value, list):
             kind, payload = 4, document((str(index), entry) for index, entry in enumerate(value))
+        elif isinstance(value, re.Pattern):
+            kind, payload = 11, cstring(value.pattern) + cstring("")
         else:
             raise TypeError(type(value))
         body.extend(bytes([kind]) + cstring(name) + payload)
@@ -82,11 +84,11 @@ def request_entries(data):
                 value = [item for _, item in request_entries(data[offset:offset + size])]
         elif kind == 5:
             size = struct.unpack_from("<i", data, offset)[0] + 5
-        elif kind == 18:
-            value = struct.unpack_from("<q", data, offset)[0]
-            size = 8
+        elif kind in (16, 18):
+            size = 4 if kind == 16 else 8
+            value = int.from_bytes(data[offset:offset + size], "little", signed=True)
         else:
-            size = {1: 8, 7: 12, 8: 1, 9: 8, 10: 0, 16: 4, 17: 8}[kind]
+            size = {1: 8, 7: 12, 8: 1, 9: 8, 10: 0, 17: 8}[kind]
         yield key, value
         offset += size
 
@@ -111,9 +113,20 @@ CURSOR_BATCHES = {
 }
 
 
-class MongoFixture(socketserver.ThreadingTCPServer):
-    daemon_threads = True
+# What Atlas Stream Processing replies, by command in lower case.
+STREAM_REPLIES = {
+    "processstreamprocessor": {"ok": 1, "name": "temporary", "cursorId": 2},
+    "startsamplestreamprocessor": {"ok": 1, "cursorId": 1},
+    "getstreamprocessorstats": {"ok": 1, "stats": {"name": "first", "state": "STARTED"}},
+    "liststreamprocessors": {"ok": 1, "streamProcessors": [
+        {"id": "1", "name": "first", "state": "STARTED", "pipeline": [{"$match": {"a": {"b": {"c": {"d": 1}}}}}]},
+        {"id": "2", "state": "unnamed"}]},
+    "liststreamconnections": {"ok": 1, "connections": [{"name": "kafka", "type": "kafka"}]},
+    "listworkspacedefaults": {"ok": 1, "defaultTierSize": "SP30", "maxTierSize": "SP50"},
+}
 
+
+class MongoFixture(socketserver.ThreadingTCPServer):
     def __init__(self, variant):
         self.variant = variant
         self.requests = []
@@ -203,6 +216,11 @@ class Handler(socketserver.StreamRequestHandler):
                 return {"ok": 1, "seen": db}
             if command == "checkmetadataconsistency":
                 return {"ok": 1, "cursor": {"id": Int64(0), "ns": f"{db}.c", "firstBatch": [{"db": db}]}}
+        if variant == "streams" and command in STREAM_REPLIES:
+            return STREAM_REPLIES[command]
+        if command == "getmoresamplestreamprocessor":
+            step = fields["cursorId"]
+            return {"ok": 1, "cursorId": step - 1, "messages": [{"step": step, "deep": {"a": {"b": {"c": [1]}}}}]}
         if command == "ping":
             if variant == "unreachable-cursors" and fields.get("comment") == "count closed cursors":
                 return {"ok": 1, "killed": sum(cmd == "killcursors" for cmd, _ in self.server.requests)}
@@ -220,7 +238,12 @@ class Handler(socketserver.StreamRequestHandler):
         if command == "insert":
             return {"ok": 1, "n": 1}
         if command in ("find", "getmore", "aggregate"):
-            if command == "find" and variant == "connection-closed":
+            if command == "find" and variant in ("connection-closed", "connection-reset"):
+                if variant == "connection-reset":
+                    # Closing without lingering sends a reset.
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    self.rfile.close()
+                    self.connection.close()
                 return None
             if command == "getmore" and variant == "client-close-during-getmore":
                 time.sleep(0.7)
@@ -346,7 +369,6 @@ held.close();
 print("all closed", closedCount());
 """,
     "server-reply-decoration": """
-if (globalThis.__msh) __msh.config.deepInspect = true;
 const getPrototypeOf = Object.getPrototypeOf;
 Object.getPrototypeOf = function (value) {
     if (value.ok === 1 || value._id === 2) throw new Error('user override');
@@ -370,6 +392,28 @@ try {
 }
 void 0;
 """,
+    "streams": """
+print(sp);
+try { sp.createStreamProcessor(" ", []); } catch (error) { print(error.name, error.message); }
+try { sp.createStreamProcessor("made", {}); } catch (error) { print(error.name, error.message); }
+const made = sp.createStreamProcessor("made", [{$match: {a: 1}}], {dlq: {db: "d"}});
+print(made.name, JSON.stringify(made.pipeline), JSON.stringify(made.dlq));
+print("process", sp.process([{$match: {a: 1}}], {tier: "SP10"}));
+try { sp.process({}); } catch (error) { print(error.name, error.message); }
+const listed = sp.listStreamProcessors({state: "STARTED"});
+print(listed);
+print(listed.length, listed[0].name, listed[0].state);
+print(sp.listConnections());
+print(sp.listWorkspaceDefaults());
+print(sp.first.name, sp._hidden, sp.getProcessor({name: "second"}).name);
+print(sp.first.start({resumeFromCheckpoint: false}).ok, sp.first.stop().ok, sp.first.drop({force: true}).ok);
+print(sp.first.stats({verbose: true}));
+print("sample", sp.first.sample());
+print(sp.first.modify([{$match: {b: 1}}], {resumeFromCheckpoint: false}).ok, sp.first.modify({tier: "SP30"}).ok);
+try { sp.first.modify(); } catch (error) { print(error.name, error.message); }
+try { sp.first.modify({a: 1}, {b: 1}); } catch (error) { print(error.name, error.message); }
+print(sp.first);
+""",
 }
 SCENARIOS = {
     "empty-command": "empty-command",
@@ -377,6 +421,7 @@ SCENARIOS = {
     **dict.fromkeys(["codeless", "string-code", "string-ok", "duplicate-ok", "old-wire-version", "invalid-bson"], "ping"),
     "string-cursor-id": "cursor",
     "connection-closed": "cursor",
+    "connection-reset": "cursor",
     "dead-seed": "ping",
     "string-nmodified": "update",
     **dict.fromkeys(["standalone", "mongos", "secondary", "no-primary", "hello-without-primary"], "topology"),
@@ -386,6 +431,7 @@ SCENARIOS = {
     "client-close-during-getmore": "client-close-during-getmore",
     "unreachable-cursors": "unreachable-cursors",
     "server-reply-decoration": "server-reply-decoration",
+    "streams": "streams",
     **dict.fromkeys(ENDED_SESSION_CASES, "ended-session"),
 }
 
@@ -425,6 +471,8 @@ def run(binary, variant):
                 again = variant == "read-cursor-after-session-end"
                 probe = f"const readAgain = {json.dumps(again)};" + probe
             cmd = [binary, uri, "--quiet", "--eval", probe]
+            if variant == "server-reply-decoration":
+                cmd.append("--deepInspect")
             try:
                 result = subprocess.run(cmd, env=environment(home), cwd=home, capture_output=True,
                                         text=True, timeout=15)
@@ -434,6 +482,8 @@ def run(binary, variant):
         finally:
             server.shutdown()
             thread.join()
+            # Wait until the last requests of the shell are read.
+            server.server_close()
         if server.errors:
             raise RuntimeError(server.errors[0])
         outcome = [status, stdout, stderr]
@@ -453,6 +503,9 @@ def run(binary, variant):
         if variant == "capture":
             outcome.append([[command, list(values)] for command, values in server.requests
                             if command in ("insert", "find", "update")])
+        if variant == "streams":
+            outcome.append([[command, values["$db"], [key for key in values if key not in ("lsid", "$db")]]
+                            for command, values in server.requests if "stream" in command or "workspace" in command])
         if variant == "command-destination":
             outcome.append(server.destinations)
         if variant == "empty-command":
@@ -481,17 +534,8 @@ def main():
         actual[variant] = result = run(binary, variant)
         if args.show:
             continue
-        reference, *known = expected[variant]
-        if result == reference:
-            outcome = "matched"
-            print(f"PASS {variant}")
-        elif not args.strict and known and result == known[0]:
-            outcome = "known"
-            print(f"KNOWN {variant}: {result!r}")
-        else:
-            print(f"FAIL {variant}: expected {reference!r}, got {result!r}")
-            outcome = "unexpected"
-            failures += 1
+        outcome = judge(variant, result, *expected[variant], strict=args.strict)
+        failures += outcome == "unexpected"
         results.append({"id": variant, "outcome": outcome, "topology": "wire-fixture"})
     if args.show:
         print(json.dumps(actual, indent=2))

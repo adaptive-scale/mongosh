@@ -1,0 +1,8 @@
+gzipSync true true hello hello hello hello
+deflateSync true true hello hello hello hello
+deflateRawSync true true hello hello hello hello
+brotliCompressSync true true hello hello hello hello
+zstdCompressSync true true hello hello hello hello
+gzipSync true true hello hello hello hello
+23 9 907060870
+[exit 0]

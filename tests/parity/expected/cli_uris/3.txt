@@ -1,0 +1,3 @@
+[stderr]
+MongoParseError: Password contains unescaped characters
+[exit 1]

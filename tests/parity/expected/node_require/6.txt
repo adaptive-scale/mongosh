@@ -1,0 +1,2 @@
+{ n: [ 1, 2 ], s: 'x' } dir index dir index shebang AB
+[exit 0]

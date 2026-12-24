@@ -1,0 +1,4 @@
+# Published crate: rustyline 18.0.1 53f6a737db68eb1a8ccff86b584b2fc13eca6a7bb6f78ebc7c529547e3ab9684
+# Patch file followed by the files it owns. Paths are relative to the crate root.
+0001-terminal-input-and-completion.patch src/edit.rs src/keymap.rs src/lib.rs src/tty/mod.rs src/tty/test.rs src/tty/unix.rs src/tty/windows.rs
+0002-history-snapshots.patch src/history.rs

@@ -1,0 +1,2 @@
+/a b/c file:///a%20b/%23c%3F xn--espaol-zwa.com español.com a:b
+[exit 0]

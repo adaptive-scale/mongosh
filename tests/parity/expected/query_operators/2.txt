@@ -1,0 +1,12 @@
+{ nums: { '$elemMatch': { '$gt': 3, '$lt': 8 } } } 1,2
+{ nums: { '$size': 2 } } 3
+{ 'nums.0': 2 } 2
+{ tags: 'red' } 1,3
+{ tags: [ 'red', 'green' ] } 3
+{ tags: { '$all': [ 'green', 'red' ] } } 3
+{ 'addr.city': 'NYC' } 1,3
+{ addr: { zip: '10001', city: 'NYC' } } 
+{ 'a.b.c.d': 'deep' } 3
+[ { tags: [ 'green' ] }, { tags: [ 'green' ] } ]
+[ 'blue', 'green', 'red' ]
+[exit 0]

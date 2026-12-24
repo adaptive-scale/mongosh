@@ -1,0 +1,7 @@
+rs0 [direct: primary] test> switched to db parity_repl_print_handles
+rs0 [direct: primary] parity_repl_print_handles> x
+rs0 [direct: primary] parity_repl_print_handles> mongodb://<credentials>@127.0.0.1:<port>/?directConnection=true&serverSelectionTimeoutMS=2000&authSource=admin&appName=<shell>
+rs0 [direct: primary] parity_repl_print_handles> parity_repl_print_handles.c
+rs0 [direct: primary] parity_repl_print_handles> 
+rs0 [direct: primary] parity_repl_print_handles> null
+rs0 [direct: primary] parity_repl_print_handles> [exit 0]

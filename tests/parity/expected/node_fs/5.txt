@@ -1,0 +1,12 @@
+true false false 19 number true [
+  'dev',     'mode',
+  'nlink',   'uid',
+  'gid',     'rdev',
+  'blksize', 'ino',
+  'size',    'blocks',
+  'atimeMs', 'mtimeMs',
+  'ctimeMs', 'birthtimeMs',
+  'mtime'
+] Stats 100000
+ bigint
+[exit 0]

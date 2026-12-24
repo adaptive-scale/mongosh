@@ -1,0 +1,4 @@
+[ 'a', 'c' ] 12 true 
+number 12 2
+ENOENT
+[exit 0]

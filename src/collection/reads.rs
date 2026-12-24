@@ -1,4 +1,19 @@
-use super::*;
+use rquickjs::{
+    function::{Rest, This},
+    Array, Ctx, Exception, IntoJs, Object, Result, Value,
+};
+
+use super::{run_read, text, CommandMode};
+use crate::{
+    class_builder::ClassBuilder,
+    classes::ShellClass,
+    command::{wire_fields, Accept, Fields, OperationOptions},
+    handles::Collection,
+    js::{
+        array, assign, call, clone_object, nullish, object, object_or_empty as or_object, pick, property as get,
+        truthy, typeof_name, without, Param,
+    },
+};
 
 const COUNT_FIELDS: &Fields = &[
     ("limit", Accept::Number),
@@ -28,11 +43,11 @@ pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options:
         return Err(Exception::throw_type(ctx, message));
     }
     if projected && !options.is_undefined() && !options.is_object() {
-        let kind = crate::js::typeof_name(&options);
+        let kind = typeof_name(&options);
         let text = text(options)?;
         return Err(Exception::throw_type(ctx, &format!("Cannot create property 'projection' on {kind} '{text}'")));
     }
-    let opts = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let opts = clone_object(ctx, options)?;
     if projected {
         opts.set("projection", projection)?;
     }
@@ -40,7 +55,7 @@ pub(super) fn find_options<'js>(ctx: &Ctx<'js>, projection: Value<'js>, options:
 }
 
 fn make_find<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     query: Value<'js>,
     projection: Value<'js>,
     options: Value<'js>,
@@ -48,29 +63,29 @@ fn make_find<'js>(
     let ctx = collection.ctx();
     let opts = find_options(ctx, projection, options)?;
     let explain: Value = opts.get("explain")?;
-    let cursor = construct(ctx, "Cursor", (mongo(collection)?, collection.clone(), query, opts))?;
+    let cursor = ShellClass::Cursor.construct(ctx, (collection.mongo(), collection.clone(), query, opts))?;
     Ok((cursor, explain))
 }
 
 fn find<'js>(
-    This(collection): This<Object<'js>>,
-    query: Value<'js>,
-    projection: Value<'js>,
-    options: Value<'js>,
+    This(collection): This<Collection<'js>>,
+    Param(query): Param<'js>,
+    Param(projection): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let (cursor, explain) = make_find(&collection, query, projection, options)?;
     if truthy(&explain)? {
         return call(&cursor, "explain", (explain,));
     }
-    msh(collection.ctx()).set("currentCursor", cursor.clone())?;
+    crate::active::set_cursor(&cursor);
     Ok(cursor.into_value())
 }
 
 fn find_one<'js>(
-    This(collection): This<Object<'js>>,
-    query: Value<'js>,
-    projection: Value<'js>,
-    options: Value<'js>,
+    This(collection): This<Collection<'js>>,
+    Param(query): Param<'js>,
+    Param(projection): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let (cursor, _) = make_find(&collection, query, projection, options)?;
     call::<Value>(&cursor, "limit", (1,))?;
@@ -80,18 +95,15 @@ fn find_one<'js>(
 }
 
 pub(super) fn aggregation_cursor<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     pipeline: Array<'js>,
     options: Object<'js>,
 ) -> Result<Object<'js>> {
-    construct(
-        collection.ctx(),
-        "AggregationCursor",
-        (mongo(collection)?, database(collection)?, name(collection)?, pipeline, options),
-    )
+    ShellClass::AggregationCursor
+        .construct(collection.ctx(), (collection.mongo(), collection.database(), collection.name(), pipeline, options))
 }
 
-fn aggregate<'js>(This(collection): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn aggregate<'js>(This(collection): This<Collection<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let (pipeline, options) = crate::cursor::aggregation_arguments(ctx, args)?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
@@ -106,50 +118,53 @@ pub(super) enum QueryCommand<'js> {
 /// Explainable forwards its own option set without the normal read helper's
 /// validation and preliminary filter walk.
 pub(super) fn query_command<'js>(
-    collection: &Object<'js>,
+    collection: &Collection<'js>,
     kind: QueryCommand<'js>,
     query: Value<'js>,
     options: Value<'js>,
-    mode: super::CommandMode,
+    mode: CommandMode,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    if mode == super::CommandMode::Execute {
+    if mode == CommandMode::Execute {
         crate::convert::prepare_query(&query)?;
     }
     let explain_count = matches!(kind, QueryCommand::Count) && mode == CommandMode::Explain;
     let (command, fields) = match kind {
         QueryCommand::Count => (
-            object!(ctx; "count" => name(collection)?, "query" => if crate::js::nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
+            object!(ctx; "count" => collection.name(), "query" => if nullish(&query) { Object::new(ctx.clone())?.into_value() } else { query }),
             COUNT_FIELDS,
         ),
         QueryCommand::Distinct(field) => (
-            object!(ctx; "distinct" => name(collection)?, "key" => field, "query" => or_object(ctx, query)?),
+            object!(ctx; "distinct" => collection.name(), "key" => field, "query" => or_object(ctx, query)?),
             DISTINCT_FIELDS,
         ),
     };
     let options = match mode {
-        super::CommandMode::Execute => wire_fields(ctx, &options, fields)?,
-        super::CommandMode::Explain if explain_count => return assign(ctx, (command, options)),
-        super::CommandMode::Explain => pick(ctx, options, &["collation", "maxTimeMS"])?,
+        CommandMode::Execute => wire_fields(ctx, &options, fields)?,
+        CommandMode::Explain if explain_count => return assign(ctx, (command, options)),
+        CommandMode::Explain => pick(ctx, options, &["collation", "maxTimeMS"])?,
     };
     assign(ctx, (command, options))
 }
 
-fn count<'js>(This(collection): This<Object<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
-    internal::<()>(
+fn count<'js>(
+    This(collection): This<Collection<'js>>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
+    crate::warnings::deprecated(
         collection.ctx(),
-        "deprecated",
-        ("Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",),
-    )?;
+        "Collection.count() is deprecated. Use countDocuments or estimatedDocumentCount.",
+    );
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let command = query_command(&collection, QueryCommand::Count, query, options, CommandMode::Execute)?;
     run_read::<Object>(&collection, command, resolved)?.get("n")
 }
 
 fn count_documents<'js>(
-    This(collection): This<Object<'js>>,
-    query: Value<'js>,
-    options: Value<'js>,
+    This(collection): This<Collection<'js>>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let query = if query.is_undefined() { Object::new(ctx.clone())?.into_value() } else { query };
@@ -163,56 +178,59 @@ fn count_documents<'js>(
     pipeline
         .set(pipeline.len(), object!(ctx; "$group" => object!(ctx; "_id" => 1, "n" => object!(ctx; "$sum" => 1))))?;
     let explain: Value = get(&options, "explain")?;
-    let options = assign(ctx, (Object::new(ctx.clone())?, options))?;
+    let options = clone_object(ctx, options)?;
     // db.collection.aggregate() warns about this option, but the driver's count does not.
     options.remove("background")?;
     let cursor = aggregation_cursor(&collection, pipeline, without(&options, &["explain"])?)?;
-    if !crate::js::nullish(&explain) {
-        call::<Value>(&cursor, "explain", (command_explain_verbosity(explain)?,))?;
+    if !nullish(&explain) {
+        call::<Value>(&cursor, "explain", (crate::command::command_explain_verbosity(explain)?,))?;
         return 0.into_js(ctx);
     }
     let first: Value = call(&cursor, "next", ())?;
     call::<Value>(&cursor, "close", ())?;
     // The count keeps the type that the decoding options give it.
     let count: Value = get(&first, "n")?;
-    if crate::js::nullish(&count) {
+    if nullish(&count) {
         0.into_js(ctx)
     } else {
         Ok(count)
     }
 }
 
-fn estimated_count<'js>(This(collection): This<Object<'js>>, options: Value<'js>) -> Result<Value<'js>> {
+fn estimated_count<'js>(This(collection): This<Collection<'js>>, Param(options): Param<'js>) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let resolved = OperationOptions::resolve_without_explain(&options)?;
-    let command = object!(ctx; "count" => name(&collection)?);
+    let command = object!(ctx; "count" => collection.name());
     let command = assign(ctx, (command, wire_fields(ctx, &options, ESTIMATE_FIELDS)?))?;
     run_read::<Object>(&collection, command, resolved)?.get("n")
 }
 
 fn distinct<'js>(
-    This(collection): This<Object<'js>>,
-    field: Value<'js>,
-    query: Value<'js>,
-    options: Value<'js>,
+    This(collection): This<Collection<'js>>,
+    Param(field): Param<'js>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     let resolved = OperationOptions::resolve(&options)?;
     let explain: Value = get(&options, "explain")?;
     let command = query_command(&collection, QueryCommand::Distinct(field), query, options, CommandMode::Execute)?;
-    if !crate::js::nullish(&explain) {
-        let verbosity = command_explain_verbosity(explain)?;
+    if !nullish(&explain) {
+        let verbosity = crate::command::command_explain_verbosity(explain)?;
         return run_read(&collection, object!(ctx; "explain" => command, "verbosity" => verbosity), resolved);
     }
     run_read::<Object>(&collection, command, resolved)?.get("values")
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    method(proto, "find", 3, positional!(find; 0, 1, 2))?;
-    method(proto, "findOne", 3, positional!(find_one; 0, 1, 2))?;
-    method(proto, "aggregate", 0, aggregate)?;
-    method(proto, "count", 2, positional!(count; 0, 1))?;
-    method(proto, "countDocuments", 2, positional!(count_documents; 0, 1))?;
-    method(proto, "estimatedDocumentCount", 1, positional!(estimated_count; 0))?;
-    method(proto, "distinct", 3, positional!(distinct; 0, 1, 2)).map(drop)
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    crate::js::methods! { in class;
+        "find"(3) => find, "Returns a cursor over the documents that match a query.";
+        "findOne"(3) => find_one, "Returns the first document that matches a query, or null.";
+        "aggregate"(0) => aggregate, "Runs an aggregation pipeline over the collection and returns a cursor.";
+        "count"(2) => count, "Deprecated. Counts documents matching a query; use countDocuments instead.";
+        "countDocuments"(2) => count_documents, "Counts the documents that match a query.";
+        "estimatedDocumentCount"(1) => estimated_count, "Returns a fast count of all documents from collection metadata.";
+        "distinct"(3) => distinct, "Returns the distinct values of a field among matching documents.";
+    }
+    Ok(())
 }

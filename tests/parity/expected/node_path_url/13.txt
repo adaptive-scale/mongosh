@@ -1,0 +1,12 @@
+protocol ftp://h/p?x=1#f
+host ftp://n:81/p?x=1#f
+hostname ftp://n:81/p?x=1#f
+port ftp://n:81/p?x=1#f
+port ftp://n:443/p?x=1#f
+pathname ftp://n:443/a%20b?x=1#f
+search ftp://n:443/a%20b#f
+hash ftp://n:443/a%20b#z
+username ftp://u%3A@n:443/a%20b#z
+password ftp://u%3A:%40@n:443/a%20b#z
+href https://new/
+[exit 0]

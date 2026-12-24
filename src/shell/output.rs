@@ -5,21 +5,26 @@ use rquickjs::{
     Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, call, js_whitespace};
-use crate::{engine::msh, help, native, shell_core::display_text};
+use super::{call, commands::js_whitespace};
+use crate::{
+    classes::ShellClass,
+    diagnostics,
+    errors::ErrorClass,
+    help,
+    inspect::display::{inspect, options, unlimited_options},
+    js::{number::to_usize, object, text::display_text, thrown_value, Builtin, Param},
+    process,
+    settings::startup,
+};
 
-mod console;
-mod table;
+pub(super) mod console;
+pub(crate) mod table;
 
-fn config<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    msh(ctx).get("config")
+fn color(ctx: &Ctx<'_>) -> bool {
+    startup(ctx).colors
 }
 
-fn color(ctx: &Ctx<'_>) -> Result<bool> {
-    Ok(config(ctx)?.get::<_, Coerced<bool>>("colors")?.0)
-}
-
-pub fn bold(text: &str, color: bool) -> String {
+pub(crate) fn bold(text: &str, color: bool) -> String {
     if color {
         format!("\x1b[1m{text}\x1b[22m")
     } else {
@@ -27,37 +32,12 @@ pub fn bold(text: &str, color: bool) -> String {
     }
 }
 
-pub fn tint(text: &str, code: u8, color: bool) -> String {
+fn tint(text: &str, code: u8, color: bool) -> String {
     if color {
         format!("\x1b[{code}m{text}\x1b[39m")
     } else {
         text.to_owned()
     }
-}
-
-fn unlimited_options(opts: &Object<'_>) -> Result<()> {
-    for key in crate::inspect::UNLIMITED_OPTIONS {
-        opts.set(key, f64::INFINITY)?;
-    }
-    Ok(())
-}
-
-fn options<'js>(ctx: &Ctx<'js>, display: bool) -> Result<Object<'js>> {
-    let config = config(ctx)?;
-    let user: Object = config.get("user")?;
-    let opts = Object::new(ctx.clone())?;
-    opts.set("colors", config.get::<_, Value>("colors")?)?;
-    opts.set("breakLength", 80)?;
-    if display
-        && !config.get::<_, Coerced<bool>>("interactive")?.0
-        && config.get::<_, Option<bool>>("inspectBatchFully")?.unwrap_or(true)
-    {
-        unlimited_options(&opts)?;
-    } else {
-        opts.set("depth", user.get::<_, Value>("inspectDepth")?)?;
-    }
-    opts.set("compact", user.get::<_, Value>("inspectCompact")?)?;
-    Ok(opts)
 }
 
 fn print_options<'js>(ctx: &Ctx<'js>, json: bool) -> Result<Object<'js>> {
@@ -69,30 +49,20 @@ fn print_options<'js>(ctx: &Ctx<'js>, json: bool) -> Result<Object<'js>> {
     Ok(opts)
 }
 
-fn inspect<'js>(ctx: &Ctx<'js>, value: Value<'js>, options: Object<'js>) -> Result<String> {
-    msh(ctx).get::<_, Function>("inspect")?.call((value, options))
+fn stripped_width(value: &str) -> usize {
+    crate::inspect::remove_colors(value).encode_utf16().count()
 }
 
-fn inspect_for_display<'js>(ctx: Ctx<'js>, value: Value<'js>) -> Result<String> {
-    inspect(&ctx, value, options(&ctx, true)?)
-}
-
-fn stripped_width(ctx: &Ctx<'_>, value: &str) -> Result<usize> {
-    let strip: Function = msh(ctx).get("removeColors")?;
-    let stripped: String = strip.call((value,))?;
-    Ok(stripped.encode_utf16().count())
-}
-
-fn text_table(ctx: &Ctx<'_>, rows: Vec<[String; 2]>, align_right: bool) -> Result<String> {
+fn text_table(rows: Vec<[String; 2]>, align_right: bool) -> String {
     let mut widths = [0; 2];
     let mut measured = Vec::with_capacity(rows.len());
     for row in rows {
-        let columns = [stripped_width(ctx, &row[0])?, stripped_width(ctx, &row[1])?];
+        let columns = [stripped_width(&row[0]), stripped_width(&row[1])];
         widths[0] = widths[0].max(columns[0]);
         widths[1] = widths[1].max(columns[1]);
         measured.push((row, columns));
     }
-    Ok(measured
+    measured
         .into_iter()
         .map(|([left, right], [lv, rv])| {
             let left_pad = " ".repeat(widths[0] - lv);
@@ -105,20 +75,21 @@ fn text_table(ctx: &Ctx<'_>, rows: Vec<[String; 2]>, align_right: bool) -> Resul
             text.trim_end_matches(js_whitespace).to_owned()
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 fn format_bytes<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     const SUFFIXES: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    let number: Function = ctx.globals().get("Number")?;
+    let number: Function = Builtin::Number.get(ctx)?;
     let bytes: f64 = number.call((value,))?;
     if bytes == 0.0 || bytes.is_nan() {
         return Ok("0 B".to_owned());
     }
     let exponent = (bytes.ln() / 1024_f64.ln()).floor();
     let exponent = if exponent.is_nan() { exponent } else { exponent.min(5.0) };
-    let unit = if exponent.is_sign_negative() || exponent.is_nan() { "undefined" } else { SUFFIXES[exponent as usize] };
-    let number: Object = ctx.globals().get("Number")?;
+    let unit =
+        if exponent.is_sign_negative() || exponent.is_nan() { "undefined" } else { SUFFIXES[to_usize(exponent)] };
+    let number: Object = Builtin::Number.get(ctx)?;
     let proto: Object = number.get("prototype")?;
     let fixed: Function = proto.get("toFixed")?;
     let amount: String = fixed.call((This(bytes / 1024_f64.powf(exponent)), 2))?;
@@ -151,7 +122,7 @@ fn has_type<'js>(value: &Value<'js>, class: Object<'js>) -> bool {
     value.as_object().is_some_and(|object| object.is_instance_of(class))
 }
 
-fn show_collections<'js>(ctx: &Ctx<'js>, docs: Array<'js>, color: bool) -> Result<String> {
+fn show_collections(docs: Array<'_>, color: bool) -> Result<String> {
     let mut regular = Vec::new();
     let mut system = Vec::new();
     for collection in docs.iter::<Object>() {
@@ -165,7 +136,7 @@ fn show_collections<'js>(ctx: &Ctx<'js>, docs: Array<'js>, color: bool) -> Resul
         }
     }
     regular.extend(system);
-    text_table(ctx, regular, false)
+    Ok(text_table(regular, false))
 }
 
 fn list_commands(value: Object<'_>, color: bool) -> Result<String> {
@@ -225,7 +196,7 @@ fn show_profile<'js>(value: Object<'js>, opts: &Object<'js>) -> Result<String> {
     Ok(rows.join("\n"))
 }
 
-pub fn show_banner(value: Value<'_>) -> Result<String> {
+pub(crate) fn show_banner(value: Value<'_>) -> Result<String> {
     if !value.get::<Coerced<bool>>()?.0 {
         return Ok(String::new());
     }
@@ -247,18 +218,18 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
     match kind.as_deref() {
         Some("Help") => help::format_help(value.get()?),
         Some("ShowDatabasesResult") => {
-            let color = color(ctx)?;
+            let color = color(ctx);
             let mut rows = Vec::new();
             for entry in value.get::<Array>()?.iter::<Object>() {
                 let entry = entry?;
                 let name: String = entry.get("name")?;
                 rows.push([bold(&name, color), format_bytes(ctx, entry.get("sizeOnDisk")?)?]);
             }
-            text_table(ctx, rows, true)
+            Ok(text_table(rows, true))
         }
-        Some("ShowCollectionsResult") => show_collections(ctx, value.get()?, color(ctx)?),
+        Some("ShowCollectionsResult") => show_collections(value.get()?, color(ctx)),
         Some("StatsResult") => {
-            let color = color(ctx)?;
+            let color = color(ctx);
             let mut lines = Vec::new();
             for entry in value.get::<Object>()?.props::<String, Value>() {
                 let (key, value) = entry?;
@@ -266,31 +237,32 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
             }
             Ok(lines.join("\n---\n"))
         }
-        Some("ListCommandsResult") => list_commands(value.get()?, color(ctx)?),
+        Some("ListCommandsResult") => list_commands(value.get()?, color(ctx)),
         Some("ShowProfileResult") => show_profile(value.get()?, opts),
         Some("ShowBannerResult") => show_banner(value),
+        Some(crate::streams::LIST_TYPE) => {
+            unlimited_options(opts)?;
+            simple(ctx, value, opts)
+        }
         _ => simple(ctx, value, opts),
     }
 }
 
 fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, display: bool) -> Result<String> {
-    let internals = msh(ctx);
-    let errors: Object = internals.get("errors")?;
     if (display && value.is_error())
-        || has_type(&value, errors.get("MongoshBaseError")?)
-        || has_type(&value, errors.get("MongoError")?)
+        || crate::errors::is_instance(&value, ErrorClass::MongoshBaseError)?
+        || crate::errors::is_instance(&value, ErrorClass::MongoError)?
     {
-        return internals.get::<_, Function>("formatError")?.call((value, display));
+        return diagnostics::display(ctx.clone(), value, display);
     }
-    let iteration_type: Object = internals.get("CursorIterationResult")?;
-    if has_type(&value, iteration_type.clone()) {
+    if ShellClass::CursorIterationResult.is_instance(&value) {
         return iteration(value.get()?, opts);
     }
     let printable: Value = help::printable(value.clone())?;
-    if has_type(&printable, iteration_type) {
+    if ShellClass::CursorIterationResult.is_instance(&printable) {
         let result: Object = printable.get()?;
-        if has_type(&value, internals.get("AbstractCursor")?) {
-            internals.set("currentCursor", value)?;
+        if ShellClass::AbstractCursor.is_instance(&value) {
+            crate::active::set_cursor(&value.get()?);
             if result.get::<_, Array>("documents")?.is_empty() {
                 return Ok(String::new());
             }
@@ -301,39 +273,36 @@ fn format_value<'js>(ctx: &Ctx<'js>, value: Value<'js>, opts: &Object<'js>, disp
     typed(ctx, kind, printable, opts)
 }
 
-pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String>> {
+fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String>> {
     if value.is_undefined() {
         return Ok(None);
     }
-    let json: Value = config(ctx)?.get("json")?;
-    if json.get::<Coerced<bool>>()?.0 {
-        let internals = msh(ctx);
-        if has_type(&value, internals.get("errorConstructor")?) {
-            return crate::errors::format::json(ctx.clone(), value).map(Some);
+    if let Some(json) = startup(ctx).json {
+        if has_type(&value, Builtin::Error.get(ctx)?) {
+            return diagnostics::json(ctx.clone(), value).map(Some);
         }
         let printable: Value = help::printable(value)?;
-        let printable = if has_type(&printable, internals.get("CursorIterationResult")?) {
+        let printable = if ShellClass::CursorIterationResult.is_instance(&printable) {
             printable.get::<Object>()?.get("documents")?
         } else {
             printable
         };
-        if has_type(&printable, internals.get("Help")?) {
+        if ShellClass::Help.is_instance(&printable) {
             return Ok(Some("undefined".into()));
         }
-        let opts = Object::new(ctx.clone())?;
-        opts.set("relaxed", json.as_string().is_some_and(|json| json.to_string().is_ok_and(|json| json == "relaxed")))?;
-        let ejson: Object = internals.get("EJSON")?;
+        let opts = object!(ctx; "relaxed" => json == crate::cli::JsonMode::Relaxed);
+        let ejson = crate::ejson::api(ctx);
         let text: Option<String> = call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))?;
         Ok(Some(text.unwrap_or_else(|| "undefined".into())))
     } else {
         if let Some(string) = value.as_string() {
-            if string.to_string().is_ok_and(|text| crate::errors::format::escape_controls(&text)) {
+            if string.to_string().is_ok_and(|text| diagnostics::escape_controls(&text)) {
                 return inspect(ctx, value, options(ctx, true)?).map(Some);
             }
             return display_text(string).map(Some);
         }
         if !value.is_object() {
-            if let Some(text) = crate::inspect::format_scalar(&value, color(ctx)?)? {
+            if let Some(text) = crate::inspect::format_scalar(&value, color(ctx))? {
                 return Ok(Some(text));
             }
         }
@@ -343,9 +312,9 @@ pub fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<St
 
 /// Emit an evaluation result and report whether it produced any text.
 pub(crate) fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> std::result::Result<bool, Value<'js>> {
-    let formatted = format_result(ctx, value).map_err(|error| crate::engine::thrown_value(ctx, error))?;
+    let formatted = format_result(ctx, value).map_err(|error| thrown_value(ctx, error))?;
     if let Some(text) = formatted {
-        native::write_stdout(format_args!("{text}\n"));
+        process::write_stdout(format_args!("{text}\n"));
         Ok(true)
     } else {
         Ok(false)
@@ -359,7 +328,7 @@ fn write_values<'js>(values: Vec<Value<'js>>, mut render: impl FnMut(Value<'js>)
         line.push(' ');
         line.push_str(&render(value)?);
     }
-    native::write_stdout(format_args!("{line}\n"));
+    process::write_stdout(format_args!("{line}\n"));
     Ok(())
 }
 
@@ -374,6 +343,10 @@ fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, json: bool) -> Res
     print_formatted(ctx, values, print_options(ctx, json)?)
 }
 
+pub(crate) fn print_json<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<()> {
+    print_values(ctx, vec![value], true)
+}
+
 fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {
     let opts = Object::new(ctx.clone())?;
     unlimited_options(&opts)?;
@@ -385,10 +358,7 @@ fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {
     Ok(opts)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
-    let internals = msh(ctx);
-    internals.set("inspectForDisplay", Function::new(ctx.clone(), inspect_for_display)?)?;
-    let commands: Object = internals.get("shellFunctions")?;
+pub(super) fn register_commands<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> Result<()> {
     let print = Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(values)| print_values(&ctx, values, false))?
         .with_name("print")?;
     commands.set("print", print.clone())?;
@@ -399,21 +369,22 @@ pub fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     )?;
     commands.set(
         "tojson",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            let oneline = argument(&ctx, &args, 2).get::<Coerced<bool>>()?.0;
-            inspect(&ctx, argument(&ctx, &args, 0), json_options(&ctx, oneline)?)
-        })?
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, Param(value): Param<'js>, _: Param<'js>, Param(oneline): Param<'js>| {
+                let oneline = oneline.get::<Coerced<bool>>()?.0;
+                inspect(&ctx, value, json_options(&ctx, oneline)?)
+            },
+        )?
         .with_name("tojson")?
         .with_length(3)?,
     )?;
     commands.set(
         "tojsononeline",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            inspect(&ctx, argument(&ctx, &args, 0), json_options(&ctx, true)?)
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, Param(value): Param<'js>| {
+            inspect(&ctx, value, json_options(&ctx, true)?)
         })?
         .with_name("tojsononeline")?
         .with_length(1)?,
-    )?;
-
-    console::register(ctx, &internals)
+    )
 }

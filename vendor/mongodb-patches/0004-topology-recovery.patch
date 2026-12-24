@@ -1,5 +1,5 @@
 diff --git a/src/client/executor.rs b/src/client/executor.rs
-index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cbe9566b97b0dfc3c849ce60dba82b45064e9588 100644
+index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cf2fffc85e44b1396c97d57fb999e168fd1f9234 100644
 --- a/src/client/executor.rs
 +++ b/src/client/executor.rs
 @@ -379,14 +379,16 @@ impl Client {
@@ -65,7 +65,7 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cbe9566b97b0dfc3c849ce60dba82b45
                      drop(connection);
                      let server_address = server.address.clone();
                      drop(server);
-@@ -1092,11 +1118,13 @@ impl Client {
+@@ -1092,11 +1118,15 @@ impl Client {
          session: &mut Option<&mut ClientSession>,
      ) {
          if let Some(ref cluster_time) = cluster_time {
@@ -74,7 +74,9 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cbe9566b97b0dfc3c849ce60dba82b45
 -                .updater()
 -                .advance_cluster_time(cluster_time.clone())
 -                .await;
-+            if self.inner.topology.watcher().should_advance_cluster_time(cluster_time) {
++            // Most replies repeat a time the topology already knows, and an update costs a
++            // round trip to its worker.
++            if self.inner.topology.watcher().cluster_time().as_ref() < Some(cluster_time) {
 +                self.inner
 +                    .topology
 +                    .updater()
@@ -85,131 +87,94 @@ index 8da7b0f74149ebb85fae18e95ddfc08f58f10f2e..cbe9566b97b0dfc3c849ce60dba82b45
                  session.advance_cluster_time(cluster_time)
              }
 diff --git a/src/client.rs b/src/client.rs
-index a944332b06f1766008eaffe06676f040bc37bfa8..6a787cb8f6b073b0e496dbd8b792cdc85be04d8c 100644
+index a944332b06f1766008eaffe06676f040bc37bfa8..5d6ff4376265d63a655b78a6855c2ad6d73b709e 100644
 --- a/src/client.rs
 +++ b/src/client.rs
-@@ -523,7 +523,7 @@ impl Client {
-             let result = server_selection::attempt_to_select_server(
-                 effective_criteria,
-                 &state.description,
--                &state.servers(),
-+                |address| state.server(address),
-                 deprioritized,
-             );
-             match result {
-@@ -563,6 +563,12 @@ impl Client {
+@@ -560,6 +560,7 @@ impl Client {
+                                 message: state
+                                     .description
+                                     .server_selection_timeout_error_message(criteria),
++                                failure: state.description.selection_failure().map(Box::new),
                              }
                              .into();
  
-+                            let error = if let Some(source) = state.description.shutdown_selection_error() {
-+                                error.with_source(source)
-+                            } else {
-+                                error
-+                            };
-+
-                             #[cfg(feature = "tracing-unstable")]
-                             event_emitter.emit_failed_event(&state.description, &error);
- 
-@@ -663,7 +669,7 @@ impl Client {
-             let Ok(Some(_)) = attempt_to_select_server(
-                 &selection_criteria,
-                 &state.description,
--                &state.servers(),
-+                |address| state.server(address),
-                 None,
-             ) else {
-                 // If a suitable server is not available, do not proceed with the operation to avoid
-diff --git a/src/sdam/description/topology/server_selection/test/in_window.rs b/src/sdam/description/topology/server_selection/test/in_window.rs
-index 5780209ea9f2cca1c9097aa4525362b86e77feb4..deb69276547310f61e7c619a3f3383d2d6d79ba0 100644
---- a/src/sdam/description/topology/server_selection/test/in_window.rs
-+++ b/src/sdam/description/topology/server_selection/test/in_window.rs
-@@ -80,7 +80,7 @@ async fn run_test(test_file: TestFile) {
-         let selection = server_selection::attempt_to_select_server(
-             &read_pref,
-             &topology_description,
--            &servers,
-+            |address| servers.get(address).cloned(),
-             None,
-         )
-         .expect("selection should not fail")
-diff --git a/src/sdam/description/topology/server_selection.rs b/src/sdam/description/topology/server_selection.rs
-index ecf9d7ea057983d1194289ed48648b33cf03105b..80bedac06d03cf7ceb8f2da9de5563ee7d79bbf9 100644
---- a/src/sdam/description/topology/server_selection.rs
-+++ b/src/sdam/description/topology/server_selection.rs
-@@ -2,7 +2,7 @@
- mod test;
- 
- use std::{
--    collections::{HashMap, HashSet},
-+    collections::HashSet,
-     fmt,
-     ops::Deref,
-     sync::Arc,
-@@ -59,7 +59,7 @@ impl Drop for SelectedServer {
- pub(crate) fn attempt_to_select_server<'a>(
-     criteria: &'a SelectionCriteria,
-     topology_description: &'a TopologyDescription,
--    servers: &'a HashMap<ServerAddress, Arc<Server>>,
-+    server_for: impl Fn(&ServerAddress) -> Option<Arc<Server>>,
-     deprioritized: Option<&HashSet<ServerAddress>>,
- ) -> Result<Option<SelectedServer>> {
-     if let Some(message) = topology_description.compatibility_error() {
-@@ -80,7 +80,7 @@ pub(crate) fn attempt_to_select_server<'a>(
-     topology_description.retain_servers_within_latency_window(&mut servers_matching_criteria);
-     let in_window_servers = servers_matching_criteria
-         .into_iter()
--        .flat_map(|description| servers.get(&description.address))
-+        .filter_map(|description| server_for(&description.address))
-         .collect::<Vec<_>>();
- 
-     let selected_server = if in_window_servers.len() < 2 {
-@@ -89,7 +89,7 @@ pub(crate) fn attempt_to_select_server<'a>(
-         super::choose_n(&in_window_servers, 2).min_by_key(|s| s.operation_count())
+diff --git a/src/error.rs b/src/error.rs
+index e5e20aef9f64358e75ecf3c53d196b3ce9d28501..4708d894f6f485a619509dea143adb6b2fd98fd4 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -136,8 +136,9 @@ impl Error {
+     pub(crate) fn pool_cleared_error(address: &ServerAddress, cause: &Error) -> Self {
+         ErrorKind::ConnectionPoolCleared {
+             message: format!(
+-                "Connection pool for {} cleared because another operation failed with: {cause}",
+-                Redact(address)
++                "Connection pool for {} cleared because another operation failed with: {}",
++                Redact(address),
++                cause.kind
+             ),
+         }
+         .into()
+@@ -639,6 +640,16 @@ impl From<std::convert::Infallible> for ErrorKind {
      }
-     .cloned();
--    Ok(selected_server.map(|s| SelectedServer::new(s.clone())))
-+    Ok(selected_server.map(SelectedServer::new))
  }
  
- impl TopologyDescription {
-@@ -107,6 +107,16 @@ impl TopologyDescription {
++/// A server whose last check failed.
++#[derive(Clone, Debug)]
++#[non_exhaustive]
++pub struct ServerFailure {
++    /// The address of the server.
++    pub address: ServerAddress,
++    /// What went wrong while checking it.
++    pub error: Error,
++}
++
+ /// The types of errors that can occur.
+ #[allow(missing_docs)]
+ #[derive(Clone, Debug, Error)]
+@@ -715,7 +726,11 @@ pub enum ErrorKind {
+     /// The Client was not able to select a server for the operation.
+     #[error("{message}")]
+     #[non_exhaustive]
+-    ServerSelection { message: String },
++    ServerSelection {
++        message: String,
++        /// The server whose last check failed, when that explains the timeout.
++        failure: Option<Box<ServerFailure>>,
++    },
+ 
+     /// The Client does not support sessions.
+     #[error("Attempted to start a session on a deployment that does not support sessions")]
+diff --git a/src/sdam/description/topology/server_selection.rs b/src/sdam/description/topology/server_selection.rs
+index ecf9d7ea057983d1194289ed48648b33cf03105b..cdade27044f968720fd75ddc403d9f72045f627d 100644
+--- a/src/sdam/description/topology/server_selection.rs
++++ b/src/sdam/description/topology/server_selection.rs
+@@ -65,6 +65,7 @@ pub(crate) fn attempt_to_select_server<'a>(
+     if let Some(message) = topology_description.compatibility_error() {
+         return Err(ErrorKind::ServerSelection {
+             message: message.to_string(),
++            failure: None,
+         }
+         .into());
+     }
+@@ -107,6 +108,18 @@ impl TopologyDescription {
          }
      }
  
-+    pub(crate) fn shutdown_selection_error(&self) -> Option<crate::error::Error> {
-+        let mut servers = self.servers.values();
-+        let server = servers.next()?;
-+        if servers.next().is_some() {
-+            return None;
-+        }
-+        let error = server.reply.as_ref().err()?;
-+        error.is_shutting_down().then(|| error.clone())
++    /// The first server, by address, whose last check failed.
++    pub(crate) fn selection_failure(&self) -> Option<crate::error::ServerFailure> {
++        self.servers
++            .values()
++            .filter_map(|server| Some((&server.address, server.reply.as_ref().err()?)))
++            .min_by_key(|(address, _)| address.to_string())
++            .map(|(address, error)| crate::error::ServerFailure {
++                address: address.clone(),
++                error: error.clone(),
++            })
 +    }
 +
      pub(crate) fn has_available_servers(&self) -> bool {
          self.servers.values().any(|server| server.is_available())
      }
-diff --git a/src/sdam/description/topology.rs b/src/sdam/description/topology.rs
-index 5d44b80b3a1e448bb09d00f8616536b9ac881ca4..8e271eab280f562cf8b2d5f05c64eacdd6a4ecc6 100644
---- a/src/sdam/description/topology.rs
-+++ b/src/sdam/description/topology.rs
-@@ -341,12 +341,13 @@ impl TopologyDescription {
-     }
- 
-     /// Sets the topology's cluster time to the provided one if it is higher than the currently
--    /// recorded one.
--    pub(crate) fn advance_cluster_time(&mut self, cluster_time: &ClusterTime) {
-+    /// recorded one. Returns whether the time advanced.
-+    pub(crate) fn advance_cluster_time(&mut self, cluster_time: &ClusterTime) -> bool {
-         if self.cluster_time.as_ref() >= Some(cluster_time) {
--            return;
-+            return false;
-         }
-         self.cluster_time = Some(cluster_time.clone());
-+        true
-     }
- 
-     /// Returns the diff between this topology description and the provided one, or `None` if
 diff --git a/src/sdam/monitor.rs b/src/sdam/monitor.rs
 index 0a5bb190b13142c492532a4fec47df9dd6a2cef9..926a7b668d4a38f9acfb6930bfc412b7f57c372f 100644
 --- a/src/sdam/monitor.rs
@@ -226,83 +191,10 @@ index 0a5bb190b13142c492532a4fec47df9dd6a2cef9..926a7b668d4a38f9acfb6930bfc412b7
          };
  
 diff --git a/src/sdam/topology.rs b/src/sdam/topology.rs
-index cd8dddf84f806268ea12cb56e6786df037dadcde..ef91915419890761d17568bc5c086299a487065f 100644
+index cd8dddf84f806268ea12cb56e6786df037dadcde..5efa6ad0a099758b2fd1c7ba46b5c2f7c14dcb3a 100644
 --- a/src/sdam/topology.rs
 +++ b/src/sdam/topology.rs
-@@ -166,7 +166,7 @@ impl Topology {
-         &self.watcher
-     }
- 
--    pub(crate) fn latest(&self) -> Ref<'_, TopologyState> {
-+    pub(crate) fn latest(&self) -> Ref<'_, Arc<TopologyState>> {
-         self.watcher.peek_latest()
-     }
- 
-@@ -190,23 +190,23 @@ impl TryFrom<ClientOptions> for TopologySpec {
-     }
- }
- 
--#[derive(Debug, Clone)]
-+#[derive(Debug)]
- pub(crate) struct TopologyState {
-     pub(crate) description: TopologyDescription,
-     servers: HashMap<ServerAddress, Weak<Server>>,
- }
- 
- impl TopologyState {
--    /// Get a HashMap of strong references to the underlying servers in the state, filtering out any
--    /// servers that are no longer part of the current topology.
-+    pub(crate) fn server(&self, address: &ServerAddress) -> Option<Arc<Server>> {
-+        self.servers.get(address)?.upgrade()
-+    }
-+
-+    #[cfg(test)]
-     pub(crate) fn servers(&self) -> HashMap<ServerAddress, Arc<Server>> {
--        let mut out = HashMap::new();
--        for (k, v) in self.servers.iter() {
--            if let Some(server) = v.upgrade() {
--                out.insert(k.clone(), server);
--            }
--        }
--        out
-+        self.servers
-+            .iter()
-+            .filter_map(|(address, server)| Some((address.clone(), server.upgrade()?)))
-+            .collect()
-     }
- }
- 
-@@ -318,10 +318,7 @@ impl TopologyWorker {
-                         let (update, ack) = update.into_parts();
-                         let ack = Some(ack);
-                         let changed = match update {
--                            UpdateMessage::AdvanceClusterTime(to) => {
--                                self.advance_cluster_time(to);
--                                true
--                            }
-+                            UpdateMessage::AdvanceClusterTime(to) => self.advance_cluster_time(to),
-                             UpdateMessage::SyncHosts(hosts) => {
-                                 self.sync_hosts(hosts).await
-                             }
-@@ -437,9 +434,14 @@ impl TopologyWorker {
-         })
-     }
- 
--    fn advance_cluster_time(&mut self, to: ClusterTime) {
--        self.topology_description.advance_cluster_time(&to);
--        self.publish_state()
-+    fn advance_cluster_time(&mut self, to: ClusterTime) -> bool {
-+        // A concurrent reply may already have advanced the clock since the caller checked it.
-+        if self.topology_description.advance_cluster_time(&to) {
-+            self.publish_state();
-+            true
-+        } else {
-+            false
-+        }
-     }
- 
-     async fn sync_hosts(&mut self, hosts: HashSet<ServerAddress>) -> bool {
-@@ -682,7 +684,12 @@ impl TopologyWorker {
+@@ -682,7 +682,12 @@ impl TopologyWorker {
                  is_load_balanced || self.mark_server_as_unknown(address, error.clone()).await;
  
              if updated && (error.is_shutting_down() || handshake.wire_version().unwrap_or(0) < 8) {
@@ -315,76 +207,4 @@ index cd8dddf84f806268ea12cb56e6786df037dadcde..ef91915419890761d17568bc5c086299
 +                server.monitor_manager.cancel_in_progress_check(error);
              }
              server.monitor_manager.request_immediate_check();
- 
-@@ -872,7 +879,7 @@ impl TopologyUpdateReceiver {
- pub(crate) struct TopologyWatcher {
-     /// Receiver for the latest set of servers and latest TopologyDescription published by the
-     /// topology.
--    receiver: watch::Receiver<TopologyState>,
-+    receiver: watch::Receiver<Arc<TopologyState>>,
- 
-     /// Sender used to request a check of the entire topology. The number indicates how many
-     /// operations have requested an update and are waiting for the topology to change.
-@@ -889,7 +896,7 @@ impl TopologyWatcher {
-     fn channel(initial_state: TopologyState) -> (TopologyWatcher, TopologyPublisher) {
-         #[cfg(test)]
-         let (initialized_sender, initialized_receiver) = watch::channel(false);
--        let (tx, rx) = watch::channel(initial_state);
-+        let (tx, rx) = watch::channel(Arc::new(initial_state));
-         let watcher = TopologyWatcher {
-             receiver: rx,
-             sender: Arc::new(watch::channel(0).0),
-@@ -916,8 +923,8 @@ impl TopologyWatcher {
-         self.receiver.borrow().description.server(address).cloned()
-     }
- 
--    /// Clone the latest state, marking it as seen.
--    pub(crate) fn observe_latest(&mut self) -> TopologyState {
-+    /// Get a shared snapshot of the latest state, marking it as seen.
-+    pub(crate) fn observe_latest(&mut self) -> Arc<TopologyState> {
-         self.receiver.borrow_and_update().clone()
-     }
- 
-@@ -970,10 +977,9 @@ impl TopologyWatcher {
- 
-     /// Borrow the latest state. This does not mark it as seen.
-     ///
--    /// Note: this method holds a read lock on the state, so it is best if the borrow is
--    /// short-lived. For longer use-cases, clone the `TopologyState` or use `observe_latest`
--    /// instead.
--    pub(crate) fn peek_latest(&self) -> Ref<'_, TopologyState> {
-+    /// This method holds a read lock on the state. Clone the `Arc` or use
-+    /// `observe_latest` if the snapshot must outlive the lock.
-+    pub(crate) fn peek_latest(&self) -> Ref<'_, Arc<TopologyState>> {
-         self.receiver.borrow()
-     }
- 
-@@ -990,6 +996,10 @@ impl TopologyWatcher {
-         self.peek_latest().description.cluster_time().cloned()
-     }
- 
-+    pub(crate) fn should_advance_cluster_time(&self, to: &ClusterTime) -> bool {
-+        self.peek_latest().description.cluster_time() < Some(to)
-+    }
-+
-     /// Gets the latest information on whether transactions are supported or not.
-     pub(crate) fn transaction_support_status(&self) -> TransactionSupportStatus {
-         self.peek_latest().description.transaction_support_status()
-@@ -1045,7 +1055,7 @@ impl Drop for TopologyWatcher {
- 
- /// Struct used to broadcast the latest view of the topology.
- struct TopologyPublisher {
--    state_sender: watch::Sender<TopologyState>,
-+    state_sender: watch::Sender<Arc<TopologyState>>,
- 
-     /// Sender used (in tests) to indicate when the Topology has been initialized from the inital
-     /// seed list and options.
-@@ -1059,7 +1069,7 @@ impl TopologyPublisher {
-     /// Note that even if the provided state is equivalent to the previously broadcasted
-     /// `TopologyState`, the watchers will still be notified.
-     fn publish_new_state(&self, state: TopologyState) {
--        let _ = self.state_sender.send(state);
-+        let _ = self.state_sender.send(Arc::new(state));
-     }
- }
  

@@ -1,6 +1,5 @@
 """Check the transcript result protocol without a database server."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -40,20 +39,27 @@ class TranscriptResultsTest(unittest.TestCase):
         )
         return result, json.loads(self.report.read_text(encoding="utf-8"))
 
-    def test_pinned_difference_accepts_only_the_recorded_outcome(self):
-        digest = hashlib.sha256(b"candidate\n[exit 0]\n").hexdigest()
+    def test_only_a_listed_difference_is_known(self):
         differences = self.root / "known-differences.txt"
-        differences.write_text(f"strict_syntax:1 sha256={digest} recorded difference\n", encoding="utf-8")
+        differences.write_text("strict_syntax:1  recorded difference\n", encoding="utf-8")
         result, report = self.replay()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(report["known"], 1)
-        self.assertEqual(report["cases"][0]["actual_sha256"], digest)
 
-        self.binary.write_text("#!/bin/sh\nprintf 'changed\\n'\n", encoding="utf-8")
+        differences.unlink()
         result, report = self.replay()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(report["unexpected"], 1)
         self.assertEqual(report["known"], 0)
+
+    def test_a_known_difference_keeps_its_exit_status(self):
+        differences = self.root / "known-differences.txt"
+        self.binary.write_text("#!/bin/sh\nprintf 'candidate\\n'\nexit 97\n", encoding="utf-8")
+        for reason, status in (("recorded difference", 1), ("[exit 97] recorded difference", 0)):
+            differences.write_text(f"strict_syntax:1  {reason}\n", encoding="utf-8")
+            result, report = self.replay()
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(report["unexpected"], status)
 
     def test_missing_expected_transcript_is_a_harness_failure(self):
         self.expected.unlink()

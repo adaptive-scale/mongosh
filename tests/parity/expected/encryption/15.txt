@@ -1,0 +1,3 @@
+[stderr]
+TypeError: unrecognized KMS provider `nope`: unrecognized type. Expected `<type>` or `<type>:<name>`. Example: `local` or `local:name`.
+[exit 1]

@@ -1,15 +1,14 @@
 //! Shell-specific BSON constructor names and argument conventions.
 
-use rquickjs::{
-    function::{IntoJsFunc, Rest},
-    object::Property,
-    Coerced, Ctx, Function, Object, Result, TypedArray, Value,
+use rquickjs::{function::IntoJsFunc, object::Property, Coerced, Ctx, Function, Object, Result, TypedArray, Value};
+
+use super::{binary, call, constructor, js_string, nullish, tagged};
+use crate::{
+    bson_kind::Kind,
+    errors::{validate_argument, ArgumentType as Arg},
+    js::text::from_hex,
+    js::{bytes, copy, state, Builtin, Param},
 };
-
-use crate::errors::{validate_argument, ArgumentType as Arg};
-
-use super::{argument, binary, call, constructor, js_string, nullish, tagged, Kind};
-use crate::{engine::msh, native, shell_core};
 
 fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
     let value =
@@ -18,8 +17,8 @@ fn integer_input<'js>(value: Value<'js>, api: &str) -> Result<Value<'js>> {
     Ok(value)
 }
 
-fn number_long<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = integer_input(argument(&ctx, &args, 0), "NumberLong")?;
+fn number_long<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
+    let value = integer_input(input, "NumberLong")?;
     let ctor = constructor(&ctx, "Long")?;
     let ctor = ctor.as_inner().as_inner();
     if value.is_number() {
@@ -34,21 +33,20 @@ fn number_long<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Objec
 }
 
 fn number_warning(name: &str) {
-    native::write_text(
+    crate::process::write_text(
         &format!("Warning: {name}: specifying a number as argument is deprecated and may lead to loss of precision, pass a string instead\n"),
         false,
     );
 }
 
-fn number_int<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = integer_input(argument(&ctx, &args, 0), "NumberInt")?;
-    let input = value.get::<Coerced<String>>()?.0;
-    let number: Value = ctx.globals().get::<_, Function>("parseInt")?.call((input, 10))?;
+fn number_int<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
+    let value = integer_input(input, "NumberInt")?;
+    let text = value.get::<Coerced<String>>()?.0;
+    let number: Value = ctx.globals().get::<_, Function>("parseInt")?.call((text, 10))?;
     constructor(&ctx, "Int32")?.construct((number,))
 }
 
-fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
+fn number_decimal<'js>(ctx: Ctx<'js>, Param(value): Param<'js>) -> Result<Object<'js>> {
     let value = if value.is_undefined() { rquickjs::String::from_str(ctx.clone(), "0")?.into_value() } else { value };
     validate_argument(
         &value,
@@ -60,7 +58,7 @@ fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Ob
     let ctor = ctor.as_inner().as_inner();
     let text: Value = if value.is_number() {
         number_warning("NumberDecimal");
-        ctx.globals().get::<_, Function>("String")?.call((value,))?
+        Builtin::String.get::<Function>(&ctx)?.call((value,))?
     } else if let Some(object) = value.as_object() {
         call(object, "toString", ())?
     } else {
@@ -69,9 +67,7 @@ fn number_decimal<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Ob
     call(ctor, "fromString", (text,))
 }
 
-fn timestamp<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let t = argument(&ctx, &args, 0);
-    let i = argument(&ctx, &args, 1);
+fn timestamp<'js>(ctx: Ctx<'js>, Param(t): Param<'js>, Param(i): Param<'js>) -> Result<Object<'js>> {
     validate_argument(&t, &[Arg::Number, Arg::Object, Arg::Undefined], 0, "Timestamp")?;
     validate_argument(&i, &[Arg::Number, Arg::Undefined], 1, "Timestamp")?;
     let ctor = constructor(&ctx, "Timestamp")?;
@@ -89,8 +85,7 @@ fn timestamp<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<
     ctor.construct((parts,))
 }
 
-fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let hex = argument(&ctx, &args, 0);
+fn uuid<'js>(ctx: Ctx<'js>, Param(hex): Param<'js>) -> Result<Object<'js>> {
     let ctor = constructor(&ctx, "Binary")?;
     if hex.is_undefined() {
         return ctor.construct((binary::uuid_bytes(ctx)?, 4));
@@ -98,18 +93,15 @@ fn uuid<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>>
     validate_argument(&hex, &[Arg::String], 0, "UUID")?;
     let text = js_string(&ctx, hex)?.replace('-', "");
     let text = rquickjs::String::from_str(ctx.clone(), &text)?;
-    ctor.construct((TypedArray::new(ctx.clone(), shell_core::from_hex(text)?)?, 4))
+    ctor.construct((TypedArray::new(ctx.clone(), from_hex(&text)?)?, 4))
 }
 
-fn md5<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let hex = argument(&ctx, &args, 0);
+fn md5<'js>(ctx: Ctx<'js>, Param(hex): Param<'js>) -> Result<Object<'js>> {
     validate_argument(&hex, &[Arg::String], 0, "MD5")?;
     binary::decoded_binary(&ctx, hex, Value::new_int(ctx.clone(), 5), false)
 }
 
-fn bin_data<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, base64: bool) -> Result<Object<'js>> {
-    let kind = argument(&ctx, &args, 0);
-    let text = argument(&ctx, &args, 1);
+fn bin_data<'js>(ctx: Ctx<'js>, Param(kind): Param<'js>, Param(text): Param<'js>, base64: bool) -> Result<Object<'js>> {
     let name = if base64 { "BinData" } else { "HexData" };
     validate_argument(&kind, &[Arg::Number], 0, name)?;
     validate_argument(&text, &[Arg::String], 1, name)?;
@@ -118,15 +110,12 @@ fn bin_data<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, base64: bool) -> R
 
 fn legacy_uuid<'js>(
     ctx: Ctx<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(hex): Param<'js>,
     name: &str,
     order: Option<[usize; 16]>,
 ) -> Result<Object<'js>> {
-    let hex = argument(&ctx, &args, 0);
     let hex = if hex.is_undefined() {
-        let data = binary::uuid_bytes(ctx.clone())?;
-        let bytes = unsafe { data.as_bytes() }.unwrap_or_default();
-        hex::encode(bytes)
+        hex::encode(bytes(&binary::uuid_bytes(ctx.clone())?))
     } else {
         validate_argument(&hex, &[Arg::String], 0, name)?;
         hex.get::<String>()?.replace(['{', '}', '-'], "")
@@ -143,13 +132,14 @@ fn legacy_uuid<'js>(
     binary::decoded_binary(&ctx, text, Value::new_int(ctx.clone(), 3), false)
 }
 
-fn bsonsize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<f64> {
-    let document = argument(&ctx, &args, 0);
-    validate_argument(&document, &[Arg::Object], 0, "bsonsize")?;
-    native::bson_size(&ctx, &document)
-}
-
-fn alias<'js, P, F>(ctx: &Ctx<'js>, name: &str, length: usize, class: Option<&str>, binding: F) -> Result<Function<'js>>
+/// A global function that can also be called with `new`.
+pub(crate) fn alias<'js, P, F>(
+    ctx: &Ctx<'js>,
+    name: &str,
+    length: usize,
+    class: Option<&str>,
+    binding: F,
+) -> Result<Function<'js>>
 where
     F: IntoJsFunc<'js, P> + 'js,
 {
@@ -165,7 +155,7 @@ where
     Ok(function)
 }
 
-pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
+pub(super) fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     let global = ctx.globals();
     for name in [
         "Long",
@@ -182,29 +172,29 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     ] {
         global.set(name, types.get::<_, Function>(name)?)?;
     }
-    let oid = alias(ctx, "ObjectId", 1, Some("ObjectId"), |ctx, Rest(args)| {
-        constructor(&ctx, "ObjectId")?.construct::<_, Object>((argument(&ctx, &args, 0),))
+    let oid = alias(ctx, "ObjectId", 1, Some("ObjectId"), |ctx, Param(value): Param<'js>| {
+        constructor(&ctx, "ObjectId")?.construct::<_, Object>((value,))
     })?;
     let source = constructor(ctx, "ObjectId")?;
-    for name in ["generate", "isValid", "createFromTime", "createFromHexString", "createFromBase64"] {
-        oid.set(name, source.get::<_, Value>(name)?)?;
-    }
+    copy(&source, &oid, &["generate", "isValid", "createFromTime", "createFromHexString", "createFromBase64"])?;
     global.set("ObjectId", oid)?;
     let time = alias(ctx, "Timestamp", 2, Some("Timestamp"), timestamp)?;
     let source = constructor(ctx, "Timestamp")?;
-    for name in ["fromBits", "fromInt", "fromNumber", "fromString", "MAX_VALUE"] {
-        time.set(name, source.get::<_, Value>(name)?)?;
-    }
+    copy(&source, &time, &["fromBits", "fromInt", "fromNumber", "fromString", "MAX_VALUE"])?;
     global.set("Timestamp", time)?;
     let uuid = alias(ctx, "UUID", 1, Some("Binary"), uuid)?;
     global.set("UUID", uuid)?;
     global.set("NumberLong", alias(ctx, "NumberLong", 0, Some("Long"), number_long)?)?;
     global.set("NumberInt", alias(ctx, "NumberInt", 0, Some("Int32"), number_int)?)?;
     global.set("NumberDecimal", alias(ctx, "NumberDecimal", 0, Some("Decimal128"), number_decimal)?)?;
-    global.set("ISODate", msh(ctx).get::<_, Function>("ISODate")?)?;
+    global.set("ISODate", state::<super::BsonState>(ctx).iso_date.clone())?;
     global.set("MD5", alias(ctx, "MD5", 1, None, md5)?)?;
-    global.set("HexData", alias(ctx, "HexData", 2, Some("Binary"), |ctx, args| bin_data(ctx, args, false))?)?;
-    global.set("BinData", alias(ctx, "BinData", 2, Some("Binary"), |ctx, args| bin_data(ctx, args, true))?)?;
+    global.set(
+        "HexData",
+        alias(ctx, "HexData", 2, Some("Binary"), |ctx, kind, text| bin_data(ctx, kind, text, false))?,
+    )?;
+    global
+        .set("BinData", alias(ctx, "BinData", 2, Some("Binary"), |ctx, kind, text| bin_data(ctx, kind, text, true))?)?;
     for (name, order) in [
         ("LegacyJavaUUID", Some([7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8])),
         ("LegacyCSharpUUID", Some([3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15])),
@@ -212,21 +202,19 @@ pub fn register<'js>(ctx: &Ctx<'js>, types: &Object<'js>) -> Result<()> {
     ] {
         global.set(name, alias(ctx, "", 1, None, move |ctx, args| legacy_uuid(ctx, args, name, order))?)?;
     }
-    global.set("bsonsize", alias(ctx, "bsonsize", 1, None, bsonsize)?)?;
 
-    let aliases = Object::new(ctx.clone())?;
-    for (name, class) in [
-        ("ObjectId", "ObjectId"),
-        ("NumberLong", "Long"),
-        ("NumberInt", "Int32"),
-        ("NumberDecimal", "Decimal128"),
-        ("Timestamp", "Timestamp"),
-        ("UUID", "Binary"),
-        ("MD5", "Binary"),
-        ("HexData", "Binary"),
-        ("BinData", "Binary"),
-    ] {
-        aliases.set(name, class)?;
-    }
-    msh(ctx).set("bsonAliases", aliases)
+    Ok(())
 }
+
+/// Globals that show the help of a BSON class.
+pub(crate) const DOCUMENTED_GLOBALS: [(&str, &str); 9] = [
+    ("ObjectId", "ObjectId"),
+    ("NumberLong", "Long"),
+    ("NumberInt", "Int32"),
+    ("NumberDecimal", "Decimal128"),
+    ("Timestamp", "Timestamp"),
+    ("UUID", "Binary"),
+    ("MD5", "Binary"),
+    ("HexData", "Binary"),
+    ("BinData", "Binary"),
+];

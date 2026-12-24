@@ -1,0 +1,14 @@
+[
+  true,  true,
+  true,  false,
+  false, true,
+  false
+] [
+  '/a/node_modules/b/node_modules',
+  '/a/node_modules',
+  '/node_modules'
+]
+TypeError ERR_INVALID_ARG_VALUE The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received 'relative'
+TypeError ERR_INVALID_ARG_VALUE The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received 5
+TypeError ERR_INVALID_ARG_VALUE The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received 'http://x'
+[exit 0]

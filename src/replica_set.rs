@@ -1,23 +1,15 @@
 //! Replica set administration bindings for the shell's `rs` object.
 
-use rquickjs::{
-    function::{Rest, This},
-    object::Property,
-    Array, Coerced, Constructor, Ctx, Error, Exception, Function, Object, Result, Value,
+use rquickjs::{function::This, Array, Coerced, Ctx, Error, Exception, Object, Result, Value};
+
+use crate::{
+    class_builder::ClassBuilder,
+    classes::ShellClass,
+    errors::{self, required, ArgumentType as Arg},
+    handles::Helper,
+    js::{call, json_string, object, strict_equal, unless_thrown, Builtin, Param},
+    process,
 };
-
-use crate::errors::ArgumentType as Arg;
-
-use crate::js::{argument, call, strict_equal};
-use crate::{engine::msh, errors, help, native};
-
-fn database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
-    receiver.get("_database")
-}
-
-fn mongo<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
-    database(receiver)?.get("_mongo")
-}
 
 fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -> Result<Object<'js>> {
     let command = Object::new(ctx.clone())?;
@@ -25,54 +17,15 @@ fn command<'js>(ctx: &Ctx<'js>, name: &str, value: impl rquickjs::IntoJs<'js>) -
     Ok(command)
 }
 
-fn invalid_input(ctx: &Ctx<'_>, message: String) -> Error {
-    thrown(ctx, "MongoshInvalidInputError", &message, "COMMON-10001")
-}
-
-fn thrown(ctx: &Ctx<'_>, class: &str, message: &str, code: &str) -> Error {
-    errors::raise(ctx, class, (message, code))
-}
-
-fn require(ctx: &Ctx<'_>, value: &Value<'_>, index: usize, name: &str) -> Result<()> {
-    if value.is_undefined() {
-        return Err(errors::missing_argument(ctx, "ReplicaSet", name, index));
-    }
-    Ok(())
-}
-
-fn json_stringify<'js>(ctx: &Ctx<'js>, value: impl rquickjs::IntoJs<'js>) -> Result<String> {
-    let json: Object = ctx.globals().get("JSON")?;
-    Ok(call::<Coerced<String>>(&json, "stringify", (value,))?.0)
-}
-
-fn new_replica_set<'js>(ctx: Ctx<'js>, database: Object<'js>) -> Result<Object<'js>> {
-    let object = Object::new(ctx)?;
-    object.prop("_database", Property::from(database).writable().configurable())?;
-    Ok(object)
-}
-
-fn printable(This(receiver): This<Object<'_>>) -> Result<String> {
-    let uri: Coerced<String> = mongo(&receiver)?.get("_redactedUri")?;
-    let name: Coerced<String> = database(&receiver)?.get("_name")?;
-    Ok(format!("ReplicaSet class connected to {} via db {}", uri.0, name.0))
-}
-
-fn admin<'js>(This(receiver): This<Object<'js>>, cmd: Object<'js>) -> Result<Value<'js>> {
-    crate::command::run_named(&mongo(&receiver)?, "admin", cmd, Default::default())
-}
-
-fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
+fn get_config<'js>(receiver: &Helper<'js>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let reply: Result<Object> = call(&receiver, "_admin", (command(ctx, "replSetGetConfig", 1)?,));
-    match reply {
+    match receiver.admin::<Object>(command(ctx, "replSetGetConfig", 1)?) {
         Ok(reply) => {
             let config: Value = reply.get("config")?;
             if config.is_undefined() {
-                return Err(thrown(
+                return Err(errors::failed(
                     ctx,
-                    "MongoshRuntimeError",
                     "Documented returned from command replSetGetConfig does not contain 'config'",
-                    "COMMON-10004",
                 ));
             }
             Ok(config)
@@ -83,16 +36,10 @@ fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
                 let code: Option<String> = object.get("codeName")?;
                 let message: Coerced<String> = object.get("message")?;
                 if code.as_deref() == Some("CommandNotFound") || message.0.contains("no such cmd") {
-                    let local: Object = call(&database(&receiver)?, "getSiblingDB", ("local",))?;
-                    let collection: Object = call(&local, "getCollection", ("system.replset",))?;
+                    let collection = receiver.database().sibling("local")?.collection("system.replset")?;
                     let doc: Value = call(&collection, "findOne", ())?;
                     if doc.is_null() {
-                        return Err(thrown(
-                            ctx,
-                            "MongoshRuntimeError",
-                            "No documents in local.system.replset",
-                            "COMMON-10004",
-                        ));
+                        return Err(errors::failed(ctx, "No documents in local.system.replset"));
                     }
                     return Ok(doc);
                 }
@@ -103,24 +50,22 @@ fn get_config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
     }
 }
 
-fn initiate<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn initiate<'js>(This(receiver): This<Helper<'js>>, Param(mut config): Param<'js>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let mut config = argument(ctx, &args, 0);
     if config.is_undefined() {
         config = Object::new(ctx.clone())?.into_value();
     }
-    call(&receiver, "_admin", (command(ctx, "replSetInitiate", config)?,))
+    receiver.admin(command(ctx, "replSetInitiate", config)?)
 }
 
-fn config<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
-    call(&receiver, "_getConfig", ())
-}
-
-fn reconfig<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn reconfig<'js>(
+    This(receiver): This<Helper<'js>>,
+    Param(config): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let config = argument(ctx, &args, 0);
-    require(ctx, &config, 0, "reconfig")?;
-    let current: Object = call(&receiver, "_getConfig", ())?;
+    required("ReplicaSet.reconfig", &[&config])?;
+    let current: Object = get_config(&receiver)?.get()?;
     let config =
         config.into_object().ok_or_else(|| Exception::throw_type(ctx, "Expected replica set configuration"))?;
     let version: Value = current.get("version")?;
@@ -130,16 +75,18 @@ fn reconfig<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>
         config.set("protocolVersion", current.get::<_, Value>("protocolVersion")?)?;
     }
     let cmd = command(ctx, "replSetReconfig", config)?;
-    let object: Object = ctx.globals().get("Object")?;
-    call::<Object>(&object, "assign", (cmd.clone(), argument(ctx, &args, 1)))?;
-    call(&receiver, "_admin", (cmd,))
+    let object: Object = Builtin::Object.get(ctx)?;
+    call::<Object>(&object, "assign", (cmd.clone(), options))?;
+    receiver.admin(cmd)
 }
 
-fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn reconfig_for_psa_set<'js>(
+    This(receiver): This<Helper<'js>>,
+    Param(index): Param<'js>,
+    Param(config): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let index = argument(ctx, &args, 0);
-    let config = argument(ctx, &args, 1);
-    let options = argument(ctx, &args, 2);
     errors::validate_argument(&index, &[Arg::Number], 0, "ReplicaSet.reconfigForPSASet")?;
     errors::validate_argument(&config, &[Arg::Object], 1, "ReplicaSet.reconfigForPSASet")?;
     if !options.is_undefined() {
@@ -155,18 +102,37 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
         .map(|members| members.get::<_, Value>(index.as_str()))
         .transpose()?
         .and_then(Value::into_object)
-        .ok_or_else(|| invalid_input(ctx, format!("Node at index {index} does not exist in the new config")))?;
+        .ok_or_else(|| errors::invalid(ctx, format!("Node at index {index} does not exist in the new config")))?;
+    check_votes(ctx, &receiver, &index, &member)?;
+    let priority: Value = member.get("priority")?;
+    member.set("priority", 0)?;
+    process::print_line!("Running first reconfig to give member at index {index} {{ votes: 1, priority: 0 }}");
+    call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()))?;
+    let text = priority.get::<Coerced<String>>()?.0;
+    process::print_line!("Running second reconfig to give member at index {index} {{ priority: {text} }}");
+    member.set("priority", priority)?;
+    let reconfig = || call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()));
+    for attempt in 1..12 {
+        if let Some(result) = unless_thrown(ctx, reconfig())? {
+            return Ok(result);
+        }
+        process::print_line!("Reconfig did not succeed yet, starting new attempt...");
+        crate::scheduler::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
+    }
+    reconfig()
+}
+
+/// A member may get a vote in this way when it had none.
+fn check_votes<'js>(ctx: &Ctx<'js>, receiver: &Helper<'js>, index: &str, member: &Object<'js>) -> Result<()> {
     let votes: Value = member.get("votes")?;
     if votes.as_number() != Some(1.0) {
-        return Err(invalid_input(
+        let votes = votes.get::<Coerced<String>>()?.0;
+        return Err(errors::invalid(
             ctx,
-            format!(
-                "Node at index {index} must have {{ votes: 1 }} in the new config (actual: {{ votes: {} }})",
-                votes.get::<Coerced<String>>()?.0,
-            ),
+            format!("Node at index {index} must have {{ votes: 1 }} in the new config (actual: {{ votes: {votes} }})"),
         ));
     }
-    let current: Object = call(&receiver, "_getConfig", ())?;
+    let current: Object = get_config(receiver)?.get()?;
     let id: Value = member.get("_id")?;
     let mut old = None;
     for candidate in current.get::<_, Array>("members")?.iter::<Object>() {
@@ -177,70 +143,48 @@ fn reconfig_for_psa_set<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest
         }
     }
     let id = id.get::<Coerced<String>>()?.0;
-    let old = old.ok_or_else(|| invalid_input(ctx, format!("Node with _id {id} does not exist in the old config")))?;
-    let votes: Value = old.get("votes")?;
-    if votes.as_number() == Some(1.0) {
-        return Err(invalid_input(
+    let old =
+        old.ok_or_else(|| errors::invalid(ctx, format!("Node with _id {id} does not exist in the old config")))?;
+    if old.get::<_, Value>("votes")?.as_number() == Some(1.0) {
+        return Err(errors::invalid(
             ctx,
             format!("Node with _id {id} must have {{ votes: 0 }} in the old config (actual: {{ votes: 1 }})"),
         ));
     }
-    let priority: Value = member.get("priority")?;
-    member.set("priority", 0)?;
-    native::write_text(
-        &format!("Running first reconfig to give member at index {index} {{ votes: 1, priority: 0 }}\n"),
-        false,
-    );
-    call::<Value>(&receiver, "reconfig", (config.clone(), options.clone()))?;
-    let text = priority.get::<Coerced<String>>()?.0;
-    native::write_text(
-        &format!("Running second reconfig to give member at index {index} {{ priority: {text} }}\n"),
-        false,
-    );
-    member.set("priority", priority)?;
-    for attempt in 1..=12 {
-        match call(&receiver, "reconfig", (config.clone(), options.clone())) {
-            Err(Error::Exception) if attempt < 12 => {
-                let _ = ctx.catch();
-                native::write_text("Reconfig did not succeed yet, starting new attempt...\n", false);
-                crate::scheduler::sleep(ctx, f64::from(1000 * attempt.min(5)))?;
-            }
-            result => return result,
-        }
-    }
-    unreachable!("the last reconfig result is returned");
+    Ok(())
 }
 
-fn status<'js>(This(receiver): This<Object<'js>>) -> Result<Value<'js>> {
-    call(&receiver, "_admin", (command(receiver.ctx(), "replSetGetStatus", 1)?,))
+fn status<'js>(This(receiver): This<Helper<'js>>) -> Result<Value<'js>> {
+    receiver.admin(command(receiver.ctx(), "replSetGetStatus", 1)?)
 }
 
-fn admin_database<'js>(receiver: &Object<'js>) -> Result<Object<'js>> {
-    call(&database(receiver)?, "getSiblingDB", ("admin",))
+fn admin_method<'js>(receiver: &Helper<'js>, name: &str) -> Result<Value<'js>> {
+    let admin = receiver.database().sibling("admin")?;
+    call(&admin, name, ())
 }
 
-fn print_slave_info(This(receiver): This<Object<'_>>) -> Result<()> {
-    Err(thrown(
+fn print_slave_info(This(receiver): This<Helper<'_>>) -> Result<()> {
+    Err(errors::deprecated(
         receiver.ctx(),
-        "MongoshDeprecatedError",
         "printSlaveReplicationInfo has been deprecated. Use printSecondaryReplicationInfo instead",
-        "COMMON-10003",
     ))
 }
 
-fn config_members<'js>(receiver: &Object<'js>) -> Result<(Object<'js>, Array<'js>)> {
-    let config: Object = call(receiver, "_getConfig", ())?;
+fn config_members<'js>(receiver: &Helper<'js>) -> Result<(Object<'js>, Array<'js>)> {
+    let config: Object = get_config(receiver)?.get()?;
     let version: Coerced<f64> = config.get("version")?;
     config.set("version", version.0 + 1.0)?;
     let members = config.get("members")?;
     Ok((config, members))
 }
 
-fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn add<'js>(
+    This(receiver): This<Helper<'js>>,
+    Param(host): Param<'js>,
+    Param(arbiter): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let input = argument(ctx, &args, 0);
-    let arbiter = argument(ctx, &args, 1);
-    crate::errors::validate_argument(&input, &[Arg::String, Arg::Object], 0, "ReplicaSet.add")?;
+    errors::validate_argument(&host, &[Arg::String, Arg::Object], 0, "ReplicaSet.add")?;
     if !arbiter.is_undefined() {
         errors::validate_argument(&arbiter, &[Arg::Boolean], 1, "ReplicaSet.add")?;
     }
@@ -250,23 +194,21 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         let n = member?.get::<_, Coerced<f64>>("_id")?.0;
         max = if n.is_nan() || max.is_nan() { f64::NAN } else { max.max(n) };
     }
-    let member = if input.is_string() {
-        let member = Object::new(ctx.clone())?;
-        member.set("_id", max + 1.0)?;
-        member.set("host", input)?;
+    let member = if host.is_string() {
+        let member = object!(ctx; "_id" => max + 1.0, "host" => host);
         if arbiter.get::<Coerced<bool>>()?.0 {
             member.set("arbiterOnly", true)?;
         }
         member
     } else {
         if arbiter.as_bool() == Some(true) {
-            let json = json_stringify(ctx, input)?;
-            return Err(invalid_input(
+            let json = json_string(ctx, host)?;
+            return Err(errors::invalid(
                 ctx,
                 format!("Expected first parameter to be a host-and-port string of arbiter, but got {json}"),
             ));
         }
-        let member = input
+        let member = host
             .into_object()
             .ok_or_else(|| Exception::throw_type(ctx, "Cannot read properties of null (reading '_id')"))?;
         let id: Value = member.get("_id")?;
@@ -276,40 +218,36 @@ fn add<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> 
         member
     };
     members.set(members.len(), member)?;
-    call(&receiver, "_admin", (command(ctx, "replSetReconfig", config)?,))
+    receiver.admin(command(ctx, "replSetReconfig", config)?)
 }
 
-fn add_arbiter<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    call(&receiver, "add", (argument(receiver.ctx(), &args, 0), true))
+fn add_arbiter<'js>(This(receiver): This<Helper<'js>>, Param(host): Param<'js>) -> Result<Value<'js>> {
+    call(&receiver, "add", (host, true))
 }
 
-fn remove<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn remove<'js>(This(receiver): This<Helper<'js>>, Param(hostname): Param<'js>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let hostname = argument(ctx, &args, 0);
     errors::validate_argument(&hostname, &[Arg::String], 0, "ReplicaSet.remove")?;
     let (config, members) = config_members(&receiver)?;
     for (index, member) in members.iter::<Object>().enumerate() {
         if strict_equal(&member?.get::<_, Value>("host")?, &hostname) {
             call::<Value>(members.as_object(), "splice", (index, 1))?;
-            return call(&receiver, "_admin", (command(ctx, "replSetReconfig", config)?,));
+            return receiver.admin(command(ctx, "replSetReconfig", config)?);
         }
     }
     let hostname = hostname.get::<String>()?;
-    let json = json_stringify(ctx, members)?;
-    Err(invalid_input(ctx, format!("Couldn't find {hostname} in {json}. Is {hostname} a member of this replset?")))
+    let json = json_string(ctx, members)?;
+    Err(errors::invalid(ctx, format!("Couldn't find {hostname} in {json}. Is {hostname} a member of this replset?")))
 }
 
-fn freeze<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = receiver.ctx();
-    let seconds = argument(ctx, &args, 0);
+fn freeze_command<'js>(seconds: Value<'js>) -> Result<Object<'js>> {
+    let ctx = &seconds.ctx().clone();
     errors::validate_argument(&seconds, &[Arg::Number], 0, "ReplicaSet.freeze")?;
-    call(&receiver, "_admin", (command(ctx, "replSetFreeze", seconds)?,))
+    command(ctx, "replSetFreeze", seconds)
 }
 
-fn step_down<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = receiver.ctx();
-    let seconds = argument(ctx, &args, 0);
-    let period = argument(ctx, &args, 1);
+fn step_down_command<'js>(seconds: Value<'js>, period: Value<'js>) -> Result<Object<'js>> {
+    let ctx = &seconds.ctx().clone();
     let seconds = if seconds.is_undefined() {
         Value::new_int(ctx.clone(), 60)
     } else {
@@ -321,100 +259,64 @@ fn step_down<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>
         errors::validate_argument(&period, &[Arg::Number], 1, "ReplicaSet.stepDown")?;
         cmd.set("secondaryCatchUpPeriodSecs", period)?;
     }
-    call(&receiver, "_admin", (cmd,))
+    Ok(cmd)
 }
 
-fn sync_from<'js>(This(receiver): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn sync_from<'js>(This(receiver): This<Helper<'js>>, Param(host): Param<'js>) -> Result<Value<'js>> {
     let ctx = receiver.ctx();
-    let host = argument(ctx, &args, 0);
     errors::validate_argument(&host, &[Arg::String], 0, "ReplicaSet.syncFrom")?;
-    call(&receiver, "_admin", (command(ctx, "replSetSyncFrom", host)?,))
+    receiver.admin(command(ctx, "replSetSyncFrom", host)?)
 }
 
-fn secondary_ok(This(receiver): This<Object<'_>>) -> Result<()> {
-    call(&mongo(&receiver)?, "setSecondaryOk", ())
+fn secondary_ok(This(receiver): This<Helper<'_>>) -> Result<()> {
+    call(&receiver.mongo(), "setSecondaryOk", ())
 }
 
-pub fn register(ctx: &Ctx<'_>) -> Result<()> {
-    let internals = msh(ctx);
-    let proto = Object::new(ctx.clone())?;
-
-    proto.prop(
-        crate::js::ShellSymbol::Printable.get(ctx)?,
-        Property::from(Function::new(ctx.clone(), printable)?).writable().configurable(),
-    )?;
-    let methods = Object::new(ctx.clone())?;
-
-    crate::js::methods! { &proto, methods;
-        "_admin"(1) => admin;
-        "_getConfig"(0) => get_config;
+pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
+    let mut class = ClassBuilder::new(ctx, ShellClass::ReplicaSet, "Replica Set Class")?.manual("js-replication");
+    Helper::reveal(&class.proto)?;
+    class.printable(|This(receiver): This<Helper<'js>>| receiver.describe("ReplicaSet"))?;
+    crate::js::methods! { in class;
         "initiate"(1) => initiate, "Initiates a replica set, optionally with an explicit configuration.";
-        "config"(0) => config, "Returns the current replica set configuration.";
-        "conf"(0) => config, "Alias of config.";
+        "config"(0) => |This(receiver)| get_config(&receiver), "Returns the current replica set configuration.";
+        "conf"(0) => |This(receiver)| get_config(&receiver), "Alias of config.";
         "reconfig"(2) => reconfig, "Applies a new replica set configuration, incrementing its version.";
         "reconfigForPSASet"(3) => reconfig_for_psa_set, "Reconfigures a primary-secondary-arbiter set in two safe steps.";
         "status"(0) => status, "Returns the status of every member as seen by this server.";
-        "isMaster"(0) => |This(receiver)| call::<Value>(&admin_database(&receiver)?, "isMaster", ()), "Legacy form of hello().";
-        "hello"(0) => |This(receiver)| call::<Value>(&admin_database(&receiver)?, "hello", ()), "Returns the role of this server in the replica set.";
-        "printSecondaryReplicationInfo"(0) => |This(receiver)| call::<Value>(&database(&receiver)?, "printSecondaryReplicationInfo", ()), "Prints how far each secondary lags behind the primary.";
+        "isMaster"(0) => |This(receiver): This<Helper<'js>>| admin_method(&receiver, "isMaster"), "Legacy form of hello().";
+        "hello"(0) => |This(receiver): This<Helper<'js>>| admin_method(&receiver, "hello"), "Returns the role of this server in the replica set.";
+        "printSecondaryReplicationInfo"(0) => |This(receiver): This<Helper<'js>>| call::<Value>(&receiver.database(), "printSecondaryReplicationInfo", ()), "Prints how far each secondary lags behind the primary.";
         "printSlaveReplicationInfo"(0) => print_slave_info, "Removed. Use printSecondaryReplicationInfo().";
-        "printReplicationInfo"(0) => |This(receiver)| call::<Value>(&database(&receiver)?, "printReplicationInfo", ()), "Prints the size and time range of the oplog.";
+        "printReplicationInfo"(0) => |This(receiver): This<Helper<'js>>| call::<Value>(&receiver.database(), "printReplicationInfo", ()), "Prints the size and time range of the oplog.";
         "add"(2) => add, "Adds a member, given a host string or a member document.";
         "addArb"(1) => add_arbiter, "Adds an arbiter.";
         "remove"(1) => remove, "Removes the member with the given host.";
-        "freeze"(1) => freeze, "Prevents this member from seeking election for the given number of seconds.";
-        "stepDown"(2) => step_down, "Makes the primary step down and become a secondary.";
+        "freeze"(1) => |This(receiver): This<Helper<'js>>, Param(seconds): Param<'js>| receiver.admin::<Value>(freeze_command(seconds)?), "Prevents this member from seeking election for the given number of seconds.";
+        "stepDown"(2) => |This(receiver): This<Helper<'js>>, Param(seconds): Param<'js>, Param(period): Param<'js>| receiver.admin::<Value>(step_down_command(seconds, period)?), "Makes the primary step down and become a secondary.";
         "syncFrom"(1) => sync_from, "Changes the member this server replicates from.";
         "secondaryOk"(0) => secondary_ok, "Deprecated. Sets the read preference to primaryPreferred.";
     }
-    let constructor = Constructor::new_prototype(ctx, proto, new_replica_set)?
-        .into_inner()
-        .with_name("ReplicaSet")?
-        .with_length(1)?;
-    let description = Object::new(ctx.clone())?;
-    description.set("type", "ReplicaSet")?;
-    description.set("help", "Replica Set Class")?;
-    description.set("prefix", "ReplicaSet")?;
-    let docs: Object = internals.get("docs")?;
-    let manual: String = docs.get("manual")?;
-    description.set("docs", format!("{manual}/js-replication"))?;
-    description.set("methods", methods)?;
-    help::describe_class(ctx.clone(), constructor.clone().into_inner(), description)?;
-    internals.set("ReplicaSet", constructor)
+    class.finish(1, Helper::construct).map(drop)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::{eval_user, Engine};
+    use super::*;
+    use crate::engine::Engine;
 
     #[test]
     fn step_down_and_freeze_preserve_numeric_arguments_and_defaults() {
-        let engine = Engine::new().unwrap();
-        engine.context().with(|ctx| {
-            let result = eval_user(
-                &ctx,
-                r#"
-                const replicaSet = new __msh.ReplicaSet({});
-                const commands = [];
-                replicaSet._admin = command => { commands.push(command); };
-                replicaSet.stepDown();
-                replicaSet.stepDown(undefined, 0);
-                replicaSet.stepDown(30, 5);
-                replicaSet.freeze(0);
-                JSON.stringify(commands);
-                "#,
-                "<replica set command arguments>",
-            )
-            .unwrap();
-            assert_eq!(
-                result.get::<String>().unwrap(),
-                concat!(
-                    r#"[{"replSetStepDown":60},"#,
-                    r#"{"replSetStepDown":60,"secondaryCatchUpPeriodSecs":0},"#,
-                    r#"{"replSetStepDown":30,"secondaryCatchUpPeriodSecs":5},"#,
-                    r#"{"replSetFreeze":0}]"#,
-                ),
-            );
+        Engine::new().unwrap().context().with(|ctx| {
+            let undefined = || Value::new_undefined(ctx.clone());
+            let int = |value| Value::new_int(ctx.clone(), value);
+            for (command, expected) in [
+                (step_down_command(undefined(), undefined()), r#"{"replSetStepDown":60}"#),
+                (step_down_command(undefined(), int(0)), r#"{"replSetStepDown":60,"secondaryCatchUpPeriodSecs":0}"#),
+                (step_down_command(int(30), int(5)), r#"{"replSetStepDown":30,"secondaryCatchUpPeriodSecs":5}"#),
+                (freeze_command(int(0)), r#"{"replSetFreeze":0}"#),
+            ] {
+                assert_eq!(json_string(&ctx, command.unwrap()).unwrap(), expected);
+            }
         });
     }
 }

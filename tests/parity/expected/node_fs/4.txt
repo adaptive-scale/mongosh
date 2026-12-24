@@ -1,0 +1,14 @@
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received undefined
+TypeError ERR_INVALID_ARG_TYPE The "path" argument must be of type string or an instance of Buffer or URL. Received an instance of Object
+TypeError ERR_INVALID_ARG_VALUE The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received 'a\x00b'
+TypeError ERR_INVALID_ARG_VALUE The argument 'encoding' is invalid encoding. Received 'nope'
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be one of type string or object. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received type number (5)
+TypeError ERR_INVALID_ARG_TYPE The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received an instance of Object
+TypeError ERR_INVALID_ARG_TYPE The "cb" argument must be of type function. Received undefined
+TypeError ERR_INVALID_ARG_VALUE The argument 'flags' is invalid. Received 'zz'
+TypeError ERR_INVALID_ARG_TYPE The "fd" argument must be of type number. Received type string ('x')
+TypeError ERR_INVALID_ARG_TYPE The "options.recursive" property must be of type boolean. Received type string ('yes')
+false
+TypeError ERR_INVALID_ARG_VALUE The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received 'zz'
+[exit 0]

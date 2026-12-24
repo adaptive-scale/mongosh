@@ -1,0 +1,8 @@
+{ a: 1 } <ref *1> {
+  early: 1,
+  self: [Circular *1],
+  parent: 'index.js',
+  children: 1,
+  same: true
+} [ 'object', true, true, 5, 'strict.js' ] number {} [ 1, 2, { a: null } ] number
+[exit 0]

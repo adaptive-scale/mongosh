@@ -1,0 +1,12 @@
+[
+  'ReadableStream function',
+  'WritableStream function',
+  'TransformStream function',
+  'TextDecoderStream function',
+  'TextEncoderStream function',
+  'CompressionStream function',
+  'DecompressionStream function',
+  'ByteLengthQueuingStrategy function',
+  'CountQueuingStrategy function'
+]
+[exit 0]

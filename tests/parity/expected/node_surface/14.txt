@@ -1,0 +1,2 @@
+StringDecoder f1 { constructor end lastChar lastNeed lastTotal text write }
+[exit 0]

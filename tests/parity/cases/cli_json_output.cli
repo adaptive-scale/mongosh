@@ -1,0 +1,15 @@
+--nodb --quiet --json=foo --eval 1
+###
+--nodb --quiet --json --eval '() => 1'
+###
+--nodb --quiet --json --eval 'Symbol("x")'
+###
+--nodb --quiet --json --eval 'Error.stackTraceLimit = 0; new Error("m")'
+###
+--nodb --quiet --json --eval help
+###
+--nodb --quiet --json --eval 'const e = new Error("loop"); e.stack = ""; e.self = e; throw e'
+###
+--nodb --quiet --json --eval 'const e = new Error("\ud800 broken"); e.stack = ""; throw e'
+###
+--nodb --quiet --eval 'throw new Error("\ud800 broken")'

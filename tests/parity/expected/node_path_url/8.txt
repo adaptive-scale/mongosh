@@ -1,0 +1,3 @@
+URLSearchParams { 'a' => '1', 'a' => '3', 'c' => 'x y' } a=1&a=3&c=x+y [ '1', '3' ] true 3 [ [ 'a', '1' ], [ 'a', '3' ], [ 'c', 'x y' ] ] [ 'a', 'a', 'c' ]
+a=9&c=x+y q=%C3%BC v null
+[exit 0]

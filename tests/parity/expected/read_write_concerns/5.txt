@@ -1,0 +1,7 @@
+insert MongoWriteConcernError 100
+insert with its own concern succeeded
+createIndex MongoWriteConcernError 100
+runCommand succeeded
+[ { _id: 1 }, { _id: 2 }, { _id: 3 } ]
+{ level: 'majority' }
+[exit 0]

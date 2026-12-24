@@ -9,15 +9,13 @@ processes run in a disposable container created by this script.
 import argparse
 from contextlib import contextmanager
 import json
-import os
 from pathlib import Path
-import selectors
 import subprocess
 import tempfile
 import time
 import uuid
 
-from terminal import DIRECTORY, environment
+from terminal_checks import DIRECTORY, environment, ready_line, started
 
 
 PORTS = (27017, 27018, 27019)
@@ -95,13 +93,13 @@ def replica(image):
         docker("rm", "-fv", name)
 
 
-def command(binary, uri, code):
-    return [binary, uri, "--quiet", "--eval", code]
+def arguments(uri, code):
+    return [uri, "--quiet", "--eval", code]
 
 
 def run(binary, uri, code):
     with tempfile.TemporaryDirectory() as home:
-        process = subprocess.run(command(binary, uri, code), env=environment(home), stdin=subprocess.DEVNULL,
+        process = subprocess.run([binary, *arguments(uri, code)], env=environment(home), stdin=subprocess.DEVNULL,
                                  text=True, capture_output=True, timeout=20)
     if process.returncode:
         raise RuntimeError(f"shell exited {process.returncode}: {process.stdout}\n{process.stderr}")
@@ -109,27 +107,13 @@ def run(binary, uri, code):
 
 
 def run_during_fault(binary, uri, code, fault):
-    with tempfile.TemporaryDirectory() as home, subprocess.Popen(
-        command(binary, uri, code), env=environment(home), stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as process:
-        try:
-            with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
-                if not selector.select(timeout=20):
-                    raise RuntimeError("shell did not signal readiness")
-                first = os.read(process.stdout.fileno(), len(b"READY\n"))
-            if first != b"READY\n":
-                raise RuntimeError(f"expected READY, got {first!r}")
-            with fault():
-                stdout, stderr = process.communicate(timeout=20)
-            if process.returncode:
-                raise RuntimeError(f"shell exited {process.returncode}: {stdout!r}\n{stderr!r}")
-            return stdout.decode().splitlines()
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+    with tempfile.TemporaryDirectory() as home, started(binary, home, *arguments(uri, code)) as process:
+        ready_line(process)
+        with fault():
+            stdout, stderr = process.communicate(timeout=20)
+        if process.returncode:
+            raise RuntimeError(f"shell exited {process.returncode}: {stdout!r}\n{stderr!r}")
+        return stdout.decode().splitlines()
 
 
 READ = """

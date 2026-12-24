@@ -81,3 +81,38 @@ db = db.getSiblingDB('__DB__'); db.c.insertMany(Array.from({length: 20}, (_, i) 
 db = db.getSiblingDB('__DB__'); db.c.insertMany(Array.from({length: 21}, (_, i) => ({_id: i}))); db.c.find().sort({_id: 1})
 ###
 db = db.getSiblingDB('__DB__'); db.c.insertMany(Array.from({length: 25}, (_, i) => ({_id: i}))); db.c.aggregate([{$sort: {_id: 1}}])
+###
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany([1, 2, 3].map(_id => ({_id})));
+const visit = (label, cursor, callback) => {
+    const visited = [];
+    try {
+        cursor.forEach(async doc => {
+            await new Promise(resolve => setTimeout(resolve, 4 - doc._id));
+            visited.push(doc._id);
+            return callback?.();
+        });
+    } catch (error) {
+        print(error.message);
+    }
+    print(label, visited);
+};
+visit("every document in order", c.find().sort({_id: 1}));
+visit("until false", c.find().sort({_id: 1}), () => false);
+visit("until an error", c.find().sort({_id: 1}), () => { throw Error("callback failed"); });
+###
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany(Array.from({length: 300}, (_, _id) => ({_id})));
+const cursor = c.find();
+let count = 0;
+cursor.forEach(() => { if (++count === 3) cursor.close(); });
+print(count, cursor.isClosed());
+const mapped = c.find().map(doc => { if (doc._id === 2) mapped.close(); return doc; });
+try { mapped.toArray(); } catch (error) { print(error.name); }
+const failing = c.find({$unknown: 1});
+try { failing.next(); } catch (error) { print(error.name); }
+print(failing.isClosed(), failing.isExhausted());
+###
+const c = db.getSiblingDB("__DB__").c;
+c.insertMany([{_id: 1}, {_id: 2}]);
+print(c.find().itcount(), c.find().map(() => 0).itcount());

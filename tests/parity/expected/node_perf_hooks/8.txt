@@ -1,0 +1,13 @@
+[
+  [ 'mark', 'seen', 'number' ],
+  [ 'measure', 'since', 'number' ],
+  [ 'function', 'anonymous', 'number' ]
+]
+8 [
+  'dns',     'function',
+  'gc',      'http',
+  'http2',   'mark',
+  'measure', 'net',
+  'quic',    'resource'
+]
+[exit 0]

@@ -1,0 +1,5 @@
+[toolchain]
+# Keep in step with RUSTUP_TOOLCHAIN in Dockerfile and Dockerfile.build.
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
