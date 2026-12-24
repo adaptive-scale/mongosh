@@ -73,6 +73,7 @@ for platform in "${platforms[@]}"; do
     cp vendor/node/LICENSE "$stage/LICENSE.node"
     cp vendor/libmongocrypt/LICENSE "$stage/LICENSE.libmongocrypt"
     cp vendor/mongo-c-driver/THIRD_PARTY_NOTICES "$stage/THIRD_PARTY_NOTICES.libbson"
+    cp vendor/IntelRDFPMathLib/eula.txt "$stage/LICENSE.inteldfp"
     rm -f "${DIST_DIR}/${name}.tar.gz" "${DIST_DIR}/${name}.zip"
     if [ "$os" = windows ]; then
         (cd "$stage" && zip -q "${DIST_DIR}/${name}.zip" -- *)

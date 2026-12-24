@@ -12,22 +12,24 @@
     const regexpExec = NativeRegExp.prototype.exec;
     const stringSlice = String.prototype.slice;
 
-    function replaceMethod(object, name, method) {
-        define(object, name, { value: method, writable: true, configurable: true });
+    function replaceMethods(object, methods) {
+        for (const name of Object.keys(methods)) {
+            define(object, name, { value: methods[name], writable: true, configurable: true });
+        }
     }
 
     const functionToString = Function.prototype.toString;
-    replaceMethod(Function.prototype, "toString", {
+    replaceMethods(Function.prototype, {
         toString() {
             const source = apply(functionToString, this, []);
             const tail = "{\n    [native code]\n}";
             return source.endsWith(tail) ? source.slice(0, -tail.length) + "{ [native code] }" : source;
         },
-    }.toString);
+    });
 
     let lastMatch = null;
     let regexpInput = "";
-    replaceMethod(NativeRegExp.prototype, "exec", {
+    replaceMethods(NativeRegExp.prototype, {
         exec(subject) {
             const match = apply(regexpExec, this, [subject]);
             if (match !== null) {
@@ -36,7 +38,7 @@
             }
             return match;
         },
-    }.exec);
+    });
     const regexpProperties = {
         input: () => regexpInput,
         $_: () => regexpInput,
@@ -63,15 +65,15 @@
     // QuickJS rejects a missing attribute value where the specification stringifies it.
     for (const name of ["anchor", "fontcolor", "fontsize", "link"]) {
         const createHtml = String.prototype[name];
-        replaceMethod(String.prototype, name, {
+        replaceMethods(String.prototype, {
             [name](value) {
                 return apply(createHtml, this, [`${value}`]);
             },
-        }[name]);
+        });
     }
 
     const parse = JSON.parse;
-    replaceMethod(JSON, "parse", {
+    replaceMethods(JSON, {
         parse(text, reviver) {
             text = `${text}`;
             try {
@@ -85,7 +87,7 @@
                 throw error;
             }
         },
-    }.parse);
+    });
 
     const NativeBigInt = BigInt;
     globalThis.BigInt = new Proxy(NativeBigInt, {
@@ -100,7 +102,7 @@
             }
         },
     });
-    replaceMethod(NativeBigInt.prototype, "constructor", globalThis.BigInt);
+    replaceMethods(NativeBigInt.prototype, { constructor: globalThis.BigInt });
 
     function createRegExp(target, receiver, args, newTarget) {
         try {
@@ -125,7 +127,7 @@
             return createRegExp(target, undefined, args, newTarget);
         },
     });
-    replaceMethod(NativeRegExp.prototype, "constructor", globalThis.RegExp);
+    replaceMethods(NativeRegExp.prototype, { constructor: globalThis.RegExp });
 
     const NativeDate = Date;
     const dateParse = NativeDate.parse;
@@ -138,12 +140,12 @@
         const dateTime = apply(regexpExec, /^\s*([0-9]{4}-[0-9]{2}-[0-9]{2})\s+([0-9]{2}:[0-9]{2}[^\s]*)\s*$/, [text]);
         return dateTime ? dateTime[1] + "T" + dateTime[2] : text;
     }
-    replaceMethod(NativeDate, "parse", {
+    replaceMethods(NativeDate, {
         parse(text) {
             const normalized = normalizeDate(`${text}`);
             return normalized === undefined ? NaN : dateParse(normalized);
         },
-    }.parse);
+    });
     globalThis.Date = new Proxy(NativeDate, {
         construct(target, args, newTarget) {
             if (args.length === 1 && typeof args[0] === "string") {
@@ -152,7 +154,7 @@
             return construct(target, args, newTarget);
         },
     });
-    replaceMethod(NativeDate.prototype, "constructor", globalThis.Date);
+    replaceMethods(NativeDate.prototype, { constructor: globalThis.Date });
 
     const NativeWeakRef = WeakRef;
     const dereference = NativeWeakRef.prototype.deref;

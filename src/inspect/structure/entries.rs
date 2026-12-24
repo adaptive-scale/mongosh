@@ -9,6 +9,7 @@ use super::{array_index, captured, method_on, Contents, Shape};
 use crate::{
     inspect::{flag, js_text, number, text, Compact, Inspector},
     js::{
+        bytes,
         number::{to_u32, to_usize},
         properties::{own_property, OwnProperty},
         text::with_code_units,
@@ -35,6 +36,14 @@ impl<'js> Inspector<'js> {
         Ok(output)
     }
 
+    /// Render something that stands further to the right.
+    fn indented<T>(&mut self, width: usize, render: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.indentation += width;
+        let result = render(self);
+        self.indentation -= width;
+        result
+    }
+
     fn property(
         &mut self,
         object: &Object<'js>,
@@ -55,10 +64,7 @@ impl<'js> Inspector<'js> {
         let mut extra = " ".to_owned();
         let formatted = if !value.is_undefined() {
             let indentation = if self.settings.compact == Compact::True && object_type { 3 } else { 2 };
-            self.indentation += indentation;
-            let formatted = self.value(value, depth);
-            self.indentation -= indentation;
-            let formatted = formatted?;
+            let formatted = self.indented(indentation, |inspector| inspector.value(value, depth))?;
             if indentation == 3 && self.settings.break_length < text::width(&formatted, self.settings.colors) as f64 {
                 extra = format!("\n{}", " ".repeat(self.indentation + indentation));
             }
@@ -66,20 +72,7 @@ impl<'js> Inspector<'js> {
         } else if let Some(getter) = getter {
             let label = if setter { "Getter/Setter" } else { "Getter" };
             if self.settings.getters {
-                let result = self.inspect_getter(object, getter, label, depth);
-                match result {
-                    Ok(text) => text,
-                    Err(Error::Exception) => {
-                        let error = self.ctx.catch();
-                        let reason = match error.as_object() {
-                            Some(error) => js_text(error.get("message")?)?,
-                            None if !error.get::<Coerced<bool>>()?.0 => js_text(error)?,
-                            None => "undefined".into(),
-                        };
-                        self.stylize(&format!("[{label}: <Inspection threw ({reason})>]"), "special")?
-                    }
-                    Err(error) => return Err(error),
-                }
+                self.getter_result(object, getter, label, depth)?
             } else {
                 self.stylize(&format!("[{label}]"), "special")?
             }
@@ -91,23 +84,48 @@ impl<'js> Inspector<'js> {
         if index {
             return Ok(formatted);
         }
-        let name = if key.is_symbol() {
-            let string: Function = Builtin::String.get(&self.ctx)?;
-            self.stylize(&string.call::<_, String>((key.clone(),))?, "symbol")?
-        } else {
-            let key = match key.as_string() {
-                Some(key) => key.clone(),
-                None => Builtin::String.get::<Function>(&self.ctx)?.call((key,))?,
-            };
-            match key.to_string() {
-                Ok(name) if name == "__proto__" => "['__proto__']".into(),
-                Ok(name) if !enumerable => format!("[{name}]"),
-                Ok(name) if identifier(&name) => self.stylize(&name, "name")?,
-                _ if !enumerable => format!("[{}]", with_code_units(&key, String::from_utf16_lossy)?),
-                _ => self.stylize(&text::quote(key)?, "string")?,
-            }
-        };
+        let name = self.key(key, enumerable)?;
         Ok(format!("{name}:{extra}{formatted}"))
+    }
+
+    /// What a getter returns, or how it failed.
+    fn getter_result(
+        &mut self,
+        object: &Object<'js>,
+        getter: Function<'js>,
+        label: &str,
+        depth: usize,
+    ) -> Result<String> {
+        match self.inspect_getter(object, getter, label, depth) {
+            Err(Error::Exception) => {}
+            result => return result,
+        }
+        let error = self.ctx.catch();
+        let reason = match error.as_object() {
+            Some(error) => js_text(error.get("message")?)?,
+            None if !error.get::<Coerced<bool>>()?.0 => js_text(error)?,
+            None => "undefined".into(),
+        };
+        self.stylize(&format!("[{label}: <Inspection threw ({reason})>]"), "special")
+    }
+
+    /// The name of a property as it stands before the colon.
+    fn key(&self, key: Value<'js>, enumerable: bool) -> Result<String> {
+        if key.is_symbol() {
+            let string: Function = Builtin::String.get(&self.ctx)?;
+            return self.stylize(&string.call::<_, String>((key,))?, "symbol");
+        }
+        let key = match key.as_string() {
+            Some(key) => key.clone(),
+            None => Builtin::String.get::<Function>(&self.ctx)?.call((key,))?,
+        };
+        Ok(match key.to_string() {
+            Ok(name) if name == "__proto__" => "['__proto__']".into(),
+            Ok(name) if !enumerable => format!("[{name}]"),
+            Ok(name) if identifier(&name) => self.stylize(&name, "name")?,
+            _ if !enumerable => format!("[{}]", with_code_units(&key, String::from_utf16_lossy)?),
+            _ => self.stylize(&text::quote(key)?, "string")?,
+        })
     }
 
     fn inspect_getter(
@@ -141,46 +159,56 @@ impl<'js> Inspector<'js> {
         let length: u32 = value.get("length")?;
         let max = limit(self.limits().array_length, f64::from(length));
         let mut output = Vec::new();
-        let mut index = 0u32;
         for i in 0..to_u32(max.ceil()) {
             let has: bool = method_on(value, "Object", "hasOwnProperty")?.call((This(value.clone()), i))?;
             if !has {
-                // In sparse arrays, a run of absent elements occupies a single output entry.
-                for key in value.keys::<Atom>() {
-                    let key = key?.to_value()?;
-                    let Some(next) = array_index(&key) else { continue };
-                    if next < i {
-                        continue;
-                    }
-                    if output.len() as f64 >= max {
-                        break;
-                    }
-                    if index != next {
-                        output.push(self.empty_items(next - index)?);
-                        index = next;
-                        if output.len() as f64 >= max {
-                            break;
-                        }
-                    }
-                    output.push(self.property(value, key, depth, true, false)?);
-                    index += 1;
-                }
-                if length > index {
-                    if (output.len() as f64) < max {
-                        output.push(self.empty_items(length - index)?);
-                    } else {
-                        output.push(text::remaining(f64::from(length - index), "item"));
-                    }
-                }
+                self.sparse_entries(value, depth, i, max, &mut output)?;
                 return Ok(output);
             }
             output.push(self.property(value, i.into_js(&self.ctx)?, depth, true, false)?);
-            index += 1;
         }
         if f64::from(length) > max {
             output.push(text::remaining(f64::from(length) - max, "item"));
         }
         Ok(output)
+    }
+
+    /// Add the items of an array from the first absent one. A run of absent
+    /// items occupies a single output entry.
+    fn sparse_entries(
+        &mut self,
+        value: &Object<'js>,
+        depth: usize,
+        first_absent: u32,
+        max: f64,
+        output: &mut Vec<String>,
+    ) -> Result<()> {
+        let length: u32 = value.get("length")?;
+        let mut index = first_absent;
+        for key in value.keys::<Atom>() {
+            let key = key?.to_value()?;
+            let Some(next) = array_index(&key).filter(|next| *next >= first_absent) else { continue };
+            if output.len() as f64 >= max {
+                break;
+            }
+            if index != next {
+                output.push(self.empty_items(next - index)?);
+                index = next;
+                if output.len() as f64 >= max {
+                    break;
+                }
+            }
+            output.push(self.property(value, key, depth, true, false)?);
+            index += 1;
+        }
+        if length > index {
+            output.push(if (output.len() as f64) < max {
+                self.empty_items(length - index)?
+            } else {
+                text::remaining(f64::from(length - index), "item")
+            });
+        }
+        Ok(())
     }
 
     fn empty_items(&self, count: u32) -> Result<String> {
@@ -207,7 +235,7 @@ impl<'js> Inspector<'js> {
         let length: Value = captured(value, length_getter)?.call((This(value.clone()),))?;
         let uint8: Constructor = Builtin::Uint8Array.get(&self.ctx)?;
         let view: TypedArray<u8> = uint8.construct((value.clone(),))?;
-        let bytes = crate::js::bytes(&view);
+        let bytes = bytes(&view);
         let max = limit(self.limits().array_length, bytes.len() as f64);
         let mut text = bytes.iter().take(to_usize(max)).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(" ");
         if bytes.len() as f64 > max {
@@ -225,10 +253,8 @@ impl<'js> Inspector<'js> {
             [("byteLength", "dataViewByteLength"), ("byteOffset", "dataViewByteOffset"), ("buffer", "dataViewBuffer")]
         {
             let field = captured(value, getter)?.call((This(value.clone()),))?;
-            self.indentation += 2;
-            let rendered = self.value(field, depth);
-            self.indentation -= 2;
-            entries.push(format!("[{key}]: {}", rendered?));
+            let rendered = self.indented(2, |inspector| inspector.value(field, depth))?;
+            entries.push(format!("[{key}]: {rendered}"));
         }
         Ok(entries)
     }
@@ -241,8 +267,7 @@ impl<'js> Inspector<'js> {
         let iterator: Object = captured(value, items)?.call((This(value.clone()),))?;
         let next: Function = iterator.get("next")?;
         let mut output = Vec::new();
-        self.indentation += 2;
-        let result = (|| {
+        self.indented(2, |inspector| {
             loop {
                 let item: Object = next.call((This(iterator.clone()),))?;
                 if flag(&item, "done")? {
@@ -257,17 +282,15 @@ impl<'js> Inspector<'js> {
                 let item: Value = item.get("value")?;
                 if contents == Contents::Map {
                     let entry: Object = item.get()?;
-                    let key = self.value(entry.get(0)?, depth)?;
-                    let value = self.value(entry.get(1)?, depth)?;
+                    let key = inspector.value(entry.get(0)?, depth)?;
+                    let value = inspector.value(entry.get(1)?, depth)?;
                     output.push(format!("{key} => {value}"));
                 } else {
-                    output.push(self.value(item, depth)?);
+                    output.push(inspector.value(item, depth)?);
                 }
             }
-            Ok::<_, Error>(())
-        })();
-        self.indentation -= 2;
-        result?;
+            Ok(())
+        })?;
         if size > max {
             output.push(text::remaining(size - max, "item"));
         }
@@ -287,10 +310,7 @@ impl<'js> Inspector<'js> {
             Some(Err(error)) => return Err(error),
             None => unreachable!("a settled promise has a result"),
         };
-        self.indentation += 2;
-        let value = self.value(value, depth);
-        self.indentation -= 2;
-        let value = value?;
+        let value = self.indented(2, |inspector| inspector.value(value, depth))?;
         if rejected {
             Ok(format!("{} {value}", self.stylize("<rejected>", "special")?))
         } else {

@@ -5,7 +5,7 @@ use rquickjs::{
     Object, Result, Value,
 };
 
-use super::{namespace, reveal, state_class, Database, Handle, Mongo, State};
+use super::{namespace, reveal, Database, Handle, Mongo, State};
 use crate::{
     errors::{self, ErrorClass},
     native::{EndedTransaction, SessionId},
@@ -36,7 +36,7 @@ pub(crate) struct SessionState<'js> {
     databases: Object<'js>,
 }
 
-state_class!(SessionState, "Session");
+crate::js::native_class!(SessionState as "Session", Readable);
 
 impl<'js> Trace<'js> for SessionState<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {

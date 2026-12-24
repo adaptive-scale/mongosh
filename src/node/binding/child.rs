@@ -10,25 +10,24 @@ use tokio::{
     sync::mpsc,
 };
 
-use super::{functions, plain_class};
+use super::{
+    functions,
+    pipe::{ChildPipe, End, CHUNK},
+};
 use crate::{
     js::{
         number::{to_u64, to_usize},
         object,
     },
-    node::{bytes, errno, process},
+    node::{bytes, process},
     runtime,
     scheduler::pending,
+    system_error::errno,
 };
 
-mod pipe;
 mod program;
 
-use pipe::{ChildPipe, End};
 use program::{Exit, Program};
-
-/// How much to read from a pipe at once.
-const CHUNK: usize = 64 * 1024;
 
 /// Signal a child that has not been waited for, so its id is still its own.
 fn signal(child: &mut Child, signal: i32) -> i32 {
@@ -62,7 +61,7 @@ async fn supervise(mut child: Child, mut requests: mpsc::UnboundedReceiver<Kill>
 }
 
 struct RunningProcess(mpsc::UnboundedSender<Kill>);
-plain_class!(RunningProcess, Readable);
+crate::js::native_class!('static RunningProcess, Readable);
 
 /// Start a program. Returns libuv's number for the error, or its id and pipes.
 fn spawn<'js>(ctx: Ctx<'js>, options: Object<'js>, on_exit: Function<'js>) -> Result<Value<'js>> {

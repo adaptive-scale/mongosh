@@ -1,17 +1,14 @@
 //! Collection location and distribution from sharded-cluster metadata.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Ctx, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Ctx, IntoJs, Object, Result, Value};
 
 use super::{active_namespace, full_name_method, get, stats::storage_stats, text};
 use crate::{
     classes::ShellClass,
-    collection::{array, to_number},
+    collection::to_number,
     errors::{self, ErrorClass, ErrorCode},
     handles::Collection,
-    js::{assign, call, object, truthy},
+    js::{array, assign, call, nullish, object, truthy, Param},
 };
 
 fn config_collection<'js>(config: &Object<'js>, name: &str) -> Result<Object<'js>> {
@@ -47,12 +44,7 @@ pub(super) fn shard_location<'js>(This(collection): This<Collection<'js>>) -> Re
         return Ok(object!(ctx; "shards" => location.get::<_, Value>("shards")?,
             "sharded" => location.get::<_, Value>("sharded")?));
     }
-    Err(errors::coded(
-        ctx,
-        ErrorClass::MongoshRuntimeError,
-        ErrorCode::CommandFailed,
-        format!("Error finding location information for {ns}"),
-    ))
+    Err(errors::failed(ctx, format!("Error finding location information for {ns}")))
 }
 
 fn sharded_collection_info<'js>(
@@ -71,14 +63,8 @@ fn sharded_collection_info<'js>(
         let buckets: Value = get(&timeseries, "bucketsNs")?;
         if let Some(buckets) = buckets.as_string() {
             let buckets = buckets.to_string()?;
-            return configured_sharded_namespace(config, &buckets)?.ok_or_else(|| {
-                errors::coded(
-                    ctx,
-                    ErrorClass::MongoshRuntimeError,
-                    ErrorCode::CommandFailed,
-                    format!("Error finding collection information for {buckets}"),
-                )
-            });
+            return configured_sharded_namespace(config, &buckets)?
+                .ok_or_else(|| errors::failed(ctx, format!("Error finding collection information for {buckets}")));
         }
     }
     Err(errors::coded(
@@ -98,7 +84,7 @@ struct ShardRow {
 
 fn shard_storage(storage: &Value<'_>) -> Result<(f64, f64, f64)> {
     let count: Value = get(storage, "count")?;
-    let count = if crate::js::nullish(&count) { f64::NAN } else { to_number(count)? };
+    let count = if nullish(&count) { f64::NAN } else { to_number(count)? };
     let average = to_number(get(storage, "avgObjSize")?)?;
     let orphans = to_number(get(storage, "numOrphanDocs")?)?;
     // Storage statistics still include documents awaiting range deletion.
@@ -107,7 +93,7 @@ fn shard_storage(storage: &Value<'_>) -> Result<(f64, f64, f64)> {
 }
 
 fn data_format<'js>(ctx: &Ctx<'js>, size: f64) -> Result<String> {
-    crate::sharding::data_format(ctx.clone(), Rest(vec![size.into_js(ctx)?]))
+    crate::sharding::data_format(ctx.clone(), Param(size.into_js(ctx)?))
 }
 
 fn percentage(value: f64, total: f64) -> f64 {

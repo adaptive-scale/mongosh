@@ -5,12 +5,6 @@ print(typeof require("net").connect, net.isIP("::1"), typeof require("tls").conn
 ###
 print(typeof require("dns").lookup, typeof require("dns/promises").resolve)
 ###
-const { AsyncLocalStorage } = require("async_hooks"); const s = new AsyncLocalStorage(); s.run(1, () => setTimeout(() => print(s.getStore()))); new Promise(done => setTimeout(done, 1000))
-###
-const { performance, PerformanceObserver } = require("perf_hooks"); print(typeof performance.now(), typeof PerformanceObserver, typeof performance.timerify)
-###
-const rl = require("readline").createInterface({ input: require("stream").Readable.from(["a\nb\n"]) }); rl.on("line", l => print("line", l)); typeof require("readline/promises").createInterface; new Promise(done => setTimeout(done, 1000))
-###
 const vm = require("vm"); print(vm.runInNewContext("a + 1", { a: 1 }), new vm.Script("2 * 3").runInThisContext(), vm.isContext({}))
 ###
 const v8 = require("v8"); print(v8.deserialize(v8.serialize({ a: new Date(5) })), Object.keys(v8.getHeapStatistics()).length > 5)
@@ -34,8 +28,6 @@ print(["Blob", "File"].map(n => `${n} ${typeof globalThis[n]}`)); new Blob(["ab"
 print(["ReadableStream", "WritableStream", "TransformStream", "TextDecoderStream", "TextEncoderStream", "CompressionStream", "DecompressionStream", "ByteLengthQueuingStrategy", "CountQueuingStrategy"].map(n => `${n} ${typeof globalThis[n]}`))
 ###
 print(["MessageChannel", "MessagePort", "MessageEvent", "BroadcastChannel"].map(n => `${n} ${typeof globalThis[n]}`))
-###
-print(["Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure", "PerformanceObserver", "PerformanceResourceTiming"].map(n => `${n} ${typeof globalThis[n]}`))
 ###
 print(["Crypto", "CryptoKey", "SubtleCrypto"].map(n => `${n} ${typeof globalThis[n]}`)); crypto.subtle.digest("SHA-256", Buffer.from("abc")).then(d => print(Buffer.from(d).toString("hex")))
 ###
@@ -71,7 +63,7 @@ const w = fs.watch(os.tmpdir()); print(typeof w.close); w.close()
 ###
 fs.watchFile("/no/such/file", () => {}); fs.unwatchFile("/no/such/file"); print("watched")
 ###
-print(typeof tty.ReadStream.prototype.setRawMode); try { new tty.WriteStream(1e6) } catch (e) { print(e.name, e.code) }
+const { createHistogram, createSlidingWindowHistogram } = require("perf_hooks"); const h = createHistogram({ halfLife: 1 }); h.record(5); print(h.ewmaMean); print(typeof createSlidingWindowHistogram({ chunks: 1, recordsPerChunk: 1 }).record); print(h.qrde({ bins: 1 }).length)
 ###
 print(["allowedNodeEnvironmentFlags", "debugPort", "dlopen", "execve", "finalization", "report", "setuid", "sourceMapsEnabled", "threadCpuUsage", "openStdin"].map(n => `${n} ${typeof process[n]}`))
 ###
@@ -84,3 +76,5 @@ print(require("./visible"))
 print(require("./order.mjs").order)
 ###
 const { value } = require("./types.ts"); print(value)
+###
+const seen = []; const hook = require("async_hooks").createHook({ init(id, type) { seen.push(type) } }).enable(); Promise.resolve().then(() => 1); hook.disable(); print(seen.includes("PROMISE"))

@@ -15,11 +15,11 @@ use icu_locale::{LocaleCanonicalizer, LocaleExpander};
 use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
 use icu_segmenter::{GraphemeClusterSegmenter, SentenceSegmenter, WordSegmenter};
-use rquickjs::{function::Rest, Array, Coerced, Ctx, Exception, Function, Object, Result, Value};
+use rquickjs::{Array, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
 use super::{default_locale, digits, option};
-use crate::js::{object, text::code_units};
+use crate::js::{array, object, text::code_units, throw_range_error, Param};
 
 pub(super) fn canonicalize(ctx: &Ctx<'_>, name: &str) -> Result<Locale> {
     let mut locale = name.parse().map_err(|_| Exception::throw_range(ctx, "Incorrect locale information provided"))?;
@@ -93,12 +93,11 @@ fn collator<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -> Re
             AlternateHandling::NonIgnorable
         });
     }
-    let collator =
-        Collator::try_new(prefs, settings).map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+    let collator = Collator::try_new(prefs, settings).map_err(|error| throw_range_error(&ctx, error))?;
     let resolved = collator.resolved_options();
-    let compare = Function::new(ctx.clone(), move |ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>| {
-        let a = code_units(crate::js::argument(&ctx, &args, 0).get::<Coerced<rquickjs::String>>()?.0)?;
-        let b = code_units(crate::js::argument(&ctx, &args, 1).get::<Coerced<rquickjs::String>>()?.0)?;
+    let compare = Function::new(ctx.clone(), move |Param(left): Param<'js>, Param(right): Param<'js>| {
+        let a = code_units(left.get::<Coerced<rquickjs::String>>()?.0)?;
+        let b = code_units(right.get::<Coerced<rquickjs::String>>()?.0)?;
         Ok::<i32, rquickjs::Error>(collator.compare_utf16(&a, &b) as i32)
     })?
     .with_name("")?
@@ -130,7 +129,7 @@ fn list_formatter<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>)
         "unit" => ListFormatter::try_new_unit(prefs, settings),
         _ => ListFormatter::try_new_and(prefs, settings),
     }
-    .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
+    .map_err(|error| throw_range_error(&ctx, error))?;
     let format = Function::new(ctx.clone(), move |list: Array<'js>| {
         let values = list.iter::<String>().collect::<Result<Vec<_>>>()?;
         Ok::<_, rquickjs::Error>(formatter.format(values.iter()).write_to_string().into_owned())
@@ -162,11 +161,8 @@ fn plural_rules<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -
     let prefs = locale.clone().into();
     let rules =
         if kind == "ordinal" { PluralRules::try_new_ordinal(prefs) } else { PluralRules::try_new_cardinal(prefs) }
-            .map_err(|error| Exception::throw_range(&ctx, &error.to_string()))?;
-    let categories = Array::new(ctx.clone())?;
-    for (index, category) in rules.categories().enumerate() {
-        categories.set(index, category_name(category))?;
-    }
+            .map_err(|error| throw_range_error(&ctx, error))?;
+    let categories = array(&ctx, rules.categories().map(category_name))?;
     let select = Function::new(ctx.clone(), move |Coerced(number): Coerced<f64>| {
         let Ok(mut decimal) = number.to_string().parse::<Decimal>() else { return "other" };
         decimal.round_with_mode(-frac_max, SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand));
@@ -181,35 +177,29 @@ fn plural_rules<'js>(ctx: Ctx<'js>, selected: Value<'js>, options: Value<'js>) -
 
 fn boundaries<'js>(ctx: Ctx<'js>, text: rquickjs::String<'js>, granularity: String) -> Result<Array<'js>> {
     let units = code_units(text)?;
-    let values = Array::new(ctx.clone())?;
+    let segment = |end: usize| -> Result<_> { Ok(object!(&ctx; "end" => end)) };
     match granularity.as_str() {
         "word" => {
             let segmenter = WordSegmenter::new_auto(Default::default());
             let mut iterator = segmenter.segment_utf16(&units);
             let _ = iterator.next();
-            for index in 0.. {
-                let Some(end) = iterator.next() else { break };
-                values.set(index, object!(&ctx; "end" => end, "word" => iterator.is_word_like()))?;
-            }
+            let words = std::iter::from_fn(|| {
+                let end = iterator.next()?;
+                let is_word = iterator.is_word_like();
+                Some(segment(end).and_then(|segment| segment.set("word", is_word).map(|()| segment)))
+            });
+            array(&ctx, words)
         }
         "sentence" => {
-            let segmenter = SentenceSegmenter::new(Default::default());
-            for (index, end) in segmenter.segment_utf16(&units).skip(1).enumerate() {
-                values.set(index, object!(&ctx; "end" => end))?;
-            }
+            array(&ctx, SentenceSegmenter::new(Default::default()).segment_utf16(&units).skip(1).map(segment))
         }
-        _ => {
-            for (index, end) in GraphemeClusterSegmenter::new().segment_utf16(&units).skip(1).enumerate() {
-                values.set(index, object!(&ctx; "end" => end))?;
-            }
-        }
+        _ => array(&ctx, GraphemeClusterSegmenter::new().segment_utf16(&units).skip(1).map(segment)),
     }
-    Ok(values)
 }
 
-pub(super) fn register<'js>(ctx: &Ctx<'js>, intl: &Object<'js>) -> Result<()> {
-    let native = Object::new(ctx.clone())?;
-    native.set("defaultLocale", Function::new(ctx.clone(), || default_locale().to_string())?)?;
+/// Add the text services to `Intl`. Returns the helpers that the other services share.
+pub(super) fn register<'js>(ctx: &Ctx<'js>, intl: &Object<'js>) -> Result<Object<'js>> {
+    let native = object!(ctx; "defaultLocale" => default_locale().to_string());
     native.set(
         "locale",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String, transform: Option<String>| {

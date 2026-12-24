@@ -73,18 +73,15 @@ builtins:8  the Readme documents that QuickJS words engine errors differently
 cli:4  [exit 0] mongosh fails to serialise a cursor with --json ("Converting circular structure to EJSON"); mongo-sh prints the documents
 cli:5  the "stack" of an error reported with --json is the engine's own stack trace
 cli:33  the usage text printed after a bad option lists mongo-sh's own options
-cli_globals:1  edit reports a different name and the sp namespace is absent
+cli_globals:1  mongosh's edit function has a minified name
 cli_globals:2  rs and sh accessors throw without a database
 cli_json_output:6  the "stack" of an error reported with --json is the engine's own stack trace
 cli_json_output:7  the "stack" of an error reported with --json is the engine's own stack trace
 cli_modes:20  [exit 0] mongosh fails to parse the empty address of --nodb; mongo-sh ignores the option
-cli_modes:24  [exit 1] --kmsURL is unimplemented
 cli_modes:25  [exit 0] --nodb does not check the options for field level encryption
 cli_modes:26  [exit 0] --nodb does not check the options for field level encryption
 cli_modes:27  [exit 0] --nodb does not check the options for field level encryption
 cli_modes:28  [exit 0] --nodb does not check the options for field level encryption
-cli_modes:29  --sspiHostnameCanonicalization is unimplemented
-cli_modes:30  --sspiRealmOverride is unimplemented
 cli_option_values:6  [exit 1] mongo-sh has no async rewriter to expose
 cli_uri_options:2  [exit 1] eval preserves JavaScript strict runtime semantics, including undeclared assignment errors
 cli_uri_options:4  accessing rs without a database throws during an equality comparison
@@ -101,7 +98,6 @@ cli_uris:17  the MongoDB Rust driver words or classifies the same connection fai
 cli_uris:18  the MongoDB Rust driver words or classifies the same connection failure differently from the Node.js driver
 cli_uris:22  mongo-sh names the unescaped character in the password as the cause
 command_replies:4  handshake sends stock Rust-driver OS metadata instead of mongosh's OS name, version and type
-config_limits:8  snippets and updates are not included in mongo-sh, so their settings do not exist
 connections:7  unauthorized write errors expose a different command field order
 connections:8  a failed login resets the read concern in mongosh; mongo-sh keeps it
 crud:5  printing an uncalled BSON constructor shows mongosh's internal wrapper function; mongo-sh shows the constructor itself
@@ -122,7 +118,6 @@ engine_messages:19  QuickJS words built-in errors differently from V8
 error_display:9  QuickJS exposes the native error stack through a prototype accessor instead of a deletable own property
 help_metadata:2  several globals and connect.prototype are absent in eval mode
 help_metadata:4  help is a named function with apply and a different top-level attribute list
-help_metadata:5  snippet() is unavailable
 inspect:64  [exit 0] mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 inspect:65  [exit 0] mongosh strips the outer quotes of --eval even when they do not enclose the whole value, then fails to parse; mongo-sh evaluates the expression
 inspect_prototypes:1  [exit 0] mongosh throws while formatting an object that inherits from Date.prototype
@@ -144,46 +139,43 @@ node_import_script:1  mongosh rejects import() in scripts and --eval; mongo-sh s
 node_missing:1  [exit 1] the modules http, https and http2 are not included
 node_missing:2  [exit 1] the modules net, tls and dgram are not included
 node_missing:3  [exit 1] the modules dns and dns/promises are not included
-node_missing:4  [exit 1] the module async_hooks, with AsyncLocalStorage, is not included
-node_missing:5  [exit 1] the module perf_hooks is not included
-node_missing:6  [exit 1] the module readline is not included
-node_missing:7  [exit 1] the module vm is not included
-node_missing:8  [exit 1] the module v8 is not included
-node_missing:9  [exit 1] the modules worker_threads and cluster are not included
-node_missing:10  [exit 1] the module stream/consumers is not included
-node_missing:11  [exit 1] the module stream/web is not included
-node_missing:12  [exit 1] the modules node:sqlite, node:test and node:sea are not included
-node_missing:13  [exit 1] the modules domain, repl, inspector, wasi and console are not included
-node_missing:14  [exit 1] the deprecated modules _http_*, _stream_* and _tls_* are not included
-node_missing:15  [exit 1] the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
-node_missing:16  [exit 1] the globals Blob and File are absent
-node_missing:17  the globals for web streams and compression streams are absent
-node_missing:18  the globals MessageChannel, MessagePort, MessageEvent and BroadcastChannel are absent
-node_missing:19  the global classes of performance measurements are absent
-node_missing:20  [exit 1] Web Crypto has only getRandomValues() and randomUUID()
-node_missing:21  [exit 1] WebAssembly is absent
-node_missing:22  [exit 1] the globals navigator and Navigator are absent
-node_missing:23  [exit 1] the global URLPattern is absent
-node_missing:24  [exit 1] authenticated ciphers are not included
-node_missing:25  [exit 1] crypto lists no ciphers and has no getCipherInfo()
-node_missing:26  [exit 1] signatures and key pairs are not included
-node_missing:27  [exit 1] RSA encryption is not included
-node_missing:28  [exit 1] elliptic-curve key exchange is not included
-node_missing:29  [exit 1] Diffie-Hellman and prime numbers are not included
-node_missing:30  [exit 1] certificates are not supported
-node_missing:31  [exit 1] Argon2 is not included
-node_missing:32  [exit 1] crypto.generateKeySync() and the OpenSSL constants are not included
-node_missing:33  child_process.fork() is not available
-node_missing:34  [exit 1] a child process gets only the three standard streams
-node_missing:35  [exit 1] fs.watch() is not available
-node_missing:36  [exit 1] fs.watchFile() is not available
-node_missing:37  tty.ReadStream and tty.WriteStream cannot be created
-node_missing:38  process lacks reports, finalization, execve, dlopen, user changes and thread times
-node_missing:39  the module "module" lacks hooks, the compile cache, source maps and findPackageJSON
-node_missing:40  native addons cannot be loaded
-node_missing:41  mongosh hides db, print and the other shell globals inside modules; mongo-sh shows them
-node_missing:42  a CommonJS file that an ES module imports runs before the other modules it imports
-node_missing:43  [exit 1] TypeScript files are not supported
+node_missing:4  [exit 1] the module vm is not included
+node_missing:5  [exit 1] the module v8 is not included
+node_missing:6  [exit 1] the modules worker_threads and cluster are not included
+node_missing:7  [exit 1] the module stream/consumers is not included
+node_missing:8  [exit 1] the module stream/web is not included
+node_missing:9  [exit 1] the modules node:sqlite, node:test and node:sea are not included
+node_missing:10  [exit 1] the modules domain, repl, inspector, wasi and console are not included
+node_missing:11  [exit 1] the deprecated modules _http_*, _stream_* and _tls_* are not included
+node_missing:12  [exit 1] the globals fetch, Headers, Request, Response, FormData, WebSocket and their events are absent
+node_missing:13  [exit 1] the globals Blob and File are absent
+node_missing:14  the globals for web streams and compression streams are absent
+node_missing:15  the globals MessageChannel, MessagePort, MessageEvent and BroadcastChannel are absent
+node_missing:16  [exit 1] Web Crypto has only getRandomValues() and randomUUID()
+node_missing:17  [exit 1] WebAssembly is absent
+node_missing:18  [exit 1] the globals navigator and Navigator are absent
+node_missing:19  [exit 1] the global URLPattern is absent
+node_missing:20  [exit 1] authenticated ciphers are not included
+node_missing:21  [exit 1] crypto lists no ciphers and has no getCipherInfo()
+node_missing:22  [exit 1] signatures and key pairs are not included
+node_missing:23  [exit 1] RSA encryption is not included
+node_missing:24  [exit 1] elliptic-curve key exchange is not included
+node_missing:25  [exit 1] Diffie-Hellman and prime numbers are not included
+node_missing:26  [exit 1] certificates are not supported
+node_missing:27  [exit 1] Argon2 is not included
+node_missing:28  [exit 1] crypto.generateKeySync() and the OpenSSL constants are not included
+node_missing:29  child_process.fork() is not available
+node_missing:30  [exit 1] a child process gets only the three standard streams
+node_missing:31  [exit 1] fs.watch() is not available
+node_missing:32  [exit 1] fs.watchFile() is not available
+node_missing:33  [exit 1] histograms lack moving averages, sliding windows and statistical tests
+node_missing:34  process lacks reports, finalization, execve, dlopen, user changes and thread times
+node_missing:35  the module "module" lacks hooks, the compile cache, source maps and findPackageJSON
+node_missing:36  native addons cannot be loaded
+node_missing:37  mongosh hides db, print and the other shell globals inside modules; mongo-sh shows them
+node_missing:38  a CommonJS file that an ES module imports runs before the other modules it imports
+node_missing:39  [exit 1] TypeScript files are not supported
+node_missing:40  async hooks do not see promises
 node_module_edges:3  QuickJS words the failed conversion of a module namespace to text differently
 node_module_edges:4  QuickJS words a missing export differently
 node_process:5  [exit 3] mongosh ignores process.exitCode in --eval; mongo-sh exits with it
@@ -196,7 +188,6 @@ operation_results:20  Map insertion errors omit ERR_INVALID_ARG_TYPE
 operation_results:21  setSlaveOk on the connection forwards to setSecondaryOk instead of throwing
 operation_validation:5  stock Rust-driver OS keys and architecture spelling differ from mongosh's handshake
 repl_anonymous_function:1  mongosh's rewriter names an anonymous function _cr
-repl_edit_snippet:1  snippets are not included in mongo-sh
 repl_object_literal:1  mongosh waits for more input after a labelled statement that cannot continue
 repl_rest_declaration:1  mongosh's rewriter leaks its helper function as the result of the declaration
 repl_strict:1  the REPL preserves JavaScript strict runtime semantics, including undeclared assignment errors

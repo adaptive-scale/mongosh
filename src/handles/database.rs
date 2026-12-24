@@ -5,7 +5,7 @@ use rquickjs::{
     Class, Object, Result,
 };
 
-use super::{namespace, reveal, state_class, Collection, Handle, Mongo, Session, State};
+use super::{namespace, reveal, Collection, Handle, Mongo, Session, State};
 use crate::{classes::ShellClass, errors};
 
 pub(crate) struct DatabaseState<'js> {
@@ -16,7 +16,7 @@ pub(crate) struct DatabaseState<'js> {
     proxy: OnceCell<Object<'js>>,
 }
 
-state_class!(DatabaseState, "Database");
+crate::js::native_class!(DatabaseState as "Database", Readable);
 
 impl<'js> Trace<'js> for DatabaseState<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {

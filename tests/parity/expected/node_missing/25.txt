@@ -1,9 +1,2 @@
-true {
-  mode: 'cbc',
-  name: 'aes-128-cbc',
-  nid: 419,
-  blockSize: 16,
-  ivLength: 16,
-  keyLength: 16
-}
+256 true 4
 [exit 0]

@@ -9,7 +9,7 @@ use std::{ops::Range, ptr::NonNull, slice};
 
 use rquickjs::{qjs, ArrayBuffer, Ctx, Exception, Object, Result, TypedArray, Value};
 
-use crate::js::number::to_usize;
+use crate::{js::class_name, js::if_ok, js::number::to_usize};
 
 #[derive(Clone, Copy)]
 struct Region {
@@ -60,13 +60,7 @@ fn view_buffer<'js>(view: &Value<'js>) -> Option<(Value<'js>, usize, usize)> {
         let read = || -> Result<_> {
             Ok((object.get("buffer")?, object.get::<_, f64>("byteOffset")?, object.get::<_, f64>("byteLength")?))
         };
-        return match read() {
-            Ok((buffer, offset, len)) => Some((buffer, to_usize(offset), to_usize(len))),
-            Err(_) => {
-                let _ = ctx.catch();
-                None
-            }
-        };
+        return if_ok(ctx, read()).map(|(buffer, offset, len)| (buffer, to_usize(offset), to_usize(len)));
     }
     None
 }
@@ -85,9 +79,9 @@ fn region(value: &Value<'_>) -> Option<Region> {
 }
 
 fn is_buffer(value: &Value<'_>) -> bool {
-    value.as_object().is_some_and(|object| {
-        object.is_array_buffer() || crate::js::class_name(object).as_deref() == Some("SharedArrayBuffer")
-    })
+    value
+        .as_object()
+        .is_some_and(|object| object.is_array_buffer() || class_name(object).as_deref() == Some("SharedArrayBuffer"))
 }
 
 fn required(value: &Value<'_>) -> Result<Region> {

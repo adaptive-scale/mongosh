@@ -70,6 +70,7 @@ COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
 COPY --from=vendor /src/vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
 COPY --from=vendor /src/vendor/libmongocrypt/LICENSE /usr/share/doc/mongo-sh/LICENSE.libmongocrypt
 COPY --from=vendor /src/vendor/mongo-c-driver/THIRD_PARTY_NOTICES /usr/share/doc/mongo-sh/THIRD_PARTY_NOTICES.libbson
+COPY --from=vendor /src/vendor/IntelRDFPMathLib/eula.txt /usr/share/doc/mongo-sh/LICENSE.inteldfp
 USER 65532:65532
 WORKDIR /home/nonroot
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]
@@ -83,4 +84,5 @@ COPY LICENSE /usr/share/doc/mongo-sh/LICENSE
 COPY --from=vendor /src/vendor/node/LICENSE /usr/share/doc/mongo-sh/LICENSE.node
 COPY --from=vendor /src/vendor/libmongocrypt/LICENSE /usr/share/doc/mongo-sh/LICENSE.libmongocrypt
 COPY --from=vendor /src/vendor/mongo-c-driver/THIRD_PARTY_NOTICES /usr/share/doc/mongo-sh/THIRD_PARTY_NOTICES.libbson
+COPY --from=vendor /src/vendor/IntelRDFPMathLib/eula.txt /usr/share/doc/mongo-sh/LICENSE.inteldfp
 ENTRYPOINT ["/usr/local/bin/mongo-sh"]

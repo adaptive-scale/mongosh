@@ -38,6 +38,11 @@ pub(crate) fn with_code_units<T>(value: &JsString<'_>, read: impl FnOnce(&[u16])
     Ok(read(units))
 }
 
+/// Decode UTF-8, replacing what is invalid.
+pub(crate) fn from_utf8_lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
 /// Read a string for display, replacing each lone surrogate.
 pub(crate) fn display_text(value: &JsString<'_>) -> Result<String> {
     value.to_string().or_else(|_| with_code_units(value, String::from_utf16_lossy))

@@ -1,18 +1,21 @@
-//! Cursor state, iteration, and sort option normalization.
+//! Cursor state and iteration.
 
 use batch::{open_batch, Batch};
 use lifecycle::Lifecycle;
 use rquickjs::{
-    function::{FuncArg, Rest, This},
+    function::{FuncArg, This},
     object::Property,
-    Array, Atom, CatchResultExt, Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
+    Array, CatchResultExt, Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
 };
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{self, ErrorClass},
-    js::{argument, call, callback_value, json_string, object, set_defined, truthy, Builtin, ShellSymbol},
+    js::{
+        argument, array, call, callback_value, clone_object, hidden, object, set_defined, thrown_value, truthy, Param,
+        ShellSymbol,
+    },
 };
 
 mod aggregation;
@@ -23,6 +26,7 @@ mod find;
 mod iterator;
 mod lifecycle;
 mod request;
+mod sort;
 
 /// Parse array pipelines with options and the variadic stage form.
 pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Result<(Array<'js>, Object<'js>)> {
@@ -35,14 +39,10 @@ pub(crate) fn aggregation_arguments<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) 
                 &format!("Cannot use 'in' operator to search for 'background' in {value}"),
             ));
         }
-        let options = crate::js::assign(ctx, (Object::new(ctx.clone())?, input))?;
+        let options = clone_object(ctx, input)?;
         return Ok((pipeline.clone(), options));
     }
-    let pipeline = Array::new(ctx.clone())?;
-    for (index, stage) in args.into_iter().enumerate() {
-        pipeline.set(index, stage)?;
-    }
-    Ok((pipeline, Object::new(ctx.clone())?))
+    Ok((array(ctx, args)?, Object::new(ctx.clone())?))
 }
 
 pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, options: &Object<'js>) -> Result<Value<'js>> {
@@ -58,118 +58,17 @@ pub(crate) fn finish_aggregation<'js>(cursor: Object<'js>, options: &Object<'js>
 }
 
 pub(crate) use change_stream::{WatchArguments, WatchTarget};
+pub(crate) use sort::sort_document;
 
 fn cursor_class<'js>(ctx: &Ctx<'js>, class: ShellClass, title: &'static str) -> Result<ClassBuilder<'js>> {
     Ok(ClassBuilder::extending(ctx, class, ShellClass::AbstractCursor, title)?.manual("js-cursor"))
-}
-
-fn sort_order<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Value<'js>> {
-    let text = value.get::<Coerced<String>>()?.0.to_lowercase();
-    if let Some(object) = value.as_object().filter(|_| !value.is_function()) {
-        if object.contains_key("$meta")? {
-            return Ok(value);
-        }
-    }
-    let order = match text.as_str() {
-        "ascending" | "asc" | "1" => 1,
-        "descending" | "desc" | "-1" => -1,
-        _ => {
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoInvalidArgumentError,
-                format!("Invalid sort direction: {}", json_string(ctx, value)?),
-            ))
-        }
-    };
-    Ok(Value::new_int(ctx.clone(), order))
-}
-
-pub(crate) fn format_sort<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    sort_document(argument(&ctx, &args, 0), args.get(1).cloned())
-}
-
-pub(crate) fn sort_document<'js>(sort: Value<'js>, direction: Option<Value<'js>>) -> Result<Value<'js>> {
-    let ctx = sort.ctx().clone();
-    if sort.is_undefined() || sort.is_null() {
-        return Ok(Value::new_undefined(ctx));
-    }
-    let out = Object::new(ctx.clone())?;
-    if sort.is_string() {
-        let direction =
-            direction.filter(|value| !value.is_undefined()).unwrap_or_else(|| Value::new_int(ctx.clone(), 1));
-        let key = Atom::from_value(ctx.clone(), &sort)?;
-        out.prop(key, Property::from(sort_order(&ctx, direction)?).writable().enumerable().configurable())?;
-        return Ok(out.into_value());
-    }
-    let Some(object) = sort.as_object().filter(|_| !sort.is_function()) else {
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            format!("Invalid sort format: {} Sort must be a valid object", json_string(&ctx, sort)?),
-        ));
-    };
-    if let Some(array) = sort.as_array() {
-        if array.is_empty() {
-            return Ok(Value::new_undefined(ctx));
-        }
-        let first: Value = array.get(0)?;
-        if first.is_array() {
-            for entry in array.iter::<Array>() {
-                let entry = entry?;
-                let key = entry.get::<Coerced<String>>(0)?.0;
-                let direction = sort_order(&ctx, entry.get(1)?)?;
-                out.set(key, direction)?;
-            }
-        } else {
-            let second: Value = array.get(1)?;
-            let shorthand = array.len() == 2
-                && !second.is_object()
-                && !second.is_null()
-                && matches!(
-                    second.get::<Coerced<String>>()?.0.to_lowercase().as_str(),
-                    "1" | "-1" | "asc" | "desc" | "ascending" | "descending"
-                );
-            if shorthand {
-                out.set(first.get::<Coerced<String>>()?.0, sort_order(&ctx, second)?)?;
-            } else {
-                for key in array.iter::<Coerced<String>>() {
-                    out.set(key?.0, 1)?;
-                }
-            }
-        }
-    } else if object.is_instance_of(Builtin::Map.get::<Object>(&ctx)?) {
-        let entries: Value = call(object, "entries", ())?;
-        let pairs: Array = call(&Builtin::Array.get(&ctx)?, "from", (entries,))?;
-        if pairs.is_empty() {
-            return Ok(Value::new_undefined(ctx));
-        }
-        for pair in pairs.iter::<Array>() {
-            let pair = pair?;
-            out.set(pair.get::<Coerced<String>>(0)?.0, sort_order(&ctx, pair.get(1)?)?)?;
-        }
-    } else {
-        let mut empty = true;
-        for entry in object.props::<Atom, Value>() {
-            let (key, direction) = entry?;
-            out.set(key, sort_order(&ctx, direction)?)?;
-            empty = false;
-        }
-        if empty {
-            return Ok(Value::new_undefined(ctx));
-        }
-    }
-    Ok(out.into_value())
 }
 
 fn assert_number(value: &Value<'_>, operation: &str) -> Result<()> {
     if value.is_number() {
         return Ok(());
     }
-    Err(errors::thrown(
-        value.ctx(),
-        ErrorClass::MongoInvalidArgumentError,
-        format!("Operation \"{operation}\" requires an integer"),
-    ))
+    Err(errors::argument(value.ctx(), format!("Operation \"{operation}\" requires an integer")))
 }
 
 fn server_container<'js>(value: Array<'js>) -> Result<Array<'js>> {
@@ -278,8 +177,8 @@ fn page(This(cursor): This<Object<'_>>) -> Result<Object<'_>> {
     let output = new_page(&cursor)?;
     let size: Coerced<f64> = crate::settings::display_batch_size(cursor.ctx().clone())?.get()?;
     let docs: Array = output.get("documents")?;
-    if !call::<bool>(&cursor, "_killed", ())? && !append_page(&cursor, &docs, |index| Ok((index as f64) < size.0))? {
-        output.set("cursorHasMore", false)?;
+    if !call::<bool>(&cursor, "_killed", ())? {
+        append_page(&cursor, &docs, |index| Ok((index as f64) < size.0))?;
     }
     let exhausted: bool = call(&cursor, "isExhausted", ())?;
     output.set("cursorHasMore", !exhausted)?;
@@ -291,8 +190,7 @@ fn format_nested(This(cursor): This<Object<'_>>) -> Result<String> {
     Ok(format!("[{kind}]"))
 }
 
-fn batch_size<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let size = argument(cursor.ctx(), &args, 0);
+fn batch_size<'js>(This(cursor): This<Object<'js>>, Param(size): Param<'js>) -> Result<Object<'js>> {
     assert_number(&size, "batchSize")?;
     call::<Value>(&cursor, "_setBatchSize", (size,))?;
     Ok(cursor)
@@ -302,9 +200,9 @@ fn close(This(cursor): This<Object<'_>>) -> Result<()> {
     batch_cursor(This(cursor))?.borrow().close()
 }
 
-fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+fn for_each<'js>(This(cursor): This<Object<'js>>, Param(callback): Param<'js>) -> Result<Value<'js>> {
     let ctx = cursor.ctx();
-    let callback = argument(ctx, &args, 0).into_function();
+    let callback = callback.into_function();
     let documents = iterator::make(ctx, cursor.clone(), true)?;
     let visit = |doc: Value<'js>| -> Result<bool> {
         let callback = callback.as_ref().ok_or_else(|| Exception::throw_type(ctx, "e is not a function"))?;
@@ -324,7 +222,7 @@ fn for_each<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
             }
             Err(error) => {
                 // Closing must not replace the exception of the callback.
-                let thrown = crate::js::thrown_value(ctx, error);
+                let thrown = thrown_value(ctx, error);
                 let _ = iterator::stop(&documents).catch(ctx);
                 return Err(ctx.throw(thrown));
             }
@@ -383,9 +281,8 @@ fn call_transform<'js>(chain: &Function<'js>, callback: Value<'js>, doc: Value<'
     callback.call((doc,))
 }
 
-fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn map<'js>(This(cursor): This<Object<'js>>, Param(next): Param<'js>) -> Result<Object<'js>> {
     let ctx = cursor.ctx();
-    let next = argument(ctx, &args, 0);
     let previous: Value = cursor.get("_transform")?;
     if previous.is_null() {
         cursor.set("_transform", next)?;
@@ -398,14 +295,9 @@ fn map<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Re
     Ok(cursor)
 }
 
-fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let ms = argument(cursor.ctx(), &args, 0);
+fn max_time<'js>(This(cursor): This<Object<'js>>, Param(ms): Param<'js>) -> Result<Object<'js>> {
     if !ms.is_number() {
-        return Err(errors::thrown(
-            cursor.ctx(),
-            ErrorClass::MongoInvalidArgumentError,
-            "Argument for maxTimeMS must be a number",
-        ));
+        return Err(errors::argument(cursor.ctx(), "Argument for maxTimeMS must be a number"));
     }
     call::<()>(&cursor, "_assertNotStarted", ())?;
     call::<Value>(&cursor, "_setMaxTimeMS", (ms,))?;
@@ -415,10 +307,10 @@ fn max_time<'js>(This(cursor): This<Object<'js>>, Rest(args): Rest<Value<'js>>) 
 fn initial_max_time(cursor: &Object<'_>, options: &Object<'_>) -> Result<()> {
     let time: Value = options.get("maxTimeMS")?;
     if time.is_number() {
-        crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
+        hidden(cursor, "_hasInitialMaxTime", true)?;
     } else if let Some(time) = crate::settings::max_time(cursor.ctx())? {
         options.set("maxTimeMS", time)?;
-        crate::js::hidden(cursor, "_hasInitialMaxTime", true)?;
+        hidden(cursor, "_hasInitialMaxTime", true)?;
     }
     Ok(())
 }
@@ -490,7 +382,7 @@ fn register_abstract<'js>(ctx: &Ctx<'js>) -> Result<()> {
             return Ok::<_, Error>(page);
         }
         let page: Object = call(&cursor, "_it", ())?;
-        crate::js::hidden(&cursor, "_displayedPage", page.clone())?;
+        hidden(&cursor, "_displayedPage", page.clone())?;
         Ok(page)
     })?;
     proto.prop(ShellSymbol::Printable.get(ctx), Property::from(display).writable().configurable())?;

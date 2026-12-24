@@ -1,14 +1,14 @@
 //! BSON values exposed by QuickJS, backed by the MongoDB Rust driver's BSON types.
 
 use rquickjs::{
-    function::IntoJsFunc,
+    function::{IntoJsFunc, This},
     object::{Accessor, Property},
     Coerced, Constructor, Ctx, Error, Function, Object, Result, Symbol, TypedArray, Value,
 };
 
 use crate::{
     bson_kind::Kind,
-    js::{argument, call, install, js_state, method, nullish, state, typeof_name, Builtin, ShellSymbol},
+    js::{call, install, js_state, method, nullish, object, state, typeof_name, Builtin, ShellSymbol},
 };
 
 mod aliases;
@@ -48,8 +48,7 @@ fn bson_error_named(ctx: &Ctx<'_>, name: &str, message: String) -> Error {
 fn show<'js>(ctx: &Ctx<'js>, value: impl rquickjs::IntoJs<'js>, opts: &Value<'js>) -> Result<String> {
     let options = if let Some(options) = opts.as_object() {
         if options.get::<_, Coerced<bool>>("colors")?.0 {
-            let options = Object::new(ctx.clone())?;
-            options.set("colors", true)?;
+            let options = object!(ctx; "colors" => true);
             options.into_value()
         } else {
             Value::new_undefined(ctx.clone())
@@ -75,6 +74,14 @@ fn option(opts: &Value<'_>, key: &str) -> Result<bool> {
 
 fn js_string<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<String> {
     Builtin::String.get::<Function>(ctx)?.call((value,))
+}
+
+/// Make a property available under a second name.
+fn alias_property<'js>(prototype: &Object<'js>, alias: &str, name: &'static str) -> Result<()> {
+    let accessor = Accessor::from(move |This(object): This<Object<'js>>| object.get::<_, Value>(name))
+        .set(move |This(object): This<Object<'js>>, value: Value<'js>| object.set(name, value))
+        .configurable();
+    prototype.prop(alias, accessor)
 }
 
 fn static_method<'js, P, F>(constructor: &Object<'js>, name: &str, length: usize, func: F) -> Result<Function<'js>>
@@ -158,9 +165,7 @@ pub(crate) fn register_help<'js>(ctx: &Ctx<'js>) -> Result<()> {
     let classes = value_classes(ctx);
     for entry in classes.props::<String, Object>() {
         let (name, class) = entry?;
-        let spec = Object::new(ctx.clone())?;
-        spec.set("help", format!("The {name} BSON Class"))?;
-        spec.set("docs", format!("https://mongodb.github.io/node-mongodb-native/Next/classes/BSON.{name}.html"))?;
+        let spec = object!(ctx; "help" => format!("The {name} BSON Class"), "docs" => format!("https://mongodb.github.io/node-mongodb-native/Next/classes/BSON.{name}.html"));
         let help = crate::help::ready(ctx, spec)?;
         class.prop("help", Property::from(help.clone()).writable().configurable())?;
         class.get::<_, Object>("prototype")?.prop("help", Property::from(help).writable().configurable())?;

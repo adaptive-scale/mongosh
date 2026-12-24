@@ -9,7 +9,11 @@ use mongodb::{
 use rquickjs::{Ctx, Exception, Object, Result as JsResult, Value};
 
 use super::Selection;
-use crate::{convert::Conv, errors::ErrorClass};
+use crate::{
+    convert::Conv,
+    errors::ErrorClass,
+    js::{object, truthy},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReadPreferenceMode {
@@ -89,12 +93,12 @@ fn parse_hedge<'js>(
     class: ErrorClass,
 ) -> JsResult<Option<HedgedReadOptions>> {
     let hedge: Value = preference.get("hedge")?;
-    if !crate::js::truthy(&hedge)? {
+    if !truthy(&hedge)? {
         return Ok(None);
     }
     // Keep the reference error class while validating the BSON shape locally.
     let invalid = |code, message: String| {
-        let response = crate::js::object!(ctx; "code" => code);
+        let response = object!(ctx; "code" => code);
         let error = crate::errors::construct(ctx, class, (message, response))?;
         error.set("code", code)?;
         Err(ctx.throw(error.into_value()))

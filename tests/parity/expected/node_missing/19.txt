@@ -1,9 +1,2 @@
-[
-  'Performance function',
-  'PerformanceEntry function',
-  'PerformanceMark function',
-  'PerformanceMeasure function',
-  'PerformanceObserver function',
-  'PerformanceResourceTiming function'
-]
+5
 [exit 0]

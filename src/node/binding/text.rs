@@ -5,7 +5,7 @@ use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding as Charset};
 use rquickjs::{Class, Ctx, IntoJs, Object, Result, String as JsString, TypedArray, Value};
 use unicode_width::UnicodeWidthStr;
 
-use super::{functions, plain_class, url};
+use super::{functions, url};
 use crate::{
     js::{
         number::to_index,
@@ -28,7 +28,7 @@ struct Converter {
     flags: u32,
 }
 
-plain_class!(Converter, Writable);
+crate::js::native_class!('static Converter, Writable);
 
 impl Converter {
     fn new(charset: &'static Charset, flags: u32) -> Self {

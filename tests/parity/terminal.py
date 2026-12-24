@@ -17,10 +17,11 @@ import tempfile
 import terminal_input
 import terminal_session
 import terminal_state
+import terminal_streams
 from terminal_checks import DIRECTORY
 
 
-CHECKS = terminal_input.CHECKS + terminal_state.CHECKS + terminal_session.CHECKS
+CHECKS = terminal_input.CHECKS + terminal_state.CHECKS + terminal_session.CHECKS + terminal_streams.CHECKS
 
 
 def run(binary, check, uri):

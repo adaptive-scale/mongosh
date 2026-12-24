@@ -1,0 +1,14 @@
+[
+  'AsyncLocalStorage',
+  'createHook',
+  'executionAsyncId',
+  'triggerAsyncId',
+  'executionAsyncResource',
+  'asyncWrapProviders',
+  'AsyncResource'
+]
+TypeError ERR_INVALID_ARG_TYPE The "type" argument must be of type string. Received undefined
+TypeError ERR_ASYNC_CALLBACK hook.init must be a function
+TypeError ERR_INVALID_ARG_TYPE The "options" argument must be of type object. Received type number (1)
+TypeError ERR_INVALID_ARG_TYPE The "fn" argument must be of type function. Received type number (1)
+[exit 0]

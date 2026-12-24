@@ -3,12 +3,12 @@ use std::{collections::HashSet, sync::LazyLock};
 use regex::Regex;
 use rquickjs::{function::This, Array, Coerced, Ctx, Error, Function, IntoJs, Object, Result, Symbol, Value};
 
-use super::{js_text, layout, quiet, text, Compact, Inspector};
+use super::{js_text, layout, text, Compact, Inspector};
 use crate::js::{
-    call, install, instance_of, js_state,
+    array, call, install, instance_of, js_state,
     properties::{own_named_property, own_property},
     stack::StackBudget,
-    Builtin, Intrinsics,
+    state, unless_thrown, Builtin, Intrinsics,
 };
 
 mod entries;
@@ -63,23 +63,23 @@ fn object_tag(obj: &Object<'_>) -> Result<String> {
 }
 
 fn captured<'js>(obj: &Object<'js>, key: &str) -> Result<Function<'js>> {
-    crate::js::state::<Methods>(obj.ctx()).0.get(key)
+    state::<Methods>(obj.ctx()).0.get(key)
 }
 
 fn brand<'js>(obj: &Object<'js>, name: &str) -> Result<Option<Value<'js>>> {
-    quiet(obj.ctx(), captured(obj, name)?.call((This(obj.clone()),)))
+    unless_thrown(obj.ctx(), captured(obj, name)?.call((This(obj.clone()),)))
 }
 
 fn weak_collection(obj: &Object<'_>, class: &str) -> Result<bool> {
     let candidate = Object::new(obj.ctx().clone())?;
     let result = method_on(obj, class, "has")?.call::<_, Value>((This(obj.clone()), candidate));
-    Ok(quiet(obj.ctx(), result)?.is_some())
+    Ok(unless_thrown(obj.ctx(), result)?.is_some())
 }
 
 fn boxed<'js>(obj: &Object<'js>) -> Result<Option<(&'static str, Value<'js>)>> {
     for class in ["Number", "String", "Boolean", "BigInt", "Symbol"] {
         let value = method_on(obj, class, "valueOf")?.call((This(obj.clone()),));
-        if let Some(value) = quiet(obj.ctx(), value)? {
+        if let Some(value) = unless_thrown(obj.ctx(), value)? {
             return Ok(Some((class, value)));
         }
     }
@@ -104,7 +104,7 @@ fn constructor_name(obj: &Object<'_>, state: &Inspector<'_>, depth: usize) -> Re
                     .map(|name| name.to_string().map(|name| !name.is_empty()))
                     .transpose()?
                     .unwrap_or(true)
-                    && quiet(ctx, instance_of(obj, constructor))?.unwrap_or(false)
+                    && unless_thrown(ctx, instance_of(obj, constructor))?.unwrap_or(false)
                 {
                     return Ok(Some(js_text(name)?));
                 }
@@ -364,7 +364,7 @@ impl<'js> Inspector<'js> {
         }
         if value.as_value().is_error() {
             let mut keys = keys;
-            return Ok(match quiet(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? {
+            return Ok(match unless_thrown(&self.ctx, error_base(value, constructor, self.indentation, &mut keys))? {
                 Some(base) => with_base(base, keys),
                 None => Display::Complete("[object Error]".into()),
             });
@@ -461,9 +461,8 @@ impl<'js> Inspector<'js> {
         Ok(with_base(self.stylize(&base, &kind.to_lowercase())?, keys))
     }
 
-    pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
-        let constructor = constructor_name(value, self, depth)?;
-        let ctor = constructor.as_deref();
+    /// The `Symbol.toStringTag` of a value, unless it shows as a property anyway.
+    fn own_tag(&self, value: &Object<'js>) -> Result<String> {
         let symbols: Object = Builtin::Symbol.get(&self.ctx)?;
         let tag_symbol: Symbol = symbols.get("toStringTag")?;
         let tag: Value = value.get(tag_symbol.clone())?;
@@ -473,13 +472,26 @@ impl<'js> Inspector<'js> {
         {
             tag.clear();
         }
+        Ok(tag)
+    }
+
+    fn is_stack_overflow(&self, error: &Value<'js>) -> Result<bool> {
+        let Some(error) = error.as_object() else { return Ok(false) };
+        Ok(instance_of(error, &Builtin::RangeError.get(&self.ctx)?)?
+            || js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack"))
+    }
+
+    pub(super) fn raw(&mut self, value: &Object<'js>, depth: usize) -> Result<String> {
+        let constructor = constructor_name(value, self, depth)?;
+        let ctor = constructor.as_deref();
+        let tag = self.own_tag(value)?;
         let mut shape = match self.shape(value, ctor, &tag, depth)? {
             Display::Complete(text) => return Ok(text),
             Display::Expand(shape) => shape,
         };
+        let name = prefix(ctor, &tag, "Object", "");
+        let name = name.trim_end();
         if self.over_depth(depth) {
-            let name = prefix(ctor, &tag, "Object", "");
-            let name = name.trim_end();
             return if ctor.is_some() {
                 self.stylize(&format!("[{name}]"), "special")
             } else {
@@ -495,37 +507,15 @@ impl<'js> Inspector<'js> {
             Ok(output) => output,
             Err(Error::Exception) => {
                 let error = self.ctx.catch();
-                let range: Object = Builtin::RangeError.get(&self.ctx)?;
-                let is_range = error.as_object().map(|obj| instance_of(obj, &range)).transpose()?.unwrap_or(false);
-                let stack_error = if let Some(error) = error.as_object() {
-                    js_text(error.get("message")?)?.to_ascii_lowercase().contains("stack")
-                } else {
-                    false
-                };
-                if is_range || stack_error {
-                    let name = prefix(ctor, &tag, "Object", "");
-                    return self.stylize(
-                        &format!(
-                            "[{}: Inspection interrupted prematurely. Maximum call stack size exceeded.]",
-                            name.trim_end()
-                        ),
-                        "special",
-                    );
+                if !self.is_stack_overflow(&error)? {
+                    return Err(self.ctx.throw(error));
                 }
-                return Err(self.ctx.throw(error));
+                let problem = "Inspection interrupted prematurely. Maximum call stack size exceeded.";
+                return self.stylize(&format!("[{name}: {problem}]"), "special");
             }
             Err(error) => return Err(error),
         };
-        if let Some(index) = self.circular.iter().position(|candidate| candidate == value) {
-            let reference = self.stylize(&format!("<ref *{}>", index + 1), "special")?;
-            if self.settings.compact == Compact::True {
-                shape.open = format!("{reference} {}", shape.open);
-            } else if shape.base.is_empty() {
-                shape.base = reference;
-            } else {
-                shape.base = format!("{reference} {}", shape.base);
-            }
-        }
+        self.mark_circular(value, &mut shape)?;
         if self.settings.sorted.get::<Coerced<bool>>()?.0 {
             self.sort(&mut output, shape.contents.is_array(), shape.keys.len())?;
         }
@@ -540,8 +530,22 @@ impl<'js> Inspector<'js> {
         )
     }
 
-    fn sort(&self, output: &mut [String], array: bool, key_count: usize) -> Result<()> {
-        let start = if array {
+    /// Number an object that one of its own properties refers to.
+    fn mark_circular(&self, value: &Object<'js>, shape: &mut Shape<'js>) -> Result<()> {
+        let Some(index) = self.circular.iter().position(|candidate| candidate == value) else { return Ok(()) };
+        let reference = self.stylize(&format!("<ref *{}>", index + 1), "special")?;
+        if self.settings.compact == Compact::True {
+            shape.open = format!("{reference} {}", shape.open);
+        } else if shape.base.is_empty() {
+            shape.base = reference;
+        } else {
+            shape.base = format!("{reference} {}", shape.base);
+        }
+        Ok(())
+    }
+
+    fn sort(&self, output: &mut [String], is_array: bool, key_count: usize) -> Result<()> {
+        let start = if is_array {
             if key_count <= 1 {
                 return Ok(());
             }
@@ -550,10 +554,7 @@ impl<'js> Inspector<'js> {
             0
         };
         let output = &mut output[start..];
-        let entries = Array::new(self.ctx.clone())?;
-        for (index, entry) in output.iter().enumerate() {
-            entries.set(index, entry.as_str())?;
-        }
+        let entries = array(&self.ctx, output.iter().map(String::as_str))?;
         let comparator = if self.settings.sorted.as_bool() == Some(true) {
             Value::new_undefined(self.ctx.clone())
         } else {

@@ -1,19 +1,18 @@
 use rquickjs::{
     function::{Rest, This},
-    object::Property,
     Array, Ctx, Error, FromJs, Function, IntoJs, Object, Result, Value,
 };
 
-use super::{array, require_document, required, run, run_write, to_number};
+use super::{require_document, run, run_write, to_number};
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     command::{wire_fields, Accept, Execution, Fields, OperationOptions},
-    errors::{self, invalid},
+    errors::{self, invalid, required},
     handles::Collection,
     js::{
-        argument, assign, call, method, number::to_index, object, object_or_empty as or_object, property as get,
-        truthy, without, Builtin,
+        argument, array, assign, call, define, nullish, number::to_index, object, object_or_empty as or_object,
+        property as get, set_defined, truthy, without, Builtin, Param,
     },
 };
 
@@ -95,7 +94,7 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
         let copy = Object::new(ctx.clone())?;
         for (index, unit) in crate::js::text::code_units(text.clone())?.into_iter().enumerate() {
             let value = char::from_u32(u32::from(unit)).unwrap_or(char::REPLACEMENT_CHARACTER);
-            copy.prop(to_index(index), Property::from(value.to_string()).writable().enumerable().configurable())?;
+            define(&copy, to_index(index), value.to_string())?;
         }
         copy
     } else {
@@ -107,11 +106,11 @@ pub(super) fn copy_with_id<'js>(doc: Value<'js>) -> Result<Value<'js>> {
 
 fn insert_one<'js>(
     This(collection): This<Collection<'js>>,
-    doc: Value<'js>,
-    options: Value<'js>,
+    Param(doc): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "insertOne", std::slice::from_ref(&doc), 1)?;
+    required("Collection.insertOne", &[&doc])?;
     let resolved = OperationOptions::resolve_without_explain(&options)?;
     let doc = copy_with_id(doc)?;
     let documents = array(ctx, [doc.clone()])?;
@@ -138,8 +137,8 @@ pub(super) fn update_statement<'js>(
     }
     let statement = assign(ctx, (statement, wire_fields(ctx, options, UPDATE_STATEMENT_FIELDS)?))?;
     if !multi {
-        let sort = crate::cursor::sort_document(get(options, "sort")?, None)?;
-        crate::js::set_defined(&statement, "sort", sort)?;
+        let sort = crate::cursor::sort_document(get(options, "sort")?)?;
+        set_defined(&statement, "sort", sort)?;
     }
     Ok(statement)
 }
@@ -154,7 +153,7 @@ pub(super) fn update_command<'js>(
     let ctx = collection.ctx();
     // Unlike other writes, an update sends an invalid ordered option.
     let mut ordered: Value = get(options, "ordered")?;
-    if crate::js::nullish(&ordered) {
+    if nullish(&ordered) {
         ordered = Value::new_bool(ctx.clone(), true);
     }
     let updates = array(ctx, [update_statement(filter, update, options, multi)?])?;
@@ -174,7 +173,7 @@ fn update<'js>(
     crate::convert::prepare_query(&filter)?;
     let explain: Value = get(&options, "explain")?;
     let command = update_command(collection, filter, update, &options, multi)?;
-    if !crate::js::nullish(&explain) {
+    if !nullish(&explain) {
         return match run_write_explain(collection, explain, || Ok(command))? {
             Some(plan) => Ok(plan),
             None => ShellClass::UpdateResult.construct(ctx, (false,)),
@@ -214,13 +213,13 @@ fn replacement_document<'js>(value: Value<'js>, method: &str) -> Result<Value<'j
 
 fn update_method<'js>(
     collection: Collection<'js>,
-    filter: Value<'js>,
-    update: Value<'js>,
-    options: Value<'js>,
+    Param(filter): Param<'js>,
+    Param(update): Param<'js>,
+    Param(options): Param<'js>,
     method: &str,
 ) -> Result<Object<'js>> {
     let replacement = method == "replaceOne";
-    required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
+    required(&format!("Collection.{method}"), &[&filter])?;
     let resolved = if replacement {
         OperationOptions::resolve_without_explain(&options)?
     } else {
@@ -241,20 +240,20 @@ fn update_method<'js>(
 
 pub(super) fn check_legacy_update<'js>(ctx: &Ctx<'js>, filter: &Value<'js>, update: &Value<'js>) -> Result<()> {
     crate::warnings::deprecated(ctx, "Collection.update() is deprecated. Use updateOne, updateMany, or bulkWrite.");
-    required(ctx, "update", &[filter.clone(), update.clone()], 2)
+    required("Collection.update", &[filter, update])
 }
 
 pub(super) fn check_legacy_remove<'js>(ctx: &Ctx<'js>, query: &Value<'js>) -> Result<()> {
     let message = "Collection.remove() is deprecated. Use deleteOne, deleteMany, findOneAndDelete, or bulkWrite.";
     crate::warnings::deprecated(ctx, message);
-    required(ctx, "remove", std::slice::from_ref(query), 1)
+    required("Collection.remove", &[query])
 }
 
 fn legacy_update<'js>(
     This(collection): This<Collection<'js>>,
-    filter: Value<'js>,
-    update: Value<'js>,
-    options: Value<'js>,
+    Param(filter): Param<'js>,
+    Param(update): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     check_legacy_update(ctx, &filter, &update)?;
@@ -270,7 +269,7 @@ pub(super) fn delete_statement<'js>(
 ) -> Result<Object<'js>> {
     let ctx = options.ctx();
     let statement = Object::new(ctx.clone())?;
-    if !crate::js::nullish(&filter) {
+    if !nullish(&filter) {
         statement.set("q", filter)?;
     }
     statement.set("limit", limit)?;
@@ -318,18 +317,18 @@ fn delete<'js>(
 
 fn delete_method<'js>(
     collection: Collection<'js>,
-    filter: Value<'js>,
-    options: Value<'js>,
+    Param(filter): Param<'js>,
+    Param(options): Param<'js>,
     single: bool,
 ) -> Result<Object<'js>> {
     let method = if single { "deleteOne" } else { "deleteMany" };
-    required(collection.ctx(), method, std::slice::from_ref(&filter), 1)?;
+    required(&format!("Collection.{method}"), &[&filter])?;
     if options.is_null() {
         return Err(errors::nullish_property(&options, "explain"));
     }
     let resolved = OperationOptions::resolve(&options)?;
     let explain: Value = get(&options, "explain")?;
-    if crate::js::nullish(&explain) {
+    if nullish(&explain) {
         return delete(&collection, filter, options, single, resolved.execution);
     }
     match run_write_explain(&collection, explain, || delete_command(&collection, filter, &options, single))? {
@@ -347,7 +346,11 @@ pub(super) fn remove_options<'js>(options: Value<'js>) -> Result<Value<'js>> {
     }
 }
 
-fn remove<'js>(This(collection): This<Collection<'js>>, query: Value<'js>, options: Value<'js>) -> Result<Value<'js>> {
+fn remove<'js>(
+    This(collection): This<Collection<'js>>,
+    Param(query): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let ctx = collection.ctx();
     check_legacy_remove(ctx, &query)?;
     let options = remove_options(options)?;
@@ -374,8 +377,8 @@ fn result_class<'js>(
         .map(drop)
 }
 
-pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
-    let ctx = proto.ctx();
+pub(super) fn register<'js>(class: &mut ClassBuilder<'js>) -> Result<()> {
+    let ctx = class.proto.ctx();
     result_class(ctx, ShellClass::InsertOneResult, &["acknowledged", "insertedId"], &[0, 1], 2)?;
     result_class(ctx, ShellClass::InsertManyResult, &["acknowledged", "insertedIds"], &[0, 1], 2)?;
     result_class(
@@ -386,28 +389,15 @@ pub(super) fn register<'js>(proto: &Object<'js>) -> Result<()> {
         5,
     )?;
     result_class(ctx, ShellClass::DeleteResult, &["acknowledged", "deletedCount"], &[0, 1], 2)?;
-    method(proto, "insertOne", 2, positional!(insert_one; 0, 1))?;
-    for method_name in ["updateOne", "updateMany", "replaceOne"] {
-        method(
-            proto,
-            method_name,
-            3,
-            positional!(|This(collection), filter, update, options| update_method(collection, filter, update, options, method_name); 0, 1, 2),
-        )?;
+    crate::js::methods! { in class;
+        "insertOne"(2) => insert_one, "Inserts a single document.";
+        "updateOne"(3) => |This(collection), filter, update, options| update_method(collection, filter, update, options, "updateOne"), "Applies an update to the first document that matches the filter.";
+        "updateMany"(3) => |This(collection), filter, update, options| update_method(collection, filter, update, options, "updateMany"), "Applies an update to every document that matches the filter.";
+        "replaceOne"(3) => |This(collection), filter, update, options| update_method(collection, filter, update, options, "replaceOne"), "Replaces the first document that matches the filter.";
+        "update"(3) => legacy_update, "Deprecated. Updates matching documents; use updateOne or updateMany.";
+        "deleteOne"(2) => |This(collection), filter, options| delete_method(collection, filter, options, true), "Deletes the first document that matches the filter.";
+        "deleteMany"(2) => |This(collection), filter, options| delete_method(collection, filter, options, false), "Deletes every document that matches the filter.";
+        "remove"(2) => remove, "Deprecated. Removes matching documents; use deleteOne or deleteMany.";
     }
-    method(proto, "update", 3, positional!(legacy_update; 0, 1, 2))?;
-    method(
-        proto,
-        "deleteOne",
-        2,
-        positional!(|This(collection), filter, options| delete_method(collection, filter, options, true); 0, 1),
-    )?;
-    method(
-        proto,
-        "deleteMany",
-        2,
-        positional!(|This(collection), filter, options| delete_method(collection, filter, options, false); 0, 1),
-    )?;
-    method(proto, "remove", 2, positional!(remove; 0, 1))?;
-    modify::register(proto)
+    modify::register(class)
 }

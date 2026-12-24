@@ -1,32 +1,26 @@
 //! MongoDB client sessions and shell transaction callbacks.
 
-use rquickjs::{
-    function::{Rest, This},
-    Ctx, Error, Object, Result, Value,
-};
+use rquickjs::{function::This, Ctx, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
-    errors::{self, ErrorClass},
+    errors,
     handles::{Database, Mongo, Session},
-    js::{argument, call, constructor_prototype, nullish, pick},
+    js::{call, constructor_prototype, if_ok, nullish, pick, Param},
     native,
 };
 
 mod transaction;
 
-fn required<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
-    errors::required_first(ctx, args, "Session", name)
-}
-
 fn new_session<'js>(
     ctx: Ctx<'js>,
     This(receiver): This<Value<'js>>,
-    Rest(args): Rest<Value<'js>>,
+    Param(mongo): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Session<'js>> {
-    let mongo: Mongo = required(&ctx, &args, "constructor")?.get()?;
-    let options = argument(&ctx, &args, 1);
+    errors::required("Session.constructor", &[&mongo])?;
+    let mongo: Mongo = mongo.get()?;
     if options.is_null() {
         return Err(errors::nullish_property(&options, "readConcern"));
     }
@@ -42,11 +36,7 @@ fn new_session<'js>(
     if opts.get::<_, Value>("causalConsistency")?.as_bool() == Some(true)
         && opts.get::<_, Value>("snapshot")?.as_bool() == Some(true)
     {
-        return Err(errors::thrown(
-            &ctx,
-            ErrorClass::MongoInvalidArgumentError,
-            "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive",
-        ));
+        return Err(errors::argument(&ctx, "Properties \"causalConsistency\" and \"snapshot\" are mutually exclusive"));
     }
     let prototype = constructor_prototype(&ctx, &receiver)?;
     let started = native::session_start(&ctx, mongo.client(), &opts)?;
@@ -56,9 +46,7 @@ fn new_session<'js>(
     Ok(session)
 }
 
-fn get_database<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Database<'js>> {
-    let ctx = session.ctx();
-    let name = argument(ctx, &args, 0);
+fn get_database<'js>(This(session): This<Session<'js>>, Param(name): Param<'js>) -> Result<Database<'js>> {
     errors::validate_argument(&name, &[errors::ArgumentType::String], 0, "Session.getDatabase")?;
     session.database(&name.get::<String>()?)
 }
@@ -68,8 +56,8 @@ fn end_session(This(session): This<Session<'_>>) {
     if session.ended() {
         return;
     }
-    if session.in_transaction() && matches!(call::<()>(&session, "abortTransaction", ()), Err(Error::Exception)) {
-        ctx.catch();
+    if session.in_transaction() {
+        if_ok(ctx, call::<()>(&session, "abortTransaction", ()));
     }
     session.end(native::session_end(session.id()));
 }
@@ -82,10 +70,9 @@ fn session_time<'js>(session: &Session<'js>, field: native::SessionTime) -> Resu
     Ok(Some(time))
 }
 
-fn advance_operation_time<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn advance_operation_time<'js>(This(session): This<Session<'js>>, Param(time): Param<'js>) -> Result<()> {
     let ctx = session.ctx();
     let id = session.active_id()?;
-    let time = argument(ctx, &args, 0);
     let replaceable = session.untyped_operation_time().is_none_or(|time| nullish(&time));
     let local = match native::advance_operation_time(ctx, id, &time, replaceable)? {
         native::OperationTimeUpdate::Applied => None,
@@ -95,9 +82,9 @@ fn advance_operation_time<'js>(This(session): This<Session<'js>>, Rest(args): Re
     Ok(())
 }
 
-fn advance_cluster_time<'js>(This(session): This<Session<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn advance_cluster_time<'js>(This(session): This<Session<'js>>, Param(value): Param<'js>) -> Result<()> {
     let ctx = session.ctx();
-    native::advance_cluster_time(ctx, session.active_id()?, &argument(ctx, &args, 0))
+    native::advance_cluster_time(ctx, session.active_id()?, &value)
 }
 
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

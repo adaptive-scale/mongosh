@@ -4,12 +4,14 @@ use std::{collections::BTreeSet, time::Instant};
 
 use rquickjs::{Array, Ctx, Object, Result};
 
-use super::{identifier, ignored, member_target};
+use super::{identifier, member_target};
 use crate::{
     active::{Active, NameCache},
     command,
     handles::{valid_database_name, Collection, Database},
-    js::{object, state},
+    js::{if_ok, object, state},
+    pattern::regex,
+    settings,
 };
 
 const STAGES: &[&str] = &[
@@ -219,8 +221,8 @@ pub(super) fn arguments(ctx: &Ctx<'_>, line: &str, start: usize) -> Option<Vec<S
     if regex!(r#"\.createCollection\s*\(\s*(?:'[^']*'|"[^"]*")\s*,\s*\{[^}]*$"#).is_match(source) {
         return Some(filtered(CREATE_OPTIONS.iter().copied(), partial));
     }
-    let value = ignored(ctx, member_target(ctx, query_receiver(source)?)).flatten()?;
-    let fields = ignored(ctx, collection_fields(&Collection::find(value)?)).unwrap_or_default();
+    let value = if_ok(ctx, member_target(ctx, query_receiver(source)?)).flatten()?;
+    let fields = if_ok(ctx, collection_fields(&Collection::find(value.into_value())?)).unwrap_or_default();
     Some(filtered(fields.iter().map(String::as_str), partial))
 }
 
@@ -231,6 +233,9 @@ fn query_receiver(source: &str) -> Option<&str> {
 
 fn collection_fields(collection: &Collection<'_>) -> Result<Vec<String>> {
     let ctx = collection.ctx();
+    if settings::enabled(ctx, "disableSchemaSampling") {
+        return Ok(Vec::new());
+    }
     if let Some(cache) = &*state::<Active>(ctx).collection_fields.borrow() {
         if cache.owner == **collection && cache.at.elapsed() <= super::NAME_LIFETIME {
             return Ok(cache.names.clone());

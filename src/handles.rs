@@ -106,23 +106,6 @@ impl<'js, S: State<'js>> IntoJs<'js> for Handle<'js, S> {
     }
 }
 
-/// Implement what QuickJS needs to know about a type of state.
-macro_rules! state_class {
-    ($state:ident, $name:literal) => {
-        crate::js::js_state!($state);
-
-        impl<'js> ::rquickjs::class::JsClass<'js> for $state<'js> {
-            const NAME: &'static str = $name;
-            type Mutable = ::rquickjs::class::Readable;
-
-            fn constructor(_: &::rquickjs::Ctx<'js>) -> ::rquickjs::Result<Option<::rquickjs::Constructor<'js>>> {
-                Ok(None)
-            }
-        }
-    };
-}
-use state_class;
-
 /// Let scripts read a part of the state as a property. It is undefined on the prototype itself.
 fn reveal<'js, S, T>(prototype: &Object<'js>, name: &str, read: fn(&Handle<'js, S>) -> T) -> Result<()>
 where

@@ -1,0 +1,72 @@
+diff --git a/LIBRARY/float128/architecture.h b/LIBRARY/float128/architecture.h
+index b09006aed6f076a934869b64cc2409e0e05103d6..208cd37ca7fa17c9409f2bc8987ce2d4071a534c 100644
+--- a/LIBRARY/float128/architecture.h
++++ b/LIBRARY/float128/architecture.h
+@@ -39,7 +39,7 @@
+ #   define merced
+ #endif
+ 
+-#if defined(ct) || defined(efi2)
++#if defined(ct) || defined(efi2) || defined(__x86_64__)
+ #   undef  _M_AMD64
+ #   define _M_AMD64
+ #endif
+@@ -479,7 +479,7 @@
+ #       define U_INT_32 unsigned int
+ #       undef  U_INT_128
+ 
+-#	if ( COMPILER == gnu_cc ) 
++#	if ( COMPILER == gnu_cc ) && !defined(_WIN32)
+ #           define   INT_64   signed long
+ #           define U_INT_64 unsigned long
+ #       else
+diff --git a/LIBRARY/float128/dpml_exception.c b/LIBRARY/float128/dpml_exception.c
+index d061a4ccbf935c603660dc4f337f7cb81bd5ee1f..916b41d984ba4a50e02f0063608626fc3c428c7c 100644
+--- a/LIBRARY/float128/dpml_exception.c
++++ b/LIBRARY/float128/dpml_exception.c
+@@ -132,6 +132,7 @@
+     !defined(wnt)
+ 
+ #   include <sys/signal.h>
++#   include <signal.h>
+ #   define DPML_SIGNAL(p)	 raise(SIGFPE)
+ 
+ #else
+diff --git a/LIBRARY/src/bid_functions.h b/LIBRARY/src/bid_functions.h
+index 67336f8ab8d2af3b9e6d1f4afe5f3ceb96578929..3701c344a8d570bf837f9a8a873c2aed0351362f 100644
+--- a/LIBRARY/src/bid_functions.h
++++ b/LIBRARY/src/bid_functions.h
+@@ -41,11 +41,6 @@
+ #endif
+ #include <ctype.h>
+ 
+-// Fix system header issue on Sun solaris and define required type by ourselves
+-#if !defined(_WCHAR_T) && !defined(_WCHAR_T_DEFINED) && !defined(__QNX__)
+-typedef int   wchar_t;
+-#endif
+-
+ 
+ #ifdef IN_LIBGCC2
+ // When we are built as the part of the gcc runtime library, libgcc,
+@@ -159,7 +154,7 @@ typedef unsigned    long fexcept_t;
+ typedef unsigned bid__int64 fexcept_t;
+ #endif
+ #else
+-#ifdef __QNX__
++#if defined(__QNX__) || defined(__MINGW32__)
+ #include <fenv.h>
+ #else
+ typedef unsigned short int fexcept_t;
+diff --git a/LIBRARY/src/bid_internal.h b/LIBRARY/src/bid_internal.h
+index cd08ea717777a8e932d27e76f0c86100bb726844..189263749548bd871499b76db1db5a457396eab2 100644
+--- a/LIBRARY/src/bid_internal.h
++++ b/LIBRARY/src/bid_internal.h
+@@ -30,6 +30,8 @@
+ #ifndef __BIDECIMAL_H
+ #define __BIDECIMAL_H
+ 
++#include <stdlib.h>
++
+ #define _CRT_SECURE_NO_DEPRECATE
+ #if defined(_MSC_VER) && !defined(__INTEL_COMPILER)
+ #   pragma warning( disable: 4996 )

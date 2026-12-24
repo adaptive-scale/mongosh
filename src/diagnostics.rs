@@ -5,11 +5,14 @@ use std::{borrow::Cow, fmt::Write};
 use rquickjs::{
     function::This,
     object::{Accessor, Filter, Property},
-    Atom, CatchResultExt, Class, Coerced, Constructor, Ctx, Exception, Function, Object, Result, Value,
+    Atom, CatchResultExt, Class, Coerced, Ctx, Exception, Function, Object, Result, Value,
 };
 
 use crate::{
-    js::{install, js_state, number::to_usize, stack::StackBudget, state, text::display_text, Builtin},
+    js::{
+        define, install, js_state, number::to_usize, object, stack::StackBudget, state, text::display_text,
+        thrown_value, Builtin,
+    },
     pattern::regex,
     source::{self, SourceFrame},
 };
@@ -25,13 +28,11 @@ pub(crate) fn normalize<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> Result<Objec
     {
         text.clone().into_value()
     } else {
-        let options = Object::new(ctx.clone())?;
-        options.set("depth", 6)?;
-        options.set("breakLength", f64::INFINITY)?;
+        let options = object!(ctx; "depth" => 6, "breakLength" => f64::INFINITY);
         let inspect: Function = crate::inspect::function(ctx);
         inspect.call((thrown, options))?
     };
-    Builtin::Error.get::<Constructor>(ctx)?.construct((text,))
+    Builtin::Error.construct(ctx, (text,))
 }
 
 fn coerced_text(value: &Value<'_>) -> Result<String> {
@@ -148,6 +149,23 @@ fn skip_space_before(source: &[u16], mut index: isize) -> isize {
     index
 }
 
+/// Find the bracket that belongs to the closing one at `end`.
+fn opening_bracket(source: &[u16], end: isize, close: char) -> Option<isize> {
+    let open = if close == ')' { '(' } else { '[' };
+    let mut depth = 0;
+    for i in (0..=end).rev() {
+        match unit(source, i) {
+            Some(ch) if ch == close => depth += 1,
+            Some(ch) if ch == open => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(i);
+        }
+    }
+    None
+}
+
 /// Find the beginning of a receiver expression ending in a name, property
 /// access, indexed value, quoted value, or parenthesized expression.
 fn expression_start(source: &[u16], end: isize) -> Option<usize> {
@@ -156,24 +174,7 @@ fn expression_start(source: &[u16], end: isize) -> Option<usize> {
         i = skip_space_before(source, i);
         match unit(source, i)? {
             end @ (')' | ']') => {
-                let open = if end == ')' { '(' } else { '[' };
-                let mut depth = 1;
-                i -= 1;
-                while let Some(ch) = unit(source, i) {
-                    if ch == end {
-                        depth += 1;
-                    } else if ch == open {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    i -= 1;
-                }
-                if depth != 0 {
-                    return None;
-                }
-                let before = i - 1;
+                let before = opening_bracket(source, i, end)? - 1;
                 i = skip_space_before(source, before);
                 let previous = unit(source, i);
                 if !word(previous) && !matches!(previous, Some(')' | ']')) {
@@ -181,14 +182,8 @@ fn expression_start(source: &[u16], end: isize) -> Option<usize> {
                 }
             }
             quote @ ('"' | '\'' | '`') => {
-                i -= 1;
-                while i >= 0 {
-                    if unit(source, i) == Some(quote) && unit(source, i - 1) != Some('\\') {
-                        return usize::try_from(i).ok();
-                    }
-                    i -= 1;
-                }
-                return None;
+                let opens = |&i: &isize| unit(source, i) == Some(quote) && unit(source, i - 1) != Some('\\');
+                return usize::try_from((0..i).rev().find(opens)?).ok();
             }
             ch if word(Some(ch)) => {
                 while word(unit(source, i)) {
@@ -325,7 +320,7 @@ pub(crate) fn describe<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
 
 /// How a script reports an uncaught error with --json.
 pub(crate) fn describe_json<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> String {
-    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| crate::js::thrown_value(ctx, error));
+    let serialize = |thrown| json(ctx.clone(), thrown).map_err(|error| thrown_value(ctx, error));
     // An error can hold values that EJSON rejects. Like mongosh, report why instead.
     serialize(thrown.clone()).or_else(serialize).unwrap_or_else(|_| describe(ctx, thrown))
 }
@@ -460,14 +455,13 @@ pub(crate) fn json<'js>(ctx: Ctx<'js>, thrown: Value<'js>) -> Result<String> {
     let doc = Object::new(ctx.clone())?;
     for entry in error.own_props::<Atom, Value>(Filter::new().string().symbol().enum_only()) {
         let (key, value) = entry?;
-        doc.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        define(&doc, key, value)?;
     }
     doc.set("message", message)?;
     doc.set("stack", if stack.is_empty() { head } else { stack.to_owned() })?;
     doc.set("name", name)?;
     let relaxed = crate::settings::startup(&ctx).json == Some(crate::cli::JsonMode::Relaxed);
-    let options = Object::new(ctx.clone())?;
-    options.set("relaxed", relaxed)?;
+    let options = object!(&ctx; "relaxed" => relaxed);
     let api = crate::ejson::api(&ctx);
     api.get::<_, Function>("stringify")?.call((This(api), doc, Value::new_null(ctx), 2, options))
 }

@@ -4,16 +4,17 @@ use std::time::Duration;
 
 use mongodb::options::CursorType;
 use rquickjs::{
-    class::{JsClass, Readable, Trace, Tracer},
-    Constructor, Ctx, JsLifetime, Object, Result, Value,
+    class::{Trace, Tracer},
+    Object, Result, Value,
 };
 
 use crate::{
-    command::{self, session_of, Execution, Operation},
+    command::{self, session_of, wire_fields, Execution, Operation},
     handles::{Database, Mongo},
     js::{
-        call, nullish,
+        array, call, nullish,
         number::{to_u32, to_u64},
+        object, set_defined,
     },
     native,
 };
@@ -34,10 +35,7 @@ pub(super) struct CursorCommand<'js> {
     session_id: Option<native::SessionId>,
 }
 
-// SAFETY: the stored JS values belong to the batch's context and are all traced.
-unsafe impl<'js> JsLifetime<'js> for CursorCommand<'js> {
-    type Changed<'to> = CursorCommand<'to>;
-}
+crate::js::native_class!(CursorCommand, Readable);
 
 impl<'js> Trace<'js> for CursorCommand<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
@@ -54,15 +52,6 @@ impl<'js> Trace<'js> for CursorCommand<'js> {
     }
 }
 
-impl<'js> JsClass<'js> for CursorCommand<'js> {
-    const NAME: &'static str = "CursorCommand";
-    type Mutable = Readable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
-    }
-}
-
 impl<'js> CursorCommand<'js> {
     pub(super) fn new(owner: &Object<'js>, database: Database<'js>, source: Source<'js>) -> Result<Self> {
         let session_id = session_of(&database)?.id;
@@ -73,9 +62,7 @@ impl<'js> CursorCommand<'js> {
         let Source::Find { explain: Some(verbosity), .. } = &self.source else { return Ok(None) };
         let ctx = self.owner.ctx();
         let plan: Value = call(&self.owner, "explain", (verbosity.clone(),))?;
-        let docs = rquickjs::Array::new(ctx.clone())?;
-        docs.set(0, plan)?;
-        use crate::js::object;
+        let docs = array(ctx, [plan])?;
         Ok(Some(object!(ctx; "cursor" => object!(ctx; "id" => 0, "firstBatch" => docs)).into_value()))
     }
 
@@ -103,6 +90,15 @@ impl<'js> CursorCommand<'js> {
             command::Options { operation, session, read_preference, execution },
         )
     }
+}
+
+/// The options of a cursor that matter once it opens. The others are in its command.
+pub(super) fn execution_options<'js>(options: &Object<'js>) -> Result<Object<'js>> {
+    let kept = wire_fields(options.ctx(), options.as_value(), Execution::FIELDS)?;
+    for name in ["batchSize", "comment", "signal"] {
+        set_defined(&kept, name, options.get(name)?)?;
+    }
+    Ok(kept)
 }
 
 pub(super) fn driver_options<'js>(options: &Object<'js>) -> Result<native::CursorOptions<'js>> {

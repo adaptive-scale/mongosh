@@ -45,7 +45,23 @@
     const lazy = (name, create) => ObjectDefineProperty(process, name, {
         __proto__: null, enumerable: true, configurable: true, get: () => loaded[name] ??= create(),
     });
+    /** These streams stay open, because the shell keeps using their descriptors. */
+    function keepOpen(stream, fd, type) {
+        stream.fd = fd;
+        stream._type = type;
+        stream.destroySoon = stream.destroy;
+        stream._destroy = (error, callback) => callback(error);
+        return stream;
+    }
     function output(fd) {
+        if (native.isTerminal(fd)) {
+            const { WriteStream } = require("tty");
+            const stream = new WriteStream(fd);
+            const size = index => ({ __proto__: null, enumerable: true, configurable: true, get: () => native.terminalSize(fd)[index] });
+            ObjectDefineProperty(stream, "columns", size(0));
+            ObjectDefineProperty(stream, "rows", size(1));
+            return keepOpen(stream, fd, "tty");
+        }
         const { Writable } = require("stream");
         const stream = new Writable({
             decodeStrings: false,
@@ -54,29 +70,14 @@
                 callback();
             },
         });
-        stream.fd = fd;
-        stream._type = "fs";
-        stream.destroySoon = stream.destroy;
-        // The shell keeps using these descriptors.
-        stream._destroy = (error, callback) => callback(error);
-        if (native.isTerminal(fd)) {
-            const { getColorDepth, hasColors } = require("internal/tty");
-            const size = native.terminalSize;
-            stream.isTTY = true;
-            stream._type = "tty";
-            ObjectAssign(stream, { getColorDepth, hasColors, getWindowSize: size });
-            ObjectDefineProperty(stream, "columns", { __proto__: null, enumerable: true, configurable: true, get: () => size()[0] });
-            ObjectDefineProperty(stream, "rows", { __proto__: null, enumerable: true, configurable: true, get: () => size()[1] });
-        }
-        return stream;
+        return keepOpen(stream, fd, "fs");
     }
     lazy("stdout", () => output(1));
     lazy("stderr", () => output(2));
     lazy("stdin", () => {
+        if (native.isTerminal(0)) return keepOpen(new (require("tty").ReadStream)(0), 0, "tty");
         const { ReadStream } = require("fs");
-        const stream = new ReadStream(null, { fd: 0, autoClose: false });
-        if (native.isTerminal(0)) stream.isTTY = true;
-        return stream;
+        return new ReadStream(null, { fd: 0, autoClose: false });
     });
 
     // The shell keeps the exit code. Node's rules decide what it can be.

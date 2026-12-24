@@ -6,6 +6,7 @@ use rquickjs::{qjs, CatchResultExt, Context, Ctx, Runtime};
 
 use crate::{
     bson_bindings, cursor, database, ejson, errors, help, mongo, replica_set, scheduler, session, sharding, shell,
+    snippets, streams,
 };
 
 // Leave space for the interpreter to unwind and for Rust bindings that
@@ -60,6 +61,8 @@ impl Engine {
                 ("Database", database::register),
                 ("replica set helpers", replica_set::register),
                 ("sharding helpers", sharding::register),
+                ("stream processing", streams::register),
+                ("snippets", snippets::register),
                 ("shell commands", shell::register),
                 ("job queue", scheduler::register),
                 ("timers", scheduler::timers::register),
@@ -89,10 +92,9 @@ impl Engine {
     pub(crate) fn expose_internals(&self) {
         self.context
             .with(|ctx| {
-                let internals = crate::js::object!(ctx; "bson" => bson_bindings::library(&ctx), "inspect" => crate::inspect::function(&ctx));
-                for class in
-                    [ShellClass::Collection, ShellClass::ReplicaSet, ShellClass::Session]
-                {
+                let internals =
+                    super::js::object!(ctx; "bson" => bson_bindings::library(&ctx), "inspect" => crate::inspect::function(&ctx));
+                for class in [ShellClass::Collection, ShellClass::ReplicaSet, ShellClass::Session] {
                     internals.set(class.name(), class.constructor(&ctx))?;
                 }
                 ctx.globals().set("internals", internals)

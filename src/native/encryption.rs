@@ -19,7 +19,7 @@ use super::{client_for, drive, throw_driver_error, ClientId, STATE};
 use crate::{
     convert::Conv,
     errors::{self, ErrorClass},
-    js::Builtin,
+    js::{throw_error, Builtin},
 };
 
 const DEFAULT_KEY_VAULT: &str = "admin.datakeys";
@@ -38,6 +38,8 @@ pub(crate) struct EncryptionOptions {
     pub bypass_query_analysis: bool,
     /// Encrypt and decrypt only when a script asks for it.
     pub explicit_only: bool,
+    /// Where the key management service of AWS is, for data keys that do not say so.
+    pub aws_endpoint: Option<String>,
     pub crypt_shared_path: Option<String>,
 }
 
@@ -177,5 +179,5 @@ pub(crate) fn encryption_run(
     let encryption = client_encryption(ctx, id, options)?;
     let conv = Conv::new(ctx)?;
     let result = drive(ctx, &conv, encryption.run(build))?;
-    result.to_document().map_err(|error| Exception::throw_message(ctx, &error.to_string()))
+    result.to_document().map_err(|error| throw_error(ctx, error))
 }

@@ -1,15 +1,12 @@
-_http_agent object
-_http_client object
-_http_common object
-_http_incoming object
-_http_outgoing object
-_http_server object
-_stream_duplex function
-_stream_passthrough function
-_stream_readable function
-_stream_transform function
-_stream_wrap function
-_stream_writable function
-_tls_common object
-_tls_wrap object
+[
+  'ReadableStream function',
+  'WritableStream function',
+  'TransformStream function',
+  'TextDecoderStream function',
+  'TextEncoderStream function',
+  'CompressionStream function',
+  'DecompressionStream function',
+  'ByteLengthQueuingStrategy function',
+  'CountQueuingStrategy function'
+]
 [exit 0]

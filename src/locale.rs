@@ -9,7 +9,7 @@ use icu_locale_core::Locale;
 use rquickjs::{function::This, object::Property, Coerced, Ctx, Exception, Function, Object, Result, Value};
 use writeable::Writeable;
 
-use crate::js::{install, js_state, method, number::to_i32, state, Builtin};
+use crate::js::{install, js_state, method, number::to_i32, object, state, throw_range_error, Builtin};
 
 mod date;
 mod extra;
@@ -57,10 +57,9 @@ fn digits(options: &Value<'_>, key: &str, fallback: i16, max: i16) -> Result<i16
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
     register_date_strings(ctx)?;
     let intl = Object::new(ctx.clone())?;
-    text::register(ctx, &intl)?;
+    let helpers = text::register(ctx, &intl)?;
 
-    let native = Object::new(ctx.clone())?;
-    native.set("numberFormat", Function::new(ctx.clone(), number::formatter)?)?;
+    let native = object!(ctx; "numberFormat" => Function::new(ctx.clone(), number::formatter)?);
     native.set(
         "dateFormatter",
         Function::new(ctx.clone(), |ctx: Ctx<'js>, selected: String, options: Value<'js>, default: String| {
@@ -85,14 +84,12 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
                     Ok(rquickjs::String::from_str(ctx, &date::display(&formatted))?.into_value())
                 }
             })?;
-            Ok::<_, rquickjs::Error>(
-                crate::js::object!(&ctx; "resolved" => resolved, "range" => range, "format" => format),
-            )
+            Ok::<_, rquickjs::Error>(object!(&ctx; "resolved" => resolved, "range" => range, "format" => format))
         })?,
     )?;
     extra::register(ctx, &native)?;
     let initialize: Function = ctx.eval(include_str!("locale/formatters.js"))?;
-    initialize.call::<_, ()>((intl.clone(), native, default_locale().to_string()))?;
+    initialize.call::<_, ()>((intl.clone(), native, helpers))?;
     ctx.globals().prop("Intl", Property::from(intl).configurable().writable())
 }
 
@@ -157,17 +154,15 @@ fn date_string(date: Value<'_>, key: &str) -> Result<String> {
         let hour = date_part::<u8>(&intrinsics, &date, "getHours")?;
         let minute = date_part::<u8>(&intrinsics, &date, "getMinutes")?;
         let second = date_part::<u8>(&intrinsics, &date, "getSeconds")?;
-        let date =
-            Date::try_new_iso(year, month, day).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
-        let time =
-            Time::try_new(hour, minute, second, 0).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+        let date = Date::try_new_iso(year, month, day).map_err(|error| throw_range_error(ctx, error))?;
+        let time = Time::try_new(hour, minute, second, 0).map_err(|error| throw_range_error(ctx, error))?;
         Ok(DateTime { date, time })
     };
     let zone = TimeZone::from_iana_id(zone_name)
         .with_offset(UtcOffset::try_from_seconds(-offset * 60).ok())
         .at_date_time(parts()?);
     let formatter = NoCalendarFormatter::try_new("en".parse::<Locale>().expect("valid locale").into(), SpecificLong)
-        .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+        .map_err(|error| throw_range_error(ctx, error))?;
     Ok(format!("{text} ({})", formatter.format(&zone).write_to_string()))
 }
 

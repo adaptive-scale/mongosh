@@ -10,13 +10,16 @@ use rquickjs::Result;
 
 use super::{
     arguments::{Argument, Arguments, Contents, MustExist, Part, Parts, Position, Room, Rooms, Source, Text},
-    failure::{During, Failure},
     files,
     output::Output,
 };
-use crate::node::{encoding::Encoding, errno};
+use crate::{
+    js::text::from_utf8_lossy,
+    node::encoding::Encoding,
+    system_error::{errno, During, SystemError},
+};
 
-type Attempt<T> = std::result::Result<T, Failure>;
+type Attempt<T> = std::result::Result<T, SystemError>;
 pub(super) type Outcome = Attempt<Output>;
 pub(super) type Work = Box<dyn FnOnce() -> Outcome + Send>;
 
@@ -134,8 +137,7 @@ fn with_source<T>(source: &Source, flags: i32, mode: u32, run: impl FnOnce(i32) 
 
 fn read_text(source: &Source, flags: i32) -> Outcome {
     let data = with_source(source, flags, 0o666, |fd| files::read_all(fd).during("read"))?;
-    let text = String::from_utf8(data);
-    Ok(Output::Text(text.unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())))
+    Ok(Output::Text(from_utf8_lossy(data)))
 }
 
 fn write_all(target: &Source, data: &[u8], flags: i32, mode: u32) -> Attempt<()> {

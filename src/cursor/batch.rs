@@ -3,8 +3,8 @@
 use std::cell::{Cell, RefCell};
 
 use rquickjs::{
-    class::{JsClass, Readable, Trace, Tracer},
-    Array, CatchResultExt, Class, Constructor, Ctx, JsLifetime, Object, Result, Value,
+    class::{Trace, Tracer},
+    Array, CatchResultExt, Class, Ctx, Object, Result, Value,
 };
 
 use super::{
@@ -62,10 +62,7 @@ impl Drop for BatchCursor<'_> {
     }
 }
 
-// SAFETY: the stored JS values belong to the cursor's context and are all traced.
-unsafe impl<'js> JsLifetime<'js> for BatchCursor<'js> {
-    type Changed<'to> = BatchCursor<'to>;
-}
+crate::js::native_class!(BatchCursor, Readable);
 
 impl<'js> Trace<'js> for BatchCursor<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
@@ -75,15 +72,6 @@ impl<'js> Trace<'js> for BatchCursor<'js> {
         self.buffer.borrow().documents.trace(tracer);
         self.resume_token.borrow().trace(tracer);
         self.post_batch_token.borrow().trace(tracer);
-    }
-}
-
-impl<'js> JsClass<'js> for BatchCursor<'js> {
-    const NAME: &'static str = "BatchCursor";
-    type Mutable = Readable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
     }
 }
 

@@ -62,10 +62,6 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         Self { size_helper: true, ..Self::new(conv) }
     }
 
-    fn type_error<T>(&self, msg: &str) -> JsResult<T> {
-        Err(Exception::throw_type(&self.conv.ctx, msg))
-    }
-
     /// Throw a `BSONError`, the class the BSON library reports problems with.
     fn bson_error<T>(&self, msg: &str) -> JsResult<T> {
         Err(bson_error(&self.conv.ctx, msg))
@@ -157,12 +153,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         if instance_of(obj, self.conv.regexp_ctor.as_inner())?
             || instance_of(obj, self.conv.server_regexp_ctor.as_inner())?
         {
-            let pattern: String = obj.get("source")?;
-            // Same mapping the Node driver uses: `g` is stored as `s`.
-            let flags: String = obj.get("flags")?;
-            let options = [('i', 'i'), ('m', 'm'), ('g', 's')];
-            let options = options.into_iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, option)| option);
-            return self.regex(pattern, options.collect()).map(O::scalar);
+            return self.regexp_to_bson(obj);
         }
         if let Some(binary) = O::uint8(obj) {
             return Ok(binary);
@@ -174,27 +165,9 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
                 return Ok(self.value(&replaced)?.unwrap_or_else(|| O::scalar(RawBson::Null)));
             }
         }
-        let tag: Value = obj.get("_bsontype")?;
-        if !self.size_helper && !nullish(&tag) {
-            let version: Value = obj.get(self.conv.bson_version.clone())?;
-            if version.as_number() != Some(f64::from(BSON_MAJOR_VERSION)) {
-                return Err(bson_version_error(&self.conv.ctx));
-            }
-            let text = tag.get::<rquickjs::Coerced<String>>()?.0;
-            let invalid = || bson_error(&self.conv.ctx, format!("Unrecognized or invalid _bsontype: {text}"));
-            let kind = Kind::from_tag(&text).ok_or_else(&invalid)?;
-            let constructor: Object = self.conv.bson_classes.get(kind.name())?;
-            if !instance_of(obj, &constructor)? {
-                return Err(invalid());
-            }
+        if let Some(kind) = self.wrapper_kind(obj)? {
             return self.wrapper_to_bson(obj, kind);
         }
-        if let Some(tag) = tag.as_string() {
-            if let Some(kind) = Kind::from_tag(&tag.to_string()?) {
-                return self.wrapper_to_bson(obj, kind);
-            }
-        }
-
         if instance_of(obj, &self.conv.map_ctor)? {
             return self.map_to_bson(obj);
         }
@@ -210,6 +183,40 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
         Ok(O::document(doc))
     }
 
+    fn regexp_to_bson(&self, obj: &Object<'js>) -> JsResult<O::Value> {
+        let pattern: String = obj.get("source")?;
+        // Same mapping the Node driver uses: `g` is stored as `s`.
+        let flags: String = obj.get("flags")?;
+        let options = [('i', 'i'), ('m', 'm'), ('g', 's')];
+        let options = options.into_iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, option)| option);
+        self.regex(pattern, options.collect()).map(O::scalar)
+    }
+
+    /// The BSON class of an object, or none for a plain one.
+    fn wrapper_kind(&self, obj: &Object<'js>) -> JsResult<Option<Kind>> {
+        let tag: Value = obj.get("_bsontype")?;
+        if self.size_helper || nullish(&tag) {
+            return Ok(tag
+                .as_string()
+                .map(rquickjs::String::to_string)
+                .transpose()?
+                .as_deref()
+                .and_then(Kind::from_tag));
+        }
+        let version: Value = obj.get(self.conv.bson_version.clone())?;
+        if version.as_number() != Some(f64::from(BSON_MAJOR_VERSION)) {
+            return Err(bson_version_error(&self.conv.ctx));
+        }
+        let text = tag.get::<rquickjs::Coerced<String>>()?.0;
+        let invalid = || bson_error(&self.conv.ctx, format!("Unrecognized or invalid _bsontype: {text}"));
+        let kind = Kind::from_tag(&text).ok_or_else(&invalid)?;
+        if instance_of(obj, &self.conv.bson_classes.get(kind.name())?)? {
+            Ok(Some(kind))
+        } else {
+            Err(invalid())
+        }
+    }
+
     fn map_to_bson(&mut self, map: &Object<'js>) -> JsResult<O::Value> {
         let mut doc = O::Document::default();
         let entries: Array = self.conv.map_entries.call((map.clone(),))?;
@@ -217,11 +224,7 @@ impl<'a, 'js, O: Output> Encoder<'a, 'js, O> {
             let pair = pair?;
             let key: Value = pair.get(0)?;
             let Some(key_string) = key.as_string() else {
-                if key.is_null() || key.is_undefined() {
-                    let name = if key.is_null() { "null" } else { "undefined" };
-                    return self.type_error(&format!("Cannot read properties of {name} (reading 'length')"));
-                }
-                return self.type_error("argument must be a string");
+                return Err(crate::errors::unreadable(&key, "length", "argument must be a string"));
             };
             let key = bson_string(key_string)?;
             super::output::check_key(&self.conv.ctx, &key)?;

@@ -1,18 +1,14 @@
 //! BSON timestamps with unsigned time and increment words.
 
 use mongodb::bson::Timestamp;
-use rquickjs::{
-    function::{Rest, This},
-    object::Accessor,
-    Coerced, Ctx, Error, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, object::Accessor, Coerced, Ctx, Error, Function, Object, Result, Value};
 
 use super::{
-    argument, bson_error, call, class, constructor, describe,
+    bson_error, call, class, constructor, describe,
     long::{is_long, wire_words, Long},
     method, nullish, show, static_method, tagged,
 };
-use crate::js::{number::to_u32, Builtin};
+use crate::js::{number::to_u32, Builtin, Param};
 
 pub(crate) fn to_bson(value: &Object<'_>) -> Result<Timestamp> {
     let (low, high) = wire_words(value)?;
@@ -65,8 +61,7 @@ fn timestamp_part<'js>(ctx: &Ctx<'js>, value: Value<'js>, name: &str) -> Result<
     Ok(to_u32(part).cast_signed())
 }
 
-fn timestamp<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
+fn timestamp<'js>(ctx: Ctx<'js>, Param(value): Param<'js>) -> Result<Object<'js>> {
     let bits = if nullish(&value) {
         0
     } else if let Some(value) = value.as_big_int() {
@@ -97,9 +92,8 @@ pub(super) fn register<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result<()
     let parent: Object = long.get("prototype")?;
     let proto = Object::new_proto(ctx.clone(), Some(&parent))?;
     let ctor = class(bson, "Timestamp", 2, proto.clone(), timestamp)?;
-    describe(&proto, "Timestamp", |This(value): This<Object<'js>>, Rest(args)| {
+    describe(&proto, "Timestamp", |This(value): This<Object<'js>>, _: Param<'js>, Param(opts): Param<'js>| {
         let ctx = value.ctx();
-        let opts = argument(ctx, &args, 1);
         let t = show(ctx, unsigned_part(&value, "high")?, &opts)?;
         let i = show(ctx, unsigned_part(&value, "low")?, &opts)?;
         Ok::<_, Error>(format!("Timestamp({{ t: {t}, i: {i} }})"))
@@ -119,18 +113,22 @@ pub(super) fn register<'js>(bson: &Object<'js>, long: &Object<'js>) -> Result<()
         parts.set("i", unsigned_part(&value, "low")?)?;
         tagged(value.ctx(), "$timestamp", parts)
     })?;
-    static_method(&ctor, "fromBits", 2, |ctx: Ctx<'js>, Rest(args)| {
-        let parts = tagged(&ctx, "i", argument(&ctx, &args, 0))?;
-        parts.set("t", argument(&ctx, &args, 1))?;
+    static_method(&ctor, "fromBits", 2, |ctx: Ctx<'js>, Param(low): Param<'js>, Param(high): Param<'js>| {
+        let parts = tagged(&ctx, "i", low)?;
+        parts.set("t", high)?;
         constructor(&ctx, "Timestamp")?.construct::<_, Object>((parts,))
     })?;
     for (name, length) in [("fromInt", 1), ("fromNumber", 1), ("fromString", 2)] {
-        static_method(&ctor, name, length, move |ctx: Ctx<'js>, Rest(args)| {
-            let long = constructor(&ctx, "Long")?;
-            let value: Object =
-                call(long.as_inner().as_inner(), name, (argument(&ctx, &args, 0), true, argument(&ctx, &args, 1)))?;
-            constructor(&ctx, "Timestamp")?.construct::<_, Object>((value,))
-        })?;
+        static_method(
+            &ctor,
+            name,
+            length,
+            move |ctx: Ctx<'js>, Param(source): Param<'js>, Param(radix): Param<'js>| {
+                let long = constructor(&ctx, "Long")?;
+                let value: Object = call(long.as_inner().as_inner(), name, (source, true, radix))?;
+                constructor(&ctx, "Timestamp")?.construct::<_, Object>((value,))
+            },
+        )?;
     }
     ctor.set("MAX_VALUE", long.get::<_, Value>("MAX_UNSIGNED_VALUE")?)
 }

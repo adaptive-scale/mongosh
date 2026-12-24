@@ -3,7 +3,7 @@
 use std::io::{self, BufRead};
 
 use super::{input::PendingInput, prompt, CONTINUATION_PROMPT};
-use crate::{engine::Engine, process, scheduler, shell};
+use crate::{engine::Engine, js::thrown_value, process, scheduler, shell};
 
 pub(super) fn run(engine: &Engine) -> i32 {
     let mut pipe = Lines::new(io::stdin().lock());
@@ -37,7 +37,7 @@ pub(super) fn run(engine: &Engine) -> i32 {
     if last_ending.is_some() {
         let (code, reported) = engine.context().with(|ctx| match scheduler::finish_pipe(&ctx) {
             Ok(()) => (0, scheduler::report_repl_rejections(&ctx).unwrap_or(false)),
-            Err(error) => (shell::script::fail(&ctx, crate::js::thrown_value(&ctx, error), false), false),
+            Err(error) => (shell::script::fail(&ctx, thrown_value(&ctx, error), false), false),
         });
         if reported {
             process::write_stdout(format_args!("{}", prompt(engine)));

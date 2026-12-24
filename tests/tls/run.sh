@@ -89,104 +89,89 @@ passed=0
 failed=0
 known=0
 
-# ok <description> <args...>: the shell connects and pings.
-ok() {
-    local description="$1"
-    shift
-    local output status
+pass() {
+    passed=$((passed + 1))
+    echo -e "  ${GREEN}✓${NC} $1"
+}
+
+known_difference() {
+    known=$((known + 1))
+    echo -e "  ${YELLOW}~${NC} $1 (known difference: $2)"
+}
+
+# fail <description> <reason> <output>
+fail() {
+    failed=$((failed + 1))
+    echo -e "  ${RED}✗${NC} $1 ($2)"
+    head -5 <<< "$3" | sed 's/^/      /'
+}
+
+# ping <args...>: run the shell, and set status, output (stdout) and errors (stderr).
+ping() {
     output=$("${MONGOSH}" "$@" --quiet --eval 'db.runCommand({ping: 1}).ok' 2> "${PKI}/stderr" < /dev/null)
     status=$?
+    errors=$(< "${PKI}/stderr")
+}
+
+# ok <description> <args...>: the shell connects and pings.
+ok() {
+    local description="$1" output status errors
+    shift
+    ping "$@"
     if [ "${status}" -eq 0 ] && [ "${output}" = "1" ]; then
-        passed=$((passed + 1))
-        echo -e "  ${GREEN}✓${NC} ${description}"
+        pass "${description}"
     else
-        failed=$((failed + 1))
-        echo -e "  ${RED}✗${NC} ${description}"
-        echo "      ${output}" | head -5
-        head -5 "${PKI}/stderr" | sed 's/^/      /'
+        fail "${description}" "exit ${status}" "${output}${errors}"
     fi
 }
 
 # fails <description> <expected text> <args...>: the shell exits non-zero and
 # says <expected text>.
 fails() {
-    local description="$1" expected="$2"
+    local description="$1" expected="$2" output status errors
     shift 2
-    local output status
-    output=$("${MONGOSH}" "$@" --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
-    status=$?
-    if [ "${status}" -ne 0 ] && [[ "${output}" == *"${expected}"* ]]; then
-        passed=$((passed + 1))
-        echo -e "  ${GREEN}✓${NC} ${description}"
+    ping "$@"
+    if [ "${status}" -ne 0 ] && [[ "${output}${errors}" == *"${expected}"* ]]; then
+        pass "${description}"
     else
-        failed=$((failed + 1))
-        echo -e "  ${RED}✗${NC} ${description} (exit ${status}, expected \"${expected}\")"
-        echo "      ${output}" | head -5
+        fail "${description}" "exit ${status}, expected \"${expected}\"" "${output}${errors}"
     fi
 }
 
 # Accept the reference success or the currently known URI decoding difference.
 form_encoded_key_password() {
-    local output status
-    output=$("${MONGOSH}" "${REQUIRED}?tlsCertificateKeyFilePassword=a+b%2Bc+d" "${CA[@]}" \
-        --tlsCertificateKeyFile "${PKI}/client-enc-uri.pem" --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
-    status=$?
-    if [ "$status" -eq 0 ] && [ "$output" = 1 ]; then
-        passed=$((passed + 1))
-        echo -e "  ${GREEN}✓${NC} form-encoded key password in the URI"
-    elif [ "$status" -ne 0 ] && [[ "$output" == *"bad decrypt"* ]]; then
-        known=$((known + 1))
-        echo -e "  ${YELLOW}~${NC} form-encoded key password in the URI (known difference: literal plus does not decode to space)"
+    local description="form-encoded key password in the URI" output status errors
+    ping "${REQUIRED}?tlsCertificateKeyFilePassword=a+b%2Bc+d" "${CA[@]}" \
+        --tlsCertificateKeyFile "${PKI}/client-enc-uri.pem"
+    if [ "${status}" -eq 0 ] && [ "${output}" = "1" ]; then
+        pass "${description}"
+    elif [ "${status}" -ne 0 ] && [[ "${output}${errors}" == *"bad decrypt"* ]]; then
+        known_difference "${description}" "literal plus does not decode to space"
     else
-        failed=$((failed + 1))
-        echo -e "  ${RED}✗${NC} form-encoded key password in the URI (exit ${status})"
-        echo "$output" | head -5
+        fail "${description}" "exit ${status}" "${output}${errors}"
     fi
 }
 
 # says <description> <expected text> <output>
 says() {
     if [[ "$3" == *"$2"* ]]; then
-        passed=$((passed + 1))
-        echo -e "  ${GREEN}✓${NC} $1"
+        pass "$1"
     else
-        failed=$((failed + 1))
-        echo -e "  ${RED}✗${NC} $1 (expected \"$2\")"
-        echo "      $3" | head -5
+        fail "$1" "expected \"$2\"" "$3"
     fi
 }
 
 # mongosh attempts a plaintext connection when a CA file is supplied by itself.
 ca_file_without_tls() {
-    local description="$1" output status
+    local description="$1" output status errors
     shift
-    output=$("${MONGOSH}" "$@" --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
-    status=$?
-    if [ "${status}" -ne 0 ] && [[ "${output}" == *MongoServerSelectionError* ]]; then
-        passed=$((passed + 1))
-        echo -e "  ${GREEN}✓${NC} ${description}"
-    elif [ "${status}" -eq 0 ] && [ "$(printf '%s\n' "${output}" | tail -1)" = "1" ]; then
-        known=$((known + 1))
-        echo -e "  ${YELLOW}~${NC} ${description} (known difference: CA file enables TLS)"
+    ping "$@"
+    if [ "${status}" -ne 0 ] && [[ "${output}${errors}" == *MongoServerSelectionError* ]]; then
+        pass "${description}"
+    elif [ "${status}" -eq 0 ] && [ "${output}" = "1" ]; then
+        known_difference "${description}" "CA file enables TLS"
     else
-        failed=$((failed + 1))
-        echo -e "  ${RED}✗${NC} ${description} (exit ${status})"
-        echo "${output}" | head -5
-    fi
-}
-
-ca_file_from_environment() {
-    local output status
-    output=$(SSL_CERT_FILE="${PKI}/ca.pem" "${MONGOSH}" "${OPTIONAL}?serverSelectionTimeoutMS=2000" \
-        --tls --quiet --eval 'db.runCommand({ping: 1}).ok' 2>&1 < /dev/null)
-    status=$?
-    if [ "${status}" -eq 0 ] && [ "${output}" = "1" ]; then
-        passed=$((passed + 1))
-        echo -e "  ${GREEN}✓${NC} CA file from SSL_CERT_FILE"
-    else
-        failed=$((failed + 1))
-        echo -e "  ${RED}✗${NC} CA file from SSL_CERT_FILE (exit ${status})"
-        echo "${output}" | head -5
+        fail "${description}" "exit ${status}" "${output}${errors}"
     fi
 }
 
@@ -194,7 +179,7 @@ echo ""
 echo "Server certificate checks"
 ok "CA file" "${OPTIONAL}" "${CA[@]}"
 SSL_CERT_FILE= fails "unknown CA is rejected without SSL_CERT_FILE" "unable to get local issuer certificate" "${OPTIONAL}" --tls
-ca_file_from_environment
+SSL_CERT_FILE="${PKI}/ca.pem" ok "CA file from SSL_CERT_FILE" "${OPTIONAL}?serverSelectionTimeoutMS=2000" --tls
 ok "tlsAllowInvalidCertificates" "${OPTIONAL}" --tls --tlsAllowInvalidCertificates
 ok "tlsInsecure in the connection string" "${OPTIONAL}?tls=true&tlsInsecure=true"
 ok "--ssl spellings" "${OPTIONAL}" --ssl --sslCAFile "${PKI}/ca.pem"

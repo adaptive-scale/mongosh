@@ -5,10 +5,13 @@ use std::collections::HashSet;
 use rquickjs::{
     function::{Opt, This},
     object::Property,
-    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, Value,
+    Atom, Coerced, Constructor, Ctx, Exception, Function, IntoJs, Object, Result, Value,
 };
 
-use crate::js::{call, install, js_state, number::to_usize, text::with_code_units, Builtin, ShellSymbol};
+use crate::js::{
+    call, install, js_state, number::to_usize, object, state, text::with_code_units, unless_thrown, Builtin,
+    ShellSymbol,
+};
 
 pub(crate) mod display;
 mod layout;
@@ -67,7 +70,7 @@ struct Settings<'js> {
 impl<'js> Settings<'js> {
     fn new(ctx: &Ctx<'js>, opts: Option<Object<'js>>) -> Result<Self> {
         let options = Object::new(ctx.clone())?;
-        let defaults = crate::js::state::<InspectState>(ctx).defaults.clone();
+        let defaults = state::<InspectState>(ctx).defaults.clone();
         for entry in defaults.props::<String, Value>() {
             let (key, value) = entry?;
             options.set(key, value)?;
@@ -100,14 +103,7 @@ impl<'js> Settings<'js> {
         let depth = if depth.is_null() { None } else { Some(number(depth)?) };
         let max_array_length = array_limit(&options, "maxArrayLength")?;
         let max_string_length = array_limit(&options, "maxStringLength")?;
-        let compact: Value = options.get("compact")?;
-        let compact = if compact.as_bool() == Some(true) {
-            Compact::True
-        } else if let Some(levels) = compact.as_number() {
-            Compact::Levels(levels)
-        } else {
-            Compact::False
-        };
+        let compact = Compact::read(&options)?;
         let break_length = number(options.get("breakLength")?)?;
         let sorted = options.get("sorted")?;
         Ok(Self {
@@ -122,6 +118,17 @@ impl<'js> Settings<'js> {
             sorted,
             getters,
             node_dates,
+        })
+    }
+}
+
+impl Compact {
+    fn read(options: &Object<'_>) -> Result<Self> {
+        let compact: Value = options.get("compact")?;
+        Ok(match compact.as_number() {
+            Some(levels) => Self::Levels(levels),
+            None if compact.as_bool() == Some(true) => Self::True,
+            None => Self::False,
         })
     }
 }
@@ -174,7 +181,7 @@ impl<'js> Inspector<'js> {
         if let Some(stylize) = self.settings.custom_stylize.clone() {
             return stylize;
         }
-        let state = crate::js::state::<InspectState>(&self.ctx);
+        let state = state::<InspectState>(&self.ctx);
         if self.settings.colors {
             state.with_color.clone()
         } else {
@@ -212,6 +219,38 @@ impl<'js> Inspector<'js> {
         self.format_value(value, depth)
     }
 
+    /// What the `util.inspect.custom` method of an object makes of it.
+    fn custom(&mut self, object: &Object<'js>, depth: usize) -> Result<Option<String>> {
+        if !self.settings.custom_inspect {
+            return Ok(None);
+        }
+        let symbol = ShellSymbol::Inspect.get(&self.ctx);
+        let custom = unless_thrown(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
+        let Some(custom) = custom else { return Ok(None) };
+        let constructor: Value = object.get("constructor")?;
+        if let Some(constructor) = constructor.as_object() {
+            // The prototype of a class inherits nothing to show.
+            if constructor.get::<_, Value>("prototype")? == *object.as_value() {
+                return Ok(None);
+            }
+        }
+        let remaining = match self.limits().depth {
+            Some(max) => (max - depth as f64).into_js(&self.ctx)?,
+            None => Value::new_null(self.ctx.clone()),
+        };
+        let result: Value =
+            custom.call((This(object.clone()), remaining, self.user_options()?, function(&self.ctx)))?;
+        if result == *object.as_value() {
+            return Ok(None);
+        }
+        let formatted = if result.is_null() || (result.is_object() && !result.is_function()) {
+            self.value(result, depth)?
+        } else {
+            js_text(result)?
+        };
+        Ok(Some(text::line_indent(&formatted, self.indentation)))
+    }
+
     fn format_value(&mut self, value: Value<'js>, depth: usize) -> Result<String> {
         let Some(value) = crate::js::properties::proxy_target(value) else {
             return self.stylize("<Revoked Proxy>", "special");
@@ -222,37 +261,12 @@ impl<'js> Inspector<'js> {
         let Some(object) = value.as_object() else {
             return self.primitive(value.clone(), true);
         };
-        if self.settings.custom_inspect {
-            let symbol = ShellSymbol::Inspect.get(&self.ctx);
-            let custom = quiet(&self.ctx, object.get::<_, Value>(symbol))?.and_then(Value::into_function);
-            if let Some(custom) = custom {
-                let constructor: Value = object.get("constructor")?;
-                let is_prototype = constructor
-                    .as_object()
-                    .map(|constructor| Ok::<_, Error>(constructor.get::<_, Value>("prototype")? == value))
-                    .transpose()?
-                    .unwrap_or(false);
-                if !is_prototype {
-                    let remaining = match self.limits().depth {
-                        Some(max) => (max - depth as f64).into_js(&self.ctx)?,
-                        None => Value::new_null(self.ctx.clone()),
-                    };
-                    let result: Value =
-                        custom.call((This(object.clone()), remaining, self.user_options()?, function(&self.ctx)))?;
-                    if result != value {
-                        let formatted = if result.is_null() || (result.is_object() && !result.is_function()) {
-                            self.value(result, depth)?
-                        } else {
-                            js_text(result)?
-                        };
-                        return Ok(text::line_indent(&formatted, self.indentation));
-                    }
-                }
-            }
+        if let Some(formatted) = self.custom(object, depth)? {
+            return Ok(formatted);
         }
 
         let seen = self.seen.contains(object);
-        let server_values = crate::js::state::<InspectState>(&self.ctx).server_values.clone();
+        let server_values = state::<InspectState>(&self.ctx).server_values.clone();
         if call::<bool>(&server_values, "has", (value.clone(),))? && !seen {
             return self.server_document(object);
         }
@@ -360,17 +374,6 @@ fn js_text(value: Value<'_>) -> Result<String> {
     Ok(value.get::<Coerced<String>>()?.0)
 }
 
-fn quiet<T>(ctx: &Ctx<'_>, value: Result<T>) -> Result<Option<T>> {
-    match value {
-        Ok(value) => Ok(Some(value)),
-        Err(Error::Exception) => {
-            ctx.catch();
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
-
 fn inspect<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>, options: Opt<Value<'js>>) -> Result<String> {
     let value = value.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
     let options = options.0.filter(|value| !value.is_function()).and_then(Value::into_object);
@@ -381,17 +384,7 @@ fn inspect<'js>(ctx: Ctx<'js>, value: Opt<Value<'js>>, options: Opt<Value<'js>>)
 }
 
 fn default_options<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
-    let defaults = Object::new(ctx.clone())?;
-    defaults.set("showHidden", false)?;
-    defaults.set("depth", 2)?;
-    defaults.set("colors", false)?;
-    defaults.set("customInspect", true)?;
-    defaults.set("maxArrayLength", 100)?;
-    defaults.set("maxStringLength", 10000)?;
-    defaults.set("breakLength", 80)?;
-    defaults.set("compact", 3)?;
-    defaults.set("sorted", false)?;
-    defaults.set("getters", false)?;
+    let defaults = object!(ctx; "showHidden" => false, "depth" => 2, "colors" => false, "customInspect" => true, "maxArrayLength" => 100, "maxStringLength" => 10000, "breakLength" => 80, "compact" => 3, "sorted" => false, "getters" => false);
     Ok(defaults)
 }
 
@@ -402,7 +395,7 @@ pub(crate) fn mark_server<'js>(value: Value<'js>, recursive: bool) -> Result<Val
     if !crate::settings::startup(ctx).deep_inspect() {
         return Ok(value);
     }
-    let marked = crate::js::state::<InspectState>(ctx).server_values.clone();
+    let marked = state::<InspectState>(ctx).server_values.clone();
     let add: Function = marked.get("add")?;
     if !recursive {
         add.call::<_, ()>((This(marked), value.clone()))?;
@@ -446,7 +439,7 @@ struct InspectState<'js> {
 js_state!(InspectState);
 
 pub(crate) fn function<'js>(ctx: &Ctx<'js>) -> Function<'js> {
-    crate::js::state::<InspectState>(ctx).function.clone()
+    state::<InspectState>(ctx).function.clone()
 }
 
 pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {

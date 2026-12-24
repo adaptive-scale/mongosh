@@ -28,7 +28,7 @@ use crate::{
     connection_string::{encode_param, percent_decode, percent_encode, ConnString, DEFAULT_APP_NAME},
     convert::Conv,
     errors::{self, ErrorClass},
-    js::nullish,
+    js::{nullish, object, truthy},
     native::Topology,
     runtime,
 };
@@ -76,38 +76,15 @@ pub(crate) fn connect<'js>(
 ) -> JsResult<ConnectionInfo<'js>> {
     let conv = Conv::new(ctx)?;
     let DriverUri { uri, parsed, tls, database, negative_write_count } = prepare_uri(ctx, uri)?;
-    let mut options = match runtime::block_on(async { ClientOptions::parse(&uri).await })
+    let mut options = runtime::block_on(async { ClientOptions::parse(&uri).await })
         .map_err(|_| runtime::throw_interrupted(ctx))?
-    {
-        Ok(options) => options,
-        Err(error) => return Err(uri_parse_error(ctx, &conv, parsed.as_ref(), error)),
-    };
+        .map_err(|error| uri_parse_error(ctx, &conv, parsed.as_ref(), error))?;
     options.app_name.get_or_insert_with(|| DEFAULT_APP_NAME.to_owned());
     options.driver_info =
         Some(DriverInfo::builder().name("mongo-sh").version(env!("CARGO_PKG_VERSION").to_owned()).build());
-    let prompt_topology = Arc::new(Mutex::new(None));
-    let monitored_topology = prompt_topology.clone();
-    options.sdam_event_handler = Some(EventHandler::callback(move |event| {
-        if let SdamEvent::TopologyDescriptionChanged(change) = event {
-            let topology = Topology::from_monitor(&change.new_description);
-            if let Ok(mut current) = monitored_topology.lock() {
-                *current = topology;
-            }
-        }
-    }));
-    if let Some(credential) = &mut options.credential {
-        let mut sign_in = crate::settings::oidc(ctx)?;
-        if sign_in.trust_endpoint {
-            sign_in.trusted_endpoints = parsed.as_ref().map(ConnString::trusted_endpoints);
-        }
-        let ca_file = match &options.tls {
-            Some(Tls::Enabled(tls)) => tls.ca_file_path.clone(),
-            _ => None,
-        };
-        let settings = crate::tls::Settings { ca_file, ..Default::default() };
-        crate::oidc::prepare(credential, sign_in, &settings)
-            .map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
-    }
+    let prompt_topology = watch_topology(&mut options);
+    prepare_sign_in(ctx, &mut options, parsed.as_ref())?;
+    super::proxy::apply(&mut options);
     crate::tls::apply(&mut options, &tls).map_err(|message| super::errors::tls_setup_error(ctx, &message))?;
     if let Some(api) = opt_object(api) {
         options.server_api = Some(server_api(ctx, &api)?);
@@ -115,18 +92,7 @@ pub(crate) fn connect<'js>(
     let hosts = options.hosts.iter().map(ToString::to_string).collect();
     let default_database = database.or_else(|| options.default_database.clone());
     let write_concern = connection_write_concern(ctx, &conv, &options, negative_write_count)?;
-    let client = match encryption.filter(|encryption| !encryption.explicit_only) {
-        Some(encryption) => {
-            let key_vault = encryption.key_vault_client.map(|id| client_for(ctx, id)).transpose()?;
-            runtime::block_on(encrypted_client(options, encryption, key_vault))
-                .map_err(|_| runtime::throw_interrupted(ctx))?
-                .map_err(|error| error.throw(ctx, &conv))?
-        }
-        None => {
-            let _guard = runtime::shared().enter();
-            Client::with_options(options).map_err(|error| throw_driver_error(ctx, &conv, error))?
-        }
-    };
+    let client = create_client(ctx, &conv, options, encryption)?;
     // Authenticate before publishing a handle. A failed constructor or login
     // must not change the shell's current connection or retain an unused pool.
     let admin = client.database("admin");
@@ -150,6 +116,53 @@ pub(crate) fn connect<'js>(
         id
     });
     Ok(ConnectionInfo { client: Pending::new(id, client_close), hosts, default_database, write_concern })
+}
+
+/// Keep the topology that the prompt shows up to date.
+fn watch_topology(options: &mut ClientOptions) -> Arc<Mutex<Option<Topology>>> {
+    let current = Arc::new(Mutex::new(None));
+    let monitored = current.clone();
+    options.sdam_event_handler = Some(EventHandler::callback(move |event| {
+        if let SdamEvent::TopologyDescriptionChanged(change) = event {
+            let topology = Topology::from_monitor(&change.new_description);
+            if let Ok(mut current) = monitored.lock() {
+                *current = topology;
+            }
+        }
+    }));
+    current
+}
+
+/// Let the user sign in with OpenID Connect, if the server asks for that.
+fn prepare_sign_in(ctx: &Ctx<'_>, options: &mut ClientOptions, address: Option<&ConnString>) -> JsResult<()> {
+    let Some(credential) = &mut options.credential else { return Ok(()) };
+    let mut sign_in = crate::settings::oidc(ctx)?;
+    if sign_in.trust_endpoint {
+        sign_in.trusted_endpoints = address.map(ConnString::trusted_endpoints);
+    }
+    let ca_file = match &options.tls {
+        Some(Tls::Enabled(tls)) => tls.ca_file_path.clone(),
+        _ => None,
+    };
+    let settings = crate::tls::Settings { ca_file, ..Default::default() };
+    crate::oidc::prepare(credential, sign_in, &settings)
+        .map_err(|message| super::errors::tls_setup_error(ctx, &message))
+}
+
+fn create_client<'js>(
+    ctx: &Ctx<'js>,
+    conv: &Conv<'js>,
+    options: ClientOptions,
+    encryption: Option<&EncryptionOptions>,
+) -> JsResult<Client> {
+    let Some(encryption) = encryption.filter(|encryption| !encryption.explicit_only) else {
+        let _guard = runtime::shared().enter();
+        return Client::with_options(options).map_err(|error| throw_driver_error(ctx, conv, error));
+    };
+    let key_vault = encryption.key_vault_client.map(|id| client_for(ctx, id)).transpose()?;
+    runtime::block_on(encrypted_client(options, encryption, key_vault))
+        .map_err(|_| runtime::throw_interrupted(ctx))?
+        .map_err(|error| error.throw(ctx, conv))
 }
 
 fn server_api(ctx: &Ctx<'_>, api: &Object<'_>) -> JsResult<ServerApi> {
@@ -199,8 +212,7 @@ fn prepare_uri(ctx: &Ctx<'_>, input: &str) -> JsResult<DriverUri> {
     let original = parsed.clone();
     let conn = &mut parsed;
     check_tls_options(ctx, conn)?;
-    let tls = crate::tls::take_uri_options(conn)
-        .map_err(|message| errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, message))?;
+    let tls = crate::tls::take_uri_options(conn).map_err(|message| errors::argument(ctx, message))?;
     for key in ["appName", "writeConcern", "compressors", "replicaSet"] {
         if conn.get(key) == Some("") {
             let message = format!("URI option \"{key}\" cannot be specified with no value");
@@ -288,9 +300,8 @@ fn normalize_compressors(ctx: &Ctx<'_>, conn: &mut ConnString) -> JsResult<()> {
                 }
             }
             _ => {
-                return Err(errors::thrown(
+                return Err(errors::argument(
                     ctx,
-                    ErrorClass::MongoInvalidArgumentError,
                     format!("{name} is not a valid compression mechanism. Must be one of: none,snappy,zlib,zstd."),
                 ))
             }
@@ -304,6 +315,34 @@ fn normalize_compressors(ctx: &Ctx<'_>, conn: &mut ConnString) -> JsResult<()> {
     Ok(())
 }
 
+/// The names in the order in which the driver lists them.
+const MECHANISMS: [&str; 8] =
+    ["MONGODB-AWS", "DEFAULT", "GSSAPI", "PLAIN", "SCRAM-SHA-1", "SCRAM-SHA-256", "MONGODB-X509", "MONGODB-OIDC"];
+
+fn unknown_mechanism(name: &str) -> String {
+    format!("authMechanism one of {}, got {name}", MECHANISMS.join(","))
+}
+
+/// The options with a number or a boolean, as mongosh spells them.
+const TYPED_OPTIONS: &[&str] = &[
+    "connectTimeoutMS",
+    "serverSelectionTimeoutMS",
+    "socketTimeoutMS",
+    "heartbeatFrequencyMS",
+    "waitQueueTimeoutMS",
+    "maxPoolSize",
+    "minPoolSize",
+    "maxIdleTimeMS",
+    "maxConnecting",
+    "directConnection",
+    "loadBalanced",
+    "retryReads",
+    "retryWrites",
+    "tlsInsecure",
+    "tlsAllowInvalidCertificates",
+    "tlsAllowInvalidHostnames",
+];
+
 fn uri_parse_error<'js>(
     ctx: &Ctx<'js>,
     conv: &Conv<'js>,
@@ -313,63 +352,51 @@ fn uri_parse_error<'js>(
     let mongodb::error::ErrorKind::InvalidArgument { message, .. } = error.kind.as_ref() else {
         return throw_driver_error(ctx, conv, error);
     };
+    let (class, text) = describe_parse_error(conn, message);
+    errors::raise(ctx, class, (text,))
+}
+
+/// Say what is wrong with an address in the words of mongosh's driver.
+fn describe_parse_error(conn: Option<&ConnString>, message: &str) -> (ErrorClass, String) {
     let option = |name| conn.and_then(|conn| conn.get(name)).map(percent_decode);
-    let mut class = ErrorClass::MongoParseError;
-    let text = if message.starts_with("invalid server address ")
-        && message.rsplit_once(", got ").is_some_and(|(_, port)| port.parse::<u16>() == Ok(0))
-    {
-        "Invalid port (zero) with hostname".into()
-    } else if let Some(address) =
-        message.strip_prefix("invalid server address ").and_then(|message| message.split_once(": the port"))
-    {
-        class = ErrorClass::MongoRuntimeError;
-        format!("Unable to parse {} with URL", address.0)
-    } else if message == "a port cannot be specified with 'mongodb+srv'" {
-        "mongodb+srv URI cannot have port number".into()
-    } else if let Some(name) = message.strip_suffix(" is an invalid option") {
-        format!("option {name} is not supported")
-    } else if let Some((key, _)) =
-        message.strip_prefix("connection string `").and_then(|message| message.split_once('`'))
-    {
-        const OPTIONS: &[&str] = &[
-            "connectTimeoutMS",
-            "serverSelectionTimeoutMS",
-            "socketTimeoutMS",
-            "heartbeatFrequencyMS",
-            "waitQueueTimeoutMS",
-            "maxPoolSize",
-            "minPoolSize",
-            "maxIdleTimeMS",
-            "maxConnecting",
-            "directConnection",
-            "loadBalanced",
-            "retryReads",
-            "retryWrites",
-            "tlsInsecure",
-            "tlsAllowInvalidCertificates",
-            "tlsAllowInvalidHostnames",
-        ];
-        let canonical = OPTIONS.iter().copied().find(|name| name.eq_ignore_ascii_case(key)).unwrap_or(key);
-        if message.ends_with("must be a boolean") {
-            format!("{canonical} must be either \"true\" or \"false\"")
-        } else if message.ends_with("integer") && option(canonical).is_some_and(|value| value.parse::<i64>().is_err()) {
-            format!("Expected {canonical} to be stringified int value, got: {}", option(canonical).unwrap_or_default())
-        } else {
-            message.clone()
+    if let Some(problem) = message.strip_prefix("invalid server address ") {
+        if problem.rsplit_once(", got ").is_some_and(|(_, port)| port.parse::<u16>() == Ok(0)) {
+            return (ErrorClass::MongoParseError, "Invalid port (zero) with hostname".into());
         }
-    } else if message.ends_with(" is not a valid read preference") {
-        class = ErrorClass::MongoInvalidArgumentError;
-        format!("Invalid read preference mode {:?}", option("readPreference").unwrap_or_default())
-    } else if let Some(mechanism) = message.strip_prefix("invalid mechanism string: ") {
-        format!("authMechanism one of MONGODB-AWS,DEFAULT,GSSAPI,PLAIN,SCRAM-SHA-1,SCRAM-SHA-256,MONGODB-X509,MONGODB-OIDC, got {mechanism}")
-    } else if message.starts_with("each entry in authMechanismProperties") {
-        "Each entry in authMechanismProperties must be a colon-separated key-value pair".into()
+        if let Some((address, _)) = problem.split_once(": the port") {
+            return (ErrorClass::MongoRuntimeError, format!("Unable to parse {address} with URL"));
+        }
+    }
+    if message.ends_with(" is not a valid read preference") {
+        let message = format!("Invalid read preference mode {:?}", option("readPreference").unwrap_or_default());
+        return (ErrorClass::MongoInvalidArgumentError, message);
+    }
+
+    let text = if message == "a port cannot be specified with 'mongodb+srv'" {
+        "mongodb+srv URI cannot have port number".into()
     } else if message == "cannot specify replicaSet with loadBalanced=true" {
         "loadBalanced option not supported with a replicaSet option".into()
+    } else if message.starts_with("each entry in authMechanismProperties") {
+        "Each entry in authMechanismProperties must be a colon-separated key-value pair".into()
+    } else if let Some(name) = message.strip_suffix(" is an invalid option") {
+        format!("option {name} is not supported")
+    } else if let Some(mechanism) = message.strip_prefix("invalid mechanism string: ") {
+        unknown_mechanism(mechanism)
+    } else if let Some((key, _)) = message.strip_prefix("connection string `").and_then(|rest| rest.split_once('`')) {
+        let name = TYPED_OPTIONS.iter().copied().find(|name| name.eq_ignore_ascii_case(key)).unwrap_or(key);
+        let invalid_number = option(name).filter(|value| value.parse::<i64>().is_err());
+        if message.ends_with("must be a boolean") {
+            format!("{name} must be either \"true\" or \"false\"")
+        } else {
+            match invalid_number.filter(|_| message.ends_with("integer")) {
+                Some(value) => format!("Expected {name} to be stringified int value, got: {value}"),
+                None => message.to_owned(),
+            }
+        }
     } else {
-        message.clone()
+        message.to_owned()
     };
-    errors::raise(ctx, class, (text,))
+    (ErrorClass::MongoParseError, text)
 }
 
 pub(crate) fn client_close(id: ClientId) {
@@ -394,11 +421,7 @@ fn shutdown_client(client: Client) {
 }
 
 fn conn_string_result<'js>(ctx: &Ctx<'js>, conn: &ConnString) -> JsResult<Object<'js>> {
-    let out = Object::new(ctx.clone())?;
-    out.set("uri", conn.to_uri())?;
-    out.set("redacted", conn.to_redacted())?;
-    out.set("__normalized", true)?;
-    Ok(out)
+    Ok(object!(ctx; "uri" => conn.to_uri(), "redacted" => conn.to_redacted(), "__normalized" => true))
 }
 
 /// Expand the address for `new Mongo(...)` and `connect(...)`.
@@ -438,45 +461,33 @@ pub(crate) fn with_credentials<'js>(ctx: &Ctx<'js>, uri: &str, changes: &Object<
     }
 
     let mechanism: Value = changes.get("authMechanism")?;
-    if crate::js::truthy(&mechanism)? {
-        const MECHANISMS: &[&str] = &[
-            "MONGODB-AWS",
-            "DEFAULT",
-            "GSSAPI",
-            "PLAIN",
-            "SCRAM-SHA-1",
-            "SCRAM-SHA-256",
-            "MONGODB-X509",
-            "MONGODB-OIDC",
-        ];
+    if truthy(&mechanism)? {
         let supplied = mechanism.get::<rquickjs::Coerced<String>>()?.0;
         let name = supplied.to_ascii_uppercase();
         if !MECHANISMS.contains(&name.as_str()) {
-            let message = format!("authMechanism one of {}, got {supplied}", MECHANISMS.join(","));
-            return Err(errors::thrown(ctx, ErrorClass::MongoParseError, message));
+            return Err(errors::thrown(ctx, ErrorClass::MongoParseError, unknown_mechanism(&supplied)));
         }
         conn.set("authMechanism", &name);
     }
 
-    let external = conn.get("authSource").map(percent_decode).as_deref() == Some("$external");
-    if conn.get("authMechanism").is_some_and(|name| name.eq_ignore_ascii_case("MONGODB-X509")) {
-        if !external {
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoParseError,
-                "authMechanism MONGODB-X509 requires an authSource of '$external'",
-            ));
-        }
-        if conn.password.as_deref().is_some_and(|password| !password.is_empty()) {
-            return Err(errors::thrown(
-                ctx,
-                ErrorClass::MongoAPIError,
-                "Password not allowed for mechanism MONGODB-X509",
-            ));
-        }
-        conn.password = None;
-    }
+    check_certificate_login(ctx, &mut conn)?;
     conn_string_result(ctx, &conn)
+}
+
+/// A login with a certificate has its own source of users and no password.
+fn check_certificate_login(ctx: &Ctx<'_>, conn: &mut ConnString) -> JsResult<()> {
+    if !conn.get("authMechanism").is_some_and(|name| name.eq_ignore_ascii_case("MONGODB-X509")) {
+        return Ok(());
+    }
+    if conn.get("authSource").map(percent_decode).as_deref() != Some("$external") {
+        let message = "authMechanism MONGODB-X509 requires an authSource of '$external'";
+        return Err(errors::thrown(ctx, ErrorClass::MongoParseError, message));
+    }
+    if conn.password.take().is_some_and(|password| !password.is_empty()) {
+        let message = "Password not allowed for mechanism MONGODB-X509";
+        return Err(errors::thrown(ctx, ErrorClass::MongoAPIError, message));
+    }
+    Ok(())
 }
 
 fn credential_text(value: Value<'_>) -> JsResult<Option<String>> {

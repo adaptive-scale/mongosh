@@ -1,8 +1,0 @@
-[
-  'print undefined',
-  'ObjectId undefined',
-  'config undefined',
-  'Buffer function',
-  'process object'
-]
-[exit 0]

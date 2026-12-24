@@ -1,0 +1,3 @@
+# Bundled with libmongocrypt: IntelRDFPMathLib 20U2 ac157e69c05556f3fa468ab34caeb1114a3b88ae18241bd41cc57b85a02dd314
+# Patch file followed by the files it owns. Paths are relative to the root of the library.
+0001-mongodb-fixes.patch LIBRARY/float128/architecture.h LIBRARY/float128/dpml_exception.c LIBRARY/src/bid_functions.h LIBRARY/src/bid_internal.h

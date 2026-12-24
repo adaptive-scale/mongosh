@@ -5,20 +5,20 @@ use rquickjs::{
     Array, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use super::{argument, call, js_whitespace};
+use super::{call, commands::js_whitespace};
 use crate::{
     classes::ShellClass,
     diagnostics,
     errors::ErrorClass,
     help,
     inspect::display::{inspect, options, unlimited_options},
-    js::{number::to_usize, text::display_text, Builtin},
+    js::{number::to_usize, object, text::display_text, thrown_value, Builtin, Param},
     process,
     settings::startup,
 };
 
 pub(super) mod console;
-mod table;
+pub(crate) mod table;
 
 fn color(ctx: &Ctx<'_>) -> bool {
     startup(ctx).colors
@@ -240,6 +240,10 @@ fn typed<'js>(ctx: &Ctx<'js>, kind: Option<String>, value: Value<'js>, opts: &Ob
         Some("ListCommandsResult") => list_commands(value.get()?, color(ctx)),
         Some("ShowProfileResult") => show_profile(value.get()?, opts),
         Some("ShowBannerResult") => show_banner(value),
+        Some(crate::streams::LIST_TYPE) => {
+            unlimited_options(opts)?;
+            simple(ctx, value, opts)
+        }
         _ => simple(ctx, value, opts),
     }
 }
@@ -286,8 +290,7 @@ fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String
         if ShellClass::Help.is_instance(&printable) {
             return Ok(Some("undefined".into()));
         }
-        let opts = Object::new(ctx.clone())?;
-        opts.set("relaxed", json == crate::cli::JsonMode::Relaxed)?;
+        let opts = object!(ctx; "relaxed" => json == crate::cli::JsonMode::Relaxed);
         let ejson = crate::ejson::api(ctx);
         let text: Option<String> = call(&ejson, "stringify", (printable, Value::new_null(ctx.clone()), 2, opts))?;
         Ok(Some(text.unwrap_or_else(|| "undefined".into())))
@@ -309,7 +312,7 @@ fn format_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Option<String
 
 /// Emit an evaluation result and report whether it produced any text.
 pub(crate) fn print_result<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> std::result::Result<bool, Value<'js>> {
-    let formatted = format_result(ctx, value).map_err(|error| crate::js::thrown_value(ctx, error))?;
+    let formatted = format_result(ctx, value).map_err(|error| thrown_value(ctx, error))?;
     if let Some(text) = formatted {
         process::write_stdout(format_args!("{text}\n"));
         Ok(true)
@@ -340,6 +343,10 @@ fn print_values<'js>(ctx: &Ctx<'js>, values: Vec<Value<'js>>, json: bool) -> Res
     print_formatted(ctx, values, print_options(ctx, json)?)
 }
 
+pub(crate) fn print_json<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<()> {
+    print_values(ctx, vec![value], true)
+}
+
 fn json_options<'js>(ctx: &Ctx<'js>, oneline: bool) -> Result<Object<'js>> {
     let opts = Object::new(ctx.clone())?;
     unlimited_options(&opts)?;
@@ -362,17 +369,20 @@ pub(super) fn register_commands<'js>(ctx: &Ctx<'js>, commands: &Object<'js>) -> 
     )?;
     commands.set(
         "tojson",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            let oneline = argument(&ctx, &args, 2).get::<Coerced<bool>>()?.0;
-            inspect(&ctx, argument(&ctx, &args, 0), json_options(&ctx, oneline)?)
-        })?
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'js>, Param(value): Param<'js>, _: Param<'js>, Param(oneline): Param<'js>| {
+                let oneline = oneline.get::<Coerced<bool>>()?.0;
+                inspect(&ctx, value, json_options(&ctx, oneline)?)
+            },
+        )?
         .with_name("tojson")?
         .with_length(3)?,
     )?;
     commands.set(
         "tojsononeline",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>, Rest(args)| {
-            inspect(&ctx, argument(&ctx, &args, 0), json_options(&ctx, true)?)
+        Function::new(ctx.clone(), |ctx: Ctx<'js>, Param(value): Param<'js>| {
+            inspect(&ctx, value, json_options(&ctx, true)?)
         })?
         .with_name("tojsononeline")?
         .with_length(1)?,

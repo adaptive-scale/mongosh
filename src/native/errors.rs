@@ -13,66 +13,12 @@ use super::TimeoutError;
 use crate::{
     convert::{Conv, Decoding},
     errors::{add_error_label, construct, ErrorClass},
-    js::Builtin,
+    js::{object, Builtin},
     oidc::OidcError,
 };
 
 pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
-    let kind = error.kind.as_ref();
-    let translated = match kind {
-        ErrorKind::Command(command) => {
-            let response = if let Some(response) = server_response(error) {
-                conv.document_to_js(&response)?
-            } else {
-                let response = crate::js::object!(ctx;
-                    "ok" => 0, "errmsg" => command.message.as_str(),
-                    "code" => command.code, "codeName" => command.code_name.as_str());
-                response.into_value()
-            };
-            construct(ctx, ErrorClass::MongoServerError, (command.message.as_str(), response))?
-        }
-        ErrorKind::InvalidResponse { .. } => {
-            // The driver requires a code even in failed command replies that omit it.
-            let response = server_response(error).filter(|response| {
-                !response.contains_key("code")
-                    && matches!(response.get("ok"), Some(Bson::Double(0.0) | Bson::Int32(0) | Bson::Int64(0)))
-            });
-            if let Some((response, message)) = response
-                .as_ref()
-                .and_then(|response| response.get_str("errmsg").ok().map(|message| (response, message)))
-            {
-                construct(ctx, ErrorClass::MongoServerError, (message, conv.document_to_js(response)?))?
-            } else {
-                construct(ctx, ErrorClass::MongoRuntimeError, (kind.to_string(),))?
-            }
-        }
-        ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, error, concern)?,
-        ErrorKind::Authentication { .. } => failed_authentication(ctx, conv, error)?,
-        ErrorKind::ServerSelection { .. } => selection_error(ctx, conv, error)?,
-        ErrorKind::Io(error) if error.kind() == io::ErrorKind::TimedOut => {
-            construct(ctx, ErrorClass::MongoNetworkTimeoutError, (error.to_string(),))?
-        }
-        ErrorKind::Io(error) => construct(ctx, ErrorClass::MongoNetworkError, (error.to_string(),))?,
-        ErrorKind::ConnectionPoolCleared { message, .. } => {
-            construct(ctx, ErrorClass::MongoNetworkError, (message.as_str(),))?
-        }
-        ErrorKind::DnsResolve { .. } => construct(ctx, ErrorClass::MongoNetworkError, (kind.to_string(),))?,
-        ErrorKind::InvalidArgument { message, .. } => {
-            construct(ctx, ErrorClass::MongoInvalidArgumentError, (message.as_str(),))?
-        }
-        ErrorKind::Transaction { message, .. } => {
-            let message = match message.as_str() {
-                "no transaction started" => "No transaction started",
-                "cannot call abortTransaction twice" => "Cannot call abortTransaction twice",
-                other => other,
-            };
-            construct(ctx, ErrorClass::MongoTransactionError, (message,))?
-        }
-        ErrorKind::Encryption(error) => {
-            construct(ctx, ErrorClass::MongoCryptError, (error.message.as_deref().unwrap_or_default(),))?
-        }
-        _ => custom_error(ctx, conv, error)?,
-    };
+    let translated = translate_kind(ctx, conv, error)?;
     // The driver keeps labels unordered. mongosh adds the one for its pool last.
     let mut labels: Vec<&String> = error.labels().iter().collect();
     labels.sort_by_key(|label| (*label == "ResetPool", *label));
@@ -81,6 +27,58 @@ pub(crate) fn translate<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoErro
         add_error_label(This(translated.clone()), label)?;
     }
     Ok(translated)
+}
+
+fn translate_kind<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
+    let kind = error.kind.as_ref();
+    let named = |class, message: &str| construct(ctx, class, (message,));
+    match kind {
+        ErrorKind::Command(command) => {
+            let response = match server_response(error) {
+                Some(response) => conv.document_to_js(&response)?,
+                None => object!(ctx; "ok" => 0, "errmsg" => command.message.as_str(),
+                    "code" => command.code, "codeName" => command.code_name.as_str())
+                .into_value(),
+            };
+            construct(ctx, ErrorClass::MongoServerError, (command.message.as_str(), response))
+        }
+        ErrorKind::InvalidResponse { .. } => match server_response(error).filter(is_failure_without_code) {
+            Some(response) => {
+                let message = response.get_str("errmsg").unwrap_or_default();
+                construct(ctx, ErrorClass::MongoServerError, (message, conv.document_to_js(&response)?))
+            }
+            None => named(ErrorClass::MongoRuntimeError, &kind.to_string()),
+        },
+        ErrorKind::Write(WriteFailure::WriteConcernError(concern)) => write_concern(ctx, error, concern),
+        ErrorKind::Authentication { .. } => failed_authentication(ctx, conv, error),
+        ErrorKind::ServerSelection { .. } => selection_error(ctx, conv, error),
+        ErrorKind::Io(error) if error.kind() == io::ErrorKind::TimedOut => {
+            named(ErrorClass::MongoNetworkTimeoutError, &error.to_string())
+        }
+        ErrorKind::Io(error) => named(ErrorClass::MongoNetworkError, &error.to_string()),
+        ErrorKind::ConnectionPoolCleared { message, .. } => named(ErrorClass::MongoNetworkError, message),
+        ErrorKind::DnsResolve { .. } => named(ErrorClass::MongoNetworkError, &kind.to_string()),
+        ErrorKind::InvalidArgument { message, .. } => named(ErrorClass::MongoInvalidArgumentError, message),
+        ErrorKind::Transaction { message, .. } => {
+            let message = match message.as_str() {
+                "no transaction started" => "No transaction started",
+                "cannot call abortTransaction twice" => "Cannot call abortTransaction twice",
+                other => other,
+            };
+            named(ErrorClass::MongoTransactionError, message)
+        }
+        ErrorKind::Encryption(error) => {
+            named(ErrorClass::MongoCryptError, error.message.as_deref().unwrap_or_default())
+        }
+        _ => custom_error(ctx, conv, error),
+    }
+}
+
+/// The driver requires a code even in failed command replies that omit it.
+fn is_failure_without_code(response: &Document) -> bool {
+    !response.contains_key("code")
+        && matches!(response.get("ok"), Some(Bson::Double(0.0) | Bson::Int32(0) | Bson::Int64(0)))
+        && response.get_str("errmsg").is_ok()
 }
 
 fn failed_authentication<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, error: &MongoError) -> Result<Object<'js>> {
@@ -206,7 +204,7 @@ impl ConnectFailure {
             Self::UnknownHost => ("getaddrinfo", "ENOTFOUND", format!("getaddrinfo ENOTFOUND {host}")),
             Self::Tls(message) => ("", "", message.clone()),
         };
-        let cause: Object = Builtin::Error.get::<Constructor>(ctx)?.construct((message.as_str(),))?;
+        let cause: Object = Builtin::Error.construct(ctx, (message.as_str(),))?;
         if !code.is_empty() {
             cause.set("code", code)?;
             cause.set("syscall", syscall)?;
@@ -319,11 +317,8 @@ fn authentication_message(message: &str) -> String {
 }
 
 fn authentication_error<'js>(ctx: &Ctx<'js>, message: String) -> Result<Object<'js>> {
-    let response = Object::new(ctx.clone())?;
-    response.set("ok", 0)?;
-    response.set("errmsg", message.as_str())?;
-    response.set("code", 18)?;
-    response.set("codeName", "AuthenticationFailed")?;
+    let response =
+        object!(ctx; "ok" => 0, "errmsg" => message.as_str(), "code" => 18, "codeName" => "AuthenticationFailed");
     construct(ctx, ErrorClass::MongoServerError, (message, response))
 }
 

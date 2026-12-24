@@ -5,18 +5,13 @@ use std::{sync::LazyLock, time::Instant};
 use rquickjs::{function::Opt, qjs, Ctx, Function, Object, Result, Value};
 
 use super::{
-    binding::{
-        fs::{
-            failure::{During, Failure},
-            files,
-        },
-        functions,
-    },
-    builtin, errno, NodeState, PUBLIC_MODULES,
+    binding::{fs::files, functions, tty},
+    builtin, NodeState, PUBLIC_MODULES,
 };
 use crate::{
-    js::{number::to_i32, state},
+    js::{number::to_i32, object, state},
     process,
+    system_error::{errno, During, SystemError},
 };
 
 /// The version whose library files are in `vendor/node`.
@@ -47,12 +42,8 @@ pub(super) fn describe<'js>(ctx: &Ctx<'js>, process: &Object<'js>) -> Result<()>
     let program = std::env::current_exe().map_or_default(|path| path.to_string_lossy().into_owned());
     let mut arguments = vec![program.clone(), program.clone()];
     arguments.extend(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()));
-    let versions = Object::new(ctx.clone())?;
-    versions.set("node", NODE_VERSION)?;
-    versions.set("mongo-sh", env!("CARGO_PKG_VERSION"))?;
-    let release = Object::new(ctx.clone())?;
-    release.set("name", "node")?;
-    release.set("lts", "Krypton")?;
+    let versions = object!(ctx; "node" => NODE_VERSION, "mongo-sh" => env!("CARGO_PKG_VERSION"));
+    let release = object!(ctx; "name" => "node", "lts" => "Krypton");
     process.set("version", format!("v{NODE_VERSION}"))?;
     process.set("versions", versions)?;
     process.set("arch", architecture())?;
@@ -84,7 +75,7 @@ fn environment(ctx: Ctx<'_>) -> Result<Object<'_>> {
 }
 
 /// Returns the error, if any. The script throws it.
-fn change_directory(directory: String) -> Option<Failure> {
+fn change_directory(directory: String) -> Option<SystemError> {
     std::env::set_current_dir(&directory).between("chdir", process::cwd().as_ref(), directory.as_ref()).err()
 }
 
@@ -158,20 +149,6 @@ fn resources() -> Vec<f64> {
 fn write(fd: i32, chunk: Value<'_>) -> Result<()> {
     process::write_bytes(&super::bytes::to_vec(&chunk)?, fd == 2);
     Ok(())
-}
-
-/// The columns and rows of the terminal.
-fn terminal_size() -> Vec<u16> {
-    #[cfg(unix)]
-    {
-        let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
-        // SAFETY: the call only writes to this structure, which is valid when zeroed.
-        let (status, size) = unsafe { (libc::ioctl(1, libc::TIOCGWINSZ, size.as_mut_ptr()), size.assume_init()) };
-        if status == 0 && size.ws_col > 0 {
-            return vec![size.ws_col, size.ws_row];
-        }
-    }
-    vec![80, 24]
 }
 
 #[allow(clippy::useless_conversion, reason = "macOS uses 16 bits for modes")]
@@ -254,7 +231,7 @@ pub(super) fn complete<'js>(ctx: &Ctx<'js>, process: Object<'js>, realm: Object<
     functions!(ctx, functions;
         "write" => write;
         "isTerminal" => files::is_terminal;
-        "terminalSize" => terminal_size;
+        "terminalSize" => tty::size;
         "builtin" => public_builtin;
     );
     let complete = super::script(ctx, "process")?;

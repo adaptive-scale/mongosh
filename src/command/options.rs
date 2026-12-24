@@ -6,13 +6,13 @@
 
 use std::time::Duration;
 
-use rquickjs::{function::Rest, Atom, Coerced, Ctx, Exception, Object, Result, Value};
+use rquickjs::{Atom, Coerced, Ctx, Exception, Object, Result, Value};
 
 use crate::{
     command::normalize_read_preference,
     convert::Decoding,
     errors::{self, ErrorClass},
-    js::{nullish, object, property, truthy},
+    js::{nullish, object, property, truthy, Param},
     native::Execution,
 };
 
@@ -95,7 +95,8 @@ impl<'js> ReadPreference<'js> {
         let input = object!(ctx; "mode" => mode, "tags" => tags,
             "maxStalenessSeconds" => property::<Value>(staleness, "maxStalenessSeconds")?,
             "hedge" => property::<Value>(options, "hedge")?);
-        normalize_read_preference(ctx.clone(), Rest(vec![input.into_value()])).map(Self::Explicit)
+        normalize_read_preference(ctx.clone(), Param(input.into_value()), Param::missing(ctx), Param::missing(ctx))
+            .map(Self::Explicit)
     }
 
     /// The explicit preference for a command. None leaves the connection's in place.

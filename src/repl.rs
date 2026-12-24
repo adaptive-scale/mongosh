@@ -7,7 +7,7 @@ use rquickjs::{object::Accessor, CatchResultExt, Ctx, Function, Object, Value};
 use crate::{
     diagnostics,
     engine::Engine,
-    js::{install, js_state},
+    js::{install, js_state, state, thrown_value},
     lexer, process, runtime, session_log, shell,
 };
 
@@ -17,7 +17,7 @@ mod pipe;
 mod redaction;
 mod terminal;
 
-pub(crate) use redaction::is_sensitive;
+pub(crate) use redaction::{is_sensitive, redact};
 
 /// Prompt shown while a statement continues on the next line.
 const CONTINUATION_PROMPT: &str = "| ";
@@ -31,7 +31,7 @@ pub(crate) struct Options {
 fn prompt(engine: &Engine) -> String {
     // A custom prompt() can run for any time, so let Ctrl+C stop it.
     let _evaluating = runtime::Evaluating::start();
-    engine.context().with(|ctx| shell::interactive::prompt(&ctx))
+    engine.context().with(|ctx| shell::prompt::prompt(&ctx))
 }
 
 /// `_` or `_error`, which stops following the results once a script assigns it.
@@ -77,9 +77,9 @@ fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     for (name, slot) in slots {
         ctx.globals().prop(
             name,
-            Accessor::from(move |ctx: Ctx<'js>| slot(&crate::js::state::<ReplState>(&ctx)).borrow().value.clone())
+            Accessor::from(move |ctx: Ctx<'js>| slot(&state::<ReplState>(&ctx)).borrow().value.clone())
                 .set(move |ctx: Ctx<'js>, value: Value<'js>| {
-                    let state = crate::js::state::<ReplState>(&ctx);
+                    let state = state::<ReplState>(&ctx);
                     let previous = slot(&state).replace(Slot { value, assigned: true });
                     if !previous.assigned {
                         process::print_line!("Expression assignment to {name} now disabled.");
@@ -90,10 +90,8 @@ fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
         )?;
     }
     crate::scheduler::install_repl_rejection_tracker(ctx)?;
-    ctx.globals().set(
-        "history",
-        Function::new(ctx.clone(), |ctx: Ctx<'js>| crate::js::state::<ReplState>(&ctx).history.borrow().clone())?,
-    )
+    ctx.globals()
+        .set("history", Function::new(ctx.clone(), |ctx: Ctx<'js>| state::<ReplState>(&ctx).history.borrow().clone())?)
 }
 
 /// Evaluate one complete input and print its result or error. Returns false
@@ -101,41 +99,15 @@ fn install_repl_globals<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
 fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bool {
     let evaluating = runtime::Evaluating::start();
     let printed = engine.context().with(|ctx| {
-        if let Some(result) = dot_command(&ctx, input) {
-            return result.unwrap_or_else(|error| {
-                let thrown = crate::js::thrown_value(&ctx, error);
-                process::print_line!("{}", diagnostics::describe_interactive(&ctx, thrown));
-                true
-            });
+        if run_dot_command(&ctx, input) {
+            return true;
         }
-        if !input.trim().is_empty() {
-            crate::js::state::<ReplState>(&ctx).sources.borrow_mut().push(input.to_owned());
-        }
-        session_log::input(input);
-        let outcome = shell::evaluate::evaluate(&ctx, shell::evaluate::Input::Repl(input, scan)).and_then(|value| {
-            Slot::update(&crate::js::state::<ReplState>(&ctx).result, value.clone());
-            let printed = shell::output::print_result(&ctx, value)?;
-            crate::scheduler::drain_repl_jobs(&ctx).map_err(|error| crate::js::thrown_value(&ctx, error))?;
-            Ok(printed)
-        });
+        let outcome = evaluate(&ctx, input, scan);
         drop(evaluating);
-        let printed = match outcome {
-            Ok(printed) => printed,
-            Err(thrown) => {
-                if runtime::interrupt_requested() {
-                    process::print_line!("Stopping execution...");
-                } else {
-                    let thrown = diagnostics::normalize(&ctx, thrown.clone())
-                        .catch(&ctx)
-                        .map(Object::into_value)
-                        .unwrap_or(thrown);
-                    session_log::error(&ctx, &thrown, true);
-                    Slot::update(&crate::js::state::<ReplState>(&ctx).error, thrown.clone());
-                    process::print_line!("{}", diagnostics::describe_interactive(&ctx, thrown));
-                }
-                true
-            }
-        };
+        let printed = outcome.unwrap_or_else(|thrown| {
+            report(&ctx, thrown);
+            true
+        });
         // Run anything the evaluation left on the job queue.
         crate::scheduler::drain_jobs(&ctx);
         printed
@@ -145,62 +117,102 @@ fn eval_and_print(engine: &Engine, input: &str, scan: Option<lexer::Scan>) -> bo
     printed
 }
 
-fn dot_command(ctx: &Ctx<'_>, source: &str) -> Option<rquickjs::Result<bool>> {
-    let command = source.trim().strip_prefix('.')?;
-    if !command.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
-        return None;
+/// Returns whether the input printed something, or what it threw.
+fn evaluate<'js>(ctx: &Ctx<'js>, input: &str, scan: Option<lexer::Scan>) -> Result<bool, Value<'js>> {
+    if !input.trim().is_empty() {
+        state::<ReplState>(ctx).sources.borrow_mut().push(input.to_owned());
     }
+    session_log::input(input);
+    let value = shell::evaluate::evaluate(ctx, shell::evaluate::Input::Repl(input, scan))?;
+    Slot::update(&state::<ReplState>(ctx).result, value.clone());
+    let printed = shell::output::print_result(ctx, value)?;
+    crate::scheduler::drain_repl_jobs(ctx).map_err(|error| thrown_value(ctx, error))?;
+    Ok(printed)
+}
+
+/// Print what an input threw, unless the user stopped it.
+fn report<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) {
+    if runtime::interrupt_requested() {
+        process::print_line!("Stopping execution...");
+        return;
+    }
+    let normalized = diagnostics::normalize(ctx, thrown.clone()).catch(ctx);
+    let thrown = normalized.map(Object::into_value).unwrap_or(thrown);
+    let _ = crate::snippets::advise(ctx, &thrown).catch(ctx);
+    session_log::error(ctx, &thrown, true);
+    Slot::update(&state::<ReplState>(ctx).error, thrown.clone());
+    process::print_line!("{}", diagnostics::describe_interactive(ctx, thrown));
+}
+
+/// The text of `.help`, as in Node.js.
+const DOT_COMMANDS: &str = "\
+.break   Sometimes you get stuck, this gets you out
+.clear
+.exit    Exit the REPL
+.help    Print this help message
+.load    Load JS from a file into the REPL session
+.save    Save all evaluated commands in this REPL session to a file
+
+Press Ctrl+C to abort current expression, Ctrl+D to exit the REPL";
+
+/// Run a command such as `.help`. Returns false for any other input.
+fn run_dot_command(ctx: &Ctx<'_>, source: &str) -> bool {
+    let command = source.trim().strip_prefix('.');
+    let Some(command) = command.filter(|command| command.starts_with(|ch: char| ch.is_ascii_alphabetic())) else {
+        return false;
+    };
     let (name, args) =
         command.split_once(char::is_whitespace).map_or((command, ""), |(name, args)| (name, args.trim()));
-    Some(match name {
-        "help" => {
-            process::print_line!(".break   Sometimes you get stuck, this gets you out\n.clear\n.exit    Exit the REPL\n.help    Print this help message\n.load    Load JS from a file into the REPL session\n.save    Save all evaluated commands in this REPL session to a file\n\nPress Ctrl+C to abort current expression, Ctrl+D to exit the REPL");
-            Ok(true)
-        }
-        "break" | "clear" => Ok(true),
+    match name {
+        "help" => process::print_line!("{DOT_COMMANDS}"),
+        "break" | "clear" => {}
         "load" => {
-            if shell::load_file(ctx, args).catch(ctx).is_err() {
+            if shell::commands::load_file(ctx, args).catch(ctx).is_err() {
                 process::print_line!("Failed to load: {args}");
             }
-            Ok(true)
         }
         "save" => {
-            let source = crate::js::state::<ReplState>(ctx).sources.borrow().join("\n");
+            let source = state::<ReplState>(ctx).sources.borrow().join("\n");
             match std::fs::write(args, format!("{source}\n")) {
                 Ok(()) => process::print_line!("Session saved to: {args}"),
                 Err(_) => process::print_line!("Failed to save: {args}"),
             }
-            Ok(true)
         }
-        _ => {
-            process::print_line!("Invalid REPL keyword");
-            Ok(true)
+        _ => process::print_line!("Invalid REPL keyword"),
+    }
+    true
+}
+
+/// Run `~/.mongoshrc.js`, if there is one.
+fn run_startup_file(ctx: &Ctx<'_>) {
+    let file = crate::state_file::home_directory().map(|home| home.join(".mongoshrc.js"));
+    let Some(file) = file.filter(|file| file.exists()) else { return };
+    let problem = if file.is_dir() {
+        "Error: EISDIR: illegal operation on a directory, read".to_owned()
+    } else {
+        session_log::event(session_log::Event::LoadStartupFile, None);
+        match shell::commands::load_file(ctx, &file.to_string_lossy()) {
+            Ok(_) => return,
+            Err(error) => diagnostics::describe(ctx, thrown_value(ctx, error)),
         }
-    })
+    };
+    process::print_line!("Error while running ~/.mongoshrc.js:\n{problem}");
 }
 
 fn startup(engine: &Engine, options: &Options) {
     engine.context().with(|ctx| {
         if !options.quiet {
-            process::print_line!("{}", shell::interactive::banner(&ctx));
+            process::print_line!("{}", shell::banner::banner(&ctx));
+            if options.stdin_tty {
+                crate::updates::check(&ctx);
+            }
+        }
+        if let Err(error) = crate::snippets::autoload(&ctx) {
+            process::print_line!("Error while loading snippets:");
+            process::print_line!("{}", diagnostics::describe(&ctx, thrown_value(&ctx, error)));
         }
         if !options.norc {
-            if let Some(rc) =
-                crate::state_file::home_directory().map(|home| home.join(".mongoshrc.js")).filter(|p| p.exists())
-            {
-                if rc.is_dir() {
-                    process::print_line!(
-                        "Error while running ~/.mongoshrc.js:\n\rError: EISDIR: illegal operation on a directory, read"
-                    );
-                    return;
-                }
-                session_log::event(session_log::Event::LoadStartupFile, None);
-                let path = rc.to_string_lossy().into_owned();
-                if let Err(error) = shell::load_file(&ctx, &path) {
-                    process::print_line!("Error while running ~/.mongoshrc.js:");
-                    process::print_line!("{}", diagnostics::describe(&ctx, crate::js::thrown_value(&ctx, error)));
-                }
-            }
+            run_startup_file(&ctx);
         }
     });
     let _ = std::io::stdout().flush();

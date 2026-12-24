@@ -3,7 +3,7 @@
 (function (realm) {
     "use strict";
     const { unavailable, process, perIsolateSymbols, internalBinding, require: requireBuiltin } = realm;
-    const { ArrayBufferIsView, ArrayPrototypeMap, Error, Float64Array, Int32Array, SafeMap, Uint32Array, Uint8Array } = realm.primordials;
+    const { ArrayBufferIsView, ArrayPrototypeMap, Int32Array, SafeMap, Uint32Array, Uint8Array } = realm.primordials;
 
     function checkInput(input) {
         if (internalBinding("types").isAnyArrayBuffer(input) || ArrayBufferIsView(input)) return input;
@@ -34,17 +34,6 @@
         trace_events: () => ({
             available: false, trace() {}, getCategoryEnabledBuffer: () => new Uint8Array(1),
         }),
-        async_wrap: () => ({
-            setCallbackTrampoline() {}, registerDestroyHook() {},
-            pushAsyncContext() {}, popAsyncContext: () => false, clearAsyncIdStack() {}, executionAsyncResource() {},
-            async_hook_fields: new Uint32Array(9), async_id_fields: new Float64Array(4),
-            async_ids_stack: new Float64Array(32), execution_async_resources: [],
-            constants: {
-                kInit: 0, kBefore: 1, kAfter: 2, kDestroy: 3, kPromiseResolve: 4, kTotals: 5, kCheck: 6,
-                kStackLength: 7, kUsesExecutionAsyncResource: 8,
-                kExecutionAsyncId: 0, kTriggerAsyncId: 1, kAsyncIdCounter: 2, kDefaultTriggerAsyncId: 3,
-            },
-        }),
         uv({ errors }) {
             let map;
             const getErrorMap = () => map ??= new SafeMap(ArrayPrototypeMap(errors(), entry => [entry[0], [entry[1], entry[2]]]));
@@ -74,20 +63,11 @@
                 return typeof result === "number" ? result : new (requireBuiltin("internal/buffer").FastBuffer)(result.buffer);
             },
         }),
-        performance({ now, origin }) {
-            return {
-                now, milestones: new Float64Array([0, origin()]),
-                constants: { NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN: 0, NODE_PERFORMANCE_MILESTONE_TIME_ORIGIN_TIMESTAMP: 1 },
-            };
-        },
         task_queue: () => ({
             enqueueMicrotask: realm.queueMicrotask, tickInfo: new Int32Array(2), promiseRejectEvents: {},
             runMicrotasks() {}, setTickCallback() {}, setPromiseRejectCallback() {},
         }),
         diagnostics_channel: () => ({ linkNativeChannel() {}, subscribers: new Uint32Array(1) }),
-        async_context_frame: () => ({
-            getContinuationPreservedEmbedderData() {}, setContinuationPreservedEmbedderData() {},
-        }),
         permission: () => ({ has: () => true }),
         url_pattern: () => ({ URLPattern: unavailable("URLPattern") }),
         blob() {
@@ -99,10 +79,6 @@
             kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3, kLastWriteErr: 4,
         }),
         tcp_wrap: () => ({ TCP: class TCP {} }),
-        tty_wrap: () => ({
-            // The streams of `process` do not come from here.
-            TTY: class TTY { constructor() { throw new Error("tty.ReadStream and tty.WriteStream are not available in mongo-sh"); } },
-        }),
         udp_wrap: () => ({ UDP: class UDP {} }),
         fs_event_wrap: () => ({ FSEvent: unavailable("fs.watch()") }),
     };

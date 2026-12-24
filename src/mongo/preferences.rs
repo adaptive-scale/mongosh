@@ -1,9 +1,6 @@
 //! Read preference and concern settings for a Mongo connection.
 
-use rquickjs::{
-    function::{Rest, This},
-    Array, Constructor, Ctx, Function, IntoJs, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Constructor, Ctx, Function, IntoJs, Object, Result, Value};
 
 use super::lifecycle::end_sessions;
 use crate::{
@@ -12,9 +9,26 @@ use crate::{
     connection_string::ReadOptions,
     errors,
     handles::Mongo,
-    js::{argument, call, object, truthy, Builtin},
+    js::{array, call, nullish, object, truthy, typeof_name, Builtin, Param},
     process,
 };
+
+/// Read tags such as `dc:east,use:reporting`. Each text is one set.
+fn tag_sets<'js>(ctx: &Ctx<'js>, tags: &[String]) -> Result<Array<'js>> {
+    let tag_set = |tag: &String| -> Result<_> {
+        let set = Object::new(ctx.clone())?;
+        for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
+            let mut parts = pair.split(':');
+            let key = parts.next().unwrap_or_default();
+            match parts.next() {
+                Some(value) => set.set(key, value)?,
+                None => set.set(key, Value::new_undefined(ctx.clone()))?,
+            }
+        }
+        Ok(set)
+    };
+    array(ctx, tags.iter().map(tag_set))
+}
 
 pub(super) fn apply_uri_read_options(mongo: &Mongo<'_>, options: ReadOptions) -> Result<()> {
     let ctx = mongo.ctx();
@@ -26,20 +40,7 @@ pub(super) fn apply_uri_read_options(mongo: &Mongo<'_>, options: ReadOptions) ->
     if let Some(mode) = mode {
         let preference = object!(ctx; "mode" => mode);
         if !options.tags.is_empty() {
-            let sets = Array::new(ctx.clone())?;
-            for (index, tag) in options.tags.iter().enumerate() {
-                let set = Object::new(ctx.clone())?;
-                for pair in tag.split(',').filter(|pair| !pair.is_empty()) {
-                    let mut parts = pair.split(':');
-                    let key = parts.next().unwrap_or_default();
-                    match parts.next() {
-                        Some(value) => set.set(key, value)?,
-                        None => set.set(key, Value::new_undefined(ctx.clone()))?,
-                    }
-                }
-                sets.set(index, set)?;
-            }
-            preference.set("tagSet", sets)?;
+            preference.set("tagSet", tag_sets(ctx, &options.tags)?)?;
         }
         if !options.max_staleness.is_empty() {
             let number: Function = Builtin::Number.get(ctx)?;
@@ -84,44 +85,56 @@ fn write_concern<'js>(ctx: Ctx<'js>, concern: Object<'js>) -> Result<Object<'js>
     Ok(out)
 }
 
-fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
-    let ctx = mongo.ctx();
-    let value = argument(ctx, &args, 0);
-    let timeout = argument(ctx, &args, 1);
-    let journal = argument(ctx, &args, 2);
-    let update = if let Some(concern) = value.as_object().filter(|_| !value.is_function()) {
+fn expect(valid: bool, value: &Value<'_>, expected: &str) -> Result<()> {
+    if valid {
+        Ok(())
+    } else {
+        Err(errors::invalid(value.ctx(), format!("{expected}, got: {}", typeof_name(value))))
+    }
+}
+
+fn expect_positive(value: &Value<'_>, name: &str) -> Result<()> {
+    match value.as_number().filter(|number| *number < 0.0) {
+        Some(number) => {
+            let message = format!("{name} must be equal to or greather than 0, got: {number}");
+            Err(errors::invalid(value.ctx(), message))
+        }
+        None => Ok(()),
+    }
+}
+
+/// The write concern given to `setWriteConcern()`, as an object or as separate values.
+fn concern_argument<'js>(concern_or_w: Value<'js>, timeout: Value<'js>, journal: Value<'js>) -> Result<Object<'js>> {
+    let ctx = &concern_or_w.ctx().clone();
+    if let Some(concern) = concern_or_w.as_object().filter(|_| !concern_or_w.is_function()) {
         if !timeout.is_undefined() || !journal.is_undefined() {
             return Err(errors::invalid(ctx, "If concern is given as an object no other arguments must be specified"));
         }
-        concern.clone()
-    } else {
-        if !value.is_number() && !value.is_string() {
-            let actual = crate::js::typeof_name(&value);
-            return Err(errors::invalid(ctx, format!("w value must be a number or string, got: {actual}")));
-        }
-        if let Some(w) = value.as_number().filter(|w| *w < 0.0) {
-            return Err(errors::invalid(ctx, format!("w value must be equal to or greather than 0, got: {w}")));
-        }
-        let concern = object!(ctx; "w" => value);
-        if !timeout.is_undefined() {
-            let Some(ms) = timeout.as_number() else {
-                let actual = crate::js::typeof_name(&timeout);
-                return Err(errors::invalid(ctx, format!("wtimeoutMS value must be a number, got: {actual}")));
-            };
-            if ms < 0.0 {
-                return Err(errors::invalid(ctx, format!("wtimeoutMS must be equal to or greather than 0, got: {ms}")));
-            }
-            concern.set("wtimeout", timeout)?;
-        }
-        if !journal.is_undefined() {
-            if !journal.is_bool() {
-                let actual = crate::js::typeof_name(&journal);
-                return Err(errors::invalid(ctx, format!("j value must be a boolean, got: {actual}")));
-            }
-            concern.set("j", journal)?;
-        }
-        concern
-    };
+        return Ok(concern.clone());
+    }
+    expect(concern_or_w.is_number() || concern_or_w.is_string(), &concern_or_w, "w value must be a number or string")?;
+    expect_positive(&concern_or_w, "w value")?;
+    let concern = object!(ctx; "w" => concern_or_w);
+    if !timeout.is_undefined() {
+        expect(timeout.is_number(), &timeout, "wtimeoutMS value must be a number")?;
+        expect_positive(&timeout, "wtimeoutMS")?;
+        concern.set("wtimeout", timeout)?;
+    }
+    if !journal.is_undefined() {
+        expect(journal.is_bool(), &journal, "j value must be a boolean")?;
+        concern.set("j", journal)?;
+    }
+    Ok(concern)
+}
+
+fn set_write_concern<'js>(
+    This(mongo): This<Mongo<'js>>,
+    Param(concern_or_w): Param<'js>,
+    Param(timeout): Param<'js>,
+    Param(journal): Param<'js>,
+) -> Result<()> {
+    let ctx = mongo.ctx();
+    let update = concern_argument(concern_or_w, timeout, journal)?;
     let current = mongo.write_concern();
     let merged = Object::new(ctx.clone())?;
     let fsync: Value = update.get("fsync")?;
@@ -136,7 +149,7 @@ fn set_write_concern<'js>(This(mongo): This<Mongo<'js>>, Rest(args): Rest<Value<
         } else {
             value
         };
-        if !crate::js::nullish(&value) {
+        if !nullish(&value) {
             merged.set(key, value)?;
         }
     }
@@ -186,10 +199,10 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
             let pref = if let Some(pref) = mongo.read_preference() { pref } else { object!(ctx; "mode" => "primary") };
             ShellClass::ReadPreference.construct::<Object>(ctx, (pref,))
         }, "Returns the read preference of the connection.";
-        "setReadPref"(3) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
+        "setReadPref"(3) => |This(mongo): This<Mongo<'js>>, mode: Param<'js>, tags: Param<'js>, hedge: Param<'js>| {
             let ctx = mongo.ctx();
-            errors::required_first(ctx, &args, "Mongo", "setReadPref")?;
-            let preference = crate::command::normalize_read_preference(ctx.clone(), Rest(args))?;
+            errors::required("Mongo.setReadPref", &[&mode.0])?;
+            let preference = crate::command::normalize_read_preference(ctx.clone(), mode, tags, hedge)?;
             crate::native::validate_connection_hedge(ctx, &preference)?;
             end_sessions(&mongo)?;
             mongo.set_read_preference(Some(preference));
@@ -198,9 +211,9 @@ pub(super) fn register_methods<'js>(class: &mut ClassBuilder<'js>) -> Result<()>
         "getReadConcern"(0) => |This(mongo): This<Mongo<'js>>| {
             mongo.read_concern().map(|concern| concern.get::<_, Value>("level")).transpose()
         }, "Returns the read concern level of the connection.";
-        "setReadConcern"(1) => |This(mongo): This<Mongo<'js>>, Rest(args)| {
+        "setReadConcern"(1) => |This(mongo): This<Mongo<'js>>, Param(level): Param<'js>| {
             let ctx = mongo.ctx();
-            let level = errors::required_first(ctx, &args, "Mongo", "setReadConcern")?;
+            errors::required("Mongo.setReadConcern", &[&level])?;
             mongo.set_read_concern(if level.is_null() { None } else { Some(object!(ctx; "level" => level)) });
             Ok::<_, rquickjs::Error>(())
         }, "Sets the read concern level used for reads on this connection.";

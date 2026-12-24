@@ -139,6 +139,14 @@ def terminated(terminal):
     return raw & flags == 0 and restored & flags == flags and status == -signal.SIGTERM
 
 
+def has_prompt(terminal):
+    """Whether the shell is back at an empty prompt that works."""
+    if not terminal.read(rb"(?:^|[\r\n])[^\r\n]*> \r?$", seconds=2)[1]:
+        return False
+    terminal.send(b"print(43)\n")
+    return terminal.read(rb"[\r\n]43[\r\n]")[1]
+
+
 def completion_pager(terminal):
     terminal.resize(5, 80)
     terminal.send(b"db.")
@@ -152,11 +160,7 @@ def completion_pager(terminal):
     if not paged:
         raise RuntimeError("completion list did not open a pager")
     terminal.send(b"\x03")
-    _, prompt = terminal.read(rb"(?:^|[\r\n])[^\r\n]*> \r?$", seconds=2)
-    if not prompt:
-        return False
-    terminal.send(b"print(43)\n")
-    return terminal.read(rb"[\r\n]43[\r\n]")[1]
+    return has_prompt(terminal)
 
 
 def completion_after_navigation(terminal):
@@ -175,11 +179,7 @@ def completion_after_navigation(terminal):
     terminal.expect(rb"[\r\n]\| ")
     # Escape and Ctrl-C can arrive in the same terminal read.
     terminal.send(b"\x1b\x03")
-    _, prompt = terminal.read(rb"(?:^|[\r\n])[^\r\n]*> \r?$", seconds=2)
-    if not prompt:
-        return False
-    terminal.send(b"print(44)\n")
-    return terminal.read(rb"[\r\n]44[\r\n]")[1]
+    return has_prompt(terminal)
 
 
 def completion_escape(terminal):

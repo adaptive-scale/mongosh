@@ -1,2 +1,2 @@
-true true
+8 true
 [exit 0]

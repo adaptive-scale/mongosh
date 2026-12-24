@@ -8,7 +8,7 @@ use icu_provider::DataError;
 use rquickjs::{Coerced, Ctx, Error, Exception, Function, Object, Result, Value};
 
 use super::{digits, option, parts::Formatted, text::enum_option};
-use crate::js::object;
+use crate::js::{object, throw_range_error};
 
 struct Settings {
     style: String,
@@ -231,12 +231,7 @@ pub(super) fn formatter<'js>(ctx: Ctx<'js>, selected: String, options: Value<'js
     let resolved = settings.resolved(&ctx, &locale)?;
     let format = Function::new(ctx.clone(), move |value: Value<'js>, parts: bool| {
         let ctx = value.ctx().clone();
-        let formatted = format(value, &locale, &settings)?;
-        if parts {
-            Ok::<_, Error>(formatted.array(&ctx)?.into_value())
-        } else {
-            Ok(rquickjs::String::from_str(ctx, &formatted.string())?.into_value())
-        }
+        format(value, &locale, &settings)?.into_js(&ctx, parts)
     })?;
     Ok(object!(&ctx; "resolved" => resolved, "format" => format))
 }
@@ -258,7 +253,7 @@ pub(super) fn number_part(part: writeable::Part) -> Option<&'static str> {
 /// Turn a formatter's error into the exception that `Intl` reports.
 fn failure<'js>(ctx: &Ctx<'js>) -> impl Fn(DataError) -> Error + use<'js> {
     let ctx = ctx.clone();
-    move |error| Exception::throw_range(&ctx, &error.to_string())
+    move |error| throw_range_error(&ctx, error)
 }
 
 /// Format NaN or an infinity.
@@ -298,7 +293,7 @@ fn format_currency(
     locale: &Locale,
     settings: &Settings,
 ) -> Result<Formatted> {
-    let currency = CurrencyType::try_from_str(code).map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+    let currency = CurrencyType::try_from_str(code).map_err(|error| throw_range_error(ctx, error))?;
     let prefs = locale.clone().into();
     let usage =
         if settings.currency_sign == "accounting" { CurrencyUsage::Accounting } else { CurrencyUsage::Standard };

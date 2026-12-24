@@ -4,7 +4,7 @@ use rquickjs::{function::IntoArgs, Ctx, Function, Object, Result, Value};
 
 use crate::{
     bson_bindings,
-    js::{install, js_state, state, Builtin},
+    js::{assign, install, js_state, object, state, Builtin},
 };
 
 mod decode;
@@ -35,13 +35,11 @@ enum OptionMode {
 }
 
 fn options<'js>(ctx: &Ctx<'js>, input: Value<'js>, mode: OptionMode) -> Result<Object<'js>> {
-    let opts = Object::new(ctx.clone())?;
-    opts.set("relaxed", true)?;
-    opts.set("legacy", false)?;
+    let opts = object!(ctx; "relaxed" => true, "legacy" => false);
     if matches!(mode, OptionMode::Parse) {
         opts.set("useBigInt64", false)?;
     }
-    crate::js::assign(ctx, (opts.clone(), input))?;
+    assign(ctx, (opts.clone(), input))?;
     if !matches!(mode, OptionMode::Serialize) {
         if let Some(strict) = opts.get::<_, Value>("strict")?.as_bool() {
             opts.set("relaxed", !strict)?;

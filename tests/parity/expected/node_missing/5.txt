@@ -1,2 +1,2 @@
-number function function
+{ a: ISODate('1970-01-01T00:00:00.005Z') } true
 [exit 0]

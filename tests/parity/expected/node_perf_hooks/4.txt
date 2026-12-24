@@ -1,0 +1,28 @@
+10 1 1 5 {
+  count: 1,
+  min: 5,
+  max: 5,
+  mean: 5,
+  exceeds: 1,
+  stddev: 0,
+  skewness: 0,
+  kurtosis: 0,
+  ewmaMean: 0,
+  ewmaStddev: 0,
+  ewmaErrorRate: 0,
+  percentiles: { '0': 5, '100': 5 }
+}
+Histogram {
+  min: 9223372036854776000,
+  max: 0,
+  mean: NaN,
+  exceeds: 0,
+  stddev: NaN,
+  skewness: 0,
+  kurtosis: 0,
+  count: 0,
+  percentiles: Map(1) { 100 => 0 }
+}
+10 10 0
+11
+[exit 0]

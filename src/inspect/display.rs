@@ -2,7 +2,10 @@
 
 use rquickjs::{Ctx, Object, Result, Value};
 
-use crate::settings::{startup, user};
+use crate::{
+    js::object,
+    settings::{startup, user},
+};
 
 pub(crate) fn unlimited_options(opts: &Object<'_>) -> Result<()> {
     for key in super::UNLIMITED_OPTIONS {
@@ -14,9 +17,7 @@ pub(crate) fn unlimited_options(opts: &Object<'_>) -> Result<()> {
 pub(crate) fn options<'js>(ctx: &Ctx<'js>, display: bool) -> Result<Object<'js>> {
     let startup = startup(ctx);
     let user = user(ctx);
-    let opts = Object::new(ctx.clone())?;
-    opts.set("colors", startup.colors)?;
-    opts.set("breakLength", 80)?;
+    let opts = object!(ctx; "colors" => startup.colors, "breakLength" => 80);
     if display && startup.inspect_batch_fully() {
         unlimited_options(&opts)?;
     } else {

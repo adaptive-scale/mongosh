@@ -16,7 +16,7 @@ use rquickjs::{function::Rest, Ctx, Function, Result, Value};
 use tokio::sync::Notify;
 
 use crate::{
-    js::{install, js_state, state},
+    js::{continuation, install, js_state, state},
     runtime,
 };
 
@@ -42,6 +42,7 @@ struct Operation<'js> {
     kept: Vec<Value<'js>>,
     /// An operation without a reference does not keep a script running.
     referenced: bool,
+    continuation: Value<'js>,
 }
 
 /// The callbacks that wait for a result, in the order of their start.
@@ -75,8 +76,14 @@ impl Completion {
 /// Register a callback and get the handle that completes it.
 pub(crate) fn begin<'js>(ctx: &Ctx<'js>, callback: Function<'js>, kept: Vec<Value<'js>>) -> Completion {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    state::<Operations>(ctx).0.borrow_mut().insert(id, Operation { callback, kept, referenced: true });
+    let operation = Operation { callback, kept, referenced: true, continuation: continuation::get(ctx) };
+    state::<Operations>(ctx).0.borrow_mut().insert(id, operation);
     Completion(id)
+}
+
+/// Forget an operation. Its worker can still finish, but nothing hears of it.
+pub(crate) fn abandon(ctx: &Ctx<'_>, id: u64) {
+    state::<Operations>(ctx).0.borrow_mut().remove(&id);
 }
 
 /// Choose whether an operation keeps a script running.
@@ -127,7 +134,8 @@ pub(super) fn run_finished(ctx: &Ctx<'_>, after_callback: impl Fn() -> Result<bo
         let Some((operation, finish)) = next_result(ctx) else { break };
         ran = true;
         let arguments = finish(ctx, &operation.kept)?;
-        operation.callback.call::<_, ()>((Rest(arguments),))?;
+        let call = || operation.callback.call::<_, ()>((Rest(arguments),));
+        continuation::run_with(ctx, &operation.continuation, call)?;
         if !after_callback()? {
             break;
         }

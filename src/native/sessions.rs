@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use mongodb::{
     bson::{self, doc, Bson, Timestamp},
-    options::{ReadConcern, SessionOptions, TransactionOptions, WriteConcern},
+    options::{ReadConcern, SessionOptions, TransactionOptions},
 };
 use rquickjs::{Coerced, Ctx, Exception, Object, Result as JsResult, Value};
+use serde::de::DeserializeOwned;
 
 use super::{
     client_for, drive, drop_driver_resource, opt_number, opt_object, parse_read_preference, registry::Pending,
@@ -15,7 +16,7 @@ use super::{
 use crate::{
     bson_bindings,
     convert::Conv,
-    errors::{self, ErrorClass},
+    errors,
     js::{instance_of, number::to_u64, object},
 };
 
@@ -44,6 +45,11 @@ pub(crate) enum SessionTime {
     Operation,
 }
 
+fn concern<'js, T: DeserializeOwned>(conv: &Conv<'js>, value: &Value<'js>, name: &str) -> JsResult<T> {
+    bson::from_document(conv.to_document(value)?)
+        .map_err(|error| Exception::throw_type(value.ctx(), &format!("Invalid {name}: {error}")))
+}
+
 fn parse_transaction_options<'js>(
     ctx: &Ctx<'js>,
     conv: &Conv<'js>,
@@ -53,11 +59,7 @@ fn parse_transaction_options<'js>(
     let mut options = TransactionOptions::default();
     let read_concern: Value = obj.get("readConcern")?;
     if read_concern.is_object() {
-        let doc = conv.to_document(&read_concern)?;
-        options.read_concern = Some(
-            bson::from_document::<ReadConcern>(doc)
-                .map_err(|e| Exception::throw_type(ctx, &format!("Invalid readConcern: {e}")))?,
-        );
+        options.read_concern = Some(concern(conv, &read_concern, "readConcern")?);
     } else if let Some(level) = read_concern.as_string() {
         let level = level.to_string()?;
         if !level.is_empty() {
@@ -69,11 +71,7 @@ fn parse_transaction_options<'js>(
     }
     let write_concern: Value = obj.get("writeConcern")?;
     if write_concern.is_object() {
-        let doc = conv.to_document(&write_concern)?;
-        options.write_concern = Some(
-            bson::from_document::<WriteConcern>(doc)
-                .map_err(|e| Exception::throw_type(ctx, &format!("Invalid writeConcern: {e}")))?,
-        );
+        options.write_concern = Some(concern(conv, &write_concern, "writeConcern")?);
     }
     let read_pref: Value = obj.get("readPreference")?;
     let read_pref = if read_pref.is_string() { object!(ctx; "mode" => read_pref).into_value() } else { read_pref };
@@ -193,7 +191,7 @@ pub(crate) fn advance_operation_time<'js>(
 
 pub(crate) fn advance_cluster_time<'js>(ctx: &Ctx<'js>, handle: SessionId, time: &Value<'js>) -> JsResult<()> {
     let conv = Conv::new(ctx)?;
-    let invalid = |message| errors::thrown(ctx, ErrorClass::MongoInvalidArgumentError, message);
+    let invalid = |message| errors::argument(ctx, message);
     let time = time
         .as_object()
         .filter(|_| !time.is_function())

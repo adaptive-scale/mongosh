@@ -2,10 +2,10 @@
 
 use std::{fmt, ops::Range};
 
-use rquickjs::{Array, Ctx, Result};
+use rquickjs::{Array, Ctx, IntoJs, Result, Value};
 use writeable::{Part, PartsWrite, Writeable};
 
-use crate::js::object;
+use crate::js::{array, object};
 
 /// The part a character forms when it stands next to a number or a currency.
 fn separate_part(ch: char) -> Option<&'static str> {
@@ -115,11 +115,19 @@ impl Formatted {
     }
 
     pub(super) fn array<'js>(&self, ctx: &Ctx<'js>) -> Result<Array<'js>> {
-        let array = Array::new(ctx.clone())?;
-        for (index, (kind, value)) in self.parts.iter().enumerate() {
-            array.set(index, object!(ctx; "type" => *kind, "value" => value.as_str()))?;
+        let part = |(kind, value): &(&str, String)| -> Result<_> {
+            Ok(object!(ctx; "type" => *kind, "value" => value.as_str()))
+        };
+        array(ctx, self.parts.iter().map(part))
+    }
+
+    /// What a formatter gives to JavaScript: the parts, or their text.
+    pub(super) fn into_js<'js>(self, ctx: &Ctx<'js>, parts: bool) -> Result<Value<'js>> {
+        if parts {
+            Ok(self.array(ctx)?.into_value())
+        } else {
+            self.string().into_js(ctx)
         }
-        Ok(array)
     }
 
     pub(super) fn string(&self) -> String {

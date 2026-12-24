@@ -19,6 +19,18 @@ const MODULE_GLOBALS: &[(&str, &str)] = &[
     ("URLSearchParams", "url"),
     ("TextDecoder", "util"),
     ("TextEncoder", "util"),
+    ("performance", "perf_hooks"),
+];
+
+/// Classes that are globals too, but that scripts cannot list.
+const PERFORMANCE_CLASSES: &[&str] = &[
+    "Performance",
+    "PerformanceEntry",
+    "PerformanceMark",
+    "PerformanceMeasure",
+    "PerformanceObserver",
+    "PerformanceObserverEntryList",
+    "PerformanceResourceTiming",
 ];
 
 /// Define a global that is computed on first use and can be replaced.
@@ -67,6 +79,9 @@ pub(crate) fn register(ctx: &Ctx<'_>) -> Result<()> {
     lazy(ctx, "require", true, |ctx| loader::shell_require(ctx))?;
     for &(name, module) in MODULE_GLOBALS {
         lazy(ctx, name, true, move |ctx| builtin::<Object>(ctx, module)?.get(name))?;
+    }
+    for &name in PERFORMANCE_CLASSES {
+        lazy(ctx, name, false, move |ctx| builtin::<Object>(ctx, "perf_hooks")?.get(name))?;
     }
     for name in ["CustomEvent", "Event", "EventTarget"] {
         lazy(ctx, name, false, move |ctx| internal::<Object>(ctx, "internal/event_target")?.get(name))?;

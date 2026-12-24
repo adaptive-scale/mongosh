@@ -108,9 +108,12 @@ options! {
     AuthenticationMechanism: "authenticationMechanism", Value, None, None, None;
     AwsIamSessionToken: "awsIamSessionToken", Value, None, None, None;
     GssapiServiceName: "gssapiServiceName", Value, None, None, None;
+    SspiHostnameCanonicalization: "sspiHostnameCanonicalization", Value, None, None, None;
+    SspiRealmOverride: "sspiRealmOverride", Value, None, None, None;
     AwsAccessKeyId: "awsAccessKeyId", Value, None, None, None;
     AwsSecretAccessKey: "awsSecretAccessKey", Value, None, None, None;
     AwsSessionToken: "awsSessionToken", Value, None, None, None;
+    KmsURL: "kmsURL", Value, None, None, None;
     KeyVaultNamespace: "keyVaultNamespace", Value, None, None, None;
     CryptSharedLibPath: "cryptSharedLibPath", Value, Some("csfleLibraryPath"), None, None;
     OidcFlows: "oidcFlows", Value, None, None, None;

@@ -2,7 +2,10 @@
 
 use rquickjs::{Ctx, IntoJs, Result, Value};
 
-use crate::{errors::invalid, js::property as get};
+use crate::{
+    errors::invalid,
+    js::{nullish, property as get},
+};
 
 pub(crate) fn explain_verbosity<'js>(ctx: Ctx<'js>, verbosity: Value<'js>) -> Result<Value<'js>> {
     match verbosity.as_bool() {
@@ -21,7 +24,7 @@ pub(crate) fn command_explain_verbosity<'js>(explain: Value<'js>) -> Result<Valu
         return explain_verbosity(ctx, explain);
     }
     let verbosity: Value = get(&explain, "verbosity")?;
-    if crate::js::nullish(&verbosity) {
+    if nullish(&verbosity) {
         "allPlansExecution".into_js(&ctx)
     } else {
         Ok(verbosity)

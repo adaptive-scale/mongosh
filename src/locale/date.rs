@@ -12,7 +12,7 @@ use writeable::Writeable;
 use super::{digits, option, parts::Formatted, text::enum_option};
 use crate::js::{
     number::{to_i32, to_i64},
-    object,
+    object, throw_range_error,
 };
 
 #[derive(Clone, Copy)]
@@ -126,10 +126,10 @@ impl Fields {
 
     fn field_set(&self, ctx: &Ctx<'_>) -> Result<CompositeFieldSet> {
         DateTimeFieldBag::try_from_skeleton(&self.skeleton)
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?
+            .map_err(|error| throw_range_error(ctx, error))?
             .to_field_set_builder()
             .build_composite()
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))
+            .map_err(|error| throw_range_error(ctx, error))
     }
 }
 
@@ -202,7 +202,7 @@ impl Settings {
             let mut options = icu_decimal::options::DecimalFormatterOptions::default();
             options.grouping_strategy = Some(icu_decimal::options::GroupingStrategy::Never);
             let decimal = icu_decimal::DecimalFormatter::try_new(self.locale.clone().into(), options)
-                .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+                .map_err(|error| throw_range_error(ctx, error))?;
             let text = |year: i32| decimal.format(&year.into()).write_to_string().into_owned();
             // A two-digit year is the same in every cycle.
             output.replace("year", &text(year_of_era), &text(year_of_era + skipped_years));
@@ -220,7 +220,7 @@ impl Settings {
             let mut fields = numeric_date_fields.peekable();
             if fields.peek().is_some() {
                 let decimal = icu_decimal::DecimalFormatter::try_new(self.locale.clone().into(), Default::default())
-                    .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+                    .map_err(|error| throw_range_error(ctx, error))?;
                 let zero = decimal.format(&0.into()).write_to_string().into_owned();
                 for (field, _) in fields {
                     output.unpad(field, &zero);
@@ -231,8 +231,7 @@ impl Settings {
     }
 
     fn formatter(&self, ctx: &Ctx<'_>) -> Result<DateTimeFormatter<CompositeFieldSet>> {
-        DateTimeFormatter::try_new(self.preferences(), self.fields)
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))
+        DateTimeFormatter::try_new(self.preferences(), self.fields).map_err(|error| throw_range_error(ctx, error))
     }
 
     pub(super) fn format_range(&self, start: Value<'_>, end: Value<'_>) -> Result<String> {
@@ -249,7 +248,7 @@ impl Settings {
             return Err(Exception::throw_range(ctx, "Invalid time value"));
         }
         let formatter = DateRangeFormatter::try_new(self.preferences(), self.fields)
-            .map_err(|error| Exception::throw_range(ctx, &error.to_string()))?;
+            .map_err(|error| throw_range_error(ctx, error))?;
         let range = Formatted::write(formatter.format(&start, &end), date_part).string();
         if !self.resolved.iter().all(|(field, _)| matches!(*field, "month" | "day"))
             || (start.year(), start.month()) != (end.year(), end.month())

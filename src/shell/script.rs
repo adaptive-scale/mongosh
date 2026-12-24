@@ -78,7 +78,7 @@ fn run_sources<'js>(
         evaluate(ctx, evals, &tasks)?;
         for file in files {
             *running_file = true;
-            super::load_file(ctx, file).map_err(input_error)?;
+            super::commands::load_file(ctx, file).map_err(input_error)?;
         }
         Ok(())
     })();

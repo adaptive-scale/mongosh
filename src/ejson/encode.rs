@@ -2,17 +2,13 @@
 
 use std::collections::HashMap;
 
-use rquickjs::{
-    function::{Rest, This},
-    object::Property,
-    Array, Atom, Coerced, Ctx, Exception, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Array, Atom, Coerced, Ctx, Exception, Function, Object, Result, Value};
 
-use super::{construct, ejson_number_tag, options, OptionMode};
+use super::{construct, ejson_number_tag, OptionMode};
 use crate::{
     bson_bindings::bson_error,
     bson_kind::Kind,
-    js::{argument, call, instance_of, stack::StackBudget, truthy, Builtin, Intrinsics},
+    js::{call, define, instance_of, object, stack::StackBudget, truthy, Builtin, Intrinsics, Param},
 };
 
 const MAX_ANCESTORS: usize = 1024;
@@ -125,8 +121,7 @@ fn serialize_wrapper<'js>(
     let ctx = object.ctx();
     match kind {
         Some(Kind::Code) if object.get::<_, Coerced<bool>>("scope")?.0 => {
-            let out = Object::new(ctx.clone())?;
-            out.set("$code", object.get::<_, Value>("code")?)?;
+            let out = object!(ctx; "$code" => object.get::<_, Value>("code")?);
             let scope = serialize_value(ctx, object.get("scope")?, opts, seen, Location::Name("scope"))?;
             out.set("$scope", scope)?;
             Ok(out.into_value())
@@ -141,7 +136,7 @@ fn serialize_document<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut 
     let out = Object::new(ctx.clone())?;
     let mut add = |key: Atom<'js>, value: Value<'js>| {
         let value = serialize_value(ctx, value, opts, seen, Location::Property(key.clone()))?;
-        out.prop(key, Property::from(value).writable().enumerable().configurable())
+        define(&out, key, value)
     };
     if instance_of(object, &Builtin::Map.get(ctx)?)? {
         let entries: Array = Intrinsics::get(ctx).map_entries.call((object.clone(),))?;
@@ -244,9 +239,7 @@ fn check_cycle<'js>(ctx: &Ctx<'js>, value: &Value<'js>, seen: &Ancestors<'js>, k
 
 fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Ancestors<'js>) -> Result<Value<'js>> {
     let ctx = object.ctx();
-    let out = Object::new(ctx.clone())?;
-    out.set("$ref", object.get::<_, Value>("collection")?)?;
-    out.set("$id", serialize_value(ctx, object.get("oid")?, opts, seen, Location::Name("oid"))?)?;
+    let out = object!(ctx; "$ref" => object.get::<_, Value>("collection")?, "$id" => serialize_value(ctx, object.get("oid")?, opts, seen, Location::Name("oid"))?);
     let db: Value = object.get("db")?;
     if truthy(&db)? {
         out.set("$db", db)?;
@@ -261,23 +254,30 @@ fn serialize_dbref<'js>(object: &Object<'js>, opts: &Object<'js>, seen: &mut Anc
     Ok(out.into_value())
 }
 
-pub(super) fn serialize<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+pub(super) fn serialize<'js>(
+    ctx: Ctx<'js>,
+    Param(input): Param<'js>,
+    Param(options): Param<'js>,
+) -> Result<Value<'js>> {
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
-    let opts = options(&ctx, argument(&ctx, &args, 1), OptionMode::Serialize)?;
-    let value = serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))?;
+    let opts = super::options(&ctx, options, OptionMode::Serialize)?;
+    let value = serialize_value(&ctx, input, &opts, &mut Vec::new(), Location::Name("(root)"))?;
     if value.is_symbol() || value.is_function() {
         return Err(Exception::throw_syntax(&ctx, "\"undefined\" is not valid JSON"));
     }
     Ok(value)
 }
 
-pub(super) fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
+pub(super) fn stringify<'js>(
+    ctx: Ctx<'js>,
+    Param(input): Param<'js>,
+    Param(mut replacer): Param<'js>,
+    Param(mut space): Param<'js>,
+    Param(mut options): Param<'js>,
+) -> Result<Value<'js>> {
     let marker = 0;
     let _budget = StackBudget::enter(&marker);
-    let mut replacer = argument(&ctx, &args, 1);
-    let mut space = argument(&ctx, &args, 2);
-    let mut options = argument(&ctx, &args, 3);
     if space.is_object() && !space.is_function() {
         options = space;
         space = Value::new_int(ctx.clone(), 0);
@@ -287,7 +287,7 @@ pub(super) fn stringify<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Res
         replacer = Value::new_undefined(ctx.clone());
     }
     let opts = super::options(&ctx, options, OptionMode::Stringify)?;
-    let value = serialize_value(&ctx, argument(&ctx, &args, 0), &opts, &mut Vec::new(), Location::Name("(root)"))?;
+    let value = serialize_value(&ctx, input, &opts, &mut Vec::new(), Location::Name("(root)"))?;
     let intrinsics = Intrinsics::get(&ctx);
     let value = if intrinsics.has_own_property(intrinsics.object_prototype.clone(), "toJSON")? {
         copy_json_tree(&ctx, value, &mut HashMap::new())?
@@ -324,7 +324,7 @@ fn copy_json_tree<'js>(
     for entry in object.props::<Atom, Value>() {
         let (key, value) = entry?;
         let value = copy_json_tree(ctx, value, copied)?;
-        copy.prop(key, Property::from(value).writable().enumerable().configurable())?;
+        define(&copy, key, value)?;
     }
     Ok(copy.into_value())
 }

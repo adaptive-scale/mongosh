@@ -1,21 +1,24 @@
 //! Operations shared by the shell bindings at the QuickJS boundary.
 
 use rquickjs::{
-    function::{Args, Flat, IntoArgs, IntoJsFunc, This},
+    function::{Args, Flat, FromParam, IntoArgs, IntoJsFunc, ParamRequirement, ParamsAccessor, This},
     object::Property,
     qjs,
     runtime::UserDataGuard,
-    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoJs, Object, Result, Symbol,
-    TypedArray, Value,
+    Array, Atom, Coerced, Constructor, Ctx, Error, Exception, FromJs, Function, IntoAtom, IntoJs, Object, Result,
+    Symbol, TypedArray, Value,
 };
 
+pub(crate) mod continuation;
+mod exceptions;
 pub(crate) mod number;
 pub(crate) mod properties;
 pub(crate) mod stack;
 mod state;
 pub(crate) mod text;
 
-pub(crate) use state::{install, js_state, state, try_state};
+pub(crate) use exceptions::{if_ok, recover, throw_error, throw_range_error, thrown_value, unless_thrown};
+pub(crate) use state::{install, js_state, native_class, state, try_state};
 
 #[derive(Clone, Copy)]
 pub(crate) enum ShellSymbol {
@@ -54,6 +57,10 @@ impl Builtin {
     /// Read the captured object, usually as an `Object`, `Function` or `Constructor`.
     pub(crate) fn get<'js, T: FromJs<'js>>(self, ctx: &Ctx<'js>) -> Result<T> {
         Intrinsics::get(ctx).builtins[self as usize].get()
+    }
+
+    pub(crate) fn construct<'js, T: FromJs<'js>>(self, ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<T> {
+        self.get::<Constructor>(ctx)?.construct(args)
     }
 }
 
@@ -156,6 +163,7 @@ pub(crate) fn method<'js, A, F>(
 where
     F: IntoJsFunc<'js, A> + 'js,
 {
+    let function = crate::session_log::Logged::new(name, function);
     let function = Function::new(prototype.ctx().clone(), function)?.with_name(name)?.with_length(length)?;
     prototype.prop(name, Property::from(function.clone()).writable().configurable())?;
     Ok(function)
@@ -212,6 +220,25 @@ pub(crate) fn argument<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], index: usize) -
     args.get(index).cloned().unwrap_or_else(|| Value::new_undefined(ctx.clone()))
 }
 
+/// A parameter that is `undefined` when a script leaves it out.
+pub(crate) struct Param<'js>(pub Value<'js>);
+
+impl<'js> Param<'js> {
+    pub(crate) fn missing(ctx: &Ctx<'js>) -> Self {
+        Self(Value::new_undefined(ctx.clone()))
+    }
+}
+
+impl<'js> FromParam<'js> for Param<'js> {
+    fn param_requirement() -> ParamRequirement {
+        ParamRequirement::optional()
+    }
+
+    fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> Result<Self> {
+        Ok(if params.is_empty() { Self::missing(params.ctx()) } else { Self(params.arg()) })
+    }
+}
+
 /// Read a property from a shell document. Primitive arguments contribute no fields.
 pub(crate) fn property<'js, T: FromJs<'js>>(value: &Value<'js>, key: &str) -> Result<T> {
     match value.as_object() {
@@ -223,6 +250,20 @@ pub(crate) fn property<'js, T: FromJs<'js>>(value: &Value<'js>, key: &str) -> Re
 /// Define a writable, configurable internal field without exposing it in enumeration.
 pub(crate) fn hidden<'js>(object: &Object<'js>, name: &str, value: impl IntoJs<'js>) -> Result<()> {
     object.prop(name, Property::from(value).writable().configurable())
+}
+
+/// Give an object a property, also where its prototype has a setter or a
+/// read-only property of that name.
+pub(crate) fn define<'js>(object: &Object<'js>, key: impl IntoAtom<'js>, value: impl IntoJs<'js>) -> Result<()> {
+    object.prop(key, Property::from(value).writable().enumerable().configurable())
+}
+
+pub(crate) fn array<'js>(ctx: &Ctx<'js>, values: impl IntoIterator<Item = impl IntoJs<'js>>) -> Result<Array<'js>> {
+    let array = Array::new(ctx.clone())?;
+    for (index, value) in values.into_iter().enumerate() {
+        array.set(index, value)?;
+    }
+    Ok(array)
 }
 
 pub(crate) fn constructor_prototype<'js>(ctx: &Ctx<'js>, receiver: &Value<'js>) -> Result<Object<'js>> {
@@ -325,6 +366,16 @@ pub(crate) fn assign<'js>(ctx: &Ctx<'js>, args: impl IntoArgs<'js>) -> Result<Ob
     Intrinsics::get(ctx).assign.clone().call((Flat(args),))
 }
 
+/// A new object with the own properties of a value.
+pub(crate) fn clone_object<'js>(ctx: &Ctx<'js>, value: impl IntoJs<'js>) -> Result<Object<'js>> {
+    assign(ctx, (Object::new(ctx.clone())?, value))
+}
+
+/// Copy the named properties, including the undefined ones.
+pub(crate) fn copy<'js>(from: &Object<'js>, to: &Object<'js>, names: &[&str]) -> Result<()> {
+    names.iter().try_for_each(|name| to.set(*name, from.get::<_, Value>(*name)?))
+}
+
 /// Copy the defined values of the specified options, reading each getter once.
 pub(crate) fn pick<'js>(ctx: &Ctx<'js>, input: Value<'js>, names: &[&str]) -> Result<Object<'js>> {
     let output = Object::new(ctx.clone())?;
@@ -350,7 +401,7 @@ pub(crate) fn without<'js>(input: &Object<'js>, names: &[&str]) -> Result<Object
         if properties::own_property(input, &key)?.is_some_and(|property| property.enumerable) {
             let atom = Atom::from_value(ctx.clone(), &key)?;
             let value = input.get::<_, Value>(atom.clone())?;
-            output.prop(atom, Property::from(value).writable().enumerable().configurable())?;
+            define(&output, atom, value)?;
         }
     }
     Ok(output)
@@ -374,15 +425,9 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
     }
     let Some(object) = value.as_object() else { return Ok(value) };
     let ctx = value.ctx().clone();
-    let then = match object.get::<_, Value>("then") {
-        Ok(then) => then.into_function(),
-        Err(Error::Exception) if !callback => {
-            let _ = ctx.catch();
-            return Ok(value);
-        }
-        Err(error) => return Err(error),
-    };
-    let Some(then) = then else { return Ok(value) };
+    let then = object.get::<_, Value>("then");
+    let then = if callback { Some(then?) } else { unless_thrown(&ctx, then)? };
+    let Some(then) = then.and_then(Value::into_function) else { return Ok(value) };
     let thenable = if callback {
         let function: Object = Builtin::Function.get(&ctx)?;
         let prototype: Object = function.get("prototype")?;
@@ -393,17 +438,6 @@ fn resolve_thenable<'js>(value: Value<'js>, callback: bool) -> Result<Value<'js>
         value
     };
     call(&Builtin::Promise.get(&ctx)?, "resolve", (thenable,))
-}
-
-/// Take the pending exception off the context as a JS value.
-pub(crate) fn thrown_value<'js>(ctx: &Ctx<'js>, err: Error) -> Value<'js> {
-    if err.is_exception() {
-        return ctx.catch();
-    }
-    match Exception::from_message(ctx.clone(), &err.to_string()) {
-        Ok(exception) => exception.into_object().into_value(),
-        Err(_) => Value::new_undefined(ctx.clone()),
-    }
 }
 
 #[cfg(test)]

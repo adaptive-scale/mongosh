@@ -6,13 +6,16 @@ use std::{
 };
 
 use rquickjs::{
-    class::{JsClass, Trace, Tracer, Writable},
+    class::{Trace, Tracer},
     function::{Opt, Rest, This},
     object::Property,
-    Array, Class, Coerced, Constructor, Ctx, Function, JsLifetime, Object, Result, Value,
+    Array, Class, Coerced, Ctx, Function, Object, Result, Value,
 };
 
-use crate::js::{install, js_state, number::to_u64, Builtin};
+use crate::{
+    errors,
+    js::{array, continuation, install, js_state, number::to_u64, state, Builtin, Param},
+};
 
 #[derive(Clone)]
 struct Timer<'js> {
@@ -23,6 +26,7 @@ struct Timer<'js> {
     callback: Function<'js>,
     arguments: Array<'js>,
     receiver: Object<'js>,
+    continuation: Value<'js>,
 }
 
 impl Timer<'_> {
@@ -149,10 +153,7 @@ impl<'js> Timers<'js> {
     }
 }
 
-// SAFETY: each JS reference is traced, and the queue stays within the owning context.
-unsafe impl<'js> JsLifetime<'js> for Timers<'js> {
-    type Changed<'to> = Timers<'to>;
-}
+crate::js::native_class!(Timers, Writable);
 
 impl<'js> Trace<'js> for Timers<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {
@@ -160,16 +161,8 @@ impl<'js> Trace<'js> for Timers<'js> {
             timer.callback.trace(tracer);
             timer.arguments.trace(tracer);
             timer.receiver.trace(tracer);
+            timer.continuation.trace(tracer);
         }
-    }
-}
-
-impl<'js> JsClass<'js> for Timers<'js> {
-    const NAME: &'static str = "ShellTimers";
-    type Mutable = Writable;
-
-    fn constructor(_: &Ctx<'js>) -> Result<Option<Constructor<'js>>> {
-        Ok(None)
     }
 }
 
@@ -182,7 +175,7 @@ struct TimerState<'js> {
 js_state!(TimerState);
 
 fn queue<'js>(ctx: &Ctx<'js>) -> Class<'js, Timers<'js>> {
-    crate::js::state::<TimerState>(ctx).queue.clone()
+    state::<TimerState>(ctx).queue.clone()
 }
 
 pub(crate) fn keep_script_alive(ctx: &Ctx<'_>) -> Result<bool> {
@@ -196,54 +189,58 @@ enum TimerKind {
     Immediate,
 }
 
-fn schedule<'js>(ctx: Ctx<'js>, args: Rest<Value<'js>>, kind: TimerKind) -> Result<Object<'js>> {
-    let mut args = args.0.into_iter();
-    let value = args.next().unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-    let callback = callback(&ctx, value)?;
+fn schedule<'js>(
+    ctx: Ctx<'js>,
+    callback: Value<'js>,
+    delay: Option<Value<'js>>,
+    arguments: Vec<Value<'js>>,
+    kind: TimerKind,
+) -> Result<Object<'js>> {
+    let callback = self::callback(&ctx, callback)?;
     let immediate = matches!(kind, TimerKind::Immediate);
-    let milliseconds = if immediate {
-        0.0
-    } else if let Some(value) = args.next() {
-        value.get::<Coerced<f64>>()?.0
-    } else {
-        0.0
-    };
+    let milliseconds = delay.map(|delay| delay.get::<Coerced<f64>>()).transpose()?.map_or(0.0, |delay| delay.0);
     let delay = timer_delay(milliseconds);
     let interval = matches!(kind, TimerKind::Interval).then(|| delay.max(Duration::from_millis(1)));
     let deadline = Instant::now() + delay;
-    let arguments = Array::new(ctx.clone())?;
-    for (index, value) in args.enumerate() {
-        arguments.set(index, value)?;
-    }
+    let arguments = array(&ctx, arguments)?;
     let queue = queue(&ctx);
     let id = {
         let mut timers = queue.try_borrow_mut()?;
         timers.next_id += 1;
         timers.next_id
     };
-    let proto = {
-        let state = crate::js::state::<TimerState>(&ctx);
-        if immediate {
-            state.immediate_prototype.clone()
-        } else {
-            state.timeout_prototype.clone()
-        }
+    let handle = new_handle(ctx, immediate)?;
+    let continuation = continuation::get(handle.ctx());
+    handle.prop("_timerId", id as f64)?;
+    handle.prop("_timerImmediate", immediate)?;
+    handle.prop("_timerDelay", milliseconds_from(delay))?;
+    handle.prop("_timerEvery", interval.map_or(0.0, milliseconds_from))?;
+    handle.prop("_timerArgs", arguments.clone())?;
+    handle.prop("_timerCallback", callback.clone())?;
+    handle.prop("_timerContinuation", continuation.clone())?;
+    let timer = Timer {
+        revision: 0,
+        immediate,
+        interval,
+        referenced: true,
+        callback,
+        arguments,
+        receiver: handle.clone(),
+        continuation,
     };
-    let receiver = Object::new_proto(ctx, Some(&proto))?;
-    receiver.prop("_timerId", Property::from(id as f64))?;
-    receiver.prop("_timerImmediate", Property::from(immediate))?;
-    receiver.prop("_timerDelay", Property::from(milliseconds_from(delay)))?;
-    receiver.prop("_timerEvery", Property::from(interval.map_or(0.0, milliseconds_from)))?;
-    receiver.prop("_timerArgs", Property::from(arguments.clone()))?;
-    receiver.prop("_timerCallback", Property::from(callback.clone()))?;
-    receiver.prop("_timerReferenced", Property::from(true).writable())?;
-    receiver.prop("_timerCancelled", Property::from(false).writable())?;
-    queue.try_borrow_mut()?.insert(
-        id,
-        deadline,
-        Timer { revision: 0, immediate, interval, referenced: true, callback, arguments, receiver: receiver.clone() },
-    );
-    Ok(receiver)
+    queue.try_borrow_mut()?.insert(id, deadline, timer);
+    Ok(handle)
+}
+
+/// The object that stands for a timer. Its other properties never change.
+fn new_handle(ctx: Ctx<'_>, immediate: bool) -> Result<Object<'_>> {
+    let state = state::<TimerState>(&ctx);
+    let prototype = if immediate { &state.immediate_prototype } else { &state.timeout_prototype }.clone();
+    drop(state);
+    let handle = Object::new_proto(ctx, Some(&prototype))?;
+    handle.prop("_timerReferenced", Property::from(true).writable())?;
+    handle.prop("_timerCancelled", Property::from(false).writable())?;
+    Ok(handle)
 }
 
 fn milliseconds_from(duration: Duration) -> f64 {
@@ -304,6 +301,7 @@ fn refresh(This(receiver): This<Object<'_>>) -> Result<Object<'_>> {
         callback: receiver.get("_timerCallback")?,
         arguments: receiver.get("_timerArgs")?,
         receiver: receiver.clone(),
+        continuation: receiver.get("_timerContinuation")?,
     };
     let id = to_u64(receiver.get("_timerId")?);
     queue(receiver.ctx()).try_borrow_mut()?.insert(id, deadline, timer);
@@ -326,7 +324,8 @@ pub(crate) fn run_due(
         let id = due.key.id;
         let timer = queue.try_borrow_mut()?.take_due(due);
         let Some(timer) = timer else { continue };
-        let result = crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver));
+        let call = || crate::js::call_array(&timer.callback, &timer.arguments, 0, Some(timer.receiver));
+        let result = continuation::run_with(ctx, &timer.continuation, call);
         queue.try_borrow_mut()?.finish_run(id);
         result?;
         if !after_callback()? {
@@ -383,7 +382,15 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         ("setInterval", 2, TimerKind::Interval),
         ("setImmediate", 1, TimerKind::Immediate),
     ] {
-        let func = Function::new(ctx.clone(), move |ctx, args| schedule(ctx, args, kind))?;
+        let func = if matches!(kind, TimerKind::Immediate) {
+            Function::new(ctx.clone(), move |ctx, Param(callback), Rest(arguments)| {
+                schedule(ctx, callback, None, arguments, kind)
+            })
+        } else {
+            Function::new(ctx.clone(), move |ctx, Param(callback), Param(delay), Rest(arguments)| {
+                schedule(ctx, callback, Some(delay), arguments, kind)
+            })
+        }?;
         global.set(name, func.with_name(name)?.with_length(length)?)?;
     }
     for (name, immediate) in [("clearTimeout", false), ("clearInterval", false), ("clearImmediate", true)] {
@@ -394,38 +401,10 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
 }
 
 pub(crate) fn callback<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> Result<Function<'js>> {
-    if let Some(function) = value.as_function() {
-        return Ok(function.clone());
+    match value.as_function() {
+        Some(function) => Ok(function.clone()),
+        None => Err(errors::invalid_argument_type(ctx, "The \"callback\" argument must be of type function", value)),
     }
-
-    let actual = if value.is_null() {
-        "null".to_owned()
-    } else if value.is_undefined() {
-        "undefined".to_owned()
-    } else if let Some(object) = value.as_object() {
-        let ctor: Value = object.get("constructor")?;
-        let name = ctor.as_object().map(|ctor| ctor.get::<_, Value>("name")).transpose()?;
-        match name.and_then(Value::into_string) {
-            Some(name) => format!("an instance of {}", name.to_string()?),
-            None => "an object".to_owned(),
-        }
-    } else {
-        let kind = crate::js::typeof_name(&value);
-        let inspect: Function = crate::inspect::function(ctx);
-        let mut rendered: String = inspect.call((value,))?;
-        if kind == "string" && rendered.chars().count() > 28 {
-            let quote = rendered.chars().next().unwrap_or('\'');
-            rendered = rendered.chars().take(26).collect();
-            rendered.push_str("...");
-            rendered.push(quote);
-        }
-        format!("type {kind} ({rendered})")
-    };
-    let ctor: Constructor = Builtin::TypeError.get(ctx)?;
-    let error: Object =
-        ctor.construct((format!("The \"callback\" argument must be of type function. Received {actual}"),))?;
-    error.set("code", "ERR_INVALID_ARG_TYPE")?;
-    Err(ctx.throw(error.into_value()))
 }
 
 #[cfg(test)]

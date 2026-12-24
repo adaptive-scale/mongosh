@@ -2,17 +2,14 @@
 
 use std::{cell::RefCell, collections::HashSet};
 
-use rquickjs::{Ctx, JsLifetime};
+use rquickjs::Ctx;
 
-use crate::js::{install, state};
+use crate::js::{install, js_state, state};
 
 #[derive(Default)]
 struct Printed(RefCell<HashSet<String>>);
 
-// SAFETY: the texts are plain Rust strings.
-unsafe impl<'js> JsLifetime<'js> for Printed {
-    type Changed<'to> = Self;
-}
+js_state!('static Printed);
 
 pub(crate) fn register(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
     install(ctx, Printed::default())

@@ -27,14 +27,6 @@ const DOCUMENTATION: &str = "https://mongodb.com/docs/manual/core/security-clien
 pub(crate) use client::create_encrypted_collection;
 pub(crate) use state_collections::{create_collection, drop_state_collections};
 
-/// The cryptography for encryption is not FIPS-validated.
-pub(crate) fn available() -> std::result::Result<(), &'static str> {
-    if crate::tls::fips_mode() {
-        return Err("Client-side field level encryption is not available in FIPS mode");
-    }
-    Ok(())
-}
-
 /// The encryption of one connection.
 pub(crate) struct Encryption<'js> {
     pub(crate) options: EncryptionOptions,
@@ -61,7 +53,6 @@ impl<'js> Encryption<'js> {
     /// The second argument of `Mongo()`.
     pub(crate) fn from_js(ctx: &Ctx<'js>, value: &Value<'js>) -> Result<Self> {
         let (options, key_vault_client) = options::parse(ctx, value)?;
-        available().map_err(|message| rquickjs::Exception::throw_message(ctx, message))?;
         Ok(Self { key_vault_client, ..options.into() })
     }
 
@@ -75,7 +66,7 @@ impl<'js> Encryption<'js> {
 }
 
 /// The encryption of a connection that a `ClientEncryption` belongs to.
-fn required<'js>(mongo: &Mongo<'js>) -> Result<std::rc::Rc<Encryption<'js>>> {
+fn configured<'js>(mongo: &Mongo<'js>) -> Result<std::rc::Rc<Encryption<'js>>> {
     mongo.encryption().ok_or_else(|| {
         errors::coded(
             mongo.ctx(),
@@ -100,12 +91,12 @@ fn cached<'js>(
 }
 
 pub(crate) fn client_encryption<'js>(mongo: &Mongo<'js>) -> Result<Object<'js>> {
-    let encryption = required(mongo)?;
+    let encryption = configured(mongo)?;
     cached(&encryption.client, || ShellClass::ClientEncryption.construct(mongo.ctx(), (mongo.clone(),)))
 }
 
 pub(crate) fn key_vault<'js>(mongo: &Mongo<'js>) -> Result<Object<'js>> {
-    let encryption = required(mongo)?;
+    let encryption = configured(mongo)?;
     cached(&encryption.key_vault, || {
         let client = client_encryption(mongo)?;
         let vault = ShellClass::KeyVault.construct(mongo.ctx(), (client,))?;
@@ -135,7 +126,7 @@ fn majority<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 fn update_key<'js>(vault: &Object<'js>, id: Value<'js>, update: Value<'js>) -> Result<Value<'js>> {
     let ctx = vault.ctx();
     let mongo = mongo_of(vault)?;
-    let keys = required(&mongo)?.data_keys(&mongo)?;
+    let keys = configured(&mongo)?.data_keys(&mongo)?;
     call(&keys, "findOneAndUpdate", (object!(ctx; "_id" => id), update, majority(ctx)?))
 }
 

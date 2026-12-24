@@ -16,7 +16,7 @@ use rquickjs::{Object, Result, Value};
 
 use crate::{
     handles::Mongo,
-    js::{assign, nullish, object, truthy},
+    js::{assign, nullish, object, truthy, without},
     native::{self, SessionId},
 };
 
@@ -44,58 +44,90 @@ fn connection_read_preference<'js>(mongo: &Mongo<'js>) -> Result<Value<'js>> {
     Ok(Value::new_undefined(mongo.ctx().clone()))
 }
 
+/// The servers that a command may run on.
+fn selection<'js>(
+    mongo: &Mongo<'js>,
+    operation: Operation,
+    session: Session,
+    read_preference: Option<Value<'js>>,
+) -> Result<Selection<'js>> {
+    if let Some(preference) = read_preference {
+        if truthy(&preference)? {
+            return Ok(Selection::Explicit(preference));
+        }
+    }
+    let needs_primary = match operation {
+        Operation::CollectionWrite => session.in_transaction,
+        Operation::ClientBulkWrite => session.id.is_some(),
+        _ => false,
+    };
+    if needs_primary {
+        Ok(Selection::Primary)
+    } else if operation.uses_read_preference() && !session.in_transaction {
+        connection_read_preference(mongo).map(Selection::Explicit)
+    } else {
+        // The driver applies the read preference of the transaction.
+        Ok(Selection::DriverDefault)
+    }
+}
+
+/// Add the read concern of the connection. In a transaction, only the first
+/// command has one, and the driver adds it.
+fn with_read_concern<'js>(
+    mongo: &Mongo<'js>,
+    command: Object<'js>,
+    operation: Operation,
+    in_transaction: bool,
+) -> Result<Object<'js>> {
+    let is_explicit = !command.get::<_, Value>("readConcern")?.is_undefined();
+    if in_transaction {
+        return if is_explicit { without(&command, &["readConcern"]) } else { Ok(command) };
+    }
+    let Some(concern) = mongo.read_concern().filter(|_| !is_explicit) else { return Ok(command) };
+    if matches!(operation, Operation::Read) {
+        return with_field(command, object!(mongo.ctx(); "readConcern" => concern));
+    }
+    command.set("readConcern", concern)?;
+    Ok(command)
+}
+
+/// Add the `maxTimeMS` of the shell's settings.
+fn with_time_limit(command: Object<'_>) -> Result<Object<'_>> {
+    let ctx = command.ctx();
+    if !command.get::<_, Value>("maxTimeMS")?.is_undefined() {
+        return Ok(command);
+    }
+    match crate::settings::max_time(ctx)? {
+        Some(limit) => with_field(command.clone(), object!(ctx; "maxTimeMS" => limit)),
+        None => Ok(command),
+    }
+}
+
+/// Copy a command that belongs to the script and add a field.
+fn with_field<'js>(command: Object<'js>, field: Object<'js>) -> Result<Object<'js>> {
+    let ctx = command.ctx().clone();
+    assign(&ctx, (Object::new(ctx.clone())?, command, field))
+}
+
 pub(crate) fn prepare<'js>(
     mongo: &Mongo<'js>,
     database: &str,
     mut document: Value<'js>,
     options: Options<'js>,
 ) -> Result<Request<'js>> {
-    let ctx = mongo.ctx();
     let Options { operation, session, read_preference, execution } = options;
-    let selection = match read_preference {
-        Some(pref) if truthy(&pref)? => Selection::Explicit(pref),
-        _ if matches!(operation, Operation::CollectionWrite) && session.in_transaction
-            || matches!(operation, Operation::ClientBulkWrite) && session.id.is_some() =>
-        {
-            Selection::Primary
+    let selection = selection(mongo, operation, session, read_preference)?;
+    if let Some(mut command) = document.as_object().cloned() {
+        if operation.uses_read_concern() {
+            command = with_read_concern(mongo, command, operation, session.in_transaction)?;
         }
-        // The driver applies the read preference of the transaction.
-        _ if operation.uses_read_preference() && !session.in_transaction => {
-            Selection::Explicit(connection_read_preference(mongo)?)
+        if matches!(
+            operation,
+            Operation::Read | Operation::ListDatabases | Operation::CollectionWrite | Operation::ClientBulkWrite
+        ) {
+            command = with_time_limit(command)?;
         }
-        _ => Selection::DriverDefault,
-    };
-    if operation.uses_read_concern() {
-        if let Some(command) = document.as_object() {
-            let explicit: Value = command.get("readConcern")?;
-            if session.in_transaction {
-                if !explicit.is_undefined() {
-                    document = crate::js::without(command, &["readConcern"])?.into_value();
-                }
-            } else if explicit.is_undefined() {
-                if let Some(concern) = mongo.read_concern() {
-                    if matches!(operation, Operation::Read) {
-                        let extra = object!(ctx; "readConcern" => concern);
-                        document = assign(ctx, (Object::new(ctx.clone())?, document, extra))?.into_value();
-                    } else {
-                        command.set("readConcern", concern)?;
-                    }
-                }
-            }
-        }
-    }
-    if matches!(
-        operation,
-        Operation::Read | Operation::ListDatabases | Operation::CollectionWrite | Operation::ClientBulkWrite
-    ) {
-        if let Some(command) = document.as_object() {
-            if command.get::<_, Value>("maxTimeMS")?.is_undefined() {
-                if let Some(max_time) = crate::settings::max_time(ctx)? {
-                    let extra = object!(ctx; "maxTimeMS" => max_time);
-                    document = assign(ctx, (Object::new(ctx.clone())?, document, extra))?.into_value();
-                }
-            }
-        }
+        document = command.into_value();
     }
     Ok(Request {
         client: mongo.client(),

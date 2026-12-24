@@ -1,0 +1,9 @@
+bounded [ Decimal128('0'), Decimal128('3.14') ]
+bounded [ Decimal128('3.15'), Decimal128('42'), Decimal128('99.99') ]
+MongoCryptError: Infinity and Nan Decimal128 values are not supported.
+MongoCryptError: Value must be greater than or equal to the minimum value and less than or equal to the maximum value, got min: -100E+0, max: +100E+0, value: +1005E-1
+full [ Decimal128('0'), Decimal128('3.14') ]
+full [ Decimal128('3.15'), Decimal128('42'), Decimal128('99.99') ]
+MongoCryptError: Infinity and Nan Decimal128 values are not supported.
+encrypted 100.5
+[exit 0]

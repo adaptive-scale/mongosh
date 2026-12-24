@@ -26,11 +26,13 @@ VENDOR = Path(__file__).resolve().parents[1] / "vendor"
 DOWNLOADS = VENDOR / ".downloads"
 LIBRARIES = sorted(path.name.removesuffix("-patches") for path in VENDOR.glob("*-patches"))
 STAMP = ".mongo-sh.json"
-# The label in the first line of a series, and where its archive comes from.
+# The label in the first line of a series, and where its archive comes from. A
+# path is inside the archive of the library that the label ends with.
 SOURCES = {
     "Published crate": "https://static.crates.io/crates/{name}/{name}-{version}.crate",
     "MongoDB release": "https://github.com/mongodb/{name}/archive/refs/tags/{version}.tar.gz",
     "Node.js release": "https://nodejs.org/dist/v{version}/{name}-v{version}.tar.xz",
+    "Bundled with libmongocrypt": "third-party/{name}{version}.tar.xz",
 }
 # Node's build adds its bundled packages to the library under another name.
 MOVED = {"lib/internal/deps/": "deps/"}
@@ -63,23 +65,31 @@ class Library:
         header, *lines = (self.directory / "series").read_text().splitlines()
         label, _, release = header.removeprefix("# ").partition(": ")
         self.name, self.version, self.checksum = release.split()
-        self.url = SOURCES[label].format(name=self.name, version=self.version)
+        self.source = SOURCES[label].format(name=self.name, version=self.version)
+        self.bundle = label.removeprefix("Bundled with ") if label.startswith("Bundled with ") else None
         # The patches, each with the files that it changes.
         self.patches = [(line.split()[0], line.split()[1:]) for line in lines if line and not line.startswith("#")]
         # The published files and directories to use. Without a list, that is all of them.
         listed = self.directory / "files"
         self.files = listed.read_text().split() if listed.is_file() else None
 
+    def verify(self, content):
+        checksum = hashlib.sha256(content).hexdigest()
+        if checksum != self.checksum:
+            raise SystemExit(f"{self.source} has checksum {checksum}, but the series file has {self.checksum}")
+        return content
+
     def archive(self):
+        if self.bundle:
+            with tarfile.open(fileobj=io.BytesIO(Library(self.bundle).archive())) as outer:
+                member = next(entry for entry in outer if entry.name.partition("/")[2] == self.source)
+                return self.verify(outer.extractfile(member).read())
         path = DOWNLOADS / f"{self.name}-{self.version}"
         if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == self.checksum:
             return path.read_bytes()
-        print(f"{self.name}: downloading {self.url}", flush=True)
-        with urllib.request.urlopen(self.url, timeout=60) as response:
-            content = response.read()
-        checksum = hashlib.sha256(content).hexdigest()
-        if checksum != self.checksum:
-            raise SystemExit(f"{self.url} has checksum {checksum}, but the series file has {self.checksum}")
+        print(f"{self.name}: downloading {self.source}", flush=True)
+        with urllib.request.urlopen(self.source, timeout=60) as response:
+            content = self.verify(response.read())
         DOWNLOADS.mkdir(exist_ok=True)
         temporary = path.with_name(f"{path.name}.{os.getpid()}")
         temporary.write_bytes(content)

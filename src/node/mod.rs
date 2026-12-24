@@ -13,7 +13,6 @@ use crate::js::{js_state, object, state};
 mod binding;
 mod bytes;
 mod encoding;
-mod errno;
 mod esm;
 mod globals;
 mod loader;
@@ -23,8 +22,10 @@ mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use binding::tty::restore as restore_terminal;
 pub(crate) use esm::Modules;
 pub(crate) use globals::register;
+pub(crate) use loader::resolve_path;
 pub(crate) use process::emit_exit;
 use sources::{find_script, script};
 
@@ -32,6 +33,7 @@ use sources::{find_script, script};
 const PUBLIC_MODULES: &[&str] = &[
     "assert",
     "assert/strict",
+    "async_hooks",
     "buffer",
     "child_process",
     "constants",
@@ -45,9 +47,12 @@ const PUBLIC_MODULES: &[&str] = &[
     "path",
     "path/posix",
     "path/win32",
+    "perf_hooks",
     "process",
     "punycode",
     "querystring",
+    "readline",
+    "readline/promises",
     "stream",
     "stream/promises",
     "string_decoder",
@@ -77,7 +82,6 @@ const OTHER_MODULES: &[&str] = &[
     "_stream_writable",
     "_tls_common",
     "_tls_wrap",
-    "async_hooks",
     "cluster",
     "console",
     "dgram",
@@ -90,9 +94,6 @@ const OTHER_MODULES: &[&str] = &[
     "inspector",
     "inspector/promises",
     "net",
-    "perf_hooks",
-    "readline",
-    "readline/promises",
     "repl",
     "stream/consumers",
     "stream/web",

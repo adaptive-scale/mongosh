@@ -1,0 +1,58 @@
+after undefined 7
+async1 1 o1
+async2 2 o2
+await reject1 1 o1
+await reject2 2 o2
+await timer1 1 o1
+await timer2 2 o2
+await1 1 o1
+await2 2 o2
+back 1 7
+bind 19 bound 7
+disabled undefined 7
+disposed undefined 7
+enterWith1 entered1 o1
+enterWith2 entered2 o2
+event emit 7
+exit undefined 7
+finally1 1 o1
+finally2 2 o2
+for await11 1 o1
+for await12 1 o1
+for await21 2 o2
+for await22 2 o2
+fs1 1 o1
+fs2 2 o2
+generator1 1 o1
+generator2 2 o2
+immediate1 1 o1
+immediate2 2 o2
+in thenable1 1 o1
+in thenable2 2 o2
+interval1 1 o1
+interval2 2 o2
+microtask1 1 o1
+microtask2 2 o2
+outside undefined 7
+pending then1 1 o1
+pending then2 2 o2
+random1 1 o1
+random2 2 o2
+reject1 1 o1
+reject2 2 o2
+scope scope 7
+snapshot snap 7
+start undefined 7
+then1 1 o1
+then2 2 o2
+thenable1 1 o1
+thenable2 2 o2
+throw undefined 7
+tick1 1 o1
+tick2 2 o2
+timeout1 1 o1
+timeout2 2 o2
+zlib1 1 o1
+zlib2 2 o2
+other ""
+[exit 0]

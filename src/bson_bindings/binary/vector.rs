@@ -1,14 +1,11 @@
 //! BSON vector payload layout and JS typed-array adapters.
 
-use rquickjs::{
-    function::{Rest, This},
-    Coerced, Constructor, Ctx, Exception, Function, Object, Result, TypedArray, Value,
-};
+use rquickjs::{function::This, Coerced, Constructor, Ctx, Exception, Function, Object, Result, TypedArray, Value};
 
-use super::{argument, as_view, bson_error, buffer, bytes, call, constructor, content, nullish, subtype, VECTOR};
+use super::{as_view, bson_error, buffer, bytes, call, constructor, content, nullish, subtype, VECTOR};
 use crate::js::{
     number::{to_byte, to_u32},
-    Builtin,
+    Builtin, Param,
 };
 
 pub(super) const PACKED: u8 = 0x10;
@@ -90,15 +87,19 @@ fn make_vector<'js>(ctx: &Ctx<'js>, kind: u8, padding: u8, data: Vec<u8>) -> Res
     constructor(ctx, "Binary")?.construct((TypedArray::new(ctx.clone(), vector)?, VECTOR))
 }
 
-pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, kind: u8) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+pub(super) fn vector_from_array<'js>(
+    ctx: Ctx<'js>,
+    Param(input): Param<'js>,
+    Param(padding): Param<'js>,
+    kind: u8,
+) -> Result<Object<'js>> {
     if nullish(&input) {
         return Err(crate::errors::nullish_property(&input, "byteLength"));
     }
     let input: Object = Builtin::Object.get::<Function>(&ctx)?.call((input,))?;
     let input = as_view(&ctx, &input)?;
     let padding = if kind == PACKED {
-        let padding = to_byte(argument(&ctx, &args, 1).get::<Coerced<i32>>()?.0);
+        let padding = to_byte(padding.get::<Coerced<i32>>()?.0);
         validate_packed_padding(&ctx, Some(padding), input.is_empty())?;
         padding
     } else {
@@ -107,8 +108,7 @@ pub(super) fn vector_from_array<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>
     make_vector(&ctx, kind, padding, bytes(&input))
 }
 
-pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+pub(super) fn pack_bits<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
     if nullish(&input) {
         return Err(crate::errors::nullish_property(&input, "length"));
     }

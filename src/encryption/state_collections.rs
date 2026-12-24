@@ -7,7 +7,7 @@ use crate::{
     convert::Conv,
     errors::{self, ErrorClass},
     handles::Database,
-    js::{call, nullish, object, property, thrown_value, truthy},
+    js::{call, nullish, object, property, recover, truthy},
 };
 
 /// The first wire version with queryable encryption, of MongoDB 7.0.
@@ -94,15 +94,9 @@ pub(crate) fn drop_state_collections<'js>(db: &Database<'js>, name: &str, option
         return Ok(());
     }
     for state in names(&fields, name)? {
-        match run(db, object!(ctx; "drop" => state)) {
-            Err(Error::Exception) => {
-                let error = thrown_value(ctx, Error::Exception);
-                if !errors::has_code_name(&error, "NamespaceNotFound")? {
-                    return Err(ctx.throw(error));
-                }
-            }
-            result => drop(result?),
-        }
+        recover(ctx, run(db, object!(ctx; "drop" => state)).map(drop), |error| {
+            Ok(errors::has_code_name(error, "NamespaceNotFound")?.then_some(()))
+        })?;
     }
     Ok(())
 }

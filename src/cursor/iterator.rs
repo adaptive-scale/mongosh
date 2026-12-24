@@ -1,18 +1,12 @@
 //! JavaScript iterator and async iterator protocols for shell cursors.
 
-use rquickjs::{
-    function::{Rest, This},
-    object::Property,
-    Coerced, Ctx, Function, Object, Result, Symbol, Value,
-};
+use rquickjs::{function::This, object::Property, Coerced, Ctx, Function, Object, Result, Symbol, Value};
 
-use super::{argument, call};
-use crate::js::{install, js_state, state, Builtin};
+use super::call;
+use crate::js::{install, js_state, object, state, thrown_value, Builtin, Param};
 
 fn result<'js>(ctx: &Ctx<'js>, value: Value<'js>, done: bool) -> Result<Object<'js>> {
-    let result = Object::new(ctx.clone())?;
-    result.set("value", value)?;
-    result.set("done", done)?;
+    let result = object!(ctx; "value" => value, "done" => done);
     Ok(result)
 }
 
@@ -59,7 +53,7 @@ fn next(This(iterator): This<Object<'_>>) -> Result<Object<'_>> {
     }
 }
 
-fn return_<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn return_<'js>(This(iterator): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     let ctx = iterator.ctx();
     // mongosh's synchronous for-of adapter advances the underlying iterator
     // after the loop body, even when the body breaks.
@@ -67,12 +61,12 @@ fn return_<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>)
         advance(&iterator)?;
     }
     stop(&iterator)?;
-    result(ctx, argument(ctx, &args, 0), true)
+    result(ctx, value, true)
 }
 
-fn throw<'js>(This(iterator): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
+fn throw<'js>(This(iterator): This<Object<'js>>, Param(value): Param<'js>) -> Result<Object<'js>> {
     iterator.set("finished", true)?;
-    Err(iterator.ctx().throw(argument(iterator.ctx(), &args, 0)))
+    Err(iterator.ctx().throw(value))
 }
 
 /// Turns the value of a settled cursor promise into an iterator result.
@@ -102,7 +96,7 @@ fn to_async<'js>(ctx: &Ctx<'js>, outcome: Result<Object<'js>>) -> Result<Value<'
     let outcome = match outcome {
         Ok(outcome) => outcome,
         Err(error) => {
-            let value = crate::js::thrown_value(ctx, error);
+            let value = thrown_value(ctx, error);
             let (promise, _, reject) = ctx.promise()?;
             reject.call::<_, ()>((value,))?;
             return Ok(promise.into_value());

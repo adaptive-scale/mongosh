@@ -5,7 +5,7 @@
 
 use rquickjs::{convert::List, function::Opt, Class, Ctx, IntoJs, Object, Result, Value};
 
-use super::{functions, plain_class};
+use super::functions;
 use crate::{
     js::{
         number::{to_u32, to_u64},
@@ -71,7 +71,7 @@ impl Parameters {
 
 struct Codec(Box<dyn Stream>);
 
-plain_class!(Codec, Writable);
+crate::js::native_class!('static Codec, Writable);
 
 /// Create a stream for one of the modes in Node's `zlib.constants`.
 fn create(options: &Object<'_>) -> Result<Attempt<Box<dyn Stream>>> {

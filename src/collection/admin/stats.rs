@@ -1,13 +1,13 @@
 //! Collection statistics commands and reduction of per-shard results.
 
-use rquickjs::{function::This, Array, Coerced, Error, Exception, IntoJs, Object, Result, Value};
+use rquickjs::{function::This, Array, Coerced, Exception, IntoJs, Object, Result, Value};
 
 use super::{active_namespace, full_name_method, invalid, or_object, text};
 use crate::{
-    collection::{array, reads, to_number},
-    errors::{self, ErrorClass, ErrorCode},
+    collection::{reads, to_number},
+    errors,
     handles::Collection,
-    js::{assign, call, object, truthy, typeof_name, Builtin},
+    js::{array, call, clone_object, object, truthy, typeof_name, unless_thrown, Builtin, Param},
 };
 
 fn aggregate<'js>(collection: &Collection<'js>, stages: Array<'js>) -> Result<Array<'js>> {
@@ -112,7 +112,7 @@ impl<'js> Totals<'js> {
 /// The statistics of one shard, with its sizes scaled.
 fn scaled_shard<'js>(storage: &Object<'js>, factor: f64) -> Result<Object<'js>> {
     let ctx = storage.ctx();
-    let copy = assign(ctx, (Object::new(ctx.clone())?, storage.clone()))?;
+    let copy = clone_object(ctx, storage.clone())?;
     for field in SCALED {
         let value: Value = copy.get(*field)?;
         if !value.is_undefined() {
@@ -130,27 +130,20 @@ fn scaled_shard<'js>(storage: &Object<'js>, factor: f64) -> Result<Object<'js>> 
 fn is_sharded(collection: &Collection<'_>, namespace: &str) -> Result<bool> {
     let ctx = collection.ctx();
     let command = object!(ctx; "count" => "collections", "query" => active_namespace(ctx, namespace)?);
-    match crate::command::run_named::<Object>(&collection.mongo(), "config", command, Default::default()) {
-        Ok(reply) => Ok(reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0),
-        Err(Error::Exception) => {
-            ctx.catch();
-            Ok(false)
-        }
-        Err(error) => Err(error),
-    }
+    let reply = crate::command::run_named::<Object>(&collection.mongo(), "config", command, Default::default());
+    let Some(reply) = unless_thrown(ctx, reply)? else { return Ok(false) };
+    Ok(reply.get::<_, Value>("n")?.get::<Coerced<f64>>()?.0 > 0.0)
 }
 
 pub(in crate::collection) fn aggregated_stats<'js>(
     This(collection): This<Collection<'js>>,
-    scale: Value<'js>,
+    Param(scale): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let stats = storage_stats(&collection, object!(ctx; "scale" => 1))?;
     if stats.is_empty() {
-        return Err(errors::coded(
+        return Err(errors::unavailable(
             ctx,
-            ErrorClass::MongoshRuntimeError,
-            ErrorCode::NotConnected,
             format!("Error running $collStats aggregation stage on {}", full_name_method(&collection)?),
         ));
     }
@@ -183,7 +176,7 @@ pub(in crate::collection) fn aggregated_stats<'js>(
 
 pub(in crate::collection) fn stats<'js>(
     This(collection): This<Collection<'js>>,
-    options: Value<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
     let options = if options.is_number() {
@@ -197,7 +190,7 @@ pub(in crate::collection) fn stats<'js>(
             let value: String = string.call((options,))?;
             return Err(Exception::throw_type(ctx, &format!("Cannot create property 'scale' on {kind} '{value}'")));
         }
-        assign(ctx, (Object::new(ctx.clone())?, options))?
+        clone_object(ctx, options)?
     };
     let key: Value = options.get("indexDetailsKey")?;
     let index: Value = options.get("indexDetailsName")?;
@@ -249,7 +242,7 @@ pub(in crate::collection) fn size_stat<'js>(collection: &Collection<'js>, key: &
 
 pub(in crate::collection) fn latency_stats<'js>(
     This(collection): This<Collection<'js>>,
-    options: Value<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Array<'js>> {
     let ctx = collection.ctx();
     aggregate(

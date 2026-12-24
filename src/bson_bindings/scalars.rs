@@ -1,18 +1,14 @@
 //! BSON scalar registrations and document-oriented wrappers.
 
-use rquickjs::{
-    function::{Rest, This},
-    object::{Accessor, Filter},
-    Atom, Coerced, Ctx, Error, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, object::Filter, Atom, Coerced, Ctx, Error, Function, Object, Result, Value};
 
 use super::{
-    argument, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show, static_method,
-    tagged,
+    alias_property, bson_error, call, class, constructor, describe, js_string, method, nullish, option, show,
+    static_method, tagged,
 };
 use crate::{
     errors::{validate_argument, ArgumentType as Arg},
-    js::Builtin,
+    js::{object, Builtin, Param},
 };
 
 mod date;
@@ -29,18 +25,10 @@ fn register_boundary<'js>(bson: &Object<'js>, name: &'static str, key: &'static 
     Ok(())
 }
 
-fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let pattern = argument(&ctx, &args, 0);
+fn bson_regex<'js>(ctx: Ctx<'js>, Param(pattern): Param<'js>, Param(options): Param<'js>) -> Result<Object<'js>> {
     let Some(pattern_string) = pattern.as_string() else {
-        let message = if nullish(&pattern) {
-            let value = if pattern.is_null() { "null" } else { "undefined" };
-            format!("Cannot read properties of {value} (reading 'indexOf')")
-        } else {
-            "e.indexOf is not a function".into()
-        };
-        return Err(rquickjs::Exception::throw_type(&ctx, &message));
+        return Err(crate::errors::unreadable(&pattern, "indexOf", "e.indexOf is not a function"));
     };
-    let options = argument(&ctx, &args, 1);
     let mut flags: Vec<_> = if nullish(&options) { Vec::new() } else { js_string(&ctx, options)?.chars().collect() };
     flags.sort_unstable();
     let options: String = flags.iter().collect();
@@ -60,17 +48,14 @@ fn bson_regex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object
             return Err(bson_error(&ctx, format!("The regular expression option [{flag}] is not supported")));
         }
     }
-    let regex = Object::new(ctx)?;
-    regex.set("pattern", pattern)?;
-    regex.set("options", options)?;
+    let regex = object!(&ctx; "pattern" => pattern, "options" => options);
     Ok(regex)
 }
 
 fn register_regex<'js>(bson: &Object<'js>) -> Result<()> {
     let prototype = Object::new(bson.ctx().clone())?;
     let ctor = class(bson, "BSONRegExp", 2, prototype.clone(), bson_regex)?;
-    static_method(&ctor, "parseOptions", 1, |ctx: Ctx<'js>, Rest(args)| -> Result<String> {
-        let flags = argument(&ctx, &args, 0);
+    static_method(&ctor, "parseOptions", 1, |ctx: Ctx<'js>, Param(flags): Param<'js>| -> Result<String> {
         if !flags.get::<Coerced<bool>>()?.0 {
             return Ok(String::new());
         }
@@ -80,16 +65,14 @@ fn register_regex<'js>(bson: &Object<'js>) -> Result<()> {
         flags.sort_unstable();
         Ok(flags.into_iter().collect::<String>())
     })?;
-    describe(&prototype, "BSONRegExp", |This(regex): This<Object<'js>>, Rest(args)| {
+    describe(&prototype, "BSONRegExp", |This(regex): This<Object<'js>>, _: Param<'js>, Param(opts): Param<'js>| {
         let ctx = regex.ctx();
-        let opts = argument(ctx, &args, 1);
         let pattern = show(ctx, js_string(ctx, regex.get("pattern")?)?, &opts)?;
         let options = show(ctx, js_string(ctx, regex.get("options")?)?, &opts)?;
         Ok::<_, Error>(format!("BSONRegExp({pattern}, {options})"))
     })?;
-    method(&prototype, "toExtendedJSON", 1, |This(regex): This<Object<'js>>, Rest(args)| {
+    method(&prototype, "toExtendedJSON", 1, |This(regex): This<Object<'js>>, Param(opts): Param<'js>| {
         let ctx = regex.ctx();
-        let opts = argument(ctx, &args, 0);
         let pattern: Value = regex.get("pattern")?;
         let flags: Value = regex.get("options")?;
         if option(&opts, "legacy")? {
@@ -107,15 +90,12 @@ fn register_regex<'js>(bson: &Object<'js>) -> Result<()> {
 
 fn register_symbol<'js>(bson: &Object<'js>) -> Result<()> {
     let prototype = Object::new(bson.ctx().clone())?;
-    class(bson, "BSONSymbol", 1, prototype.clone(), |ctx: Ctx<'js>, Rest(args)| {
-        tagged(&ctx, "value", argument(&ctx, &args, 0))
+    class(bson, "BSONSymbol", 1, prototype.clone(), |ctx: Ctx<'js>, Param(input): Param<'js>| {
+        tagged(&ctx, "value", input)
     })?;
-    describe(&prototype, "BSONSymbol", |This(symbol): This<Object<'js>>, Rest(args)| {
+    describe(&prototype, "BSONSymbol", |This(symbol): This<Object<'js>>, _: Param<'js>, Param(input): Param<'js>| {
         let ctx = symbol.ctx();
-        Ok::<_, Error>(format!(
-            "BSONSymbol({})",
-            show(ctx, symbol.get::<_, Value>("value")?, &argument(ctx, &args, 1))?
-        ))
+        Ok::<_, Error>(format!("BSONSymbol({})", show(ctx, symbol.get::<_, Value>("value")?, &input)?))
     })?;
     for name in ["valueOf", "toString", "toJSON"] {
         method(&prototype, name, 0, number::number_value)?;
@@ -126,9 +106,7 @@ fn register_symbol<'js>(bson: &Object<'js>) -> Result<()> {
     Ok(())
 }
 
-fn new_code<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let code = argument(&ctx, &args, 0);
-    let scope = argument(&ctx, &args, 1);
+fn new_code<'js>(ctx: Ctx<'js>, Param(code): Param<'js>, Param(scope): Param<'js>) -> Result<Object<'js>> {
     validate_argument(&code, &[Arg::String, Arg::Function, Arg::Undefined], 0, "Code")?;
     validate_argument(&scope, &[Arg::Object, Arg::Undefined], 1, "Code")?;
     let code = if code.is_undefined() {
@@ -156,9 +134,8 @@ fn code_json<'js>(This(code): This<Object<'js>>, extended: bool) -> Result<Objec
 fn register_code<'js>(bson: &Object<'js>) -> Result<()> {
     let prototype = Object::new(bson.ctx().clone())?;
     class(bson, "Code", 0, prototype.clone(), new_code)?;
-    describe(&prototype, "Code", |This(code): This<Object<'js>>, Rest(args)| {
+    describe(&prototype, "Code", |This(code): This<Object<'js>>, _: Param<'js>, Param(opts): Param<'js>| {
         let ctx = code.ctx();
-        let opts = argument(ctx, &args, 1);
         let text = show(ctx, js_string(ctx, code.get("code")?)?, &opts)?;
         let scope: Value = code.get("scope")?;
         let scope = if nullish(&scope) { String::new() } else { format!(", {}", show(ctx, scope, &opts)?) };
@@ -169,11 +146,13 @@ fn register_code<'js>(bson: &Object<'js>) -> Result<()> {
     Ok(())
 }
 
-fn dbref<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let mut collection = argument(&ctx, &args, 0);
-    let id = argument(&ctx, &args, 1);
-    let mut db = argument(&ctx, &args, 2);
-    let fields = argument(&ctx, &args, 3);
+fn dbref<'js>(
+    ctx: Ctx<'js>,
+    Param(mut collection): Param<'js>,
+    Param(id): Param<'js>,
+    Param(mut db): Param<'js>,
+    Param(fields): Param<'js>,
+) -> Result<Object<'js>> {
     validate_argument(&collection, &[Arg::String], 0, "DBRef")?;
     if id.is_undefined() {
         return Err(crate::errors::invalid(&ctx, "Missing required argument at position 1 (DBRef)"));
@@ -211,15 +190,9 @@ fn dbref_json<'js>(This(object): This<Object<'js>>, extended: bool) -> Result<Ob
 fn register_dbref<'js>(bson: &Object<'js>) -> Result<()> {
     let proto = Object::new(bson.ctx().clone())?;
     class(bson, "DBRef", 4, proto.clone(), dbref)?;
-    proto.prop(
-        "namespace",
-        Accessor::from(|This(value): This<Object<'js>>| value.get::<_, Value>("collection"))
-            .set(|This(value): This<Object<'js>>, field: Value<'js>| value.set("collection", field))
-            .configurable(),
-    )?;
-    describe(&proto, "DBRef", |This(reference): This<Object<'js>>, Rest(args)| {
+    alias_property(&proto, "namespace", "collection")?;
+    describe(&proto, "DBRef", |This(reference): This<Object<'js>>, _: Param<'js>, Param(opts): Param<'js>| {
         let ctx = reference.ctx();
-        let opts = argument(ctx, &args, 1);
         let collection = show(ctx, js_string(ctx, reference.get("collection")?)?, &opts)?;
         let id = show(ctx, reference.get::<_, Value>("oid")?, &opts)?;
         let mut components = vec![collection, id];

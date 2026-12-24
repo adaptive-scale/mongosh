@@ -9,7 +9,7 @@ use rquickjs::{
     Object, Result, Value,
 };
 
-use super::{namespace, reveal, state_class, Database, Handle, Session, State};
+use super::{namespace, reveal, Database, Handle, Session, State};
 use crate::{
     classes::ShellClass,
     encryption::Encryption,
@@ -40,7 +40,7 @@ pub(crate) struct MongoState<'js> {
     hello: RefCell<Option<(Instant, Object<'js>)>>,
 }
 
-state_class!(MongoState, "Mongo");
+crate::js::native_class!(MongoState as "Mongo", Readable);
 
 impl<'js> Trace<'js> for MongoState<'js> {
     fn trace<'a>(&self, tracer: Tracer<'a, 'js>) {

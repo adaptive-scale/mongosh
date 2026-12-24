@@ -1,14 +1,13 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mongodb::bson::oid::ObjectId;
 use rquickjs::{
-    function::{Opt, Rest, This},
+    function::{Opt, This},
     object::Accessor,
-    Atom, Coerced, Constructor, Ctx, Error, Exception, Function, IntoJs, Object, Result, TypedArray, Value,
+    Atom, Coerced, Ctx, Error, Exception, Function, IntoJs, Object, Result, TypedArray, Value,
 };
 
 use super::super::{
-    argument, binary, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method,
-    tagged,
+    binary, bson_error, call, class, constructor, describe, js_string, method, nullish, show, static_method, tagged,
 };
 use crate::{
     bson_bindings::BsonState,
@@ -18,14 +17,13 @@ use crate::{
         number::{to_byte, to_index},
         state,
         text::{code_units, from_base64, from_hex, hex_digit, to_js_string},
-        Builtin,
+        unless_thrown, Builtin, Param,
     },
 };
 
 const OBJECT_ID_BYTES: usize = 12;
 
-fn object_id<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let input = argument(&ctx, &args, 0);
+fn object_id<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<Object<'js>> {
     validate_argument(&input, &[Arg::Undefined, Arg::String, Arg::Number, Arg::Object], 0, "ObjectId")?;
     let views: Object = Builtin::ArrayBuffer.get(&ctx)?;
     let mut id = input.clone();
@@ -101,10 +99,9 @@ fn oid_hex(This(oid): This<Object<'_>>) -> Result<String> {
 fn oid_serialize<'js>(
     This(oid): This<Object<'js>>,
     destination: Object<'js>,
-    Rest(args): Rest<Value<'js>>,
+    Param(offset): Param<'js>,
 ) -> Result<usize> {
-    let ctx = oid.ctx();
-    let keys = byte_keys(argument(ctx, &args, 0));
+    let keys = byte_keys(offset);
     let buffer: Object = buffer(&oid)?;
     for (index, key) in keys.enumerate() {
         destination.set(key?, buffer.get::<_, Value>(to_index(index))?)?;
@@ -123,10 +120,7 @@ js_state!(HexCache);
 
 impl<'js> HexCache<'js> {
     pub(in crate::bson_bindings) fn new(ctx: &Ctx<'js>) -> Result<Self> {
-        Ok(Self {
-            texts: Builtin::WeakMap.get::<Constructor>(ctx)?.construct(())?,
-            add: ctx.eval("(offset, index) => offset + index")?,
-        })
+        Ok(Self { texts: Builtin::WeakMap.construct(ctx, ())?, add: ctx.eval("(offset, index) => offset + index")? })
     }
 
     fn texts(ctx: &Ctx<'js>) -> Object<'js> {
@@ -148,9 +142,8 @@ fn byte_keys<'js>(offset: Value<'js>) -> impl Iterator<Item = Result<Atom<'js>>>
     })
 }
 
-fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Param(input): Param<'js>) -> Result<()> {
     let ctx = oid.ctx();
-    let input = argument(ctx, &args, 0);
     let Some(text) = input.as_string() else {
         return Err(if nullish(&input) {
             crate::errors::nullish_property(&input, "charCodeAt")
@@ -167,10 +160,12 @@ fn oid_set_from_hex<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'j
     oid_replace_bytes(&oid, bytes)
 }
 
-fn oid_set_from_bytes<'js>(This(oid): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<()> {
+fn oid_set_from_bytes<'js>(
+    This(oid): This<Object<'js>>,
+    Param(input): Param<'js>,
+    Param(offset): Param<'js>,
+) -> Result<()> {
     let ctx = oid.ctx();
-    let input = argument(ctx, &args, 0);
-    let offset = argument(ctx, &args, 1);
     let offset = if offset.is_undefined() { Value::new_int(ctx.clone(), 0) } else { offset };
     if nullish(&input) {
         let position = offset.get::<Coerced<String>>()?.0;
@@ -231,17 +226,16 @@ fn oid_timestamp<'js>(This(oid): This<Object<'js>>) -> Result<Object<'js>> {
     let len = data.len().min(4);
     bytes[..len].copy_from_slice(&data[..len]);
     let ms = f64::from(u32::from_be_bytes(bytes)) * 1000.0;
-    Builtin::Date.get::<Constructor>(oid.ctx())?.construct((ms,))
+    Builtin::Date.construct(oid.ctx(), (ms,))
 }
 
-fn oid_from_time<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let time = argument(&ctx, &args, 0).get::<Coerced<f64>>()?.0;
+fn oid_from_time<'js>(ctx: Ctx<'js>, Param(time): Param<'js>) -> Result<Object<'js>> {
+    let time = time.get::<Coerced<f64>>()?.0;
     let seconds = Value::new_float(ctx.clone(), time.floor()).get::<Coerced<i32>>()?.0.cast_unsigned();
     constructor(&ctx, "ObjectId")?.construct((format!("{seconds:08x}0000000000000000"),))
 }
 
-fn oid_from_hex<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
+fn oid_from_hex<'js>(ctx: Ctx<'js>, Param(value): Param<'js>) -> Result<Object<'js>> {
     if !value
         .as_string()
         .is_some_and(|s| s.to_string().is_ok_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_hexdigit())))
@@ -255,9 +249,9 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     let ctx = bson.ctx();
     let proto = Object::new(ctx.clone())?;
     let ctor = class(bson, "ObjectId", 1, proto.clone(), object_id)?;
-    describe(&proto, "ObjectId", |This(oid): This<Object<'js>>, Rest(args)| {
+    describe(&proto, "ObjectId", |This(oid): This<Object<'js>>, _: Param<'js>, Param(value): Param<'js>| {
         let hex: String = call(&oid, "toHexString", ())?;
-        Ok::<_, Error>(format!("ObjectId({})", show(oid.ctx(), hex, &argument(oid.ctx(), &args, 1))?))
+        Ok::<_, Error>(format!("ObjectId({})", show(oid.ctx(), hex, &value)?))
     })?;
     proto.prop(
         "id",
@@ -292,8 +286,7 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     })?;
     static_method(&ctor, "createFromTime", 1, oid_from_time)?;
     static_method(&ctor, "createFromHexString", 1, oid_from_hex)?;
-    static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Rest(args)| {
-        let input = argument(&ctx, &args, 0);
+    static_method(&ctor, "createFromBase64", 1, |ctx: Ctx<'js>, Param(input): Param<'js>| {
         if !input.as_string().is_some_and(|text| text.to_string().is_ok_and(|text| text.encode_utf16().count() == 16)) {
             return Err(bson_error(&ctx, "base64 string must be 16 characters"));
         }
@@ -301,23 +294,16 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
         let data = TypedArray::new(ctx.clone(), bytes)?;
         constructor(&ctx, "ObjectId")?.construct::<_, Object>((data,))
     })?;
-    static_method(&ctor, "generate", 1, |ctx: Ctx<'js>, Rest(args)| {
-        let oid: Object = constructor(&ctx, "ObjectId")?.construct((argument(&ctx, &args, 0),))?;
+    static_method(&ctor, "generate", 1, |ctx: Ctx<'js>, Param(value): Param<'js>| {
+        let oid: Object = constructor(&ctx, "ObjectId")?.construct((value,))?;
         buffer::<Value>(&oid)
     })?;
-    static_method(&ctor, "isValid", 1, |ctx: Ctx<'js>, Rest(args)| {
-        let id = argument(&ctx, &args, 0);
+    static_method(&ctor, "isValid", 1, |ctx: Ctx<'js>, Param(id): Param<'js>| {
         if nullish(&id) || id.is_number() {
-            return Ok(false);
+            return Ok::<_, Error>(false);
         }
-        match constructor(&ctx, "ObjectId")?.construct::<_, Object>((id,)) {
-            Ok(_) => Ok(true),
-            Err(Error::Exception) => {
-                let _ = ctx.catch();
-                Ok(false)
-            }
-            Err(error) => Err(error),
-        }
+        let parsed = constructor(&ctx, "ObjectId")?.construct::<_, Object>((id,));
+        Ok(unless_thrown(&ctx, parsed)?.is_some())
     })?;
     Ok(())
 }

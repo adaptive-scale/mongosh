@@ -1,18 +1,14 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use rquickjs::{
-    function::{Rest, This},
-    Coerced, Ctx, Error, Exception, Function, Object, Result, Value,
-};
+use rquickjs::{function::This, Coerced, Ctx, Error, Exception, Function, Object, Result, Value};
 
 use super::super::{
-    argument, bson_error, call, class, constructor, describe, js_string, method, option, show, static_method, tagged,
+    bson_error, call, class, constructor, describe, js_string, method, option, show, static_method, tagged,
 };
-use crate::js::Builtin;
+use crate::js::{Builtin, Param};
 
-fn numeric<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: bool) -> Result<Object<'js>> {
-    let value = argument(&ctx, &args, 0);
+fn numeric<'js>(ctx: Ctx<'js>, Param(value): Param<'js>, int: bool) -> Result<Object<'js>> {
     let number: Object = Builtin::Number.get(&ctx)?;
     let value = if value.as_object().is_some_and(|object| object.is_instance_of(number)) {
         call(value.as_object().expect("number object"), "valueOf", ())?
@@ -32,17 +28,16 @@ pub(super) fn number_value<'js>(This(object): This<Object<'js>>) -> Result<Value
     value(&object)
 }
 
-fn number_to_string<'js>(This(object): This<Object<'js>>, Rest(args): Rest<Value<'js>>) -> Result<String> {
+fn number_to_string<'js>(This(object): This<Object<'js>>, Param(radix): Param<'js>) -> Result<String> {
     let ctx = object.ctx();
     let number: Object = Builtin::Number.get(ctx)?;
     let prototype: Object = number.get("prototype")?;
     let to_string: Function = prototype.get("toString")?;
-    to_string.call((This(value::<Value>(&object)?), argument(ctx, &args, 0)))
+    to_string.call((This(value::<Value>(&object)?), radix))
 }
 
-fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: bool) -> Result<Object<'js>> {
+fn number_from_string<'js>(ctx: Ctx<'js>, Param(arg): Param<'js>, int: bool) -> Result<Object<'js>> {
     static INTEGER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+$").unwrap());
-    let arg = argument(&ctx, &args, 0);
     if arg.is_null() || (int && arg.is_undefined()) {
         let property = if int { "0" } else { "trim" };
         return Err(crate::errors::nullish_property(&arg, property));
@@ -91,11 +86,10 @@ fn number_from_string<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>, int: boo
 
 fn number_extended_json<'js>(
     This(object): This<Object<'js>>,
-    Rest(args): Rest<Value<'js>>,
+    Param(opts): Param<'js>,
     int: bool,
 ) -> Result<Value<'js>> {
     let ctx = object.ctx();
-    let opts = argument(ctx, &args, 0);
     let value: Value = value(&object)?;
     let n = value.get::<Coerced<f64>>()?.0;
     if option(&opts, "legacy")? || option(&opts, "relaxed")? && (int || n.is_finite()) {
@@ -116,10 +110,10 @@ pub(super) fn register<'js>(bson: &Object<'js>) -> Result<()> {
     for (name, int) in [("Int32", true), ("Double", false)] {
         let proto = Object::new(bson.ctx().clone())?;
         let ctor = class(bson, name, 1, proto.clone(), move |ctx, args| numeric(ctx, args, int))?;
-        describe(&proto, name, move |This(object): This<Object<'js>>, Rest(args)| {
+        describe(&proto, name, move |This(object): This<Object<'js>>, _: Param<'js>, Param(input): Param<'js>| {
             let ctx = object.ctx();
             let value: Value = value(&object)?;
-            let shown = show(ctx, value, &argument(ctx, &args, 1))?;
+            let shown = show(ctx, value, &input)?;
             Ok::<_, Error>(format!("{name}({shown})"))
         })?;
         method(&proto, "valueOf", 0, number_value)?;

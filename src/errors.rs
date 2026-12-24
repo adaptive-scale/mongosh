@@ -10,13 +10,14 @@ use crate::js::{argument as js_argument, install, js_state, state, Builtin};
 
 mod arguments;
 mod class;
+mod node;
 
 pub(crate) use arguments::{
-    missing_argument, nullish_property, require_arguments, required_first, validate_argument, validate_arguments,
-    ArgumentType, Signature,
+    nullish_property, required, unreadable, validate_argument, validate_arguments, ArgumentType, Signature,
 };
 
 pub(crate) use class::{ErrorClass, ErrorCode};
+pub(crate) use node::{invalid_argument_type, node_error};
 
 #[derive(Clone, Copy)]
 enum Fields {
@@ -124,6 +125,14 @@ pub(crate) fn check_write_errors(reply: &Object<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The code of a pipeline with a stage that the server does not know.
+pub(crate) const UNRECOGNIZED_STAGE: i32 = 40324;
+
+pub(crate) fn has_code(value: &Value<'_>, expected: i32) -> Result<bool> {
+    let Some(error) = value.as_object() else { return Ok(false) };
+    Ok(error.get::<_, Value>("code")?.as_number() == Some(f64::from(expected)))
+}
+
 /// Test a server code name on a caught JavaScript value. Other thrown values
 /// have no server code and must follow the caller's ordinary error path.
 pub(crate) fn has_code_name(value: &Value<'_>, expected: &str) -> Result<bool> {
@@ -167,6 +176,26 @@ pub(crate) fn invalid(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
     coded(ctx, ErrorClass::MongoshInvalidInputError, ErrorCode::InvalidArgument, message)
 }
 
+/// Throw the error for a method that no longer exists.
+pub(crate) fn deprecated(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    coded(ctx, ErrorClass::MongoshDeprecatedError, ErrorCode::Deprecated, message)
+}
+
+/// Throw the error for something that the shell does not do.
+pub(crate) fn unimplemented(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    coded(ctx, ErrorClass::MongoshUnimplementedError, ErrorCode::NotImplemented, message)
+}
+
+/// Throw the error for a command that did not have the wanted result.
+pub(crate) fn failed(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    coded(ctx, ErrorClass::MongoshRuntimeError, ErrorCode::CommandFailed, message)
+}
+
+/// Throw the error for information that the server does not give.
+pub(crate) fn unavailable(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
+    coded(ctx, ErrorClass::MongoshRuntimeError, ErrorCode::NotConnected, message)
+}
+
 /// Throw the driver's error for an invalid argument.
 pub(crate) fn argument(ctx: &Ctx<'_>, message: impl Into<String>) -> Error {
     thrown(ctx, ErrorClass::MongoInvalidArgumentError, message)
@@ -195,18 +224,12 @@ pub(crate) fn register<'js>(ctx: &Ctx<'js>) -> Result<()> {
         Accessor::from(|This(object): This<Object<'js>>| object.get::<_, Value>("message")).configurable(),
     )?;
     mongo.prop("errorLabels", Accessor::from(error_labels).configurable())?;
-    mongo.prop(
-        "hasErrorLabel",
-        Property::from(Function::new(ctx.clone(), has_error_label)?.with_name("hasErrorLabel")?)
-            .writable()
-            .configurable(),
-    )?;
-    mongo.prop(
-        "addErrorLabel",
-        Property::from(Function::new(ctx.clone(), add_error_label)?.with_name("addErrorLabel")?)
-            .writable()
-            .configurable(),
-    )?;
+    for (name, method) in [
+        ("hasErrorLabel", Function::new(ctx.clone(), has_error_label)?),
+        ("addErrorLabel", Function::new(ctx.clone(), add_error_label)?),
+    ] {
+        mongo.prop(name, Property::from(method.with_name(name)?).writable().configurable())?;
+    }
 
     let bulk: Object = classes.get::<_, Object>(ErrorClass::MongoBulkWriteError.name())?.get("prototype")?;
     for key in [

@@ -1,12 +1,14 @@
 use rquickjs::{function::This, Coerced, Error, Exception, IntoJs, Object, Result, Value};
 
-use super::{array, require_document, required, run_write, text, writes};
+use super::{require_document, run_write, text, writes};
 use crate::{
     classes::ShellClass,
     command::{wire_fields, Execution, Fields, OperationOptions},
-    errors::{self, raise as throw, ErrorClass},
+    errors::{self, raise as throw, required, ErrorClass},
     handles::Collection,
-    js::{assign, hidden as hide, number::to_index, object, property as get, truthy},
+    js::{
+        array, assign, hidden as hide, nullish, number::to_index, object, property as get, truthy, typeof_name, Param,
+    },
 };
 use plan::build_batches;
 use reply::Outcome;
@@ -145,8 +147,8 @@ fn execute_batches<'js>(
 
 fn insert_many<'js>(
     collection: Collection<'js>,
-    docs: Value<'js>,
-    options: Value<'js>,
+    Param(docs): Param<'js>,
+    Param(options): Param<'js>,
     legacy: bool,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
@@ -154,7 +156,7 @@ fn insert_many<'js>(
     if legacy {
         crate::warnings::deprecated(ctx, "Collection.insert() is deprecated. Use insertOne, insertMany, or bulkWrite.");
     }
-    required(ctx, method, std::slice::from_ref(&docs), 1)?;
+    required(&format!("Collection.{method}"), &[&docs])?;
     let docs = match docs.as_array() {
         Some(docs) => docs.clone(),
         None if legacy => array(ctx, [docs])?,
@@ -195,11 +197,11 @@ fn bulk_operation<'js>(operation: Value<'js>, index: usize) -> Result<Operation<
     })?;
     let spec: Value = operation.get(key)?;
     if key == "insertOne" {
-        if crate::js::nullish(&spec) {
+        if nullish(&spec) {
             return Err(errors::nullish_property(&spec, "document"));
         }
         let document: Value = get(&spec, "document")?;
-        let document = if crate::js::nullish(&document) { spec } else { document };
+        let document = if nullish(&document) { spec } else { document };
         return Ok(Operation { kind: Kind::Insert, payload: bulk_insert_document(document)?, index });
     }
     let obj = spec.as_object().filter(|_| !spec.is_function()).ok_or_else(error)?;
@@ -243,7 +245,7 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
         return Err(errors::nullish_property(&document, "_id"));
     }
     if !document.is_object() {
-        let kind = crate::js::typeof_name(&document);
+        let kind = typeof_name(&document);
         let text = document.get::<Coerced<String>>()?.0;
         return Err(Exception::throw_type(ctx, &format!("Cannot create property '_id' on {kind} '{text}'")));
     }
@@ -252,11 +254,11 @@ fn bulk_insert_document(document: Value<'_>) -> Result<Value<'_>> {
 
 fn bulk_write<'js>(
     This(collection): This<Collection<'js>>,
-    operations: Value<'js>,
-    options: Value<'js>,
+    Param(operations): Param<'js>,
+    Param(options): Param<'js>,
 ) -> Result<Object<'js>> {
     let ctx = collection.ctx();
-    required(ctx, "bulkWrite", std::slice::from_ref(&operations), 1)?;
+    required("Collection.bulkWrite", &[&operations])?;
     let Some(operations) = operations.as_array() else {
         return Err(errors::argument(ctx, "Argument \"operations\" must be an array of documents"));
     };

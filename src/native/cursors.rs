@@ -224,6 +224,14 @@ pub(crate) struct CursorOptions<'js> {
     pub signal: Option<Value<'js>>,
 }
 
+fn check_write_concern<'js>(ctx: &Ctx<'js>, conv: &Conv<'js>, reply: &RawDocument) -> JsResult<()> {
+    if !matches!(reply.get("writeConcernError"), Ok(Some(_))) {
+        return Ok(());
+    }
+    let reply = reply.try_into().map_err(|error| super::throw_driver_error(ctx, conv, MongoError::from(error)))?;
+    super::errors::check_write_concern(ctx, &reply)
+}
+
 /// Open a cursor-producing command and read its first batch. Follow-up
 /// getMores reuse the driver cursor that owns these options.
 pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js>) -> JsResult<OpenedCursor<'js>> {
@@ -268,29 +276,26 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
     });
     let timeout = deadline.map(if cursor_type.is_some() { CursorTimeout::Fetch } else { CursorTimeout::Lifetime });
     let entry = CursorEntry { driver, session, reply_kind, stream, decoding: execution.decoding, timeout };
-    // Keep driver resources in the Tokio context if the first batch reports a
-    // failure or cannot be decoded and the cursor must be dropped here.
-    let decoded = first.as_ref().map(|batch| {
-        let reply = batch.as_raw_document();
+    let decode = |batch: &RawBatch| {
         // Client bulk writes collect these errors in their partial result.
-        if !matches!(operation, Operation::ClientBulkWrite) && matches!(reply.get("writeConcernError"), Ok(Some(_))) {
-            let reply =
-                reply.try_into().map_err(|error| super::throw_driver_error(ctx, &conv, MongoError::from(error)))?;
-            super::errors::check_write_concern(ctx, &reply)?;
+        if !matches!(operation, Operation::ClientBulkWrite) {
+            check_write_concern(ctx, &conv, batch.as_raw_document())?;
         }
-        conv.decode_cursor_reply(reply, reply_kind)
-    });
-    let first_batch = match decoded.transpose() {
-        Ok(first_batch) => first_batch,
-        Err(error) => {
-            drop_driver_resource(entry);
-            return Err(error);
-        }
+        conv.decode_cursor_reply(batch.as_raw_document(), reply_kind)
     };
-    if let Err(error) = active.check_connection(ctx) {
-        drop_driver_resource(entry);
-        return Err(error);
+    let decoded = first.as_ref().map(decode).transpose();
+    match decoded.and_then(|first_batch| active.check_connection(ctx).map(|()| first_batch)) {
+        Ok(first_batch) => Ok(OpenedCursor { handle: register(client, entry), first_batch }),
+        Err(error) => {
+            // Driver resources must be dropped in the Tokio context.
+            drop_driver_resource(entry);
+            Err(error)
+        }
     }
+}
+
+/// Keep a cursor with its connection, until it is closed.
+fn register(client: ClientId, entry: CursorEntry) -> Pending<CursorId> {
     let handle = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let id = CursorId { client, id: state.new_id() };
@@ -298,7 +303,7 @@ pub(crate) fn cursor_open<'js>(request: Request<'js>, options: CursorOptions<'js
         client.cursors.insert(id, entry);
         id
     });
-    Ok(OpenedCursor { handle: Pending::new(handle, cursor_close), first_batch })
+    Pending::new(handle, cursor_close)
 }
 
 /// Whether the cursor belongs to an explicit session that has ended.

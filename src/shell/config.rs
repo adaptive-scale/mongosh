@@ -1,36 +1,29 @@
 //! The `config` and `DBQuery` globals.
 
-use rquickjs::{function::Rest, object::Accessor, Atom, Coerced, Constructor, Ctx, Object, Result, Value};
+use rquickjs::{object::Accessor, Atom, Coerced, Ctx, Object, Result, Value};
 
 use crate::{
     class_builder::ClassBuilder,
     classes::ShellClass,
     errors::{validate_argument, ArgumentType},
-    js::{argument, call, Builtin},
-    settings::{self, defaults, legacy_batch_size, save_user_config, user},
+    js::{call, copy, Builtin, Param},
+    settings::{self, defaults, legacy_batch_size, user},
 };
-
-fn setting_key<'js>(ctx: &Ctx<'js>, args: &[Value<'js>], name: &str) -> Result<Value<'js>> {
-    let key = argument(ctx, args, 0);
-    validate_argument(&key, &[ArgumentType::String], 0, &format!("config.{name}"))?;
-    Ok(key)
-}
 
 /// Save the settings, and let the ones about logging take effect.
 fn changed(ctx: &Ctx<'_>) -> Result<()> {
-    save_user_config(ctx)?;
+    settings::save(ctx)?;
     crate::session_log::configure(ctx)
 }
 
-fn get<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<Value<'js>> {
-    let key = setting_key(&ctx, &args, "get")?;
+fn get<'js>(ctx: Ctx<'js>, Param(key): Param<'js>) -> Result<Value<'js>> {
+    validate_argument(&key, &[ArgumentType::String], 0, "config.get")?;
     user(&ctx).get(Atom::from_value(ctx, &key)?)
 }
 
-fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let input = setting_key(&ctx, &args, "set")?;
+fn set<'js>(ctx: Ctx<'js>, Param(input): Param<'js>, Param(value): Param<'js>) -> Result<String> {
+    validate_argument(&input, &[ArgumentType::String], 0, "config.set")?;
     let name = input.as_string().map(rquickjs::String::to_string).transpose()?;
-    let value = argument(&ctx, &args, 1);
     let user = user(&ctx);
     let key = Atom::from_value(ctx.clone(), &input)?;
     if !defaults(&ctx).contains_key(key.clone())? {
@@ -46,8 +39,8 @@ fn set<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
     Ok(format!("Setting \"{key}\" has been changed"))
 }
 
-fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
-    let input = setting_key(&ctx, &args, "reset")?;
+fn reset<'js>(ctx: Ctx<'js>, Param(input): Param<'js>) -> Result<String> {
+    validate_argument(&input, &[ArgumentType::String], 0, "config.reset")?;
     let key = Atom::from_value(ctx.clone(), &input)?;
     let defaults = defaults(&ctx);
     if defaults.contains_key(key.clone())? {
@@ -61,7 +54,11 @@ fn reset<'js>(ctx: Ctx<'js>, Rest(args): Rest<Value<'js>>) -> Result<String> {
 fn as_map(ctx: Ctx<'_>) -> Result<Object<'_>> {
     let object: Object = Builtin::Object.get(&ctx)?;
     let entries: Value = call(&object, "entries", (user(&ctx),))?;
-    Builtin::Map.get::<Constructor>(&ctx)?.construct((entries,))
+    let map: Object = Builtin::Map.construct(&ctx, (entries,))?;
+    for name in settings::UNLISTED {
+        call::<Value>(&map, "delete", (*name,))?;
+    }
+    Ok(map)
 }
 
 fn set_legacy_size<'js>(ctx: Ctx<'js>, value: Value<'js>) {
@@ -86,10 +83,8 @@ pub(super) fn register<'js>(ctx: &Ctx<'js>) -> Result<[(&'static str, Object<'js
     class.finish(0, |ctx: Ctx<'js>| Object::new(ctx))?;
     let config_object: Object = ShellClass::ShellConfig.construct(ctx, ())?;
     let public_defaults = Object::new(ctx.clone())?;
-    for key in ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor"] {
-        public_defaults.set(key, defaults.get::<_, Value>(key)?)?;
-    }
-    public_defaults.set("disableSchemaSampling", false)?;
+    let public = ["displayBatchSize", "maxTimeMS", "enableTelemetry", "editor", "disableSchemaSampling"];
+    copy(&defaults, &public_defaults, &public)?;
     config_object.set("defaults", public_defaults)?;
 
     let query = Object::new(ctx.clone())?;

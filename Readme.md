@@ -40,12 +40,12 @@ Each figure is the median of 15 runs. The two shells were measured a day apart o
 
 The [parity suite](tests/parity) replays snippets, command lines and interactive sessions, and compares stdout, stderr and exit codes with output recorded from the real mongosh (2.12.0 and 2.14.4). Values that change between runs, such as generated IDs, are normalized first.
 
-Results of the default suite at commit `79e9bd1`, against MongoDB 8.0.32:
+Results of the default suite at commit `58367c2`, against MongoDB 8.0.32:
 
 | Result | Snippets |
 |---|---|
-| Identical output | 1,725 of 1,907 |
-| Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 182 |
+| Identical output | 2,055 of 2,275 |
+| Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 220 |
 | Open mismatches | 0 |
 
 A further 38 snippets need a sharded cluster, a secondary, a standalone server or failpoints. They all match too.
@@ -60,13 +60,14 @@ mongo-sh works with MongoDB 3.6 and later. The [compatibility check](tests/compa
 - **Databases** — `runCommand`/`adminCommand`, `aggregate`, user and role management, `auth`/`logout`, `createCollection`/`createView`, `currentOp`/`killOp`, profiling, log levels, `stats`, `serverStatus`, `watch`.
 - **Connections and sessions** — `Mongo`, `connect()`, read preference / read concern / write concern, `startSession()`, multi-document transactions, `withTransaction`.
 - **Replica sets and sharding** — the `rs` and `sh` helpers.
+- **Atlas Stream Processing** — the `sp` global.
 - **BSON types** — `ObjectId`, `Long`/`NumberLong`, `Int32`/`NumberInt`, `Double`, `Decimal128`/`NumberDecimal`, `Timestamp`, `Binary`/`BinData`/`HexData`/`MD5`, `UUID` and the legacy UUID encodings, `MinKey`, `MaxKey`, `BSONRegExp`, `BSONSymbol`, `Code`, `DBRef`, `ISODate`, plus `EJSON` and `bsonsize`.
-- **Shell** — `use`, `show dbs|collections|users|roles|profile|logs|log`, `it`, `help`, `load()`, `print`/`printjson`, `config`, `--eval`, script files, `--json`, `--shell`, `--nodb`, `~/.mongoshrc.js`, command history, tab completion, multi-line input, Ctrl-C to interrupt a running operation.
+- **Shell** — `use`, `show dbs|collections|users|roles|profile|logs|log`, `it`, `help`, `load()`, `print`/`printjson`, `config`, `edit`, `snippet`, `--eval`, script files, `--json`, `--shell`, `--nodb`, `~/.mongoshrc.js`, command history, tab completion, multi-line input, Ctrl-C to interrupt a running operation.
 - **Errors** — the same error classes, codes and messages (`MongoServerError`, `MongoBulkWriteError`, `MongoshInvalidInputError: [COMMON-10001] …`), on stderr with exit code 1 in scripts.
 
 ### Node.js modules
 
-Scripts can use `require()` and `import()` with local files, npm packages in `node_modules`, and these Node.js modules: `assert`, `buffer`, `child_process`, `crypto`, `diagnostics_channel`, `events`, `fs`, `module`, `os`, `path`, `process`, `punycode`, `querystring`, `stream`, `string_decoder`, `timers`, `tty`, `url`, `util` and `zlib`. As in mongosh, they are also global variables, next to `Buffer`, `URL`, `TextEncoder`, `structuredClone` and the other usual globals.
+Scripts can use `require()` and `import()` with local files, npm packages in `node_modules`, and these Node.js modules: `assert`, `async_hooks`, `buffer`, `child_process`, `crypto`, `diagnostics_channel`, `events`, `fs`, `module`, `os`, `path`, `perf_hooks`, `process`, `punycode`, `querystring`, `readline`, `stream`, `string_decoder`, `timers`, `tty`, `url`, `util` and `zlib`. As in mongosh, they are also global variables, next to `Buffer`, `URL`, `TextEncoder`, `structuredClone` and the other usual globals.
 
 ```js
 const { groupBy } = require("lodash");
@@ -79,6 +80,8 @@ These modules are Node.js 24's own library files, on top of a native layer writt
 - `import()` also works in scripts and `--eval`. mongosh supports it only at the prompt.
 - A script or `--eval` ends when its timers, callbacks and child processes have finished. mongosh stops them at the end of the script, unless the last value is a promise that waits for them.
 - An imported CommonJS file runs just before the ES module that imports it, instead of in the order of the imports.
+- `async_hooks.createHook()` does not see promises, or the timers and callbacks of the shell. `AsyncLocalStorage` follows all of them.
+- `perf_hooks` does not report garbage collection.
 
 These parts of Node.js are not available. A module or `crypto` function that is missing throws an error that names it, so a package that loads such a module at the start does not work. The case [`node_missing`](tests/parity/cases/node_missing.js) has one test for each part.
 
@@ -87,9 +90,10 @@ These parts of Node.js are not available. A module or `crypto` function that is 
 | Networking | `http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`, `fetch` and its classes, `WebSocket` |
 | Threads and processes | `worker_threads`, `cluster`, `MessageChannel`, `BroadcastChannel`, `child_process.fork()`, more than the three standard streams for a child process |
 | Cryptography | Ciphers, signatures, key pairs, key exchange, prime numbers, certificates, Argon2, SHAKE and BLAKE2 hashes, and Web Crypto except `getRandomValues()` and `randomUUID()`. With `--tlsFIPSMode`, all of `crypto` |
-| Files and terminals | `fs.watch()`, `fs.watchFile()`, `readline`, `tty.ReadStream` and `tty.WriteStream` |
-| Web APIs | `Blob`, `File`, web streams, `Performance` classes, `URLPattern`, `navigator`, `WebAssembly` |
-| Runtime | `async_hooks` with `AsyncLocalStorage`, `perf_hooks`, `vm`, `v8`, `inspector`, `repl`, `domain`, `wasi`, `console` as a module, `node:sqlite`, `node:test`, `node:sea` |
+| Files | `fs.watch()`, `fs.watchFile()` |
+| Web APIs | `Blob`, `File`, web streams, `URLPattern`, `navigator`, `WebAssembly` |
+| Measurements | Histograms with moving averages, sliding windows or statistical tests, and their export and import |
+| Runtime | `vm`, `v8`, `inspector`, `repl`, `domain`, `wasi`, `console` as a module, `node:sqlite`, `node:test`, `node:sea` |
 | Loading code | Native addons, TypeScript files, `module.register()` and the other loader hooks |
 | `process` | `report`, `finalization`, `execve()`, `dlopen()`, changing the user or group, `threadCpuUsage()` |
 
@@ -99,8 +103,10 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 - **Node.js APIs for scripting only.** [Node.js modules](#nodejs-modules) lists what works and what is missing.
 - **Automatic encryption needs a file from MongoDB.** mongosh includes MongoDB's `crypt_shared` library, whose licence does not allow that here. See [Field level encryption](#field-level-encryption).
-- **Not included:** mongosh snippets and telemetry.
-- **Log files:** each session writes a structured log to `~/.mongodb/mongo-sh/<id>_log`, as mongosh does. It has the commands you enter, except those that can hold a password. `log.getPath()` shows the file, and `config.set("disableLogging", true)` turns logging off. Unlike mongosh, it does not list every shell method that a command calls.
+- **Not included:** telemetry.
+- **`--kmsURL` is honored.** It is the endpoint of the AWS key service for new data keys that do not name one. mongosh accepts the option and ignores it.
+- **`NO_PROXY` applies to database connections.** mongosh connects through the proxy of the environment even to the hosts in this list.
+- **Log files:** each session writes a structured log to `~/.mongodb/mongo-sh/<id>_log`, as mongosh does. It has the commands you enter and the shell methods that they call, except those that can hold a password. `log.getPath()` shows the file, and `config.set("disableLogging", true)` turns logging off. The arguments are as you wrote them: mongosh also lists default values, and some methods that the shell calls itself.
 - **JavaScript error wording.** QuickJS reports syntax errors with different text and positions. The most common runtime errors (`x is not a function`, `Cannot read properties of undefined`) are displayed in the Node.js wording, but `error.message` carries the engine's own.
 - **No async rewriter.** mongosh rewrites scripts to await shell calls implicitly. mongo-sh runs those calls synchronously, so they also work in places where mongosh rejects them or returns a promise, such as generators, class fields and `sort` callbacks.
 - **`--tlsDisabledProtocols` is honored.** mongosh accepts the option and ignores it.
@@ -189,6 +195,34 @@ Run `mongo-sh --help` for every option.
 
 Settings and command history are stored in `~/.mongodb/mongo-sh`. `~/.mongoshrc.js` runs at startup unless you pass `--norc`.
 
+### Settings for all users
+
+An administrator can set the defaults for everyone on a machine in a YAML file. It is the file that mongosh reads, so both shells use the same settings. What a user sets with `config.set()` comes first.
+
+| System | File |
+|---|---|
+| Linux | `/etc/mongosh.conf` |
+| macOS | `/usr/local/etc/mongosh.conf`, `/opt/homebrew/etc/mongosh.conf` or `/etc/mongosh.conf` |
+| Windows | `mongosh.cfg` next to the program |
+
+```yaml
+mongosh:
+  displayBatchSize: 50
+  disableLogging: true
+```
+
+### New versions
+
+At the prompt, the shell asks GitHub at most once a day whether there is a newer release, and mentions it the next time it starts. The request contains nothing about you or your databases. `config.set("updateURL", "")` turns this off. The shell does not ask in containers, in CI, with `--quiet` or in scripts.
+
+### Snippets
+
+`snippet install <name>` adds one of [mongosh's snippets](https://github.com/mongodb-labs/mongosh-snippets), which are scripts that load when the shell starts. `snippet search` lists them, and `snippet help` explains the other commands. This needs `npm` 6 or later in your `PATH`. The snippets are not part of mongo-sh, so look at what you install.
+
+### Proxies
+
+To reach the server through a SOCKS5 proxy, put `proxyHost`, `proxyPort`, `proxyUsername` and `proxyPassword` in the connection string, or set `MONGODB_PROXY` or `ALL_PROXY` to an address such as `socks5://user:password@proxy:1080`. Hosts in `NO_PROXY` are reached directly. HTTP proxies are not supported for database connections.
+
 ## Authentication
 
 SCRAM (user name and password), X.509, AWS IAM and OpenID Connect are supported in every default build. Kerberos is a build option. For X.509, pass a client certificate as described under [TLS](#tls).
@@ -213,13 +247,13 @@ To pass temporary credentials explicitly, put the access key and secret in the U
 | `--oidcNoNonce` | | For providers that do not support a nonce. |
 | `--oidcDumpTokens` | | Prints the claims of the tokens, to find configuration problems. `=include-secrets` prints the tokens too. |
 
-The certificate of the provider must chain to a Mozilla root CA or to `--tlsCAFile`. Workloads on Azure, Google Cloud and Kubernetes can use `authMechanismProperties=ENVIRONMENT:azure`, `gcp` or `k8s` instead of a browser.
+The certificate of the provider must chain to a certificate that the operating system trusts, to a Mozilla root CA or to `--tlsCAFile`. Workloads on Azure, Google Cloud and Kubernetes can use `authMechanismProperties=ENVIRONMENT:azure`, `gcp` or `k8s` instead of a browser.
 
 ### Kerberos
 
 Kerberos needs a build with the `kerberos` feature; the Alpine image includes it. To build it locally, install Clang and your platform's GSSAPI development package, then run `make vendor` and `cargo build --release --locked --features kerberos`.
 
-On Unix, get a ticket with `kinit` or point `KRB5CCNAME` at a credential cache. Put the principal in the URI userinfo, set `authMechanism=GSSAPI&authSource=%24external`, and connect using the host name in the server's service principal. If the service name is not `mongodb`, set `SERVICE_NAME` in `authMechanismProperties` or pass `--gssapiServiceName`.
+On Unix, get a ticket with `kinit` or point `KRB5CCNAME` at a credential cache. Put the principal in the URI userinfo, set `authMechanism=GSSAPI&authSource=%24external`, and connect using the host name in the server's service principal. If the service name is not `mongodb`, set `SERVICE_NAME` in `authMechanismProperties` or pass `--gssapiServiceName`. `--sspiHostnameCanonicalization` and `--sspiRealmOverride` are for Windows.
 
 ## TLS
 
@@ -228,7 +262,7 @@ mongosh's TLS options work on the command line and, where mongosh allows it, in 
 | Option | Notes |
 |---|---|
 | `--tls` | `mongodb+srv://` turns TLS on by itself. |
-| `--tlsCAFile` | Without it, the server certificate must chain to a Mozilla root CA (built into the binary). |
+| `--tlsCAFile` | Only this file is trusted then. Without it, the server certificate must chain to a certificate that the operating system trusts, or to a Mozilla root CA (built into the binary). `SSL_CERT_FILE` and `SSL_CERT_DIR` replace the certificates of the operating system. |
 | `--tlsCertificateKeyFile` | Certificate chain and key in one PEM file. PKCS#8, PKCS#1 (`RSA PRIVATE KEY`) and SEC1 (`EC PRIVATE KEY`) keys. Also used for X.509 authentication. |
 | `--tlsCertificateKeyFilePassword` | For encrypted keys: PKCS#8 (`ENCRYPTED PRIVATE KEY`) or OpenSSL's traditional format (AES or 3DES `DEK-Info`). Asked for when the key is encrypted and no password is given. Hidden in the connection string the shell prints. |
 | `--tlsAllowInvalidHostnames` | The certificate is still checked, except for the host name. |
@@ -240,7 +274,7 @@ mongosh's TLS options work on the command line and, where mongosh allows it, in 
 
 The deprecated `--ssl*` spellings of these options are accepted with mongosh's deprecation warning.
 
-**FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connection; SCRAM password hashing is done by the driver's own code.
+**FIPS builds.** After `make vendor`, `cargo build --release --features fips` uses the FIPS-validated aws-lc module for TLS and field level encryption. Building it needs CMake, Go and a C compiler, so the release archives are built without it. FIPS mode covers the TLS connections and field level encryption. SCRAM password hashing is done by the driver's own code, and the Node.js module `crypto` is not available in this mode.
 
 TLS uses [rustls](https://github.com/rustls/rustls), configured in [`src/tls`](src/tls).
 
@@ -260,8 +294,7 @@ encrypted.getDB("app").createEncryptedCollection("people", { provider: "local", 
 
 - **Explicit encryption** with `getClientEncryption()`, and reading encrypted documents, need nothing else. Pass `explicitEncryptionOnly: true` or `bypassQueryAnalysis: true` to use it on MongoDB Community.
 - **Automatic encryption** needs MongoDB Enterprise or Atlas, as in mongosh. It also needs a component from MongoDB that reads your queries: either the [`crypt_shared` library](https://www.mongodb.com/docs/manual/core/queryable-encryption/install-library/), named with `--cryptSharedLibPath`, or `mongocryptd` in your `PATH`. The static Linux binaries cannot load a library, so they need `mongocryptd`.
-- Range queries on Decimal128 values are not available.
-- `--tlsFIPSMode` turns encryption off, because its cryptography is not FIPS-validated.
+- A FIPS build uses the FIPS-validated aws-lc module for encryption too, so encryption works with `--tlsFIPSMode`.
 
 ## Shell examples
 
@@ -325,7 +358,7 @@ bash tests/compatibility/legacy.sh  # older MongoDB versions in Docker
 
 `make verify` builds the shell and runs the suites at the same time, each with its own disposable servers. It prints one line per suite and writes the logs to `target/verify`. `make verify SUITES="tls srv"` runs only those; `python3 tests/verify.py --help` lists them. `make verify SUITES=enterprise` checks automatic encryption, and `SUITES=oidc` checks OpenID Connect. They only run when you name them, because they download the image of MongoDB Enterprise, whose licence limits it to evaluation and development. Set `VERIFY_BIND` to publish the servers on another host address than 127.0.0.1.
 
-mongo-sh is built with a patched MongoDB driver and rustyline, with files from the Node.js library, and with MongoDB's C libraries libmongocrypt and libbson, which need a C compiler. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
+mongo-sh is built with a patched MongoDB driver, rustyline and QuickJS, with files from the Node.js library, and with MongoDB's C libraries libmongocrypt and libbson and Intel's decimal library, which need a C compiler. The repository has only the patches. `make` downloads the published versions, checks their checksums and writes the patched sources to `vendor/`, which needs Python 3, Git and, the first time, a network connection. Run `make vendor` once before you use `cargo` directly, and again when the patches change. To change a library, edit it in `vendor/` and run `python3 scripts/vendor.py --refresh <library>`.
 
 `rust-toolchain.toml` pins the compiler that development builds use.
 
@@ -355,7 +388,8 @@ QuickJS evaluates user JavaScript. Everything else, from the CLI to the shell AP
 
 ```
 src/
-  main.rs               entry point and execution modes
+  main.rs               entry point
+  startup.rs            from the command line to the prompt or the scripts
   cli.rs                command-line options
   connection_string.rs  connection strings and their redacted form
   engine.rs             QuickJS setup and the shell's bindings
@@ -374,6 +408,7 @@ src/
   scheduler.rs          jobs, timers and promise rejections
   runtime.rs            the async runtime and Ctrl-C
   process.rs            terminal output, files and exit
+  system_error.rs       errors of the operating system, as Node.js reports them
   terminal_color.rs     colour support and input styling
   native.rs             driver commands, cursors, sessions, timeouts and errors
   command.rs            command routing and operation options
@@ -400,7 +435,11 @@ src/
   encryption.rs         field level encryption: options, keys and encrypted collections
   oidc.rs               signing in with OpenID Connect
   session_log.rs        the log file of a session
-  tls/                  TLS configuration, certificate stores
+  snippets.rs           the snippet command
+  streams.rs            the sp global
+  updates.rs            the notice about new versions
+  http.rs               requests to other servers than MongoDB's
+  tls.rs                TLS configuration, certificate stores
   node/                 Node.js modules
     loader.rs, esm.rs   require() and import()
     globals.rs          the globals that Node.js adds
@@ -408,11 +447,11 @@ src/
     binding/            the native functions behind internalBinding()
     js/                 the scripts of this layer, one for each binding
 build.rs                compiles the scripts of src/node to bytecode
-vendor/                 versions of and patches for the MongoDB driver, rustyline, the Node.js library and libmongocrypt
+vendor/                 versions of and patches for the MongoDB driver, rustyline, QuickJS, the Node.js library and libmongocrypt
 tests/                  parity, TLS and compatibility tests
 ```
 
-The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md), [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md) and [libmongocrypt](vendor/mongocrypt-sys-patches/MONGO_SH_PATCHES.md).
+The patches are listed in the `MONGO_SH_PATCHES.md` of [the driver](vendor/mongodb-patches/MONGO_SH_PATCHES.md), [rustyline](vendor/rustyline-patches/MONGO_SH_PATCHES.md), [QuickJS](vendor/rquickjs-sys-patches/MONGO_SH_PATCHES.md), [the Node.js library](vendor/node-patches/MONGO_SH_PATCHES.md) and [libmongocrypt](vendor/mongocrypt-sys-patches/MONGO_SH_PATCHES.md).
 
 ## Coming from go-mongosh 1.x
 
@@ -426,4 +465,4 @@ This project was previously `go-mongosh`, written in Go. Version 2 is a rewrite:
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE). libmongocrypt and libbson have the Apache License 2.0. The release archives include these licences.
+MIT. See [LICENSE](LICENSE). The Node.js library files have [their own licence](https://github.com/nodejs/node/blob/v24.24.0/LICENSE). libmongocrypt and libbson have the Apache License 2.0, and Intel's decimal library has the BSD licence. The release archives include these licences.

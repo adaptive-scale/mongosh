@@ -4,7 +4,7 @@
 use rquickjs::{convert::List, Ctx, Object, Result};
 
 use super::functions;
-use crate::node::errno::ERRORS;
+use crate::system_error::errno::ERRORS;
 
 #[cfg(unix)]
 macro_rules! numbers {

@@ -22,7 +22,7 @@ differently in the shell. These take their place:
 
 | Node.js file | Replacement |
 | --- | --- |
-| `net` | `src/node/js/library/net.js`: a stream over a pipe to a child process. Scripts cannot load it. |
+| `net` | `src/node/js/library/net.js`: a stream over a pipe to a child process or over a terminal. Scripts cannot load it. |
 | `module` and the CommonJS loader | `src/node/js/loader.js`, which resolves names in Rust |
 | The ES module loader | `src/node/js/esm.js`, on the module loader of QuickJS |
 | `process` and `internal/bootstrap/node` | `src/node/js/process.js` |

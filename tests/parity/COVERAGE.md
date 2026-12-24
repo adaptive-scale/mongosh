@@ -25,6 +25,7 @@ reason in `known-differences.txt`.
 | Shell globals, help and settings | `shell`, `shell_globals`, `shell_methods`, `runtime_globals`, `runtime_compat`, `api_surface`, `help_metadata`, `config`, `config_*` |
 | Scripts | `scripts`, `scripting`, `script_files`, `load_paths`, `replaced_globals` |
 | Command line | `cli`, `cli_*`, `shell_modes` |
+| Node.js modules | `node_*` |
 | Piped REPL sessions | `session`, `repl_*`, `strict_syntax_repl` |
 | Injected server failures | `failpoint/*` |
 
@@ -47,7 +48,7 @@ sharded, secondary and standalone cases need such a deployment.
 
 | Script | What it checks | Needs |
 | --- | --- | --- |
-| `terminal.py` | Editing, completion, colors, Ctrl+C, timers at an idle prompt, prompts, `.editor`, startup files, settings and history, in a real terminal | `--uri` for the connected checks |
+| `terminal.py` | Editing, completion, colors, Ctrl+C, timers at an idle prompt, prompts, `.editor`, startup files, settings, history, and scripts that use `readline` and `tty`, in a real terminal | `--uri` for the connected checks |
 | `process.py` | Invalid argument and file bytes, piped input, signals, closed or full stdout, recursion depth, and what quitting leaves on the server | `--uri` for the connected checks |
 | `wire_trials.py` | The commands sent and the topology changes handled, against a scripted server | Nothing |
 | `transaction_sequence.py` | Transaction commands and session shutdown compared with a real mongosh | A mongosh binary and a replica set |

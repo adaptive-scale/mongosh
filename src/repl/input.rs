@@ -58,7 +58,7 @@ impl PendingInput {
 }
 
 fn initial_scan(source: &str) -> Option<lexer::Scan> {
-    (!shell::is_direct_command(source)).then(|| with_repl_grammar(lexer::scan(source), source))
+    (!shell::commands::is_direct_command(source)).then(|| with_repl_grammar(lexer::scan(source), source))
 }
 
 fn with_repl_grammar(mut scan: lexer::Scan, source: &str) -> lexer::Scan {

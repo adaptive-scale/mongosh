@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    fs::{self, OpenOptions},
+    fs::{self},
     io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
@@ -12,7 +12,7 @@ use rquickjs::{Ctx, Exception, Object, Result, Value};
 
 use super::evaluate::{evaluate, Input};
 use crate::{
-    js::{call, js_state, state, Builtin},
+    js::{call, install, js_state, state, Builtin},
     process,
 };
 
@@ -29,7 +29,7 @@ struct EditorState {
 js_state!('static EditorState);
 
 pub(super) fn register(ctx: &Ctx<'_>) -> Result<()> {
-    crate::js::install(ctx, EditorState::default())
+    install(ctx, EditorState::default())
 }
 
 /// The edited code, which the prompt offers as its next input.
@@ -138,14 +138,7 @@ impl TemporaryFile {
     fn create(extension: &str, content: &str) -> io::Result<Self> {
         let name = format!("edit-{}.{extension}", mongodb::bson::oid::ObjectId::new());
         let path = std::env::temp_dir().join(name);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path)?;
+        let mut file = crate::state_file::create_private(&path)?;
         let temporary = Self(path);
         file.write_all(content.as_bytes())?;
         Ok(temporary)

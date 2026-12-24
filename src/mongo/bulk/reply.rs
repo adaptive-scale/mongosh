@@ -110,7 +110,15 @@ impl<'js> BulkResult<'js> {
         Ok(ctx.throw(error.into_value()))
     }
 
-    pub(super) fn has_errors(&self) -> Result<bool> {
+    /// The result, or an error that holds it when an operation failed.
+    pub(super) fn finish(self) -> Result<Object<'js>> {
+        if self.has_errors()? {
+            return Err(self.error("Mongo client bulk write encountered errors during execution.", None)?);
+        }
+        Ok(self.result)
+    }
+
+    fn has_errors(&self) -> Result<bool> {
         Ok(self.has_write_errors()? || !self.write_concern_errors.is_empty())
     }
 
