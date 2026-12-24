@@ -40,11 +40,11 @@ Each figure is the median of 15 runs. The two shells were measured a day apart o
 
 The [parity suite](tests/parity) replays snippets, command lines and interactive sessions, and compares stdout, stderr and exit codes with output recorded from the real mongosh (2.12.0 and 2.14.4). Values that change between runs, such as generated IDs, are normalized first.
 
-Results of the default suite at commit `58367c2`, against MongoDB 8.0.32:
+Results of the default suite at commit `b1276f6`, against MongoDB 8.0.32:
 
 | Result | Snippets |
 |---|---|
-| Identical output | 2,055 of 2,275 |
+| Identical output | 2,056 of 2,276 |
 | Documented differences, each with its reason in [`known-differences.txt`](tests/parity/known-differences.txt) | 220 |
 | Open mismatches | 0 |
 
@@ -120,7 +120,7 @@ mongo-sh embeds the [QuickJS](https://github.com/quickjs-ng/quickjs) engine and 
 
 ### From source
 
-Requires Rust 1.99 or later and a C compiler (QuickJS is compiled from source).
+Requires Rust 1.99 or later and a C compiler, because QuickJS and MongoDB's C libraries are compiled from source.
 
 ```bash
 git clone https://github.com/adaptive-scale/mongosh.git
